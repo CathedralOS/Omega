@@ -673,7 +673,8 @@ a:hover { text-decoration: underline; }
 .parity-chip:hover { border-color: var(--rule-hi); color: var(--ink); }
 .parity-chip.active { border-color: var(--sage); background: var(--sage-wash); color: var(--ink); }
 .parity-chip b { color: var(--ink); }
-.bar-fill.rust-ref {
+.bar-fill.rust-ref,
+.swatch.rust-ref {
   background: repeating-linear-gradient(
     -45deg,
     #6b7c8a,
@@ -681,6 +682,9 @@ a:hover { text-decoration: underline; }
     #8696a3 4px,
     #8696a3 8px
   );
+}
+.swatch.rust-ref {
+  background-size: 11px 11px;
 }
 
 /* Stage Deep Dive */
@@ -734,17 +738,49 @@ a:hover { text-decoration: underline; }
 
 .seg { height: 100%; cursor: pointer; transition: opacity 100ms ease; }
 
-.hist-legend, .app-legend {
+.hist-legend, .app-legend, .overlay-legend {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 12px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-soft);
 }
+.overlay-legend {
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid var(--rule-soft);
+}
+.overlay-legend[hidden] { display: none; }
+.overlay-legend-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
 .legend-chip { display: inline-flex; align-items: center; gap: 5px; }
+.overlay-legend .legend-chip.interactive {
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: default;
+  transition: background 100ms ease, color 100ms ease, opacity 100ms ease;
+}
+.overlay-legend .legend-chip.interactive:hover,
+.overlay-legend .legend-chip.interactive.active-hover {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
 .swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex-shrink: 0; }
+.bar-track, .stacked-track { transition: opacity 110ms ease; }
+.bar-track.dimmed, .stacked-track.dimmed { opacity: 0.22; }
+.stacked-track.has-overlay-accent {
+  box-sizing: border-box;
+  border-left: 3px solid var(--overlay-accent, transparent);
+}
 
 /* Runtime & Binary Size Bars */
 .kernel-grid, .bin-grid {

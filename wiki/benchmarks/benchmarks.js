@@ -7,7 +7,7 @@
     { id: "omega-in-omega-omega-epsilon", name: "Ω in [Ω in [Ω in Epsilon]]", color: "#8f6b29", priority: "Target", target: true },
   ];
 
-  const CROSS_HOST_COLORS = ["#587082", "#8f6b29", "#a65d53", "#7d647c", "#4f7b7a"];
+  const CROSS_HOST_COLORS = ["#587082", "#8f6b29", "#a65d53", "#7d647c", "#4f7b7a", "#b86b52", "#676f8a", "#8a9a5b"];
 
   // Every Psi stage (00..07) in calm mineral/earthy tones matching wiki/status.
   const PSI_STAGES = [
@@ -242,17 +242,77 @@
     return `${targetId} (${shortCpu})`;
   }
 
+  // Deterministic color map for cross-host comparisons, independent of toggle order.
+  function crossHostColorMap(curKey) {
+    const map = new Map();
+    let idx = 0;
+    for (const t of state.targets) {
+      for (const m of t.machines || []) {
+        const hk = mKey(t.id, m.id);
+        if (hk === curKey || !state.machines[hk]) continue;
+        map.set(hk, CROSS_HOST_COLORS[idx % CROSS_HOST_COLORS.length]);
+        idx += 1;
+      }
+    }
+    return map;
+  }
+
+  function overlayTitleSummary(overlays) {
+    if (!overlays.length) return "";
+    if (overlays.length === 1) return overlays[0].label;
+    const primary = overlays[0];
+    const allCross = overlays.slice(1).every((o) => o.isCrossHost);
+    const baseName = profSpec(primary.id).name;
+    return allCross ? `${baseName} · ${overlays.length} hosts` : `${baseName} · ${overlays.length} overlays`;
+  }
+
+  function renderOverlayLegend(el, overlays, opts = {}) {
+    if (!el) return;
+    const showSingle = Boolean(opts.includeRustRef);
+    if (overlays.length <= 1 && !showSingle) {
+      el.hidden = true;
+      el.innerHTML = "";
+      return;
+    }
+    const chips = overlays.map(
+      (o) =>
+        `<span class="legend-chip interactive" data-okey="${esc(o.key)}" title="Hover to highlight ${esc(o.label)}"><span class="swatch" style="background:${o.color}"></span>${esc(o.label)}</span>`
+    );
+    if (opts.includeRustRef) {
+      chips.push(
+        `<span class="legend-chip interactive" data-okey="ref:rust" title="Hover to highlight Rust Psi 00 reference"><span class="swatch rust-ref"></span>${esc(opts.rustRefLabel || "Rust Psi 00 (ref)")}</span>`
+      );
+    }
+    el.hidden = false;
+    el.innerHTML = chips.join("");
+  }
+
+  function setPanelOverlayHighlight(panel, okey) {
+    if (!panel) return;
+    panel.querySelectorAll(".bar-track[data-okey], .stacked-track[data-okey]").forEach((el) => {
+      el.classList.toggle("dimmed", Boolean(okey) && el.dataset.okey !== okey);
+    });
+    panel.querySelectorAll(".overlay-legend .legend-chip[data-okey]").forEach((el) => {
+      el.classList.toggle("active-hover", Boolean(okey) && el.dataset.okey === okey);
+    });
+  }
+
   // Unified overlay entries: active profile + same-host compare profiles + cross-host targets.
   function activeOverlayEntries(host) {
     const list = [];
     if (!host) return list;
+    const curKey = mKey(state.selectedTarget, state.selectedMachine);
+    const hostColors = crossHostColorMap(curKey);
     const primary = host.profiles.find((p) => p.id === state.selectedProfile) || host.profiles[0];
     const hasCross = state.compareHosts.size > 0;
     if (primary) {
       list.push({
         key: `prof:${primary.id}`,
         id: primary.id,
-        label: hasCross ? `${profSpec(primary.id).name} · ${state.selectedTarget}` : profSpec(primary.id).name,
+        hostKey: curKey,
+        label: hasCross
+          ? hostShortLabel(state.selectedTarget, state.selectedMachine)
+          : profSpec(primary.id).name,
         color: profSpec(primary.id).color,
         prof: primary,
         host,
@@ -264,6 +324,7 @@
         list.push({
           key: `prof:${p.id}`,
           id: p.id,
+          hostKey: curKey,
           label: profSpec(p.id).name,
           color: profSpec(p.id).color,
           prof: p,
@@ -272,24 +333,25 @@
         });
       }
     }
-    let chIdx = 0;
-    for (const hk of state.compareHosts) {
-      if (hk === mKey(state.selectedTarget, state.selectedMachine)) continue;
-      const otherHost = state.machines[hk];
-      if (!otherHost) continue;
-      const otherProf = otherHost.profiles.find((p) => p.id === state.selectedProfile) || otherHost.profiles[0];
-      if (!otherProf) continue;
-      const [tid, mid] = hk.split("/");
-      list.push({
-        key: `host:${hk}`,
-        id: otherProf.id,
-        label: hostShortLabel(tid, mid),
-        color: CROSS_HOST_COLORS[chIdx % CROSS_HOST_COLORS.length],
-        prof: otherProf,
-        host: otherHost,
-        isCrossHost: true,
-      });
-      chIdx += 1;
+    for (const t of state.targets) {
+      for (const m of t.machines || []) {
+        const hk = mKey(t.id, m.id);
+        if (hk === curKey || !state.compareHosts.has(hk)) continue;
+        const otherHost = state.machines[hk];
+        if (!otherHost) continue;
+        const otherProf = otherHost.profiles.find((p) => p.id === state.selectedProfile) || otherHost.profiles[0];
+        if (!otherProf) continue;
+        list.push({
+          key: `host:${hk}`,
+          id: otherProf.id,
+          hostKey: hk,
+          label: hostShortLabel(t.id, m.id),
+          color: hostColors.get(hk) || CROSS_HOST_COLORS[0],
+          prof: otherProf,
+          host: otherHost,
+          isCrossHost: true,
+        });
+      }
     }
     return list;
   }
@@ -591,6 +653,21 @@
       renderDashboard();
     });
 
+    // Hovering a legend chip or active parity chip highlights that machine's bars in the same panel.
+    $("dashBody").addEventListener("mouseover", (e) => {
+      const trigger = e.target.closest(".overlay-legend .legend-chip[data-okey], .parity-chip.active[data-okey]");
+      if (!trigger) return;
+      const panel = trigger.closest(".panel");
+      setPanelOverlayHighlight(panel, trigger.dataset.okey);
+    });
+    $("dashBody").addEventListener("mouseout", (e) => {
+      const trigger = e.target.closest(".overlay-legend .legend-chip[data-okey], .parity-chip.active[data-okey]");
+      if (!trigger) return;
+      if (e.relatedTarget && trigger.contains(e.relatedTarget)) return;
+      const panel = trigger.closest(".panel");
+      setPanelOverlayHighlight(panel, null);
+    });
+
     document.querySelectorAll(".mode-btn[data-dive-metric]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.diveMetric = btn.dataset.diveMetric;
@@ -842,7 +919,7 @@
     }));
 
     const otherHosts = [];
-    let chIdx = 0;
+    const hostColors = crossHostColorMap(curKey);
     for (const t of state.targets) {
       for (const m of t.machines || []) {
         const hk = mKey(t.id, m.id);
@@ -850,9 +927,8 @@
         otherHosts.push({
           hk,
           label: hostShortLabel(t.id, m.id),
-          color: CROSS_HOST_COLORS[chIdx % CROSS_HOST_COLORS.length],
+          color: hostColors.get(hk) || CROSS_HOST_COLORS[0],
         });
-        chIdx += 1;
       }
     }
 
@@ -1018,8 +1094,14 @@
 
   function renderProfiles(host, active, overlays) {
     const grid = $("profileGrid");
-    const legendParts = overlays.map((o) => o.label);
-    $("overlayLegend").textContent = legendParts.length > 1 ? `Overlaying: ${legendParts.join(" vs ")}` : "";
+    const overlayEl = $("overlayLegend");
+    if (overlays.length > 1) {
+      overlayEl.innerHTML = `<span class="overlay-legend-inline">${overlays
+        .map((o) => `<span class="legend-chip"><span class="swatch" style="background:${o.color}"></span>${esc(o.label)}</span>`)
+        .join("")}</span>`;
+    } else {
+      overlayEl.textContent = "";
+    }
 
     grid.innerHTML = PROFILES.map((spec) => {
       const found = host.profiles.find((p) => p.id === spec.id);
@@ -1165,12 +1247,14 @@
       .map((o) => {
         const w = o.prof.compile?.workloads?.find((x) => x.name === wname);
         const stMap = getMap(w);
+        const accentAttr = compact ? ` style="--overlay-accent:${o.color}"` : "";
+        const accentCls = compact ? "compact has-overlay-accent" : "";
         if (!stMap) {
-          return `<div class="stacked-track ${compact ? "compact" : ""}"><span class="track-na">${esc(emptyLabel || "check-only")}</span></div>`;
+          return `<div class="stacked-track ${accentCls}" data-okey="${esc(o.key)}"${accentAttr}><span class="track-na">${esc(emptyLabel || "check-only")}</span></div>`;
         }
         const total = metrics.sumSelected(stMap);
         if (!total || total <= 0) {
-          return `<div class="stacked-track ${compact ? "compact" : ""}"></div>`;
+          return `<div class="stacked-track ${accentCls}" data-okey="${esc(o.key)}"${accentAttr}></div>`;
         }
 
         let barWidthPct = 100;
@@ -1200,7 +1284,7 @@
           })
           .join("");
 
-        return `<div class="stacked-track ${compact ? "compact" : ""}"><div class="stacked-bar" style="width:${barWidthPct.toFixed(1)}%">${segs}</div></div>`;
+        return `<div class="stacked-track ${accentCls}" data-okey="${esc(o.key)}"${accentAttr}><div class="stacked-bar" style="width:${barWidthPct.toFixed(1)}%">${segs}</div></div>`;
       })
       .join("");
 
@@ -1267,7 +1351,8 @@
 
   function renderFusedPipeline(overlays) {
     const primary = overlays[0];
-    $("pipelineProfileLabel").textContent = overlays.map((o) => o.label).join(" vs ");
+    $("pipelineProfileLabel").textContent = overlayTitleSummary(overlays);
+    renderOverlayLegend($("pipelineLegend"), overlays);
 
     let passingNames = (primary.prof.compile?.workloads || [])
       .filter((w) => w.status === "PASS" && w.wall_ms != null)
@@ -1323,7 +1408,7 @@
     const primary = overlays[0];
     const stKey = state.diveStage;
     const stSpec = ALL_STAGES.find((s) => s.key === stKey) || ALL_STAGES[0];
-    $("stageDiveProfileLabel").textContent = `${stSpec.fullLabel} · ${overlays.map((o) => o.label).join(" vs ")}`;
+    $("stageDiveProfileLabel").textContent = `${stSpec.fullLabel} · ${overlayTitleSummary(overlays)}`;
 
     // Omega vs Rust Psi 00 lexer parity callout strip inside Psi 00: lex.
     const parityEl = $("stageDiveParity");
@@ -1360,10 +1445,12 @@
     if (state.diveView === "history") {
       histBox.hidden = false;
       snapBox.hidden = true;
+      renderOverlayLegend($("stageDiveLegend"), []);
       renderStageDiveHistory(host, primary, stKey, stSpec, passingNames);
     } else {
       histBox.hidden = true;
       snapBox.hidden = false;
+      renderOverlayLegend($("stageDiveLegend"), overlays);
       renderStageDiveSnapshot(overlays, stKey, stSpec, passingNames);
     }
   }
@@ -1504,18 +1591,18 @@
           const msBars = overlays
             .map((o) => {
               const m = getMetric(o, wname);
-              if (!m) return `<div class="bar-track ${compact ? "compact" : ""}"><span class="track-na">—</span></div>`;
+              if (!m) return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}"><span class="track-na">—</span></div>`;
               const col = overlays.length > 1 ? o.color : stSpec.color;
-              return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)} · ${esc(stSpec.fullLabel)}: ${fmtMs(m.ms)}"><div class="bar-fill" style="width:${barPct(m.ms, maxMs).toFixed(1)}%;background:${col}"></div></div>`;
+              return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}" title="${esc(o.label)} · ${esc(stSpec.fullLabel)}: ${fmtMs(m.ms)}"><div class="bar-fill" style="width:${barPct(m.ms, maxMs).toFixed(1)}%;background:${col}"></div></div>`;
             })
             .join("");
           const pctBars = overlays
             .map((o) => {
               const m = getMetric(o, wname);
-              if (!m || !m.wall_ms) return `<div class="bar-track ${compact ? "compact" : ""}"></div>`;
+              if (!m || !m.wall_ms) return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}"></div>`;
               const share = Math.min(100, (m.ms / m.wall_ms) * 100);
               const col = overlays.length > 1 ? o.color : "#6b7c8a";
-              return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)}: ${share.toFixed(1)}% of ${fmtMs(m.wall_ms)} wall"><div class="bar-fill" style="width:${Math.max(share > 0 ? 2 : 0, share).toFixed(1)}%;background:${col}"></div></div>`;
+              return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}" title="${esc(o.label)}: ${share.toFixed(1)}% of ${fmtMs(m.wall_ms)} wall"><div class="bar-fill" style="width:${Math.max(share > 0 ? 2 : 0, share).toFixed(1)}%;background:${col}"></div></div>`;
             })
             .join("");
           const share0 = m0.wall_ms > 0 ? `${((m0.ms / m0.wall_ms) * 100).toFixed(1)}%` : "—";
@@ -1585,19 +1672,19 @@
           .map((o) => {
             const m = getMetric(o, wname);
             if (!m || m.rate == null) {
-              return `<div class="bar-track ${compact ? "compact" : ""}"><span class="track-na">${m && m.ms === 0 ? "< 0.01 ms" : "—"}</span></div>`;
+              return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}"><span class="track-na">${m && m.ms === 0 ? "< 0.01 ms" : "—"}</span></div>`;
             }
             const col = overlays.length > 1 ? o.color : stSpec.color;
-            return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)} · ${esc(stSpec.fullLabel)}: ${fmtRate(m.rate)}"><div class="bar-fill" style="width:${barPct(m.rate, maxRate).toFixed(1)}%;background:${col}"></div></div>`;
+            return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}" title="${esc(o.label)} · ${esc(stSpec.fullLabel)}: ${fmtRate(m.rate)}"><div class="bar-fill" style="width:${barPct(m.rate, maxRate).toFixed(1)}%;background:${col}"></div></div>`;
           })
           .join("");
 
         const volBars = overlays
           .map((o) => {
             const m = getMetric(o, wname);
-            if (!m || m.in_units == null) return `<div class="bar-track ${compact ? "compact" : ""}"></div>`;
+            if (!m || m.in_units == null) return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}"></div>`;
             const col = overlays.length > 1 ? o.color : "#6b7c8a";
-            return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)}: ${m.in_units.toLocaleString()} ${esc(inKind)} -> ${(m.out_units ?? 0).toLocaleString()} ${esc(outKind)} in ${fmtMs(m.ms)}"><div class="bar-fill" style="width:${barPct(m.in_units, maxVol).toFixed(1)}%;background:${col}"></div></div>`;
+            return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}" title="${esc(o.label)}: ${m.in_units.toLocaleString()} ${esc(inKind)} -> ${(m.out_units ?? 0).toLocaleString()} ${esc(outKind)} in ${fmtMs(m.ms)}"><div class="bar-fill" style="width:${barPct(m.in_units, maxVol).toFixed(1)}%;background:${col}"></div></div>`;
           })
           .join("");
 
@@ -1646,6 +1733,9 @@
       strip.innerHTML = "";
       return;
     }
+    const hostColors = crossHostColorMap(curKey);
+    const primaryColor = profSpec(state.selectedProfile).color;
+    const primaryOkey = `prof:${state.selectedProfile}`;
     strip.hidden = false;
     strip.innerHTML = `
       <span title="Normalized by each host's Rust Psi 00 lexer speed to separate ISA/codegen parity from CPU clock speed"><b>ISA Parity (÷ Rust Psi 00)</b></span>
@@ -1653,19 +1743,27 @@
         .map((e) => {
           const isCur = e.hk === curKey;
           const isCmp = state.compareHosts.has(e.hk);
+          const active = isCur || isCmp;
+          const color = isCur ? primaryColor : hostColors.get(e.hk) || CROSS_HOST_COLORS[0];
+          const okey = isCur ? primaryOkey : `host:${e.hk}`;
+          const swatchHtml = active
+            ? `<span class="swatch" style="background:${color}"></span>`
+            : "";
           const simdTxt = e.simdNorm != null ? ` · simd <b>${e.simdNorm.toFixed(1)}</b>` : "";
           const prismTxt = e.prismNorm != null ? ` · prism <b>${e.prismNorm.toFixed(1)}</b>` : "";
           const tip = isCur
-            ? "Currently selected host"
-            : "Click to toggle cross-host overlay comparison";
-          return `<button class="parity-chip ${isCur || isCmp ? "active" : ""}" data-hid="${esc(e.hk)}" type="button" title="${esc(tip)}">${esc(e.label)}: lex <b>${e.lexPct.toFixed(1)}%</b>${simdTxt}${prismTxt}</button>`;
+            ? "Currently selected host (hover to highlight)"
+            : isCmp
+              ? "Click to remove from overlay comparison (hover to highlight)"
+              : "Click to add to cross-host overlay comparison";
+          return `<button class="parity-chip ${active ? "active" : ""}" data-hid="${esc(e.hk)}"${active ? ` data-okey="${esc(okey)}"` : ""} type="button" title="${esc(tip)}">${swatchHtml}${esc(e.label)}: lex <b>${e.lexPct.toFixed(1)}%</b>${simdTxt}${prismTxt}</button>`;
         })
         .join("")}`;
   }
 
   function renderRuntime(overlays) {
     const primary = overlays[0];
-    $("runtimeProfileLabel").textContent = overlays.map((o) => o.label).join(" vs ");
+    $("runtimeProfileLabel").textContent = overlayTitleSummary(overlays);
     const normByRust = state.rtNorm === "rust";
     const subLabel = $("runtimeSubLabel");
     if (subLabel) {
@@ -1675,10 +1773,16 @@
     }
     const rt = primary?.prof?.runtime;
     if (!rt) {
+      renderOverlayLegend($("runtimeLegend"), []);
       $("kernelRows").innerHTML = "";
       renderIsaParityStrip();
       return;
     }
+    const hasPrimaryRustRef = rt.lexer?.rust_mibs > 0;
+    renderOverlayLegend($("runtimeLegend"), overlays, {
+      includeRustRef: !normByRust && hasPrimaryRustRef,
+      rustRefLabel: `Rust Psi 00 (${primary.label})`,
+    });
 
     const noiseTag = (pct) =>
       pct != null && pct > 10
@@ -1694,6 +1798,7 @@
             const lx = o.prof.runtime.lexer;
             if (!lx.rust_mibs || lx.rust_mibs <= 0) return null;
             return {
+              okey: o.key,
               label: o.label,
               val: (lx.omega_mibs / lx.rust_mibs) * 100,
               color: o.color,
@@ -1711,7 +1816,7 @@
               ${pctBars
                 .map(
                   (b) =>
-                    `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(b.label)}: ${b.val.toFixed(1)}% of Rust Psi 00 (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxPct) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
+                    `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(b.okey)}" title="${esc(b.label)}: ${b.val.toFixed(1)}% of Rust Psi 00 (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxPct) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
                 )
                 .join("")}
             </div>
@@ -1719,6 +1824,7 @@
           </div>`);
       } else {
         const lexBars = lexOverlays.map((o) => ({
+          okey: o.key,
           label: o.label,
           val: o.prof.runtime.lexer.omega_mibs,
           rustVal: o.prof.runtime.lexer.rust_mibs,
@@ -1733,7 +1839,7 @@
         const binPair = fmtKibPair(rt.lexer.omega_bin_kib, rt.lexer.rust_bin_kib);
         const binTxt = binPair ? `${binPair[0]} vs ${binPair[1]}` : `${rt.lexer.omega_bin_kib} KiB`;
         const rustBarHtml = hasRustRef
-          ? `<div class="bar-track compact" title="Rust Psi 00 (${esc(primary.label)}): ${rt.lexer.rust_mibs.toFixed(1)} MiB/s (${rt.lexer.rust_ms.toFixed(0)} ms)"><div class="bar-fill rust-ref" style="width:${((rt.lexer.rust_mibs / maxLex) * 100).toFixed(1)}%"></div></div>`
+          ? `<div class="bar-track compact" data-okey="ref:rust" title="Rust Psi 00 (${esc(primary.label)}): ${rt.lexer.rust_mibs.toFixed(1)} MiB/s (${rt.lexer.rust_ms.toFixed(0)} ms)"><div class="bar-fill rust-ref" style="width:${((rt.lexer.rust_mibs / maxLex) * 100).toFixed(1)}%"></div></div>`
           : "";
         rows.push(`
           <div class="bar-row">
@@ -1742,7 +1848,7 @@
               ${lexBars
                 .map(
                   (b) =>
-                    `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(b.label)}: ${b.val.toFixed(1)} MiB/s (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxLex) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
+                    `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(b.okey)}" title="${esc(b.label)}: ${b.val.toFixed(1)} MiB/s (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxLex) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
                 )
                 .join("")}
               ${rustBarHtml}
@@ -1772,7 +1878,7 @@
           const tip = normByRust
             ? `${o.label}: ${res.val.toFixed(1)} (M/s per 100 MiB/s Rust; raw ${res.k.rate.toFixed(1)} ${res.k.unit})`
             : `${o.label}: ${res.k.rate.toFixed(1)} ${res.k.unit} (${res.k.ms.toFixed(0)} ms)`;
-          return `<div class="bar-track ${kCompact ? "compact" : ""}" title="${esc(tip)}"><div class="bar-fill" style="width:${((res.val / maxForKernel) * 100).toFixed(1)}%;background:${o.color}"></div></div>`;
+          return `<div class="bar-track ${kCompact ? "compact" : ""}" data-okey="${esc(o.key)}" title="${esc(tip)}"><div class="bar-fill" style="width:${((res.val / maxForKernel) * 100).toFixed(1)}%;background:${o.color}"></div></div>`;
         })
         .join("");
       const v0 = kernelVal(primary);
@@ -1822,7 +1928,7 @@
 
   function renderBinarySizes(host, overlays) {
     const primary = overlays[0];
-    $("binProfileLabel").textContent = overlays.map((o) => o.label).join(" vs ");
+    $("binProfileLabel").textContent = overlayTitleSummary(overlays);
 
     const allPrimaryItems = extractBinaryItems(primary.prof);
     const filteredItems = allPrimaryItems.filter((it) => !state.enabledBins || state.enabledBins.has(it.id));
@@ -1831,6 +1937,7 @@
     const snapBox = $("binSizeRows");
 
     if (state.binView === "history") {
+      renderOverlayLegend($("binLegend"), []);
       histBox.hidden = false;
       snapBox.hidden = true;
       if (!filteredItems.length) {
@@ -1848,6 +1955,7 @@
       return;
     }
 
+    renderOverlayLegend($("binLegend"), overlays);
     histBox.hidden = true;
     snapBox.hidden = false;
     if (!filteredItems.length) {
@@ -1872,7 +1980,7 @@
           .map((o, idx) => {
             const kib = byOverlay[idx].get(item.id);
             if (kib == null) return "";
-            return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)} · ${esc(item.name)} (${item.cat}): ${fmtKib(kib)}"><div class="bar-fill" style="width:${widthPct(kib).toFixed(1)}%;background:${o.color}"></div></div>`;
+            return `<div class="bar-track ${compact ? "compact" : ""}" data-okey="${esc(o.key)}" title="${esc(o.label)} · ${esc(item.name)} (${item.cat}): ${fmtKib(kib)}"><div class="bar-fill" style="width:${widthPct(kib).toFixed(1)}%;background:${o.color}"></div></div>`;
           })
           .join("");
         return `
@@ -1897,7 +2005,7 @@
       return;
     }
     section.hidden = false;
-    $("appProfileLabel").textContent = overlays.map((o) => o.label).join(" vs ");
+    $("appProfileLabel").textContent = overlayTitleSummary(overlays);
     $("appHistMetricSwitch").hidden = state.appView !== "history";
 
     const cmpColor = "#6b7c8a";
