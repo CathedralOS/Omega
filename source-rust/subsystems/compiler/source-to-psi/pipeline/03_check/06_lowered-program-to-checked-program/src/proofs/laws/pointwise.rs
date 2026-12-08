@@ -165,16 +165,16 @@ pub(super) fn pointwise(
         }
         let argument = match met {
             Some(hypothesis) => hypothesis,
-            None => prove_licensed(
-                arena,
-                context,
-                definitions,
-                domain,
-                &at.hypotheses,
-                licenses,
-                SEARCH_STEPS,
-                &mut Budget::new(SEARCH_COMPUTING),
-            )?,
+            None => {
+                let mut search_budget = Budget::new(SEARCH_COMPUTING);
+                let mut env = crate::equality::EqualitySearchEnv {
+                    arena,
+                    context,
+                    definitions,
+                    conversion: &mut search_budget,
+                };
+                prove_licensed(&mut env, domain, &at.hypotheses, licenses, SEARCH_STEPS)?
+            }
         };
         row = arena.insert(Term::Apply {
             function: row,

@@ -571,18 +571,19 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
             .iter()
             .find(|(_, row)| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
             .expect("NormalGuarantee obligation");
-        let goal_prop = crate::goal(
-            &elaboration.module,
-            lowered,
-            (&storage, &mut references),
-            machine_id,
-            obligation,
-            &row.kind,
-            tables,
-            &prepared_machine.types,
-            &prepared_machine.ranking_bindings,
-        )
-        .unwrap();
+        let goal_prop = {
+            let mut goal_ctx = crate::discharge::GoalBuildContext {
+                module: &elaboration.module,
+                lowered,
+                storage: &storage,
+                references: &mut references,
+                id: machine_id,
+                tables,
+                types: &prepared_machine.types,
+                ranking_bindings: &prepared_machine.ranking_bindings,
+            };
+            crate::goal(&mut goal_ctx, obligation, &row.kind).unwrap()
+        };
         let Proposition::DeclarationIdentity(goal) = &goal_prop else {
             panic!("expected DeclarationIdentity goal");
         };

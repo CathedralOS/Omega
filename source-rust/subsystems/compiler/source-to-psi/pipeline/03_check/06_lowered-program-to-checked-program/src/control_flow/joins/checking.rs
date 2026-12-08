@@ -256,17 +256,19 @@ pub(crate) fn check<'a>(
                 }
             }
             let kind = ObligationKind::ArrivalInvariant { edge };
-            let formed = goal(
-                machine.module,
-                machine.lowered,
-                (machine.storage, references),
-                machine.id,
-                obligation,
-                &kind,
-                tables,
-                machine.types,
-                machine.ranking_bindings,
-            );
+            let formed = {
+                let mut goal_ctx = crate::discharge::GoalBuildContext {
+                    module: machine.module,
+                    lowered: machine.lowered,
+                    storage: machine.storage,
+                    references,
+                    id: machine.id,
+                    tables,
+                    types: machine.types,
+                    ranking_bindings: machine.ranking_bindings,
+                };
+                goal(&mut goal_ctx, obligation, &kind)
+            };
             let target_can_weaken = can_weaken_target(tables, target);
             let is_identity = match &formed {
                 Ok(Proposition::DeclarationIdentity(clause)) if !clause.is_float_meaning() => true,
@@ -381,21 +383,27 @@ pub(crate) fn check<'a>(
                     let verdict = item.formed.and_then(|goal| {
                         let mut knowledge = pool.checkout();
                         crate::decide_indexed_with_arrivals(
-                            context,
-                            graph,
-                            tables,
-                            &mut knowledge,
-                            machine_id,
-                            item.obligation,
-                            item.point,
-                            goal,
-                            unreached,
-                            verified_arrivals,
-                            item.slot,
-                            disposition,
-                            &mut local_activity,
+                            &mut crate::discharge::DecisionContext {
+                                context,
+                                graph,
+                                tables,
+                                knowledge: &mut knowledge,
+                                id: machine_id,
+                                activity: &mut local_activity,
+                            },
+                            crate::discharge::ObligationTarget {
+                                obligation: item.obligation,
+                                point: item.point,
+                                goal,
+                                unreached,
+                            },
+                            crate::discharge::ArrivalSlot {
+                                verified_arrivals,
+                                slot: item.slot,
+                                disposition,
+                                diagnose: want_diagnose && !item.target_can_weaken,
+                            },
                             want_counterexamples.then_some(&mut local_counterexamples),
-                            want_diagnose && !item.target_can_weaken,
                         )
                         .map(from_outcome)
                     });
@@ -469,21 +477,27 @@ pub(crate) fn check<'a>(
                         };
                         let search_activity = local_activity.as_mut().unwrap_or(activity);
                         crate::decide_indexed_with_arrivals(
-                            machine.context,
-                            machine.graph,
-                            tables,
-                            knowledge,
-                            machine.id,
-                            item.obligation,
-                            item.point,
-                            goal,
-                            machine.unreached,
-                            &machine.plan.verified_arrivals,
-                            item.slot,
-                            disposition,
-                            search_activity,
+                            &mut crate::discharge::DecisionContext {
+                                context: machine.context,
+                                graph: machine.graph,
+                                tables,
+                                knowledge,
+                                id: machine.id,
+                                activity: search_activity,
+                            },
+                            crate::discharge::ObligationTarget {
+                                obligation: item.obligation,
+                                point: item.point,
+                                goal,
+                                unreached: machine.unreached,
+                            },
+                            crate::discharge::ArrivalSlot {
+                                verified_arrivals: &machine.plan.verified_arrivals,
+                                slot: item.slot,
+                                disposition,
+                                diagnose: want_diagnose && !item.target_can_weaken,
+                            },
                             counterexamples.as_deref_mut(),
-                            want_diagnose && !item.target_can_weaken,
                         )
                         .map(from_outcome)
                     };

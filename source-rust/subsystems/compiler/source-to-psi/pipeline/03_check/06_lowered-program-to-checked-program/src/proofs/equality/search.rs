@@ -1,5 +1,13 @@
 use super::*;
 
+/// Shared arena, typing context, definitions, and conversion budget for equality search.
+pub(crate) struct EqualitySearchEnv<'a> {
+    pub(crate) arena: &'a mut TermArena,
+    pub(crate) context: &'a Context,
+    pub(crate) definitions: &'a Definitions,
+    pub(crate) conversion: &'a mut Budget,
+}
+
 /// Citations are instantiated terms from the checked signature. Inferring
 /// their types keeps both endpoints tied to the actual evidence supplied.
 pub(crate) fn prove(
@@ -11,34 +19,25 @@ pub(crate) fn prove(
     conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
     let definitions = Definitions::plain(context);
-    prove_under(
+    let mut env = EqualitySearchEnv {
         arena,
         context,
-        &definitions,
-        goal,
-        citations,
-        &[],
-        search_steps,
+        definitions: &definitions,
         conversion,
-    )
+    };
+    prove_under(&mut env, goal, citations, &[], search_steps)
 }
 
 /// [`prove_licensed`] with no distributivity law.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prove_under(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
+    env: &mut EqualitySearchEnv<'_>,
     goal: TermHandle,
     citations: &[TermHandle],
     licenses: &[License],
     search_steps: usize,
-    conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
     prove_licensed(
-        arena,
-        context,
-        definitions,
+        env,
         goal,
         citations,
         Licenses {
@@ -47,7 +46,6 @@ pub(crate) fn prove_under(
             index_expansion_terms: MAX_SUMMANDS,
         },
         search_steps,
-        conversion,
     )
 }
 
@@ -122,46 +120,43 @@ pub(super) fn expansion_attempts(
 /// written: `rat_gap(p, q)` stays three nodes. A proof that needs what such
 /// a definition is defined as is not found that way, and the second try
 /// unfolds them all.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prove_licensed(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
+    env: &mut EqualitySearchEnv<'_>,
     goal: TermHandle,
     citations: &[TermHandle],
     licenses: Licenses<'_>,
     search_steps: usize,
-    conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
     // The box of a strict statement is introduced from a proof of that
     // statement, and a squash is proved strictly (`squashed`).
-    let head = weak_head_normalize(arena, context.signature(), goal, conversion)?;
-    if matches!(arena.get(head), Term::Id { .. }) {
+    let head = weak_head_normalize(env.arena, env.context.signature(), goal, env.conversion)?;
+    if matches!(env.arena.get(head), Term::Id { .. }) {
         // Check a supplied equality before enumerating instances of every
         // universally quantified hypothesis. A named lemma can already prove
         // the goal by evaluation of its arguments or transparent definitions.
         let mut direct = Budget::new(
-            conversion
+            env.conversion
                 .remaining()
                 .min(proof_admission::DEFAULT_CONVERSION_STEPS),
         );
         for &citation in citations.iter().rev() {
-            match proof_admission::check_type(arena, context, citation, goal, &mut direct) {
+            match proof_admission::check_type(env.arena, env.context, citation, goal, &mut direct) {
                 Ok(()) => return Ok(citation),
                 Err(CoreError::StepCeiling) => break,
                 Err(_) => {}
             }
         }
     }
-    match arena.get(head) {
+    match env.arena.get(head) {
         Term::Pi { domain, codomain } => {
             // A hypothesis about every index of a particular sequence is
             // already evidence for that entire statement. Keep the checked
             // term, including its bound indices and the actual sequence.
             for &citation in citations {
-                let ty = infer_type(arena, context, citation, conversion)?;
-                let ty = weak_head_normalize(arena, context.signature(), ty, conversion)?;
-                if arena.structurally_equal(ty, head) {
+                let ty = infer_type(env.arena, env.context, citation, env.conversion)?;
+                let ty =
+                    weak_head_normalize(env.arena, env.context.signature(), ty, env.conversion)?;
+                if env.arena.structurally_equal(ty, head) {
                     return Ok(citation);
                 }
             }
@@ -170,84 +165,45 @@ pub(crate) fn prove_licensed(
                 .ok_or(SearchError::Budget(BudgetLimit::SearchSteps))?;
             let lifted = citations
                 .iter()
-                .map(|&term| shift(arena, term, 0, 1))
+                .map(|&term| shift(env.arena, term, 0, 1))
                 .collect::<Vec<_>>();
-            let body = prove_licensed(
-                arena,
-                &context.extend(domain),
-                definitions,
-                codomain,
-                &lifted,
-                licenses,
-                remaining,
-                conversion,
-            )?;
-            return Ok(arena.insert(Term::Lambda { domain, body }));
+            let extended = env.context.extend(domain);
+            let mut extended_env = EqualitySearchEnv {
+                arena: env.arena,
+                context: &extended,
+                definitions: env.definitions,
+                conversion: env.conversion,
+            };
+            let body = prove_licensed(&mut extended_env, codomain, &lifted, licenses, remaining)?;
+            return Ok(env.arena.insert(Term::Lambda { domain, body }));
         }
         Term::Box { ty } => {
-            let value = prove_licensed(
-                arena,
-                context,
-                definitions,
-                ty,
-                citations,
-                licenses,
-                search_steps,
-                conversion,
-            )?;
-            return Ok(arena.insert(Term::BoxIntro { ty, value }));
+            let value = prove_licensed(env, ty, citations, licenses, search_steps)?;
+            return Ok(env.arena.insert(Term::BoxIntro { ty, value }));
         }
         Term::Squash { ty } => {
-            return squashed(
-                arena,
-                context,
-                definitions,
-                head,
-                ty,
-                citations,
-                licenses,
-                search_steps,
-                conversion,
-            );
+            return squashed(env, head, ty, citations, licenses, search_steps);
         }
         _ => {}
     }
-    if definitions.abbreviates() {
-        definitions.2.set(true);
-        let as_written = prove_as(
-            arena,
-            context,
-            definitions,
-            goal,
-            citations,
-            licenses,
-            search_steps,
-            conversion,
-        );
-        definitions.2.set(false);
+    if env.definitions.abbreviates() {
+        env.definitions.2.set(true);
+        let as_written = prove_as(env, goal, citations, licenses, search_steps);
+        env.definitions.2.set(false);
         match as_written {
             Err(SearchError::NoProof | SearchError::Budget(_)) => {}
             found => return found,
         }
     }
-    let result = prove_as(
-        arena,
-        context,
-        definitions,
-        head,
-        citations,
-        licenses,
-        search_steps,
-        conversion,
-    );
+    let result = prove_as(env, head, citations, licenses, search_steps);
     // A named mathematical function is transparent to the kernel even
     // when the rewrite search retains its application. Reflexivity is
     // enough whenever the kernel computes both endpoints to the same term.
     if matches!(result, Err(SearchError::NoProof))
-        && let Term::Id { ty, left, right } = arena.get(head)
-        && proof_admission::convertible(arena, context, left, right, ty, conversion)?
+        && let Term::Id { ty, left, right } = env.arena.get(head)
+        && proof_admission::convertible(env.arena, env.context, left, right, ty, env.conversion)?
     {
-        return Ok(arena.insert(Term::Refl { ty, value: left }));
+        return Ok(env.arena.insert(Term::Refl { ty, value: left }));
     }
     result
 }
@@ -261,43 +217,30 @@ pub(crate) fn prove_licensed(
     opened in order, each once. With none left to open, a proof of `G` is
     squashed.
 */
-#[allow(clippy::too_many_arguments)]
 pub(super) fn squashed(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
+    env: &mut EqualitySearchEnv<'_>,
     goal: TermHandle,
     stated: TermHandle,
     citations: &[TermHandle],
     licenses: Licenses<'_>,
     search_steps: usize,
-    conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
     let mut opened = None;
     for (position, &citation) in citations.iter().enumerate() {
-        let ty = infer_type(arena, context, citation, conversion)?;
-        let ty = weak_head_normalize(arena, context.signature(), ty, conversion)?;
-        if arena.structurally_equal(ty, goal) {
+        let ty = infer_type(env.arena, env.context, citation, env.conversion)?;
+        let ty = weak_head_normalize(env.arena, env.context.signature(), ty, env.conversion)?;
+        if env.arena.structurally_equal(ty, goal) {
             return Ok(citation);
         }
-        if opened.is_none() && matches!(arena.get(ty), Term::Squash { .. } | Term::Box { .. }) {
+        if opened.is_none() && matches!(env.arena.get(ty), Term::Squash { .. } | Term::Box { .. }) {
             opened = Some((position, ty));
         }
     }
     let Some((position, ty)) = opened else {
-        let value = prove_licensed(
-            arena,
-            context,
-            definitions,
-            stated,
-            citations,
-            licenses,
-            search_steps,
-            conversion,
-        )?;
-        return Ok(arena.insert(Term::SquashIntro { ty: stated, value }));
+        let value = prove_licensed(env, stated, citations, licenses, search_steps)?;
+        return Ok(env.arena.insert(Term::SquashIntro { ty: stated, value }));
     };
-    let (Term::Squash { ty: inner } | Term::Box { ty: inner }) = arena.get(ty) else {
+    let (Term::Squash { ty: inner } | Term::Box { ty: inner }) = env.arena.get(ty) else {
         unreachable!("the opened citation is strict");
     };
     let scrutinee = citations[position];
@@ -305,36 +248,34 @@ pub(super) fn squashed(
         .iter()
         .enumerate()
         .filter(|&(other, _)| other != position)
-        .map(|(_, &citation)| shift(arena, citation, 0, 1))
+        .map(|(_, &citation)| shift(env.arena, citation, 0, 1))
         .collect();
-    under.push(arena.insert(Term::Variable(0)));
-    let lifted = shift(arena, goal, 0, 1);
-    let witness = prove_licensed(
-        arena,
-        &context.extend(inner),
-        definitions,
-        lifted,
-        &under,
-        licenses,
-        search_steps,
-        conversion,
-    )?;
-    let function = arena.insert(Term::Lambda {
+    under.push(env.arena.insert(Term::Variable(0)));
+    let lifted = shift(env.arena, goal, 0, 1);
+    let extended = env.context.extend(inner);
+    let mut extended_env = EqualitySearchEnv {
+        arena: env.arena,
+        context: &extended,
+        definitions: env.definitions,
+        conversion: env.conversion,
+    };
+    let witness = prove_licensed(&mut extended_env, lifted, &under, licenses, search_steps)?;
+    let function = env.arena.insert(Term::Lambda {
         domain: inner,
         body: witness,
     });
-    Ok(match arena.get(ty) {
-        Term::Squash { .. } => arena.insert(Term::SquashElim {
+    Ok(match env.arena.get(ty) {
+        Term::Squash { .. } => env.arena.insert(Term::SquashElim {
             proposition: goal,
             function,
             scrutinee,
         }),
         _ => {
-            let motive = arena.insert(Term::Lambda {
+            let motive = env.arena.insert(Term::Lambda {
                 domain: ty,
                 body: lifted,
             });
-            arena.insert(Term::BoxElim {
+            env.arena.insert(Term::BoxElim {
                 motive,
                 body: function,
                 scrutinee,
@@ -345,38 +286,46 @@ pub(super) fn squashed(
 
 /// One try of [`prove_licensed`], with abbreviations as `definitions` has
 /// them.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prove_as(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
+    env: &mut EqualitySearchEnv<'_>,
     goal: TermHandle,
     citations: &[TermHandle],
     licenses: Licenses<'_>,
     mut search_steps: usize,
-    conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
-    let Term::Id { ty, left, right } = arena.get(goal) else {
+    let Term::Id { ty, left, right } = env.arena.get(goal) else {
         return Err(SearchError::NoProof);
     };
-    let left = normal(arena, context, definitions, left, conversion)?;
-    let right = normal(arena, context, definitions, right, conversion)?;
-    let reflexivity = arena.insert(Term::Refl { ty, value: left });
-    if arena.structurally_equal(left, right) {
+    let left = normal(
+        env.arena,
+        env.context,
+        env.definitions,
+        left,
+        env.conversion,
+    )?;
+    let right = normal(
+        env.arena,
+        env.context,
+        env.definitions,
+        right,
+        env.conversion,
+    )?;
+    let reflexivity = env.arena.insert(Term::Refl { ty, value: left });
+    if env.arena.structurally_equal(left, right) {
         return Ok(reflexivity);
     }
     // A citation for every value (a dependent product of an equality) is
     // the equality at each value of its domain the goal names.
-    let (stated_left, stated_right) = match arena.get(goal) {
+    let (stated_left, stated_right) = match env.arena.get(goal) {
         Term::Id { left, right, .. } => (left, right),
         _ => unreachable!("the goal is an Identity"),
     };
     let instantiated = instances(
-        arena,
-        context,
+        env.arena,
+        env.context,
         &[stated_left, stated_right, left, right],
         citations,
-        conversion,
+        env.conversion,
     )?;
     let citations = instantiated.as_deref().unwrap_or(citations);
     let goal = Goal {
@@ -391,34 +340,33 @@ pub(super) fn prove_as(
     // the search has spent it.
     let allowance = search_steps;
     let mut exhausted: Option<BudgetLimit> = None;
-    for distributions in expansion_attempts(arena, licenses.distributions) {
+    for distributions in expansion_attempts(env.arena, licenses.distributions) {
         if !distributions.is_empty() {
             let expands = |arena: &TermArena, term| {
                 distributions
                     .iter()
                     .any(|law| mentions(arena, law.outer, term))
             };
-            let cited = rules
-                .iter()
-                .flatten()
-                .any(|rule: &Equality| expands(arena, rule.from) || expands(arena, rule.to));
-            if !cited && !expands(arena, left) && !expands(arena, right) {
+            let cited = rules.iter().flatten().any(|rule: &Equality| {
+                expands(env.arena, rule.from) || expands(env.arena, rule.to)
+            });
+            if !cited && !expands(env.arena, left) && !expands(env.arena, right) {
                 continue;
             }
         }
+        let attempt_licenses = Licenses {
+            operations: licenses.operations,
+            distributions: &distributions,
+            index_expansion_terms: licenses.index_expansion_terms,
+        };
         if exhausted.is_none() {
             match search(
-                arena,
-                context,
-                definitions,
+                env,
                 goal,
                 citations,
                 &mut rules,
-                licenses.operations,
-                &distributions,
-                licenses.index_expansion_terms,
+                attempt_licenses,
                 &mut search_steps,
-                conversion,
             ) {
                 Err(SearchError::NoProof) => continue,
                 Err(SearchError::Budget(limit)) => exhausted = Some(limit),
@@ -435,18 +383,7 @@ pub(super) fn prove_as(
         };
         let stated: Vec<Equality> = rules.iter().copied().step_by(2).collect();
         let mut steps = allowance;
-        match completed(
-            arena,
-            context,
-            definitions,
-            goal,
-            &stated,
-            licenses.operations,
-            &distributions,
-            licenses.index_expansion_terms,
-            &mut steps,
-            conversion,
-        ) {
+        match completed(env, goal, &stated, attempt_licenses, &mut steps) {
             Ok(Some(proof)) => return Ok(proof),
             Ok(None) | Err(SearchError::NoProof) => {}
             Err(error) => return Err(error),
@@ -577,19 +514,19 @@ pub(super) fn first_rewrite(
 /// Rewrite the term as far as the rules take it: computed, put in canonical
 /// form under the licensed laws, and rewritten by the first rule that
 /// applies, until none does. Each rule goes from a larger term to a smaller.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn settled(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
-    licenses: &[License],
-    distributions: &[Distribution],
-    index_expansion_terms: usize,
+    env: &mut EqualitySearchEnv<'_>,
+    licenses: Licenses<'_>,
     rules: &[Equality],
     mut at: Rewriting,
     (steps, ceiling): (&mut usize, usize),
-    conversion: &mut Budget,
 ) -> Result<Rewriting, SearchError> {
+    let EqualitySearchEnv {
+        arena,
+        context,
+        definitions,
+        conversion,
+    } = env;
     loop {
         // Each rewrite copies the whole term into its proof, so the step
         // count alone does not bound the memory a growing term takes. Rules
@@ -602,9 +539,9 @@ pub(super) fn settled(
         at.term = normal(arena, context, definitions, at.term, conversion)?;
         let (_, arrange) = rearrange(
             arena,
-            licenses,
-            distributions,
-            index_expansion_terms,
+            licenses.operations,
+            licenses.distributions,
+            licenses.index_expansion_terms,
             at.term,
             steps,
         )?;
@@ -637,19 +574,19 @@ pub(super) const COMPLETION_TERMS: usize = 1 << 22;
 /// taken later. The goal holds by these equalities when its two sides then
 /// rewrite to the same term. Every rewrite is one of the cited equalities or
 /// a licensed law, carried in the proof like any other.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn completed(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
+    env: &mut EqualitySearchEnv<'_>,
     goal: Goal,
     stated: &[Equality],
-    licenses: &[License],
-    distributions: &[Distribution],
-    index_expansion_terms: usize,
+    licenses: Licenses<'_>,
     steps: &mut usize,
-    conversion: &mut Budget,
 ) -> Result<Option<TermHandle>, SearchError> {
+    let EqualitySearchEnv {
+        arena,
+        context,
+        definitions,
+        conversion,
+    } = env;
     let mut waiting: std::collections::VecDeque<Equality> = stated.iter().copied().collect();
     let mut rules: Vec<Equality> = Vec::new();
     let ceiling = arena.len().saturating_add(COMPLETION_TERMS);
@@ -658,18 +595,13 @@ pub(super) fn completed(
                   at,
                   steps: &mut usize,
                   conversion: &mut Budget| {
-        settled(
+        let mut settle_env = EqualitySearchEnv {
             arena,
             context,
             definitions,
-            licenses,
-            distributions,
-            index_expansion_terms,
-            rules,
-            at,
-            (steps, ceiling),
             conversion,
-        )
+        };
+        settled(&mut settle_env, licenses, rules, at, (steps, ceiling))
     };
     while let Some(equality) = waiting.pop_front() {
         charge(steps)?;
@@ -789,20 +721,25 @@ pub(super) struct Goal {
 /// One attempt of [`prove_licensed`] under one set of distributivity laws.
 /// The citations' rewrite rules are built on the first attempt that needs
 /// them and kept in `rules` for the others.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn search(
-    arena: &mut TermArena,
-    context: &Context,
-    definitions: &Definitions,
+    env: &mut EqualitySearchEnv<'_>,
     goal: Goal,
     citations: &[TermHandle],
     rules: &mut Option<Vec<Equality>>,
-    licenses: &[License],
-    distributions: &[Distribution],
-    index_expansion_terms: usize,
+    licenses: Licenses<'_>,
     search_steps: &mut usize,
-    conversion: &mut Budget,
 ) -> Result<TermHandle, SearchError> {
+    let EqualitySearchEnv {
+        arena,
+        context,
+        definitions,
+        conversion,
+    } = env;
+    let Licenses {
+        operations: licenses,
+        distributions,
+        index_expansion_terms,
+    } = licenses;
     let Goal {
         stated: stated_goal,
         ty,

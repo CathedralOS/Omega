@@ -44,17 +44,19 @@ pub fn reverify(
         &type_index,
         &mut references,
     )?;
-    let goal = crate::goal(
-        module,
-        lowered,
-        (&storage, &mut references),
-        machine,
-        obligation,
-        &row.kind,
-        tables,
-        &prepared.types,
-        &prepared.ranking_bindings,
-    )?;
+    let goal = {
+        let mut goal_ctx = crate::discharge::GoalBuildContext {
+            module,
+            lowered,
+            storage: &storage,
+            references: &mut references,
+            id: machine,
+            tables,
+            types: &prepared.types,
+            ranking_bindings: &prepared.ranking_bindings,
+        };
+        crate::goal(&mut goal_ctx, obligation, &row.kind)?
+    };
     let hypotheses =
         crate::hypotheses(&prepared.graph, tables, machine, obligation, row.created_at)?;
     // `decide` numbers premises in the goal's connected component first.

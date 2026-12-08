@@ -1,5 +1,32 @@
 use super::*;
 
+/// Shared lowering state while expanding logical input types and domain carriers.
+pub(super) struct InputExpansionContext<'a> {
+    pub(super) typed: &'a TypedTrees,
+    pub(super) machine: MachineId,
+    pub(super) model: Option<&'a CallableAddressModel>,
+    pub(super) member_arena: &'a mut Arena<SymbolHandle>,
+    pub(super) expanding: &'a mut Vec<SymbolHandle>,
+}
+
+/// Subject path, parameter origin, and reference-access context for one logical input.
+#[derive(Clone, Copy)]
+pub(super) struct InputSubject {
+    pub(super) path: SymbolPath,
+    pub(super) origin: usize,
+    pub(super) observed_through: Option<language_core::ReferenceAccess>,
+}
+
+/// Shared lowering state while expanding clause-level domain membership facts.
+struct MembershipClauseContext<'a, 'b> {
+    program: &'a mut Program<'b>,
+    machine: MachineId,
+    logical: LogicalScope<'a>,
+    scope: &'a ClauseScope<'a>,
+    atoms: &'a [NominalKey],
+    expanding_domains: &'a mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
+}
+
 impl Inputs {
     pub(super) fn prepare(
         typed: &TypedTrees,
@@ -36,19 +63,25 @@ impl Inputs {
                 },
                 projected_from: *origin,
             });
-            let observed = result.input_type(
+            let mut expanding = Vec::new();
+            let mut ctx = InputExpansionContext {
                 typed,
                 machine,
-                parameter.type_reference,
-                SymbolPath {
-                    root: parameter.symbol,
-                    members: HandleSpan::empty(),
-                },
-                *origin,
-                None,
                 model,
                 member_arena,
-                &mut Vec::new(),
+                expanding: &mut expanding,
+            };
+            let observed = result.input_type(
+                &mut ctx,
+                parameter.type_reference,
+                InputSubject {
+                    path: SymbolPath {
+                        root: parameter.symbol,
+                        members: HandleSpan::empty(),
+                    },
+                    origin: *origin,
+                    observed_through: None,
+                },
             )?;
             result
                 .parameter_mutable
@@ -83,19 +116,18 @@ impl Inputs {
         Ok(result)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn input_type(
         &mut self,
-        typed: &TypedTrees,
-        machine: MachineId,
+        ctx: &mut InputExpansionContext<'_>,
         reference: TypeReferenceHandle,
-        subject: SymbolPath,
-        origin: usize,
-        observed_through: Option<language_core::ReferenceAccess>,
-        model: Option<&CallableAddressModel>,
-        member_arena: &mut Arena<SymbolHandle>,
-        expanding: &mut Vec<SymbolHandle>,
+        subject: InputSubject,
     ) -> Checked<Option<language_core::ReferenceAccess>> {
+        let (typed, machine, model) = (ctx.typed, ctx.machine, ctx.model);
+        let InputSubject {
+            path: subject_path,
+            origin,
+            observed_through,
+        } = subject;
         if !typed
             .type_reference_table
             .contains_type_reference(reference)
@@ -127,17 +159,11 @@ impl Inputs {
                     ));
                 }
                 validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
-                let observed_through = self.input_type(
-                    typed,
-                    machine,
-                    *base_type,
-                    subject,
-                    origin,
+                let observed_through = self.input_type(ctx, *base_type, subject)?;
+                let constrained_subject = InputSubject {
                     observed_through,
-                    model,
-                    member_arena,
-                    expanding,
-                )?;
+                    ..subject
+                };
                 for constraint in declared {
                     let domain = match constraint {
                         TypeConstraintNode::Domain(domain) => domain,
@@ -150,17 +176,7 @@ impl Inputs {
                         }
                         TypeConstraintNode::ArithmeticDomain(_) => continue,
                     };
-                    self.add_domain_constraint(
-                        typed,
-                        machine,
-                        domain,
-                        subject,
-                        origin,
-                        observed_through,
-                        member_arena,
-                        expanding,
-                        &mut Vec::new(),
-                    )?;
+                    self.add_domain_constraint(ctx, domain, constrained_subject, &mut Vec::new())?;
                 }
                 observed_through
             }
@@ -177,15 +193,12 @@ impl Inputs {
             TypeReferenceNode::Reference {
                 referee, access, ..
             } => self.input_type(
-                typed,
-                machine,
+                ctx,
                 *referee,
-                subject,
-                origin,
-                merge_reference_access(observed_through, *access),
-                model,
-                member_arena,
-                expanding,
+                InputSubject {
+                    observed_through: merge_reference_access(observed_through, *access),
+                    ..subject
+                },
             )?,
             TypeReferenceNode::Slice { .. } => {
                 if observed_through.is_none() {
@@ -206,7 +219,7 @@ impl Inputs {
                 if typed.symbols.builtin_type_atom(*symbol).is_some() =>
             {
                 self.leaves.push(Leaf {
-                    path: subject,
+                    path: subject_path,
                     scalar: scalar_type(
                         typed,
                         machine,
@@ -220,44 +233,23 @@ impl Inputs {
             }
             TypeReferenceNode::Named { symbol, .. } => {
                 if let Some(declaration) = typed.data_definition_by_symbol(*symbol) {
-                    self.expand_data_fields(
-                        typed,
-                        machine,
-                        declaration,
-                        None,
-                        subject,
-                        origin,
-                        observed_through,
-                        model,
-                        member_arena,
-                        expanding,
-                    )?;
+                    self.expand_data_fields(ctx, declaration, None, subject)?;
                     observed_through
                 } else if let Some(alias) = typed
                     .type_aliases()
                     .iter()
                     .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
                 {
-                    if expanding.contains(symbol) {
+                    if ctx.expanding.contains(symbol) {
                         return Err(crate::reject(
                             machine,
                             SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                             format!("type alias cycle through `{}`", alias.name),
                         ));
                     }
-                    expanding.push(*symbol);
-                    let result = self.input_type(
-                        typed,
-                        machine,
-                        alias.expansion,
-                        subject,
-                        origin,
-                        observed_through,
-                        model,
-                        member_arena,
-                        expanding,
-                    );
-                    expanding.pop();
+                    ctx.expanding.push(*symbol);
+                    let result = self.input_type(ctx, alias.expansion, subject);
+                    ctx.expanding.pop();
                     result?
                 } else {
                     let no_span = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
@@ -283,17 +275,7 @@ impl Inputs {
                 let storage = typed
                     .layout_storage_arguments(reference)
                     .expect("layout storage arguments checked above");
-                self.input_type(
-                    typed,
-                    machine,
-                    storage.semantic_type,
-                    subject,
-                    origin,
-                    observed_through,
-                    model,
-                    member_arena,
-                    expanding,
-                )?
+                self.input_type(ctx, storage.semantic_type, subject)?
             }
             TypeReferenceNode::Generic { .. }
                 if typed.data_application_is_closed(reference)
@@ -303,16 +285,10 @@ impl Inputs {
                     .data_application_definition(reference)
                     .expect("closed generic data application checked above");
                 self.expand_data_fields(
-                    typed,
-                    machine,
+                    ctx,
                     declaration,
                     Some((declaration.symbol, reference)),
                     subject,
-                    origin,
-                    observed_through,
-                    model,
-                    member_arena,
-                    expanding,
                 )?;
                 observed_through
             }
@@ -330,20 +306,14 @@ impl Inputs {
         Ok(observed_through)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn expand_data_fields(
         &mut self,
-        typed: &TypedTrees,
-        machine: MachineId,
+        ctx: &mut InputExpansionContext<'_>,
         declaration: &crate::source_state::data::DataDefinition,
         generic_instance: Option<(SymbolHandle, TypeReferenceHandle)>,
-        subject: SymbolPath,
-        origin: usize,
-        observed_through: Option<language_core::ReferenceAccess>,
-        model: Option<&CallableAddressModel>,
-        member_arena: &mut Arena<SymbolHandle>,
-        expanding: &mut Vec<SymbolHandle>,
+        subject: InputSubject,
     ) -> Checked<()> {
+        let (typed, machine) = (ctx.typed, ctx.machine);
         if generic_instance.is_some() && !declaration.type_parameters.is_empty() {
             return Err(identity(
                 machine,
@@ -367,7 +337,7 @@ impl Inputs {
                         })
                 });
         if has_unsupported_template_param
-            || expanding.contains(&declaration.symbol)
+            || ctx.expanding.contains(&declaration.symbol)
             || declaration.quotient.is_some()
             || !declaration.type_parameters.is_empty()
             || !declaration.conformance_bounds.is_empty()
@@ -385,47 +355,39 @@ impl Inputs {
                 "logical data member span is out of bounds",
             ));
         }
-        expanding.push(declaration.symbol);
+        ctx.expanding.push(declaration.symbol);
         for member in members {
             let DataMember::Field(field) = member else {
-                expanding.pop();
+                ctx.expanding.pop();
                 return Err(refuse_at(machine, Unserved::Type("logical case input")));
             };
             if field.relevance != language_core::BindingRelevance::Relevant {
-                expanding.pop();
+                ctx.expanding.pop();
                 return Err(refuse_at(machine, Unserved::Type("erased logical field")));
             }
             if !typed.symbols.symbols().nodes().is_valid(field.symbol) {
-                expanding.pop();
+                ctx.expanding.pop();
                 return Err(identity(
                     machine,
                     "logical field without an exact declaration",
                 ));
             }
-            let mut fields = symbol_members(member_arena, subject).to_vec();
+            let mut fields = symbol_members(ctx.member_arena, subject.path).to_vec();
             fields.push(field.symbol);
             let path = SymbolPath {
-                root: subject.root,
-                members: member_arena.insert_many(fields),
+                root: subject.path.root,
+                members: ctx.member_arena.insert_many(fields),
             };
-            if let Err(err) = self.input_type(
-                typed,
-                machine,
-                field.type_reference,
-                path,
-                origin,
-                observed_through,
-                model,
-                member_arena,
-                expanding,
-            ) {
-                expanding.pop();
+            if let Err(err) =
+                self.input_type(ctx, field.type_reference, InputSubject { path, ..subject })
+            {
+                ctx.expanding.pop();
                 return Err(err);
             }
         }
-        expanding.pop();
+        ctx.expanding.pop();
         self.theory.push(Theory {
-            subject,
+            subject: subject.path,
             symbol: declaration.predicate_subject_symbol,
             facts: declaration.requires_facts,
             generic_instance,
@@ -433,19 +395,14 @@ impl Inputs {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn add_domain_constraint(
         &mut self,
-        typed: &TypedTrees,
-        machine: MachineId,
+        ctx: &mut InputExpansionContext<'_>,
         domain: &DomainConstraint,
-        subject: SymbolPath,
-        origin: usize,
-        observed_through: Option<language_core::ReferenceAccess>,
-        member_arena: &mut Arena<SymbolHandle>,
-        expanding: &mut Vec<SymbolHandle>,
+        subject: InputSubject,
         expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
     ) -> Checked<()> {
+        let (typed, machine) = (ctx.typed, ctx.machine);
         if domain.subject != crate::source_state::types::DomainConstraintSubject::Declared {
             return Err(refuse_at(
                 machine,
@@ -545,17 +502,9 @@ impl Inputs {
                     semantic_id,
                     ..Default::default()
                 };
-                if let Err(err) = self.add_domain_constraint(
-                    typed,
-                    machine,
-                    &member_domain,
-                    subject,
-                    origin,
-                    observed_through,
-                    member_arena,
-                    expanding,
-                    expanding_domains,
-                ) {
+                if let Err(err) =
+                    self.add_domain_constraint(ctx, &member_domain, subject, expanding_domains)
+                {
                     expanding_domains.pop();
                     return Err(err);
                 }
@@ -604,7 +553,7 @@ impl Inputs {
             ));
         }
         if self.memberships.iter().any(|existing| {
-            path_order(member_arena, existing.subject, subject).is_eq()
+            path_order(ctx.member_arena, existing.subject, subject.path).is_eq()
                 && existing.domain.symbol == domain.symbol
                 && existing.domain.semantic_id == domain.semantic_id
         }) {
@@ -612,17 +561,7 @@ impl Inputs {
         }
         expanding_domains.push(key);
         let inherited_result = (|| -> Checked<()> {
-            self.add_domain_carrier(
-                typed,
-                machine,
-                definition.target_type,
-                subject,
-                origin,
-                observed_through,
-                member_arena,
-                expanding,
-                expanding_domains,
-            )?;
+            self.add_domain_carrier(ctx, definition.target_type, subject, expanding_domains)?;
             let facts = span(
                 |span| typed.proof_facts.span(span),
                 definition.facts,
@@ -640,13 +579,13 @@ impl Inputs {
                     continue;
                 }
                 let member_subject = if suffix.is_empty() {
-                    subject
+                    subject.path
                 } else {
-                    let mut fields = symbol_members(member_arena, subject).to_vec();
+                    let mut fields = symbol_members(ctx.member_arena, subject.path).to_vec();
                     fields.extend(suffix);
                     SymbolPath {
-                        root: subject.root,
-                        members: member_arena.insert_many(fields),
+                        root: subject.path.root,
+                        members: ctx.member_arena.insert_many(fields),
                     }
                 };
                 let member_def =
@@ -676,14 +615,12 @@ impl Inputs {
                     ..Default::default()
                 };
                 self.add_domain_constraint(
-                    typed,
-                    machine,
+                    ctx,
                     &parent_domain,
-                    member_subject,
-                    origin,
-                    observed_through,
-                    member_arena,
-                    expanding,
+                    InputSubject {
+                        path: member_subject,
+                        ..subject
+                    },
                     expanding_domains,
                 )?;
             }
@@ -694,17 +631,17 @@ impl Inputs {
         self.memberships.push(Membership {
             nominal,
             key: NominalKey {
-                formal: origin,
-                fields: symbol_members(member_arena, subject).to_vec(),
+                formal: subject.origin,
+                fields: symbol_members(ctx.member_arena, subject.path).to_vec(),
                 domain: definition.symbol,
                 application: domain.semantic_id,
             },
             domain: domain.clone(),
-            subject,
-            mutable_reference: is_mutable_reference(observed_through),
+            subject: subject.path,
+            mutable_reference: is_mutable_reference(subject.observed_through),
         });
         self.theory.push(Theory {
-            subject,
+            subject: subject.path,
             symbol: definition.subject_symbol,
             facts: definition.facts,
             generic_instance: None,
@@ -712,19 +649,14 @@ impl Inputs {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn add_domain_carrier(
         &mut self,
-        typed: &TypedTrees,
-        machine: MachineId,
+        ctx: &mut InputExpansionContext<'_>,
         carrier: TypeReferenceHandle,
-        subject: SymbolPath,
-        origin: usize,
-        observed_through: Option<language_core::ReferenceAccess>,
-        member_arena: &mut Arena<SymbolHandle>,
-        expanding: &mut Vec<SymbolHandle>,
+        subject: InputSubject,
         expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
     ) -> Checked<()> {
+        let (typed, machine) = (ctx.typed, ctx.machine);
         if !typed.type_reference_table.contains_type_reference(carrier) {
             return Err(identity(
                 machine,
@@ -744,31 +676,11 @@ impl Inputs {
                     ));
                 }
                 validate_arithmetic_policies(typed, machine, *base_type, *constraints)?;
-                self.add_domain_carrier(
-                    typed,
-                    machine,
-                    *base_type,
-                    subject,
-                    origin,
-                    observed_through,
-                    member_arena,
-                    expanding,
-                    expanding_domains,
-                )?;
+                self.add_domain_carrier(ctx, *base_type, subject, expanding_domains)?;
                 for constraint in declared {
                     match constraint {
                         TypeConstraintNode::Domain(ancestor) => {
-                            self.add_domain_constraint(
-                                typed,
-                                machine,
-                                ancestor,
-                                subject,
-                                origin,
-                                observed_through,
-                                member_arena,
-                                expanding,
-                                expanding_domains,
-                            )?;
+                            self.add_domain_constraint(ctx, ancestor, subject, expanding_domains)?;
                         }
                         TypeConstraintNode::Named(_) => {
                             return Err(crate::reject(
@@ -799,26 +711,17 @@ impl Inputs {
                     .iter()
                     .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
                 {
-                    if expanding.contains(symbol) {
+                    if ctx.expanding.contains(symbol) {
                         return Err(crate::reject(
                             machine,
                             SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
                             format!("type alias cycle through `{}`", alias.name),
                         ));
                     }
-                    expanding.push(*symbol);
-                    let result = self.add_domain_carrier(
-                        typed,
-                        machine,
-                        alias.expansion,
-                        subject,
-                        origin,
-                        observed_through,
-                        member_arena,
-                        expanding,
-                        expanding_domains,
-                    );
-                    expanding.pop();
+                    ctx.expanding.push(*symbol);
+                    let result =
+                        self.add_domain_carrier(ctx, alias.expansion, subject, expanding_domains);
+                    ctx.expanding.pop();
                     return result;
                 }
                 Err(
@@ -836,7 +739,7 @@ impl Inputs {
             }
             TypeReferenceNode::Unit | TypeReferenceNode::FixedArray { .. } => Ok(()),
             TypeReferenceNode::Slice { .. } => {
-                if observed_through.is_none() {
+                if subject.observed_through.is_none() {
                     return Err(crate::reject(
                         machine,
                         SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
@@ -862,17 +765,7 @@ impl Inputs {
                 let storage = typed
                     .layout_storage_arguments(carrier)
                     .expect("layout storage arguments checked above");
-                self.add_domain_carrier(
-                    typed,
-                    machine,
-                    storage.semantic_type,
-                    subject,
-                    origin,
-                    observed_through,
-                    member_arena,
-                    expanding,
-                    expanding_domains,
-                )
+                self.add_domain_carrier(ctx, storage.semantic_type, subject, expanding_domains)
             }
             TypeReferenceNode::Reference {
                 access: language_core::ReferenceAccess::WriteOnly,
@@ -885,7 +778,7 @@ impl Inputs {
             TypeReferenceNode::Reference {
                 access, referee, ..
             } => {
-                let merged = merge_reference_access(observed_through, *access);
+                let merged = merge_reference_access(subject.observed_through, *access);
                 if matches!(
                     typed.type_reference_table.type_reference(*referee),
                     TypeReferenceNode::Slice { .. }
@@ -893,14 +786,12 @@ impl Inputs {
                     Ok(())
                 } else {
                     self.add_domain_carrier(
-                        typed,
-                        machine,
+                        ctx,
                         *referee,
-                        subject,
-                        origin,
-                        merged,
-                        member_arena,
-                        expanding,
+                        InputSubject {
+                            observed_through: merged,
+                            ..subject
+                        },
                         expanding_domains,
                     )
                 }
@@ -1002,30 +893,27 @@ impl Inputs {
         fact: &ProofMembershipFact,
         atoms: &[NominalKey],
     ) -> Checked<(Proposition, crate::ClauseText)> {
-        self.membership_clause_inner(
+        let mut expanding_domains = Vec::new();
+        let mut ctx = MembershipClauseContext {
             program,
             machine,
             logical,
             scope,
-            fact,
             atoms,
-            &mut Vec::new(),
-        )
+            expanding_domains: &mut expanding_domains,
+        };
+        self.membership_clause_inner(&mut ctx, fact)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn membership_clause_inner(
         &self,
-        program: &mut Program<'_>,
-        machine: MachineId,
-        logical: LogicalScope<'_>,
-        scope: &ClauseScope<'_>,
+        ctx: &mut MembershipClauseContext<'_, '_>,
         fact: &ProofMembershipFact,
-        atoms: &[NominalKey],
-        expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
     ) -> Checked<(Proposition, crate::ClauseText)> {
+        let (machine, logical, atoms) = (ctx.machine, ctx.logical, ctx.atoms);
         let unserved = |what| refuse_at(machine, Unserved::Contract(what));
-        if !program
+        if !ctx
+            .program
             .typed
             .expression_table
             .expression_is_valid(fact.value)
@@ -1036,7 +924,7 @@ impl Inputs {
             ));
         }
         let mut suffix = Vec::new();
-        let root = source_fields(program.typed, fact.value, &mut suffix)
+        let root = source_fields(ctx.program.typed, fact.value, &mut suffix)
             .ok_or_else(|| unserved("logical membership without an exact input path"))?;
         let root = logical.subject_root(root);
         let prefix = span(
@@ -1048,10 +936,15 @@ impl Inputs {
         let fact_identity = if fact.semantic_domain.is_valid() {
             fact.semantic_domain
         } else {
-            program
+            ctx.program
                 .typed
                 .domain_definition(fact.domain_symbol)
-                .filter(|definition| program.typed.domain_type_parameters(definition).is_empty())
+                .filter(|definition| {
+                    ctx.program
+                        .typed
+                        .domain_type_parameters(definition)
+                        .is_empty()
+                })
                 .map(|definition| definition.semantic_id)
                 .ok_or_else(|| {
                     identity(
@@ -1060,20 +953,23 @@ impl Inputs {
                     )
                 })?
         };
-        if let Some(application) = program
+        if let Some(application) = ctx
+            .program
             .typed
             .domain_application(fact.domain_symbol, fact_identity)
             && !application.is_closed
         {
             return Err(unserved("open applied logical domain theory"));
         }
-        let definition = match program
+        let definition = match ctx
+            .program
             .typed
             .domain_definition_for_instance(fact.domain_symbol, fact_identity)
         {
             Some(definition) => definition,
             None => {
-                if let Some(application) = program
+                if let Some(application) = ctx
+                    .program
                     .typed
                     .domain_application(fact.domain_symbol, fact_identity)
                     && let Some(Err(reason)) = &application.theory
@@ -1090,7 +986,7 @@ impl Inputs {
             }
         };
         let key = (fact.domain_symbol, fact_identity);
-        if expanding_domains.contains(&key) {
+        if ctx.expanding_domains.contains(&key) {
             return Err(crate::reject(
                 machine,
                 SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
@@ -1114,30 +1010,22 @@ impl Inputs {
                     ),
                 ));
             }
-            expanding_domains.push(key);
+            ctx.expanding_domains.push(key);
             let mut clauses = Vec::new();
             for constituent in &alias.constituents {
                 let mut member_fact = *fact;
                 member_fact.domain_symbol = constituent.domain_symbol;
                 member_fact.semantic_domain = constituent.semantic_domain;
-                let (clause, _) = match self.membership_clause_inner(
-                    program,
-                    machine,
-                    logical,
-                    scope,
-                    &member_fact,
-                    atoms,
-                    expanding_domains,
-                ) {
+                let (clause, _) = match self.membership_clause_inner(ctx, &member_fact) {
                     Ok(result) => result,
                     Err(err) => {
-                        expanding_domains.pop();
+                        ctx.expanding_domains.pop();
                         return Err(err);
                     }
                 };
                 clauses.push(clause);
             }
-            expanding_domains.pop();
+            ctx.expanding_domains.pop();
             let proposition = match clauses.len() {
                 0 => Proposition::Truth,
                 1 => clauses.pop().expect("one clause"),
@@ -1147,7 +1035,7 @@ impl Inputs {
                 proposition,
                 crate::ClauseText::from(vec![crate::Piece::Text(format!(
                     "{} in {}",
-                    program.typed.symbols.name(root.root),
+                    ctx.program.typed.symbols.name(root.root),
                     definition.name.as_str()
                 ))]),
             ));
@@ -1255,17 +1143,12 @@ impl Inputs {
                     .expect("bounded by allocated membership rows"),
             ));
         }
-        expanding_domains.push(key);
+        ctx.expanding_domains.push(key);
         let expand_result = (|| -> Checked<()> {
             self.expand_carrier_membership_clauses(
-                program,
-                machine,
-                logical,
-                scope,
+                ctx,
                 fact,
                 definition.target_type,
-                atoms,
-                expanding_domains,
                 &mut clauses,
             )?;
             let scope = ClauseScope {
@@ -1273,21 +1156,23 @@ impl Inputs {
                     subject: Some((definition.subject_symbol, &path)),
                     ..logical
                 }),
-                ..*scope
+                ..*ctx.scope
             };
             for fact in span(
-                |span| program.typed.proof_facts.span(span),
+                |span| ctx.program.typed.proof_facts.span(span),
                 definition.facts,
                 machine,
                 "logical membership theory span",
             )? {
-                if let Some((clause, _)) = program.contract_clause(machine, &scope, fact, true)? {
+                if let Some((clause, _)) =
+                    ctx.program.contract_clause(machine, &scope, fact, true)?
+                {
                     clauses.push(clause);
                 }
             }
             Ok(())
         })();
-        expanding_domains.pop();
+        ctx.expanding_domains.pop();
         expand_result?;
         let proposition = match clauses.len() {
             0 => Proposition::Truth,
@@ -1298,26 +1183,22 @@ impl Inputs {
             proposition,
             crate::ClauseText::from(vec![crate::Piece::Text(format!(
                 "{} in {}",
-                program.typed.symbols.name(path.root),
+                ctx.program.typed.symbols.name(path.root),
                 domain_name
             ))]),
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn expand_carrier_membership_clauses(
         &self,
-        program: &mut Program<'_>,
-        machine: MachineId,
-        logical: LogicalScope<'_>,
-        scope: &ClauseScope<'_>,
+        ctx: &mut MembershipClauseContext<'_, '_>,
         base_fact: &ProofMembershipFact,
         carrier: TypeReferenceHandle,
-        atoms: &[NominalKey],
-        expanding_domains: &mut Vec<(SymbolHandle, semantic_vocabulary::SemanticDomainId)>,
         clauses: &mut Vec<Proposition>,
     ) -> Checked<()> {
-        if !program
+        let machine = ctx.machine;
+        if !ctx
+            .program
             .typed
             .type_reference_table
             .contains_type_reference(carrier)
@@ -1327,44 +1208,35 @@ impl Inputs {
                 "logical domain carrier has an invalid type reference handle",
             ));
         }
-        match program.typed.type_reference_table.type_reference(carrier) {
+        match ctx
+            .program
+            .typed
+            .type_reference_table
+            .type_reference(carrier)
+        {
             TypeReferenceNode::Constrained {
                 base_type,
                 constraints,
             } => {
-                let declared = program.typed.type_reference_table.constraints(*constraints);
+                let declared = ctx
+                    .program
+                    .typed
+                    .type_reference_table
+                    .constraints(*constraints);
                 if declared.len() != constraints.len() {
                     return Err(identity(
                         machine,
                         "logical constraint span is out of bounds",
                     ));
                 }
-                validate_arithmetic_policies(program.typed, machine, *base_type, *constraints)?;
-                self.expand_carrier_membership_clauses(
-                    program,
-                    machine,
-                    logical,
-                    scope,
-                    base_fact,
-                    *base_type,
-                    atoms,
-                    expanding_domains,
-                    clauses,
-                )?;
+                validate_arithmetic_policies(ctx.program.typed, machine, *base_type, *constraints)?;
+                self.expand_carrier_membership_clauses(ctx, base_fact, *base_type, clauses)?;
                 for constraint in declared {
                     if let TypeConstraintNode::Domain(ancestor) = constraint {
                         let mut ancestor_fact = *base_fact;
                         ancestor_fact.domain_symbol = ancestor.symbol;
                         ancestor_fact.semantic_domain = ancestor.semantic_id;
-                        let (clause, _) = self.membership_clause_inner(
-                            program,
-                            machine,
-                            logical,
-                            scope,
-                            &ancestor_fact,
-                            atoms,
-                            expanding_domains,
-                        )?;
+                        let (clause, _) = self.membership_clause_inner(ctx, &ancestor_fact)?;
                         clauses.push(clause);
                     }
                 }
@@ -1378,7 +1250,6 @@ impl Inputs {
 /// Collects nominal domain keys referenced by clause-level `x in D` facts in
 /// contracts and input theories so `projected_arrival` assigns each nominal
 /// premise a shared atom across `required` and `supplied` signatures.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn collect_nominal_contract_keys(
     typed: &TypedTrees,
     inputs: &Inputs,
@@ -1462,7 +1333,6 @@ fn collect_nominal_fact_keys(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_nominal_domain_keys(
     typed: &TypedTrees,
     symbol: SymbolHandle,

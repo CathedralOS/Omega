@@ -644,11 +644,13 @@ pub(crate) fn publish(
             >,
         }
         crate::lower::machine_order::plan_then_apply_speculative(
-            module,
-            nominal_calls,
-            parallel,
-            carried,
-            dirty,
+            crate::lower::machine_order::MachineOrderPass {
+                module,
+                nominal_calls,
+                parallel,
+                carried,
+                dirty,
+            },
             |walks, machine| {
                 let slot = machine_ordinals
                     .as_deref()

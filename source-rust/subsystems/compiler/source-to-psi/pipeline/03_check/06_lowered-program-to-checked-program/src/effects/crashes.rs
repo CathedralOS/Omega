@@ -694,17 +694,21 @@ fn narrow_undeclared_machine<'module>(
                     };
                     let impossible_goal = compose_goal(guard.clone(), Proposition::Falsehood);
                     if crate::discharge::decide_indexed(
-                        machine.context,
-                        machine.graph,
-                        scratch,
-                        &mut knowledge,
-                        id,
-                        obligation,
-                        created_at,
-                        impossible_goal,
-                        &beyond,
+                        &mut crate::discharge::DecisionContext {
+                            context: machine.context,
+                            graph: machine.graph,
+                            tables: scratch,
+                            knowledge: &mut knowledge,
+                            id,
+                            activity,
+                        },
+                        crate::discharge::ObligationTarget {
+                            obligation,
+                            point: created_at,
+                            goal: impossible_goal,
+                            unreached: &beyond,
+                        },
                         &call_witnesses,
-                        activity,
                         None,
                     )
                     .is_err()

@@ -252,7 +252,7 @@ pub(crate) use rearrangement::{Distribution, License, Licenses, MAX_SUMMANDS};
 use rearrangement::{Rewriting, exchange, mentions, order, paired, rearrange, rewrite};
 #[cfg(test)]
 pub(crate) use search::prove_under;
-pub(crate) use search::{prove, prove_licensed};
+pub(crate) use search::{EqualitySearchEnv, prove, prove_licensed};
 
 fn declaration_refusal(
     machine: MachineId,

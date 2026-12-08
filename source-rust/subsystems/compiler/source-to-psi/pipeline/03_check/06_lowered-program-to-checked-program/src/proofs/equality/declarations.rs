@@ -1435,16 +1435,13 @@ impl<'a> Declarations<'a> {
             .map_err(|_| SearchError::NoProof)?;
         let goal = self.arena.insert(Term::Id { ty, left, right });
         let definitions = Definitions::plain(context);
-        let whole = prove_licensed(
-            &mut self.arena,
+        let mut env = EqualitySearchEnv {
+            arena: &mut self.arena,
             context,
-            &definitions,
-            goal,
-            citations,
-            licenses,
-            65_536,
-            budget,
-        );
+            definitions: &definitions,
+            conversion: budget,
+        };
+        let whole = prove_licensed(&mut env, goal, citations, licenses, 65_536);
         let Err(SearchError::NoProof) = whole else {
             return whole.map_err(Unproved::from);
         };

@@ -616,16 +616,13 @@ fn operands_are_reordered_only_under_a_commutativity_law() {
     let attempt = |arena: &mut TermArena, goal, licenses: &[License]| {
         let mut budget = Budget::default();
         let definitions = Definitions::plain(&context);
-        let proof = prove_under(
+        let mut env = crate::equality::EqualitySearchEnv {
             arena,
-            &context,
-            &definitions,
-            goal,
-            &[],
-            licenses,
-            4096,
-            &mut budget,
-        )?;
+            context: &context,
+            definitions: &definitions,
+            conversion: &mut budget,
+        };
+        let proof = prove_under(&mut env, goal, &[], licenses, 4096)?;
         check_type(arena, &context, proof, goal, &mut budget).unwrap();
         Ok::<_, SearchError>(())
     };

@@ -292,10 +292,15 @@ pub(super) fn rewritten(
     let held: Vec<_> = (0..hypotheses.len() as u32)
         .map(|hypothesis| constant(arena, first + hypothesis))
         .collect();
-    let proof = match prove_licensed(
+    let mut budget = Budget::new(SEARCH_COMPUTING);
+    let mut env = crate::equality::EqualitySearchEnv {
         arena,
-        &context,
+        context: &context,
         definitions,
+        conversion: &mut budget,
+    };
+    let proof = match prove_licensed(
+        &mut env,
         goal,
         &held,
         Licenses {
@@ -304,7 +309,6 @@ pub(super) fn rewritten(
             index_expansion_terms: 0,
         },
         SEARCH_STEPS,
-        &mut Budget::new(SEARCH_COMPUTING),
     ) {
         Ok(proof) => proof,
         Err(SearchError::NoProof | SearchError::Budget(_)) => return Ok(None),

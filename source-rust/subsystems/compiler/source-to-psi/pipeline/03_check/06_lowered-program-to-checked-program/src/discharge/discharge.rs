@@ -17,9 +17,10 @@ mod substitution;
 mod verification;
 
 pub(crate) use goals::{
-    ArrivalDisposition, ArrivalOutcome, VerifiedArrivalEvidence,
-    contains_non_integer_declaration_identity, decide_identity, decide_indexed,
-    decide_indexed_with_arrivals, goal, split_mixed_identity_conjunction, unproved_conservation,
+    ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, GoalBuildContext,
+    ObligationTarget, VerifiedArrivalEvidence, contains_non_integer_declaration_identity,
+    decide_identity, decide_indexed, decide_indexed_with_arrivals, goal,
+    split_mixed_identity_conjunction, unproved_conservation,
 };
 #[cfg(test)]
 pub(crate) use knowledge_index::NarrowedKnowledge;

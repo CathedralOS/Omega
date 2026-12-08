@@ -118,11 +118,13 @@ fn finish_storage_inner(
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
-                module,
-                &elaboration.nominal_calls,
-                parallel,
-                carried,
-                &dirty,
+                lower::machine_order::MachineOrderPass {
+                    module,
+                    nominal_calls: &elaboration.nominal_calls,
+                    parallel,
+                    carried,
+                    dirty: &dirty,
+                },
                 |walks, machine| storage_plan(walks, machine, names, sources),
                 |plan| match plan {
                     Ok(Ok(plan)) => Some(plan.graphed_machines.as_slice()),
