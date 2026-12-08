@@ -484,6 +484,83 @@ pub fn encode_aarch64_selected_memory_form(
                 ),
             })
         }
+        Kind::LoadIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+        }
+        | Kind::StoreIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+        } => {
+            if byte_offset != 0
+                || disp != 0
+                || !matches!(byte_size, 1 | 2 | 4 | 8)
+                || (scale != 1 && scale != byte_size)
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let is_store = matches!(kind, Kind::StoreIndexed { .. });
+            let family = if is_store {
+                Fam::StoreIndexed
+            } else {
+                match byte_size {
+                    1 => Fam::LoadIndexed8,
+                    2 => Fam::LoadIndexed16,
+                    4 => Fam::LoadIndexed32,
+                    _ => Fam::LoadIndexed64,
+                }
+            };
+            let [base, idx, val_or_dst] =
+                request_registers::<3>(physical, alternative, family, operands, 3)?;
+            let size_bits = match byte_size {
+                1 => 0x0000_0000_u32,
+                2 => 0x4000_0000_u32,
+                4 => 0x8000_0000_u32,
+                _ => 0xc000_0000_u32,
+            };
+            let load_bit = if is_store { 0 } else { 0x0040_0000_u32 };
+            let scale_bit = if byte_size > 1 && scale == byte_size {
+                0x0000_1000_u32
+            } else {
+                0
+            };
+            let opcode = 0x3820_6800_u32 | size_bits | load_bit | scale_bit;
+            let (uses, defs, mem) = if is_store {
+                (
+                    vec![0, 1, 2],
+                    vec![],
+                    MemEff::WriteIndexedPointerV1 {
+                        pointer_operand: 0,
+                        index_operand: 1,
+                    },
+                )
+            } else {
+                (
+                    vec![0, 1],
+                    vec![2],
+                    MemEff::ReadIndexedPointerV1 {
+                        pointer_operand: 0,
+                        index_operand: 1,
+                        byte_count: u16::from(byte_size),
+                    },
+                )
+            };
+            Ok(Encoded {
+                bytes: enc::rrr(opcode, val_or_dst, base, idx)
+                    .to_le_bytes()
+                    .to_vec(),
+                footprint: mem_footprint(
+                    operands,
+                    uses,
+                    defs,
+                    vec![],
+                    mem,
+                    Trap::MayArchitecturalFaultV1,
+                ),
+            })
+        }
         Kind::LoadPacked { byte_offset, width } | Kind::StorePacked { byte_offset, width } => {
             let load = matches!(kind, Kind::LoadPacked { .. });
             let family = if load {

@@ -96,6 +96,34 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         })
         .collect();
 
+    // Protect instructions touching `AbiTransport` registers that belong to a
+    // `NormalizedForeignCall` structural result: foreign-call result capture in
+    // frame planning requires exact `FrameAddress` + `Store` sequences.
+    let mut protected_foreign_places: Vec<semantic_vocabulary::PlaceId> = function
+        .normalized_foreign_calls
+        .iter()
+        .filter_map(|call| call.call.result.structural_home().map(|home| home.place()))
+        .collect();
+    protected_foreign_places.sort_unstable();
+    protected_foreign_places.dedup();
+    let protected_abi_transport_vregs: HashSet<VirtualRegisterId> =
+        if protected_foreign_places.is_empty() {
+            HashSet::new()
+        } else {
+            function
+                .virtual_registers
+                .iter()
+                .filter_map(|r| match r.origin {
+                    VirtualRegisterOrigin::AbiTransport { place, .. }
+                        if protected_foreign_places.binary_search(&place).is_ok() =>
+                    {
+                        Some(r.id)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
     let mut next_vreg_id = function
         .virtual_registers
         .iter()
@@ -201,8 +229,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
                     SelectedInstructionKind::AddShiftedLeftI64 { shift }
-                        if inst.operands.len() == 3 && shift <= 3 =>
-                    {
+                    | SelectedInstructionKind::ShiftedAluI64 {
+                        op: selected_instructions::ShiftedAluOp::Add,
+                        shift_kind: selected_instructions::ShiftDirection::Left,
+                        shift,
+                    } if inst.operands.len() == 3 && shift <= 3 => {
                         let base = inst.operands[0].virtual_register;
                         let idx = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
@@ -292,9 +323,14 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     .operands
                     .iter()
                     .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
+                let touches_abi_transport = inst
+                    .operands
+                    .iter()
+                    .any(|o| protected_abi_transport_vregs.contains(&o.virtual_register));
 
                 if !is_protected_foreign
                     && !has_fixed_or_tied
+                    && !touches_abi_transport
                     && !protected_structural_obs_insts.contains(&inst.id)
                 {
                     // 1. FrameAddress(Local(slot), off1) + AddressOffset(off2)
@@ -674,7 +710,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             SelectedInstructionKind::Store {
                                 byte_offset,
                                 byte_size,
-                            } if is_x86_64
+                            } if (is_x86_64 || (is_aarch64 && byte_offset == 0))
                                 && matches!(byte_size, 1 | 2 | 4 | 8)
                                 && !is_protected_addr_op =>
                             {
@@ -693,7 +729,6 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             _ => None,
                         };
                         if let Some((mem_kind, raw_offset)) = mem_spec {
-                            let is_byte_load = matches!(mem_kind, IndexedMemKind::ScalarLoad(1));
                             let base_idx_scale = if let Some(&(base, idx, scale)) =
                                 local_shifted_add
                                     .get(&ptr)
@@ -714,9 +749,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     .or_else(|| global_shift_left.get(&a))
                                 {
                                     Some((b, idx, 1u8 << s))
-                                } else if is_aarch64 && is_byte_load {
-                                    Some((a, b, 1))
-                                } else if is_x86_64 {
+                                } else if is_aarch64 || is_x86_64 {
                                     Some((a, b, 1))
                                 } else {
                                     None
@@ -750,6 +783,35 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                         (IndexedMemKind::ScalarLoad(8), 8) => keys
                                             .scaled_indexed_load
                                             .map(|k| (SelectedInstructionKind::Load64Indexed, k)),
+                                        (IndexedMemKind::ScalarLoad(byte_size), 1)
+                                            if matches!(byte_size, 2 | 4 | 8) =>
+                                        {
+                                            keys.load_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::LoadIndexed {
+                                                        byte_offset: 0,
+                                                        byte_size,
+                                                        scale: 1,
+                                                    },
+                                                    k,
+                                                )
+                                            })
+                                        }
+                                        (IndexedMemKind::ScalarStore(byte_size), s)
+                                            if matches!(byte_size, 1 | 2 | 4 | 8)
+                                                && (s == 1 || s == byte_size) =>
+                                        {
+                                            keys.store_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::StoreIndexed {
+                                                        byte_offset: 0,
+                                                        byte_size,
+                                                        scale: s,
+                                                    },
+                                                    k,
+                                                )
+                                            })
+                                        }
                                         (IndexedMemKind::PackedLoad32ZeroExtend, 4) => {
                                             keys.packed_load32_indexed.map(|k| {
                                                 (
@@ -891,8 +953,11 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
                     SelectedInstructionKind::AddShiftedLeftI64 { shift }
-                        if inst.operands.len() == 3 && shift <= 3 =>
-                    {
+                    | SelectedInstructionKind::ShiftedAluI64 {
+                        op: selected_instructions::ShiftedAluOp::Add,
+                        shift_kind: selected_instructions::ShiftDirection::Left,
+                        shift,
+                    } if inst.operands.len() == 3 && shift <= 3 => {
                         let base = inst.operands[0].virtual_register;
                         let idx = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;

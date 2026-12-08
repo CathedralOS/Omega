@@ -72,7 +72,7 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
-    crate::selected_rewrites::vector_promotion::normalize_baseline_x86_addressing(
+    crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
         &mut program,
         &register_environment,
         &selections,
