@@ -40,14 +40,21 @@ impl CompilationSources {
         files: &[LoadedSource],
         timings: &mut CompileTimings,
     ) -> Result<Vec<std::sync::Arc<RetainedSourceParse>>, Vec<Diagnostic>> {
-        let retained = |file: &LoadedSource| {
-            self.parsed
-                .get(&file.path)
-                .filter(|unit| unit.unit.source == file.source)
-                .cloned()
-                .or_else(|| toolchain_store::load_retained_parse(file.origin, &file.source))
-        };
-        let mut units: Vec<_> = files.iter().map(retained).collect();
+        let mut units: Vec<_> = files
+            .iter()
+            .map(|file| {
+                self.parsed
+                    .get(&file.path)
+                    .filter(|unit| unit.unit.source == file.source)
+                    .cloned()
+            })
+            .collect();
+        let lookup_requests: Vec<(usize, Option<source_files::SourceOrigin>, &str)> = files
+            .iter()
+            .enumerate()
+            .map(|(i, file)| (i, file.origin, file.source.as_ref()))
+            .collect();
+        toolchain_store::load_retained_parses(&lookup_requests, &mut units);
         let missing: Vec<_> = units
             .iter()
             .enumerate()
@@ -61,12 +68,21 @@ impl CompilationSources {
                     ..files[i].clone()
                 })
                 .collect();
-            for (i, unit) in missing
+            let parsed_missing: Vec<(usize, std::sync::Arc<RetainedSourceParse>)> = missing
                 .into_iter()
                 .zip(SourceInput(inputs).into_parsed_units(timings)?)
-            {
-                let unit = std::sync::Arc::new(unit);
-                toolchain_store::store_retained_parse(files[i].origin, &files[i].source, &unit);
+                .map(|(i, unit)| (i, std::sync::Arc::new(unit)))
+                .collect();
+            let to_store: Vec<(
+                Option<source_files::SourceOrigin>,
+                &str,
+                &std::sync::Arc<RetainedSourceParse>,
+            )> = parsed_missing
+                .iter()
+                .map(|(i, unit)| (files[*i].origin, files[*i].source.as_ref(), unit))
+                .collect();
+            toolchain_store::store_retained_parses(&to_store);
+            for (i, unit) in parsed_missing {
                 self.parsed.insert(files[i].path.clone(), unit.clone());
                 units[i] = Some(unit);
             }
@@ -112,10 +128,14 @@ impl SourceInput {
         }
         let mut units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = {
             let files = self.0.sources.span_or_empty(self.0.batch);
-            files
+            let mut slots = vec![None; files.len()];
+            let requests: Vec<(usize, Option<source_files::SourceOrigin>, &str)> = files
                 .iter()
-                .map(|file| toolchain_store::load_retained_parse(file.origin, &file.source))
-                .collect()
+                .enumerate()
+                .map(|(index, file)| (index, file.origin, file.source.as_ref()))
+                .collect();
+            toolchain_store::load_retained_parses(&requests, &mut slots);
+            slots
         };
         let missing_toolchain: Vec<usize> = toolchain_positions
             .into_iter()
@@ -133,15 +153,26 @@ impl SourceInput {
                     })
                     .collect()
             };
-            let parsed = SourceInput(inputs).into_parsed_units(timings)?;
-            let files = self.0.sources.span_or_empty(self.0.batch);
-            for (index, unit) in missing_toolchain.into_iter().zip(parsed) {
-                let unit = std::sync::Arc::new(unit);
-                toolchain_store::store_retained_parse(
-                    files[index].origin,
-                    &files[index].source,
-                    &unit,
-                );
+            let parsed: Vec<(usize, std::sync::Arc<RetainedSourceParse>)> = missing_toolchain
+                .into_iter()
+                .zip(SourceInput(inputs).into_parsed_units(timings)?)
+                .map(|(index, unit)| (index, std::sync::Arc::new(unit)))
+                .collect();
+            {
+                let files = self.0.sources.span_or_empty(self.0.batch);
+                let to_store: Vec<(
+                    Option<source_files::SourceOrigin>,
+                    &str,
+                    &std::sync::Arc<RetainedSourceParse>,
+                )> = parsed
+                    .iter()
+                    .map(|(index, unit)| {
+                        (files[*index].origin, files[*index].source.as_ref(), unit)
+                    })
+                    .collect();
+                toolchain_store::store_retained_parses(&to_store);
+            }
+            for (index, unit) in parsed {
                 units[index] = Some(unit);
             }
         }

@@ -199,18 +199,25 @@ impl ResolveAndTypeRequest {
             && self.purpose == source_provenance::DependencyScope::Product
             && !matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
             && core_store::has_toolchain_sources(&self.sources);
-        let selection_digest = should_store_core
+        let core_key = should_store_core
             .then(|| {
-                core_store::source_selection_digest(
+                let selection_digest = core_store::source_selection_digest(
                     &self.root_sources,
                     &self.source_items,
                     &self.syntax.trees,
+                )?;
+                core_store::prechecked_core_key(
+                    &self.sources,
+                    &selection_digest,
+                    &context,
+                    &self.core_scope,
+                    &body_demand,
                 )
             })
             .flatten();
         let will_retain = retain_frontend && self.frontends.is_shared();
-        if should_store_core
-            && let Some(input) = core_store::load_prechecked_core(&self, &context, &body_demand)
+        if let Some(key) = core_key
+            && let Some(input) = core_store::load_prechecked_core_by_key(key, &self.sources)
         {
             let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
             if !will_retain && has_no_pending {
@@ -403,14 +410,8 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
-        if let Some(selection_digest) = &selection_digest {
-            core_store::store_prechecked_core(
-                &self.sources,
-                selection_digest,
-                &self.core_scope,
-                &body_demand,
-                &input,
-            );
+        if let Some(key) = core_key {
+            core_store::store_prechecked_core_with_key(key, &self.sources, &input);
         }
         if !will_retain && has_no_pending {
             return Ok(SourceTypingCheckpoint {

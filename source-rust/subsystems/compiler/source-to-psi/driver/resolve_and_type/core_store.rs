@@ -4,7 +4,7 @@
 //! vocabulary version, `BuildHelperSelection`, and exact source inputs.
 
 use super::activation::SourceContext;
-use super::{BodyDemandRequest, PrecheckedCoreScope, ResolveAndTypeRequest, SourceCompletionInput};
+use super::{BodyDemandRequest, PrecheckedCoreScope, SourceCompletionInput};
 use crate::compile_time_invocations::PreCheckEvaluation;
 use crate::driver::core_store;
 use crate::source_inputs::SourceMap;
@@ -290,8 +290,9 @@ pub(super) fn prechecked_core_key(
     ))
 }
 
+#[cfg(test)]
 pub(super) fn load_prechecked_core(
-    request: &ResolveAndTypeRequest,
+    request: &super::ResolveAndTypeRequest,
     context: &SourceContext,
     body_demand: &BodyDemandRequest,
 ) -> Option<Arc<SourceCompletionInput>> {
@@ -307,6 +308,13 @@ pub(super) fn load_prechecked_core(
         &request.core_scope,
         body_demand,
     )?;
+    load_prechecked_core_by_key(key, &request.sources)
+}
+
+pub(super) fn load_prechecked_core_by_key(
+    key: [u8; 32],
+    sources: &SourceMap,
+) -> Option<Arc<SourceCompletionInput>> {
     if let Ok(guard) = retained_cores().lock()
         && let Some((_, input)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
         && input
@@ -314,7 +322,7 @@ pub(super) fn load_prechecked_core(
             .typed()
             .symbols
             .source_map()
-            .is_some_and(|stored| stored.as_ref() == request.sources.as_ref())
+            .is_some_and(|stored| stored.as_ref() == sources)
     {
         return Some(Arc::clone(input));
     }
@@ -327,7 +335,7 @@ pub(super) fn load_prechecked_core(
         .typed()
         .symbols
         .source_map()
-        .is_some_and(|stored| stored.as_ref() == request.sources.as_ref())
+        .is_some_and(|stored| stored.as_ref() == sources)
     {
         return None;
     }
@@ -335,22 +343,11 @@ pub(super) fn load_prechecked_core(
     Some(restored)
 }
 
-pub(super) fn store_prechecked_core(
+pub(super) fn store_prechecked_core_with_key(
+    key: [u8; 32],
     sources: &SourceMap,
-    selection_digest: &[u8; 32],
-    core_scope: &PrecheckedCoreScope,
-    body_demand: &BodyDemandRequest,
     input: &Arc<SourceCompletionInput>,
 ) {
-    let Some(key) = prechecked_core_key(
-        sources,
-        selection_digest,
-        &input.context,
-        core_scope,
-        body_demand,
-    ) else {
-        return;
-    };
     insert_in_process(key, Arc::clone(input));
     let Some(backend) = core_store::backend() else {
         return;
