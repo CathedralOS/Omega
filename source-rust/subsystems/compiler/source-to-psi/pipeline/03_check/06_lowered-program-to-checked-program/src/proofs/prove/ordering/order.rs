@@ -12,7 +12,7 @@ impl<'a> Prover<'a> {
         };
         // Compound carrier terms take the arithmetic route. A bare value
         // relation can use the existing branch and contract premises.
-        let unchanged = self.reflexive(Proposition::Equal(left.clone(), left.clone()))?;
+        let unchanged = self.reflexive_eq(left)?;
         let proof = self.prove_direct_subgoal(&relation).ok()?;
         Some(node(
             goal.clone(),
@@ -268,14 +268,8 @@ impl<'a> Prover<'a> {
                 let shift = IntegerMathTerm::Subtract(Box::new(lhs.clone()), Box::new(one));
                 let translated = translate(positive, shift)?;
                 let (trans_low, trans_high) = ends(&translated)?;
-                let into = self.closed(Proposition::IntegerMathLessOrEqual(
-                    lhs.clone(),
-                    trans_low.clone(),
-                ))?;
-                let step_strict = self.closed(Proposition::IntegerMathLessThan(
-                    trans_high.clone(),
-                    rhs.clone(),
-                ))?;
+                let into = self.closed_math_le(lhs, trans_low)?;
+                let step_strict = self.closed_math_lt(trans_high, rhs)?;
                 let at_most = chain_math(into, translated)?;
                 Some(node(
                     goal.clone(),
@@ -312,18 +306,9 @@ impl<'a> Prover<'a> {
                 )?;
                 let (start, mid1) = ends(&moved_base)?;
                 let (mid2, end) = ends(&moved_off)?;
-                let into = self.closed(Proposition::IntegerMathLessOrEqual(
-                    lhs.clone(),
-                    start.clone(),
-                ))?;
-                let join = self.closed(Proposition::IntegerMathLessOrEqual(
-                    mid1.clone(),
-                    mid2.clone(),
-                ))?;
-                let out = self.closed(Proposition::IntegerMathLessOrEqual(
-                    end.clone(),
-                    rhs.clone(),
-                ))?;
+                let into = self.closed_math_le(lhs, start)?;
+                let join = self.closed_math_le(mid1, mid2)?;
+                let out = self.closed_math_le(end, rhs)?;
                 chain_math(
                     chain_math(chain_math(chain_math(into, moved_base)?, join)?, moved_off)?,
                     out,
@@ -351,9 +336,19 @@ impl<'a> Prover<'a> {
                 let Proposition::LessOrEqual(left, right) = premise else {
                     continue;
                 };
-                if !matches!(left, ScalarTerm::Value { .. })
-                    || is_bare_scalar(right)
-                    || IntegerMathTerm::embed(left.clone()).as_ref() != Some(part)
+                let ScalarTerm::Value {
+                    id: left_id,
+                    scalar_type: ScalarType::Integer(left_ty),
+                } = left
+                else {
+                    continue;
+                };
+                if is_bare_scalar(right)
+                    || !matches!(
+                        part,
+                        IntegerMathTerm::MathValue { source_type, value }
+                            if value == left_id && source_type == left_ty
+                    )
                 {
                     continue;
                 }
@@ -372,10 +367,7 @@ impl<'a> Prover<'a> {
                 let (_, other_limit) = ends(bound)?;
                 let total =
                     IntegerMathTerm::Add(Box::new(high.clone()), Box::new(other_limit.clone()));
-                let Some(closing) = self.closed(Proposition::IntegerMathLessOrEqual(
-                    total.clone(),
-                    limit.clone(),
-                )) else {
+                let Some(closing) = self.closed_math_le(&total, limit) else {
                     continue;
                 };
                 let middle = IntegerMathTerm::Add(Box::new(high.clone()), Box::new(other.clone()));
@@ -696,12 +688,11 @@ impl<'a> Prover<'a> {
         let lower = self.arithmetic_image(right, Direction::Lower).ok()?;
         let (_, high) = ends(&upper)?;
         let (low, _) = ends(&lower)?;
-        let relation = if strict {
-            Proposition::IntegerMathLessThan(high.clone(), low.clone())
+        let bridge = if strict {
+            self.closed_math_lt(high, low)?
         } else {
-            Proposition::IntegerMathLessOrEqual(high.clone(), low.clone())
+            self.closed_math_le(high, low)?
         };
-        let bridge = self.closed(relation)?;
         chain_math(chain_math(upper, bridge)?, lower)
     }
 

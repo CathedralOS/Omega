@@ -13,49 +13,245 @@
 
 use super::super::*;
 use semantic_vocabulary::IntegerMathLiteral;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 /// Each chain may cite this many equations, each scaled and translated once.
 const MAX_CHAIN_EQUATIONS: usize = 32;
 const MAX_EQUATIONS: usize = 256;
 
-/// A linear form over mathematical integer atoms: the sum of each atom times
-/// its coefficient, plus a constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct AtomId(u32);
+
+/// Interner mapping mathematical integer atoms to dense `Copy` handles so
+/// `Form` arithmetic and Gaussian elimination never clone `IntegerMathTerm`s.
+#[derive(Default)]
+struct AtomInterner {
+    atoms: Vec<IntegerMathTerm>,
+    index: HashMap<IntegerMathTerm, AtomId, CandidateHash>,
+}
+
+impl AtomInterner {
+    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
+        if let Some(&id) = self.index.get(term) {
+            return id;
+        }
+        let id = AtomId(self.atoms.len() as u32);
+        let owned = term.clone();
+        self.atoms.push(owned.clone());
+        self.index.insert(owned, id);
+        id
+    }
+
+    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId {
+        if let Some(&id) = self.index.get(&term) {
+            return id;
+        }
+        let id = AtomId(self.atoms.len() as u32);
+        self.atoms.push(term.clone());
+        self.index.insert(term, id);
+        id
+    }
+
+    fn lookup(&self, term: &IntegerMathTerm) -> Option<AtomId> {
+        self.index.get(term).copied()
+    }
+
+    fn term(&self, id: AtomId) -> &IntegerMathTerm {
+        &self.atoms[id.0 as usize]
+    }
+}
+
+/// Overlay interner over a cached `AtomInterner` so per-goal queries never
+/// clone the cached interner's tables.
+struct OverlayInterner<'a> {
+    base: &'a AtomInterner,
+    extra: Vec<IntegerMathTerm>,
+}
+
+impl<'a> OverlayInterner<'a> {
+    fn new(base: &'a AtomInterner) -> Self {
+        Self {
+            base,
+            extra: Vec::new(),
+        }
+    }
+
+    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
+        if let Some(id) = self.base.lookup(term) {
+            return id;
+        }
+        if let Some(pos) = self.extra.iter().position(|existing| existing == term) {
+            return AtomId((self.base.atoms.len() + pos) as u32);
+        }
+        let id = AtomId((self.base.atoms.len() + self.extra.len()) as u32);
+        self.extra.push(term.clone());
+        id
+    }
+
+    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId {
+        if let Some(id) = self.base.lookup(&term) {
+            return id;
+        }
+        if let Some(pos) = self.extra.iter().position(|existing| existing == &term) {
+            return AtomId((self.base.atoms.len() + pos) as u32);
+        }
+        let id = AtomId((self.base.atoms.len() + self.extra.len()) as u32);
+        self.extra.push(term);
+        id
+    }
+}
+
+trait AtomTable {
+    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId;
+    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId;
+}
+
+impl AtomTable for AtomInterner {
+    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
+        AtomInterner::intern(self, term)
+    }
+
+    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId {
+        AtomInterner::intern_owned(self, term)
+    }
+}
+
+impl AtomTable for OverlayInterner<'_> {
+    fn intern(&mut self, term: &IntegerMathTerm) -> AtomId {
+        OverlayInterner::intern(self, term)
+    }
+
+    fn intern_owned(&mut self, term: IntegerMathTerm) -> AtomId {
+        OverlayInterner::intern_owned(self, term)
+    }
+}
+
+/// A linear form over interned mathematical integer atoms: the sum of each
+/// atom times its coefficient, plus a constant. `atoms` stays sorted by
+/// `AtomId` with strictly nonzero coefficients.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Form {
-    atoms: BTreeMap<IntegerMathTerm, i128>,
+    atoms: Vec<(AtomId, i128)>,
     constant: i128,
 }
 
 impl Form {
-    fn of(term: &IntegerMathTerm) -> Option<Self> {
-        Some(match term {
-            IntegerMathTerm::IntegerLiteral(literal) => Self {
-                atoms: BTreeMap::new(),
-                constant: literal_value(*literal)?,
-            },
-            IntegerMathTerm::Add(left, right) => Self::of(left)?.plus(&Self::of(right)?, 1)?,
+    fn of<T: AtomTable>(interner: &mut T, term: &IntegerMathTerm) -> Option<Self> {
+        let mut form = Self::default();
+        form.add_term(interner, term, 1)?;
+        Some(form)
+    }
+
+    /// Build a form using only atoms already present in `interner`.
+    /// Returns `None` immediately if any atom is absent from `interner`.
+    fn of_existing(interner: &AtomInterner, term: &IntegerMathTerm) -> Option<Self> {
+        let mut form = Self::default();
+        form.add_existing_term(interner, term, 1)?;
+        Some(form)
+    }
+
+    fn add_term<T: AtomTable>(
+        &mut self,
+        interner: &mut T,
+        term: &IntegerMathTerm,
+        factor: i128,
+    ) -> Option<()> {
+        match term {
+            IntegerMathTerm::IntegerLiteral(literal) => {
+                self.constant = self
+                    .constant
+                    .checked_add(literal_value(*literal)?.checked_mul(factor)?)?;
+            }
+            IntegerMathTerm::Add(left, right) => {
+                self.add_term(interner, left, factor)?;
+                self.add_term(interner, right, factor)?;
+            }
             IntegerMathTerm::Subtract(left, right) => {
-                Self::of(left)?.plus(&Self::of(right)?, -1)?
+                self.add_term(interner, left, factor)?;
+                self.add_term(interner, right, factor.checked_neg()?)?;
             }
             IntegerMathTerm::Multiply(left, right) => {
-                let (left, right) = (Self::of(left)?, Self::of(right)?);
+                let (left, right) = (Self::of(interner, left)?, Self::of(interner, right)?);
                 if left.atoms.is_empty() {
-                    right.scaled(left.constant)?
+                    self.add_scaled_in_place(&right, left.constant.checked_mul(factor)?)?;
                 } else if right.atoms.is_empty() {
-                    left.scaled(right.constant)?
+                    self.add_scaled_in_place(&left, right.constant.checked_mul(factor)?)?;
                 } else {
-                    Self::atom(term)
+                    let id = interner.intern(term);
+                    self.add_atom(id, factor)?;
                 }
             }
             IntegerMathTerm::Embed(scalar) => {
-                Self::of_scalar(scalar).unwrap_or_else(|| Self::atom(term))
+                if let Some(sub) = Self::of_scalar(interner, scalar) {
+                    self.add_scaled_in_place(&sub, factor)?;
+                } else {
+                    let id = interner.intern(term);
+                    self.add_atom(id, factor)?;
+                }
             }
-            _ => Self::atom(term),
-        })
+            _ => {
+                let id = interner.intern(term);
+                self.add_atom(id, factor)?;
+            }
+        }
+        Some(())
     }
 
-    fn of_scalar(scalar: &ScalarTerm) -> Option<Self> {
+    fn add_existing_term(
+        &mut self,
+        interner: &AtomInterner,
+        term: &IntegerMathTerm,
+        factor: i128,
+    ) -> Option<()> {
+        match term {
+            IntegerMathTerm::IntegerLiteral(literal) => {
+                self.constant = self
+                    .constant
+                    .checked_add(literal_value(*literal)?.checked_mul(factor)?)?;
+            }
+            IntegerMathTerm::Add(left, right) => {
+                self.add_existing_term(interner, left, factor)?;
+                self.add_existing_term(interner, right, factor)?;
+            }
+            IntegerMathTerm::Subtract(left, right) => {
+                self.add_existing_term(interner, left, factor)?;
+                self.add_existing_term(interner, right, factor.checked_neg()?)?;
+            }
+            IntegerMathTerm::Multiply(left, right) => {
+                let (left_res, right_res) = (
+                    Self::of_existing(interner, left),
+                    Self::of_existing(interner, right),
+                );
+                match (left_res, right_res) {
+                    (Some(left), Some(right)) if left.atoms.is_empty() => {
+                        self.add_scaled_in_place(&right, left.constant.checked_mul(factor)?)?;
+                    }
+                    (Some(left), Some(right)) if right.atoms.is_empty() => {
+                        self.add_scaled_in_place(&left, right.constant.checked_mul(factor)?)?;
+                    }
+                    _ => {
+                        let id = interner.lookup(term)?;
+                        self.add_atom(id, factor)?;
+                    }
+                }
+            }
+            IntegerMathTerm::Embed(scalar) => {
+                if let Some(sub) = Self::of_existing_scalar(interner, scalar) {
+                    self.add_scaled_in_place(&sub, factor)?;
+                } else {
+                    let id = interner.lookup(term)?;
+                    self.add_atom(id, factor)?;
+                }
+            }
+            _ => {
+                let id = interner.lookup(term)?;
+                self.add_atom(id, factor)?;
+            }
+        }
+        Some(())
+    }
+
+    fn of_scalar<T: AtomTable>(interner: &mut T, scalar: &ScalarTerm) -> Option<Self> {
         let exact_ring = |integer: &IntegerType| integer.is_computational();
         match scalar {
             ScalarTerm::IntegerWiden {
@@ -67,7 +263,7 @@ impl Form {
                 && source_type != target_type
                 && source_type.can_widen_to(*target_type) =>
             {
-                Self::of_scalar(operand)
+                Self::of_scalar(interner, operand)
             }
             // An exact cast keeps the integer between a count and an address
             // too, as the kernel's lift reads it.
@@ -80,32 +276,43 @@ impl Form {
                 && source_type != target_type
                 && source_type.can_exact_cast_to(*target_type) =>
             {
-                Self::of_scalar(operand)
+                Self::of_scalar(interner, operand)
             }
             ScalarTerm::ExactIntegerAdd {
                 scalar_type,
                 left,
                 right,
             } if exact_ring(scalar_type) => {
-                Self::of_scalar(left)?.plus(&Self::of_scalar(right)?, 1)
+                let mut form = Self::of_scalar(interner, left)?;
+                let rhs = Self::of_scalar(interner, right)?;
+                form.add_scaled_in_place(&rhs, 1)?;
+                Some(form)
             }
             ScalarTerm::ExactIntegerSubtract {
                 scalar_type,
                 left,
                 right,
             } if exact_ring(scalar_type) => {
-                Self::of_scalar(left)?.plus(&Self::of_scalar(right)?, -1)
+                let mut form = Self::of_scalar(interner, left)?;
+                let rhs = Self::of_scalar(interner, right)?;
+                form.add_scaled_in_place(&rhs, -1)?;
+                Some(form)
             }
             ScalarTerm::ExactIntegerMultiply {
                 scalar_type,
                 left,
                 right,
             } if exact_ring(scalar_type) => {
-                let (left, right) = (Self::of_scalar(left)?, Self::of_scalar(right)?);
+                let (mut left, mut right) = (
+                    Self::of_scalar(interner, left)?,
+                    Self::of_scalar(interner, right)?,
+                );
                 if left.atoms.is_empty() {
-                    right.scaled(left.constant)
+                    right.scale_in_place(left.constant)?;
+                    Some(right)
                 } else if right.atoms.is_empty() {
-                    left.scaled(right.constant)
+                    left.scale_in_place(right.constant)?;
+                    Some(left)
                 } else {
                     None
                 }
@@ -116,7 +323,7 @@ impl Form {
                     semantic_vocabulary::IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
                 };
                 Some(Self {
-                    atoms: BTreeMap::new(),
+                    atoms: Vec::new(),
                     constant,
                 })
             }
@@ -124,39 +331,260 @@ impl Form {
                 id,
                 scalar_type: ScalarType::Integer(source_type),
             } if exact_ring(source_type) || source_type.is_address() => {
-                Some(Self::atom(&IntegerMathTerm::MathValue {
+                let atom = interner.intern_owned(IntegerMathTerm::MathValue {
                     source_type: *source_type,
                     value: *id,
-                }))
+                });
+                Some(Self::atom_id(atom))
             }
             _ => None,
         }
     }
 
-    fn atom(term: &IntegerMathTerm) -> Self {
+    fn of_existing_scalar(interner: &AtomInterner, scalar: &ScalarTerm) -> Option<Self> {
+        let exact_ring = |integer: &IntegerType| integer.is_computational();
+        match scalar {
+            ScalarTerm::IntegerWiden {
+                source_type,
+                target_type,
+                operand,
+            } if exact_ring(source_type)
+                && exact_ring(target_type)
+                && source_type != target_type
+                && source_type.can_widen_to(*target_type) =>
+            {
+                Self::of_existing_scalar(interner, operand)
+            }
+            ScalarTerm::IntegerExactCast {
+                source_type,
+                target_type,
+                operand,
+            } if (exact_ring(source_type) || source_type.is_address())
+                && (exact_ring(target_type) || target_type.is_address())
+                && source_type != target_type
+                && source_type.can_exact_cast_to(*target_type) =>
+            {
+                Self::of_existing_scalar(interner, operand)
+            }
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            } if exact_ring(scalar_type) => {
+                let mut form = Self::of_existing_scalar(interner, left)?;
+                let rhs = Self::of_existing_scalar(interner, right)?;
+                form.add_scaled_in_place(&rhs, 1)?;
+                Some(form)
+            }
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } if exact_ring(scalar_type) => {
+                let mut form = Self::of_existing_scalar(interner, left)?;
+                let rhs = Self::of_existing_scalar(interner, right)?;
+                form.add_scaled_in_place(&rhs, -1)?;
+                Some(form)
+            }
+            ScalarTerm::ExactIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } if exact_ring(scalar_type) => {
+                let (mut left, mut right) = (
+                    Self::of_existing_scalar(interner, left)?,
+                    Self::of_existing_scalar(interner, right)?,
+                );
+                if left.atoms.is_empty() {
+                    right.scale_in_place(left.constant)?;
+                    Some(right)
+                } else if right.atoms.is_empty() {
+                    left.scale_in_place(right.constant)?;
+                    Some(left)
+                } else {
+                    None
+                }
+            }
+            ScalarTerm::Integer { value, .. } => {
+                let constant = match *value {
+                    semantic_vocabulary::IntegerValue::Signed(v) => v,
+                    semantic_vocabulary::IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
+                };
+                Some(Self {
+                    atoms: Vec::new(),
+                    constant,
+                })
+            }
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(source_type),
+            } if exact_ring(source_type) || source_type.is_address() => {
+                let atom = interner.lookup(&IntegerMathTerm::MathValue {
+                    source_type: *source_type,
+                    value: *id,
+                })?;
+                Some(Self::atom_id(atom))
+            }
+            _ => None,
+        }
+    }
+
+    fn is_linear_scalar(scalar: &ScalarTerm) -> bool {
+        let exact_ring = |integer: &IntegerType| integer.is_computational();
+        match scalar {
+            ScalarTerm::IntegerWiden {
+                source_type,
+                target_type,
+                operand,
+            } if exact_ring(source_type)
+                && exact_ring(target_type)
+                && source_type != target_type
+                && source_type.can_widen_to(*target_type) =>
+            {
+                Self::is_linear_scalar(operand)
+            }
+            ScalarTerm::IntegerExactCast {
+                source_type,
+                target_type,
+                operand,
+            } if (exact_ring(source_type) || source_type.is_address())
+                && (exact_ring(target_type) || target_type.is_address())
+                && source_type != target_type
+                && source_type.can_exact_cast_to(*target_type) =>
+            {
+                Self::is_linear_scalar(operand)
+            }
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left,
+                right,
+            }
+            | ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left,
+                right,
+            } if exact_ring(scalar_type) => {
+                Self::is_linear_scalar(left) && Self::is_linear_scalar(right)
+            }
+            ScalarTerm::ExactIntegerMultiply {
+                scalar_type,
+                left,
+                right,
+            } if exact_ring(scalar_type) => {
+                let mut tmp = AtomInterner::default();
+                Self::of_scalar(&mut tmp, scalar).is_some()
+            }
+            ScalarTerm::Integer { value, .. } => match *value {
+                semantic_vocabulary::IntegerValue::Signed(_) => true,
+                semantic_vocabulary::IntegerValue::Unsigned(v) => i128::try_from(v).is_ok(),
+            },
+            ScalarTerm::Value {
+                scalar_type: ScalarType::Integer(source_type),
+                ..
+            } => exact_ring(source_type) || source_type.is_address(),
+            _ => false,
+        }
+    }
+
+    fn atom_id(id: AtomId) -> Self {
         Self {
-            atoms: BTreeMap::from([(term.clone(), 1)]),
+            atoms: vec![(id, 1)],
             constant: 0,
         }
     }
 
-    /// `self + factor * other`.
-    fn plus(mut self, other: &Self, factor: i128) -> Option<Self> {
-        for (atom, coefficient) in &other.atoms {
-            let entry = self.atoms.entry(atom.clone()).or_insert(0);
-            *entry = entry.checked_add(coefficient.checked_mul(factor)?)?;
-            if *entry == 0 {
-                self.atoms.remove(atom);
+    fn get(&self, id: AtomId) -> Option<i128> {
+        self.atoms
+            .binary_search_by_key(&id, |&(k, _)| k)
+            .ok()
+            .map(|i| self.atoms[i].1)
+    }
+
+    fn add_atom(&mut self, id: AtomId, coeff: i128) -> Option<()> {
+        if coeff == 0 {
+            return Some(());
+        }
+        match self.atoms.binary_search_by_key(&id, |&(k, _)| k) {
+            Ok(i) => {
+                let next = self.atoms[i].1.checked_add(coeff)?;
+                if next == 0 {
+                    self.atoms.remove(i);
+                } else {
+                    self.atoms[i].1 = next;
+                }
             }
+            Err(i) => self.atoms.insert(i, (id, coeff)),
+        }
+        Some(())
+    }
+
+    fn scale_in_place(&mut self, factor: i128) -> Option<()> {
+        if factor == 1 {
+            return Some(());
+        }
+        if factor == 0 {
+            self.atoms.clear();
+            self.constant = 0;
+            return Some(());
+        }
+        self.constant = self.constant.checked_mul(factor)?;
+        for (_, coeff) in &mut self.atoms {
+            *coeff = coeff.checked_mul(factor)?;
+        }
+        Some(())
+    }
+
+    /// `self += factor * other`.
+    fn add_scaled_in_place(&mut self, other: &Self, factor: i128) -> Option<()> {
+        if factor == 0 {
+            return Some(());
         }
         self.constant = self
             .constant
             .checked_add(other.constant.checked_mul(factor)?)?;
-        Some(self)
-    }
-
-    fn scaled(&self, factor: i128) -> Option<Self> {
-        Self::default().plus(self, factor)
+        if other.atoms.is_empty() {
+            return Some(());
+        }
+        if other.atoms.len() == 1 {
+            let (id, coeff) = other.atoms[0];
+            return self.add_atom(id, coeff.checked_mul(factor)?);
+        }
+        let mut merged = Vec::with_capacity(self.atoms.len() + other.atoms.len());
+        let (mut i, mut j) = (0, 0);
+        while i < self.atoms.len() && j < other.atoms.len() {
+            let (a_id, a_c) = self.atoms[i];
+            let (b_id, b_c) = other.atoms[j];
+            match a_id.cmp(&b_id) {
+                Ordering::Less => {
+                    merged.push((a_id, a_c));
+                    i += 1;
+                }
+                Ordering::Greater => {
+                    let c = b_c.checked_mul(factor)?;
+                    if c != 0 {
+                        merged.push((b_id, c));
+                    }
+                    j += 1;
+                }
+                Ordering::Equal => {
+                    let c = a_c.checked_add(b_c.checked_mul(factor)?)?;
+                    if c != 0 {
+                        merged.push((a_id, c));
+                    }
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+        merged.extend_from_slice(&self.atoms[i..]);
+        for &(b_id, b_c) in &other.atoms[j..] {
+            let c = b_c.checked_mul(factor)?;
+            if c != 0 {
+                merged.push((b_id, c));
+            }
+        }
+        self.atoms = merged;
+        Some(())
     }
 
     fn is_zero(&self) -> bool {
@@ -164,16 +592,17 @@ impl Form {
     }
 
     /// A term whose ring normal form is this form.
-    fn term(&self) -> Option<IntegerMathTerm> {
+    fn term(&self, interner: &AtomInterner) -> Option<IntegerMathTerm> {
         let mut term = literal_term(self.constant)?;
-        for (atom, coefficient) in &self.atoms {
+        for &(id, coefficient) in &self.atoms {
+            let atom = interner.term(id);
             let magnitude = literal_term(coefficient.checked_abs()?)?;
             let scaled = if coefficient.unsigned_abs() == 1 {
                 atom.clone()
             } else {
                 IntegerMathTerm::Multiply(Box::new(magnitude), Box::new(atom.clone()))
             };
-            term = if *coefficient > 0 {
+            term = if coefficient > 0 {
                 IntegerMathTerm::Add(Box::new(term), Box::new(scaled))
             } else {
                 IntegerMathTerm::Subtract(Box::new(term), Box::new(scaled))
@@ -181,6 +610,85 @@ impl Form {
         }
         Some(term)
     }
+}
+
+/// Returns true iff `left - right` has nonnegative constant, at most 16 nonzero
+/// atoms, and all positive coefficients, without allocating or cloning.
+fn diff_is_nonnegative(left: &Form, right: &Form) -> bool {
+    let Some(constant) = left.constant.checked_sub(right.constant) else {
+        return false;
+    };
+    if constant < 0 {
+        return false;
+    }
+    let (mut i, mut j, mut count) = (0, 0, 0usize);
+    while i < left.atoms.len() && j < right.atoms.len() {
+        let (a_id, a_c) = left.atoms[i];
+        let (b_id, b_c) = right.atoms[j];
+        match a_id.cmp(&b_id) {
+            Ordering::Less => {
+                if a_c <= 0 {
+                    return false;
+                }
+                count += 1;
+                if count > 16 {
+                    return false;
+                }
+                i += 1;
+            }
+            Ordering::Greater => {
+                let Some(c) = b_c.checked_neg() else {
+                    return false;
+                };
+                if c <= 0 {
+                    return false;
+                }
+                count += 1;
+                if count > 16 {
+                    return false;
+                }
+                j += 1;
+            }
+            Ordering::Equal => {
+                let Some(c) = a_c.checked_sub(b_c) else {
+                    return false;
+                };
+                if c < 0 {
+                    return false;
+                }
+                if c > 0 {
+                    count += 1;
+                    if count > 16 {
+                        return false;
+                    }
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    for &(_, a_c) in &left.atoms[i..] {
+        if a_c <= 0 {
+            return false;
+        }
+        count += 1;
+        if count > 16 {
+            return false;
+        }
+    }
+    for &(_, b_c) in &right.atoms[j..] {
+        let Some(c) = b_c.checked_neg() else {
+            return false;
+        };
+        if c <= 0 {
+            return false;
+        }
+        count += 1;
+        if count > 16 {
+            return false;
+        }
+    }
+    true
 }
 
 fn literal_value(literal: IntegerMathLiteral) -> Option<i128> {
@@ -209,18 +717,16 @@ impl Row {
     /// Eliminate `pivot` from `self` against `previous` by unimodular
     /// Euclidean steps so `previous` keeps `gcd(leading, value)` on `pivot`
     /// without introducing spurious scaling factors into the basis.
-    fn reduce_with(&mut self, previous: &mut Row, pivot: &IntegerMathTerm) -> Option<()> {
-        while let Some(&value) = self.form.atoms.get(pivot) {
-            let leading = previous.form.atoms[pivot];
+    fn reduce_with(&mut self, previous: &mut Row, pivot: AtomId) -> Option<()> {
+        while let Some(value) = self.form.get(pivot) {
+            let leading = previous.form.get(pivot)?;
             if value.unsigned_abs() < leading.unsigned_abs() {
                 std::mem::swap(self, previous);
                 continue;
             }
             let quotient = value.checked_div(leading)?;
-            self.form = self
-                .form
-                .clone()
-                .plus(&previous.form, quotient.checked_neg()?)?;
+            self.form
+                .add_scaled_in_place(&previous.form, quotient.checked_neg()?)?;
             for (count, other) in self.uses.iter_mut().zip(&previous.uses) {
                 *count = count.checked_sub(other.checked_mul(quotient)?)?;
             }
@@ -239,13 +745,14 @@ pub(in crate::proofs::prove) struct CachedLinearSystem {
     has_non_value_equality_subject: bool,
     equality_value_ids: Vec<ValueId>,
     equations: Vec<Equation>,
-    basis: Vec<(IntegerMathTerm, Row)>,
-    all_atoms: Vec<IntegerMathTerm>,
+    interner: AtomInterner,
+    basis: Vec<(AtomId, Row)>,
 }
 
 pub(in crate::proofs::prove) struct CachedLinearOrderPremises {
     values: Vec<usize>,
     checked: Option<OwnedCheckedValueEquations>,
+    interner: AtomInterner,
     premises: Vec<CachedOrderPremise>,
 }
 
@@ -293,24 +800,17 @@ impl CachedLinearSystem {
         unaffected(left) && unaffected(right)
     }
 
-    fn reduce_target(&self, target: &Form) -> Option<(Vec<i128>, i128)> {
-        if !target
-            .atoms
-            .keys()
-            .all(|atom| self.all_atoms.binary_search(atom).is_ok())
-        {
-            return None;
-        }
+    fn reduce_target(&self, target: Form) -> Option<(Vec<i128>, i128)> {
         let mut row = Row {
-            form: target.clone(),
+            form: target,
             uses: vec![0; self.equations.len()],
         };
         let mut target_scale: i128 = 1;
-        for (pivot, previous) in &self.basis {
-            let Some(&value) = row.form.atoms.get(pivot) else {
+        for &(pivot, ref previous) in &self.basis {
+            let Some(value) = row.form.get(pivot) else {
                 continue;
             };
-            let leading = previous.form.atoms[pivot];
+            let leading = previous.form.get(pivot)?;
             let (mut a, mut b) = (leading.unsigned_abs(), value.unsigned_abs());
             while b != 0 {
                 (a, b) = (b, a % b);
@@ -318,10 +818,9 @@ impl CachedLinearSystem {
             let divisor = i128::try_from(a).ok()?;
             let scale = leading.checked_div(divisor)?;
             let subtract = value.checked_div(divisor)?;
-            row.form = row
-                .form
-                .scaled(scale)?
-                .plus(&previous.form, subtract.checked_neg()?)?;
+            row.form.scale_in_place(scale)?;
+            row.form
+                .add_scaled_in_place(&previous.form, subtract.checked_neg()?)?;
             target_scale = target_scale.checked_mul(scale)?;
             for (count, other) in row.uses.iter_mut().zip(&previous.uses) {
                 *count = count
@@ -354,13 +853,15 @@ impl CachedLinearSystem {
     fn constant_value(&self, context: &PropositionContext, subject: &ScalarTerm) -> Option<i128> {
         let query = Proposition::Equal(subject.clone(), subject.clone());
         let target = match self.denoted(context, &query) {
-            Some(Proposition::Equal(ref denoted_subject, _)) => Form::of_scalar(denoted_subject)?,
-            _ => Form::of_scalar(subject)?,
+            Some(Proposition::Equal(ref denoted_subject, _)) => {
+                Form::of_existing_scalar(&self.interner, denoted_subject)?
+            }
+            _ => Form::of_existing_scalar(&self.interner, subject)?,
         };
         if target.atoms.is_empty() {
             return Some(target.constant);
         }
-        let (_, residual) = self.reduce_target(&target)?;
+        let (_, residual) = self.reduce_target(target)?;
         Some(residual)
     }
 
@@ -395,11 +896,12 @@ impl CachedLinearSystem {
             Proposition::IntegerMathEqual(left, right) => (left.clone(), right.clone()),
             _ => return None,
         };
-        let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
+        let mut target = Form::of_existing(&self.interner, &left)?;
+        target.add_existing_term(&self.interner, &right, -1)?;
         if target.is_zero() {
             return None;
         }
-        let (coefficients, residual) = self.reduce_target(&target)?;
+        let (coefficients, residual) = self.reduce_target(target)?;
         if residual != 0 {
             return None;
         }
@@ -455,8 +957,9 @@ impl CachedLinearSystem {
             | Proposition::IntegerMathLessThan(left, right) => (left.clone(), right.clone()),
             _ => return None,
         };
-        let target = Form::of(&left)?.plus(&Form::of(&right)?, -1)?;
-        let (coefficients, residual) = self.reduce_target(&target)?;
+        let mut target = Form::of_existing(&self.interner, &left)?;
+        target.add_existing_term(&self.interner, &right, -1)?;
+        let (coefficients, residual) = self.reduce_target(target)?;
         if strict {
             if residual >= 0 {
                 return None;
@@ -471,33 +974,29 @@ impl CachedLinearSystem {
 
 /// Build the upper-triangular row-echelon basis of `equations` once so every
 /// subsequent target query only reduces one row against `basis`.
-fn build_basis(equations: &[Form]) -> Option<Vec<(IntegerMathTerm, Row)>> {
-    let mut basis: Vec<(IntegerMathTerm, Row)> = Vec::new();
-    for (index, form) in equations.iter().enumerate() {
+fn build_basis(equations: Vec<Form>) -> Option<Vec<(AtomId, Row)>> {
+    let total = equations.len();
+    let mut basis: Vec<(AtomId, Row)> = Vec::new();
+    for (index, form) in equations.into_iter().enumerate() {
         let mut row = Row {
-            form: form.clone(),
-            uses: vec![0; equations.len()],
+            form,
+            uses: vec![0; total],
         };
         row.uses[index] = 1;
-        for (pivot, previous) in &mut basis {
+        for &mut (pivot, ref mut previous) in &mut basis {
             row.reduce_with(previous, pivot)?;
         }
-        if let Some((pivot, _)) = row.form.atoms.first_key_value() {
-            basis.push((pivot.clone(), row));
+        if let Some(&(pivot, _)) = row.form.atoms.first() {
+            basis.push((pivot, row));
         }
     }
     Some(basis)
 }
 
 #[cfg(test)]
-fn combination(target: &Form, equations: &[Form]) -> Option<Vec<i128>> {
+fn combination(interner: AtomInterner, target: Form, equations: Vec<Form>) -> Option<Vec<i128>> {
+    let count = equations.len();
     let basis = build_basis(equations)?;
-    let mut all_atoms: Vec<IntegerMathTerm> = basis
-        .iter()
-        .flat_map(|(_, row)| row.form.atoms.keys().cloned())
-        .collect();
-    all_atoms.sort();
-    all_atoms.dedup();
     let zero = literal_term(0)?;
     let system = CachedLinearSystem {
         has_math: true,
@@ -507,15 +1006,15 @@ fn combination(target: &Form, equations: &[Form]) -> Option<Vec<i128>> {
         checked_equalities: None,
         has_non_value_equality_subject: false,
         equality_value_ids: Vec::new(),
-        equations: (0..equations.len())
+        equations: (0..count)
             .map(|fact| Equation {
                 left: zero.clone(),
                 right: zero.clone(),
                 fact,
             })
             .collect(),
+        interner,
         basis,
-        all_atoms,
     };
     let (coefficients, residual) = system.reduce_target(target)?;
     (residual == 0).then_some(coefficients)
@@ -777,13 +1276,13 @@ impl Prover<'_> {
                     side,
                     equation,
                 } => {
-                    let equality = self.linear_premise(equation, &values)?;
+                    let equality = Arc::new(self.linear_premise(equation, &values)?);
                     let substitute = |relation: ProofNode, reverse: usize| {
                         node(
                             order(&original, reverse),
                             ProofRule::IntegerOrderSubstitution {
                                 relation: Arc::new(relation),
-                                equality: Arc::new(equality.clone()),
+                                equality: Arc::clone(&equality),
                                 endpoint: side ^ reverse,
                             },
                         )
@@ -797,7 +1296,7 @@ impl Prover<'_> {
                     other,
                     equation,
                 } => {
-                    let equality = self.linear_premise(equation, &values)?;
+                    let equality = Arc::new(self.linear_premise(equation, &values)?);
                     let neg =
                         IntegerMathTerm::Subtract(Box::new(zero_lit()), Box::new(other.clone()));
                     let rewrite_add = |relation: ProofNode, reverse: usize| -> Option<ProofNode> {
@@ -845,14 +1344,8 @@ impl Prover<'_> {
                             }
                             _ => return None,
                         };
-                        let into = self.closed(Proposition::IntegerMathLessOrEqual(
-                            rel_lo.clone(),
-                            s_lo.clone(),
-                        ))?;
-                        let out = self.closed(Proposition::IntegerMathLessOrEqual(
-                            s_hi.clone(),
-                            rel_hi.clone(),
-                        ))?;
+                        let into = self.closed_math_le(&rel_lo, s_lo)?;
+                        let out = self.closed_math_le(s_hi, &rel_hi)?;
                         let isolated = chain_math(chain_math(into, shifted)?, out)?;
                         let old_op = match &original[side] {
                             IntegerMathTerm::Add(a, b) if a.as_ref() == &other => {
@@ -870,7 +1363,7 @@ impl Prover<'_> {
                             sub_goal,
                             ProofRule::IntegerOrderSubstitution {
                                 relation: Arc::new(isolated),
-                                equality: Arc::new(equality.clone()),
+                                equality: Arc::clone(&equality),
                                 endpoint,
                             },
                         );
@@ -878,14 +1371,8 @@ impl Prover<'_> {
                         let (r_lo, r_hi) = ends(&restored)?;
                         let target_lo = &original[reverse];
                         let target_hi = &original[1 - reverse];
-                        let into2 = self.closed(Proposition::IntegerMathLessOrEqual(
-                            target_lo.clone(),
-                            r_lo.clone(),
-                        ))?;
-                        let out2 = self.closed(Proposition::IntegerMathLessOrEqual(
-                            r_hi.clone(),
-                            target_hi.clone(),
-                        ))?;
+                        let into2 = self.closed_math_le(target_lo, r_lo)?;
+                        let out2 = self.closed_math_le(r_hi, target_hi)?;
                         chain_math(chain_math(into2, restored)?, out2)
                     };
                     forward = rewrite_add(forward, 0)?;
@@ -898,14 +1385,8 @@ impl Prover<'_> {
                         let (s_lo, s_hi) = ends(&shifted)?;
                         let lo = &original[reverse];
                         let hi = &original[1 - reverse];
-                        let into = self.closed(Proposition::IntegerMathLessOrEqual(
-                            lo.clone(),
-                            s_lo.clone(),
-                        ))?;
-                        let out = self.closed(Proposition::IntegerMathLessOrEqual(
-                            s_hi.clone(),
-                            hi.clone(),
-                        ))?;
+                        let into = self.closed_math_le(lo, s_lo)?;
+                        let out = self.closed_math_le(s_hi, hi)?;
                         chain_math(chain_math(into, shifted)?, out)
                     };
                     forward = untranslate(forward, 0)?;
@@ -979,7 +1460,7 @@ impl Prover<'_> {
             let prop = self.facts[index].proposition();
             if let Proposition::Equal(ScalarTerm::Value { id, .. }, definition) = prop {
                 equality_value_ids.push(*id);
-                if Form::of_scalar(definition).is_none() {
+                if !Form::is_linear_scalar(definition) {
                     has_opaque_value_equality = true;
                 }
             } else {
@@ -1006,20 +1487,19 @@ impl Prover<'_> {
         if equations.is_empty() {
             return None;
         }
+        let mut interner = AtomInterner::default();
         let forms: Vec<Form> = equations
             .iter()
-            .map(|equation| Form::of(&equation.left)?.plus(&Form::of(&equation.right)?, -1))
+            .map(|equation| {
+                let mut form = Form::of(&mut interner, &equation.left)?;
+                form.add_term(&mut interner, &equation.right, -1)?;
+                Some(form)
+            })
             .collect::<Option<_>>()?;
-        let basis = build_basis(&forms)?;
+        let basis = build_basis(forms)?;
         if basis.is_empty() {
             return None;
         }
-        let mut all_atoms: Vec<IntegerMathTerm> = basis
-            .iter()
-            .flat_map(|(_, row)| row.form.atoms.keys().cloned())
-            .collect();
-        all_atoms.sort();
-        all_atoms.dedup();
         Some(CachedLinearSystem {
             has_math,
             has_opaque_value_equality,
@@ -1029,8 +1509,8 @@ impl Prover<'_> {
             has_non_value_equality_subject,
             equality_value_ids,
             equations,
+            interner,
             basis,
-            all_atoms,
         })
     }
 
@@ -1064,7 +1544,7 @@ impl Prover<'_> {
             used.push((
                 equation,
                 *coefficient,
-                self.linear_premise(equation, &values)?,
+                Arc::new(self.linear_premise(equation, &values)?),
             ));
         }
         let forward = self.linear_chain(&left, &right, &used, 1, false)?;
@@ -1181,7 +1661,7 @@ impl Prover<'_> {
             used.push((
                 equation,
                 *coefficient,
-                self.linear_premise(equation, &values)?,
+                Arc::new(self.linear_premise(equation, &values)?),
             ));
         }
         let proof = self.linear_chain(&left, &right, &used, 1, strict)?;
@@ -1240,7 +1720,7 @@ impl Prover<'_> {
                 || subject.scalar_type().as_integer().is_none()
                 || (linear_only
                     && matches!(subject, ScalarTerm::Value { .. })
-                    && Form::of_scalar(definition).is_none())
+                    && !Form::is_linear_scalar(definition))
                 || definitions.contains_key(subject)
             {
                 continue;
@@ -1354,7 +1834,7 @@ impl Prover<'_> {
         &self,
         from: &IntegerMathTerm,
         to: &IntegerMathTerm,
-        equations: &[(&Equation, i128, ProofNode)],
+        equations: &[(&Equation, i128, Arc<ProofNode>)],
         sign: i128,
         strict: bool,
     ) -> Option<ProofNode> {
@@ -1378,7 +1858,7 @@ impl Prover<'_> {
                 order(low, high),
                 ProofRule::IntegerOrderSubstitution {
                     relation: Arc::new(reflexive),
-                    equality: Arc::new(proof.clone()),
+                    equality: Arc::clone(proof),
                     endpoint,
                 },
             );
@@ -1400,7 +1880,10 @@ impl Prover<'_> {
                 )
             };
             let (scaled_low, _) = ends(&relation)?;
-            let offset = Form::of(&end)?.plus(&Form::of(scaled_low)?, -1)?.term()?;
+            let mut offset_interner = AtomInterner::default();
+            let mut offset_form = Form::of(&mut offset_interner, &end)?;
+            offset_form.add_term(&mut offset_interner, scaled_low, -1)?;
+            let offset = offset_form.term(&offset_interner)?;
             let translated = translate(relation, offset)?;
             let (shifted_low, shifted_high) = ends(&translated)?;
             let regrouped = self.closed(order(&end, shifted_low))?;
@@ -1453,6 +1936,7 @@ impl Prover<'_> {
                 Some(checked) => checked.denotation(context, prop).ok(),
             }
         };
+        let mut interner = AtomInterner::default();
         let mut premises = Vec::new();
         for index in 0..self.facts.len() {
             let prop = self.facts[index].proposition();
@@ -1503,10 +1987,10 @@ impl Prover<'_> {
             let Proposition::IntegerMathLessOrEqual(prem_l, prem_r) = &prem_den else {
                 continue;
             };
-            let Some(prem_l_form) = Form::of(prem_l) else {
+            let Some(prem_l_form) = Form::of(&mut interner, prem_l) else {
                 continue;
             };
-            let Some(prem_r_form) = Form::of(prem_r) else {
+            let Some(prem_r_form) = Form::of(&mut interner, prem_r) else {
                 continue;
             };
             premises.push(CachedOrderPremise {
@@ -1526,6 +2010,7 @@ impl Prover<'_> {
         Some(CachedLinearOrderPremises {
             values,
             checked,
+            interner,
             premises,
         })
     }
@@ -1542,7 +2027,7 @@ impl Prover<'_> {
         ) {
             return None;
         }
-        let (transported_goal, goal_l, goal_r, matches_found, values) = {
+        let (transported_goal, goal_l, goal_r, matches_found, extra_atoms, values) = {
             let cached = self.linear_order_premises()?;
             let transported_goal = match &cached.checked {
                 None => goal.clone(),
@@ -1564,19 +2049,28 @@ impl Prover<'_> {
             let Proposition::IntegerMathLessOrEqual(goal_l, goal_r) = &goal_math else {
                 return None;
             };
-            let goal_l_form = Form::of(goal_l)?;
-            let goal_r_form = Form::of(goal_r)?;
+            let mut overlay = OverlayInterner::new(&cached.interner);
+            let goal_l_form = Form::of(&mut overlay, goal_l)?;
+            let goal_r_form = Form::of(&mut overlay, goal_r)?;
             let mut matches_found = Vec::new();
             for (pos, premise) in cached.premises.iter().enumerate() {
-                let Some(diff_left) = premise.prem_l_form.clone().plus(&goal_l_form, -1) else {
+                if !diff_is_nonnegative(&premise.prem_l_form, &goal_l_form)
+                    || !diff_is_nonnegative(&goal_r_form, &premise.prem_r_form)
+                {
                     continue;
-                };
-                let Some(diff_right) = goal_r_form.clone().plus(&premise.prem_r_form, -1) else {
-                    continue;
-                };
-                if is_nonnegative_form(&diff_left) && is_nonnegative_form(&diff_right) {
-                    matches_found.push((pos, diff_left, diff_right));
                 }
+                let mut diff_left = premise.prem_l_form.clone();
+                if diff_left.add_scaled_in_place(&goal_l_form, -1).is_none() {
+                    continue;
+                }
+                let mut diff_right = goal_r_form.clone();
+                if diff_right
+                    .add_scaled_in_place(&premise.prem_r_form, -1)
+                    .is_none()
+                {
+                    continue;
+                }
+                matches_found.push((pos, diff_left, diff_right));
             }
             if matches_found.is_empty() {
                 return None;
@@ -1586,6 +2080,7 @@ impl Prover<'_> {
                 goal_l.clone(),
                 goal_r.clone(),
                 matches_found,
+                overlay.extra,
                 cached.values.clone(),
             )
         };
@@ -1602,11 +2097,13 @@ impl Prover<'_> {
                     premise.prem_r.clone(),
                 )
             };
-            let Some(left_bridge) = self.prove_nonneg_form_order(&goal_l, &prem_l, &diff_left)
+            let Some(left_bridge) =
+                self.prove_nonneg_form_order(&extra_atoms, &goal_l, &prem_l, &diff_left)
             else {
                 continue;
             };
-            let Some(right_bridge) = self.prove_nonneg_form_order(&prem_r, &goal_r, &diff_right)
+            let Some(right_bridge) =
+                self.prove_nonneg_form_order(&extra_atoms, &prem_r, &goal_r, &diff_right)
             else {
                 continue;
             };
@@ -1624,10 +2121,7 @@ impl Prover<'_> {
                 let Proposition::IntegerMathLessOrEqual(_, end_m) = &prem_math else {
                     return None;
                 };
-                let into_end = self.closed(Proposition::IntegerMathLessOrEqual(
-                    shifted_high.clone(),
-                    end_m.clone(),
-                ))?;
+                let into_end = self.closed_math_le(shifted_high, end_m)?;
                 prem_math_proof = chain_math(shifted, into_end)?;
             }
             let prem_den_proof = if prem_math_proof.conclusion == prem_den {
@@ -1710,37 +2204,38 @@ impl Prover<'_> {
 
     fn prove_nonneg_form_order(
         &mut self,
+        extra_atoms: &[IntegerMathTerm],
         base: &IntegerMathTerm,
         target: &IntegerMathTerm,
         form: &Form,
     ) -> Option<ProofNode> {
         if form.is_zero() {
-            return self.closed(Proposition::IntegerMathLessOrEqual(
-                base.clone(),
-                target.clone(),
-            ));
+            return self.closed_math_le(base, target);
         }
         let zero = literal_term(0)?;
         let mut cur_term = literal_term(form.constant)?;
-        let mut nonneg_proof = self.closed(Proposition::IntegerMathLessOrEqual(
-            zero.clone(),
-            cur_term.clone(),
-        ))?;
-        for (atom, coefficient) in &form.atoms {
-            if *coefficient <= 0 {
+        let mut nonneg_proof = self.closed_math_le(&zero, &cur_term)?;
+        for &(id, coefficient) in &form.atoms {
+            if coefficient <= 0 {
                 return None;
             }
-            let atom_nonneg = self.nonnegative_math_atom(atom)?;
-            let (scaled, term_nonneg) = if *coefficient == 1 {
-                (atom.clone(), atom_nonneg)
+            let atom = {
+                let cached = self.linear_order_premises()?;
+                let idx = id.0 as usize;
+                if idx < cached.interner.atoms.len() {
+                    cached.interner.atoms[idx].clone()
+                } else {
+                    extra_atoms.get(idx - cached.interner.atoms.len())?.clone()
+                }
+            };
+            let atom_nonneg = self.nonnegative_math_atom(&atom)?;
+            let (scaled, term_nonneg) = if coefficient == 1 {
+                (atom, atom_nonneg)
             } else {
-                let coeff_lit = literal_term(*coefficient)?;
-                let coeff_nonneg = self.closed(Proposition::IntegerMathLessOrEqual(
-                    zero.clone(),
-                    coeff_lit.clone(),
-                ))?;
+                let coeff_lit = literal_term(coefficient)?;
+                let coeff_nonneg = self.closed_math_le(&zero, &coeff_lit)?;
                 let scaled_prod =
-                    IntegerMathTerm::Multiply(Box::new(coeff_lit.clone()), Box::new(atom.clone()));
+                    IntegerMathTerm::Multiply(Box::new(coeff_lit.clone()), Box::new(atom));
                 let mul_zero =
                     IntegerMathTerm::Multiply(Box::new(coeff_lit), Box::new(zero.clone()));
                 let step = node(
@@ -1750,38 +2245,24 @@ impl Prover<'_> {
                         relation: Arc::new(atom_nonneg),
                     },
                 );
-                let into =
-                    self.closed(Proposition::IntegerMathLessOrEqual(zero.clone(), mul_zero))?;
+                let into = self.closed_math_le(&zero, &mul_zero)?;
                 (scaled_prod, chain_math(into, step)?)
             };
             let shifted = translate(term_nonneg, cur_term.clone())?;
             let (s_lo, s_hi) = ends(&shifted)?;
             let next_term = IntegerMathTerm::Add(Box::new(cur_term.clone()), Box::new(scaled));
-            let into = self.closed(Proposition::IntegerMathLessOrEqual(cur_term, s_lo.clone()))?;
-            let out = self.closed(Proposition::IntegerMathLessOrEqual(
-                s_hi.clone(),
-                next_term.clone(),
-            ))?;
+            let into = self.closed_math_le(&cur_term, s_lo)?;
+            let out = self.closed_math_le(s_hi, &next_term)?;
             let step = chain_math(chain_math(into, shifted)?, out)?;
             nonneg_proof = chain_math(nonneg_proof, step)?;
             cur_term = next_term;
         }
         let shifted = translate(nonneg_proof, base.clone())?;
         let (s_lo, s_hi) = ends(&shifted)?;
-        let into = self.closed(Proposition::IntegerMathLessOrEqual(
-            base.clone(),
-            s_lo.clone(),
-        ))?;
-        let out = self.closed(Proposition::IntegerMathLessOrEqual(
-            s_hi.clone(),
-            target.clone(),
-        ))?;
+        let into = self.closed_math_le(base, s_lo)?;
+        let out = self.closed_math_le(s_hi, target)?;
         chain_math(chain_math(into, shifted)?, out)
     }
-}
-
-fn is_nonnegative_form(form: &Form) -> bool {
-    form.constant >= 0 && form.atoms.len() <= 16 && form.atoms.values().all(|&c| c > 0)
 }
 
 #[cfg(test)]
@@ -1794,12 +2275,17 @@ mod tests {
             source_type: IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).unwrap(),
             value: ValueId::new(1).unwrap(),
         };
-        let unit = Form::atom(&variable);
-        let doubled = unit.scaled(2).unwrap();
-        assert_eq!(
-            combination(&doubled, std::slice::from_ref(&unit)),
-            Some(vec![2])
-        );
-        assert_eq!(combination(&unit, &[doubled]), None);
+        let mut interner = AtomInterner::default();
+        let id = interner.intern(&variable);
+        let unit = Form::atom_id(id);
+        let mut doubled = unit.clone();
+        doubled.scale_in_place(2).unwrap();
+        let mut interner2 = AtomInterner::default();
+        let id2 = interner2.intern(&variable);
+        let unit2 = Form::atom_id(id2);
+        let mut doubled2 = unit2.clone();
+        doubled2.scale_in_place(2).unwrap();
+        assert_eq!(combination(interner, doubled, vec![unit]), Some(vec![2]));
+        assert_eq!(combination(interner2, unit2, vec![doubled2]), None);
     }
 }

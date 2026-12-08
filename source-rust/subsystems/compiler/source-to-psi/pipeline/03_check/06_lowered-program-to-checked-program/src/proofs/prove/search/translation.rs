@@ -219,7 +219,7 @@ impl<'a> Prover<'a> {
         };
         let embedded_le = Proposition::IntegerMathLessOrEqual(math_left, math_right);
         let goal = Self::oriented(subject, target_term, direction);
-        let Some(m_refl) = self.reflexive(Proposition::Equal(m_term.clone(), m_term)) else {
+        let Some(m_refl) = self.reflexive_eq(&m_term) else {
             return OffsetTranslation::Original(le_proof);
         };
         let addend = IntegerMathTerm::big_literal(&delta.negate());
@@ -356,13 +356,12 @@ impl<'a> Prover<'a> {
         // stated as `<=` like every other.
         if matches!(proof.conclusion, Proposition::LessThan(..)) {
             let (_, left, right) = order(&proof.conclusion)?;
-            let (left, right) = (left.clone(), right.clone());
             let integer = left.scalar_type().as_integer()?;
             let literal = bound.literal.stepped(integer, direction)?;
             let literal_term = literal.scalar(integer)?;
             let conclusion = match direction {
-                Direction::Upper => Proposition::LessOrEqual(left, literal_term),
-                Direction::Lower => Proposition::LessOrEqual(literal_term, right),
+                Direction::Upper => Proposition::LessOrEqual(left.clone(), literal_term),
+                Direction::Lower => Proposition::LessOrEqual(literal_term, right.clone()),
             };
             return Some(Bound {
                 literal,

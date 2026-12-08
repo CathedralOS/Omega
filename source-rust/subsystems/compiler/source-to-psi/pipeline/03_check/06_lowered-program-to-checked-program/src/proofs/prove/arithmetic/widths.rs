@@ -235,20 +235,28 @@ impl Prover<'_> {
             WidthExpression::Add(first, second) => {
                 let first_bounds = self.operand_bounds(first, direction);
                 let second_bounds = self.operand_bounds(second, direction);
-                first_bounds
-                    .iter()
-                    .flat_map(|a| second_bounds.iter().map(move |b| (a.clone(), b.clone())))
-                    .filter_map(|(a, b)| self.total_add(&a, &b, direction))
-                    .collect()
+                let mut results = Vec::new();
+                for a in &first_bounds {
+                    for b in &second_bounds {
+                        if let Some(total) = self.total_add(a, b, direction) {
+                            results.push(total);
+                        }
+                    }
+                }
+                results
             }
             WidthExpression::Subtract(first, second) => {
                 let first_bounds = self.operand_bounds(first, direction);
                 let second_bounds = self.operand_bounds(second, flip_direction(direction));
-                first_bounds
-                    .iter()
-                    .flat_map(|a| second_bounds.iter().map(move |b| (a.clone(), b.clone())))
-                    .filter_map(|(a, b)| self.total_subtract(first, second, &a, &b, direction))
-                    .collect()
+                let mut results = Vec::new();
+                for a in &first_bounds {
+                    for b in &second_bounds {
+                        if let Some(total) = self.total_subtract(first, second, a, b, direction) {
+                            results.push(total);
+                        }
+                    }
+                }
+                results
             }
         };
         for total in totals {
@@ -283,7 +291,10 @@ impl Prover<'_> {
                 Direction::Lower => chain_math(meet, total),
             };
             if let Some(proof) = proof
-                && proof.conclusion == order(left.clone(), right.clone())
+                && matches!(
+                    &proof.conclusion,
+                    Proposition::IntegerMathLessOrEqual(l, r) if l == left && r == right
+                )
             {
                 return Some(proof);
             }
@@ -300,7 +311,7 @@ impl Prover<'_> {
         let mut bounds = Vec::new();
         match operand {
             IntegerMathTerm::IntegerLiteral(_) => {
-                bounds.extend(self.closed(order(operand.clone(), operand.clone())));
+                bounds.extend(self.closed_math_le(operand, operand));
             }
             IntegerMathTerm::MathValue { source_type, value } => {
                 let subject = ScalarTerm::value(*value, ScalarType::Integer(*source_type));
@@ -328,8 +339,26 @@ impl Prover<'_> {
         };
         bounds.extend(self.carrier_endpoint(&value, integer, direction));
         for index in 0..self.facts.len() {
-            let proposition = self.facts[index].proposition().clone();
             let axiom = self.facts[index].axiom;
+            let relevant = match self.facts[index].proposition() {
+                Proposition::Equal(left, ScalarTerm::Integer { .. }) => left == subject,
+                Proposition::Equal(left, ScalarTerm::IntegerExactCast { .. }) => {
+                    left == subject && depth > 0
+                }
+                Proposition::LessThan(low, high) | Proposition::LessOrEqual(low, high)
+                    if low != high && low.scalar_type() == high.scalar_type() =>
+                {
+                    match direction {
+                        Direction::Upper => low == subject,
+                        Direction::Lower => high == subject,
+                    }
+                }
+                _ => false,
+            };
+            if !relevant {
+                continue;
+            }
+            let proposition = self.facts[index].proposition().clone();
             match &proposition {
                 // Literal bound from an equality fact.
                 Proposition::Equal(left, literal @ ScalarTerm::Integer { .. })
@@ -413,10 +442,12 @@ impl Prover<'_> {
                         }
                         ScalarTerm::Integer { .. } => {
                             let other_value = lift(other);
-                            self.closed(order(other_value.clone(), other_value.clone()))
-                                .into_iter()
-                                .map(|endpoint| (other_value.clone(), endpoint))
-                                .collect()
+                            if let Some(endpoint) = self.closed_math_le(&other_value, &other_value)
+                            {
+                                vec![(other_value, endpoint)]
+                            } else {
+                                Vec::new()
+                            }
                         }
                         ScalarTerm::IntegerExactCast {
                             source_type,

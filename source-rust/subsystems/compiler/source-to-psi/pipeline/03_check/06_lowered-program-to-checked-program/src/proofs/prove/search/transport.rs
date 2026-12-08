@@ -424,6 +424,32 @@ impl<'a> Prover<'a> {
             .map(|()| primitive(proposition, judgment))
     }
 
+    pub(in crate::proofs::prove) fn closed_math_le(
+        &self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        self.closed(Proposition::IntegerMathLessOrEqual(
+            left.clone(),
+            right.clone(),
+        ))
+    }
+
+    pub(in crate::proofs::prove) fn closed_math_lt(
+        &self,
+        left: &IntegerMathTerm,
+        right: &IntegerMathTerm,
+    ) -> Option<ProofNode> {
+        self.closed(Proposition::IntegerMathLessThan(
+            left.clone(),
+            right.clone(),
+        ))
+    }
+
+    pub(in crate::proofs::prove) fn reflexive_eq(&self, term: &ScalarTerm) -> Option<ProofNode> {
+        self.reflexive(Proposition::Equal(term.clone(), term.clone()))
+    }
+
     pub(in crate::proofs::prove) fn antisymmetry(
         &mut self,
         goal: &Proposition,
