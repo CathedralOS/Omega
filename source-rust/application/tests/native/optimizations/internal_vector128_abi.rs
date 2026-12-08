@@ -355,3 +355,171 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn vector128_match_and_tail_call_edge_copy_has_no_scalar_half_copies() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {system}/simd/simd.omg;
+use {system}/simd/i16x8.omg;
+
+data OutVec {
+    v: |simd|::Lanes<i16, 8>;
+}
+
+machine step_match_tail(
+    n: u64,
+    mode: u8,
+    a: |simd|::Lanes<i16, 8>,
+    b: |simd|::Lanes<i16, 8>,
+    c: |simd|::Lanes<i16, 8>,
+    out: @mutable OutVec
+) terminates? {
+    transition n > 0u64 {
+        true -> {
+            let next_c: |simd|::Lanes<i16, 8> = match mode == 0u8 {
+                true -> |i16x8|::wrapping_add(@a, @b),
+                false -> |i16x8|::wrapping_sub(@c, @a),
+            };
+            step_match_tail(n - 1u64, mode, b, c, next_c, out)
+        },
+        false -> {
+            out.v = c;
+        },
+    }
+}
+
+public machine main()
+terminates? reaches |process_exit|::ProcessExit {
+    let v0: |simd|::Lanes<i16, 8> = |i16x8|::splat(3i16);
+    let v1: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
+    let v2: |simd|::Lanes<i16, 8> = |i16x8|::splat(7i16);
+    mutable out0: OutVec = OutVec { v: |i16x8|::splat(0i16) };
+    step_match_tail(4u64, 0u8, v0, v1, v2, @mutable out0);
+    let w0: |simd|::Lanes<i16, 8> = |i16x8|::splat(3i16);
+    let w1: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
+    let w2: |simd|::Lanes<i16, 8> = |i16x8|::splat(7i16);
+    mutable out1: OutVec = OutVec { v: |i16x8|::splat(0i16) };
+    step_match_tail(3u64, 1u8, w0, w1, w2, @mutable out1);
+    let ok: bool = out0.v.values[0] == 20i16
+        && out0.v.values[7] == 20i16
+        && out1.v.values[0] == -8i16
+        && out1.v.values[7] == -8i16;
+    transition ok {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "vec16_match_tail_edge_copy" };
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::GlobalValueNumbering);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "vec16-match-tail-edge-copy",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_step = false;
+        for section in text.split("\n_omega_terminal_machine_").skip(1) {
+            if section.contains("add.8h") && section.contains("sub.8h") {
+                found_step = true;
+                assert!(
+                    !section.contains("sub\tsp, sp"),
+                    "expected 0-byte stack frame for step_match_tail:\n{section}"
+                );
+                assert!(
+                    section.contains("str\tq"),
+                    "expected direct 16-byte str q output store in step_match_tail:\n{section}"
+                );
+                let lines: Vec<&str> = section.lines().collect();
+                let scalar_half_copies = lines
+                    .windows(4)
+                    .filter(|w| {
+                        w[0].contains("\tldr\tx")
+                            && w[1].contains("\tstr\tx")
+                            && w[2].contains("\tldr\tx")
+                            && w[3].contains("\tstr\tx")
+                    })
+                    .count();
+                assert_eq!(
+                    scalar_half_copies, 0,
+                    "expected zero 2x(ldr x; str x) scalar half-copies in step_match_tail:\n{section}"
+                );
+            }
+        }
+        assert!(
+            found_step,
+            "expected step_match_tail with add.8h and sub.8h in disassembly:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}
