@@ -721,6 +721,7 @@ macro_rules! effect_tag_arms {
             $enum::ShiftLeftI64Immediate => 367,
             $enum::ShiftRightU64Immediate => 368,
             $enum::ShiftRightI64Immediate => 369,
+            $enum::RotateRightI64Immediate => 588,
             $enum::BitwiseAndI64Mask => 370,
             $enum::ExactSubtractI64 => 5,
             $enum::ConditionalBranchNonZero => 6,

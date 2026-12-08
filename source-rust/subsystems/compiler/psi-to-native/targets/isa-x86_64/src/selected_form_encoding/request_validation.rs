@@ -166,6 +166,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ShiftLeftI64Immediate { .. } => (Family::ShiftLeftI64Immediate, 2, 0),
         Kind::ShiftRightU64Immediate { .. } => (Family::ShiftRightU64Immediate, 2, 0),
         Kind::ShiftRightI64Immediate { .. } => (Family::ShiftRightI64Immediate, 2, 0),
+        Kind::RotateRightI64Immediate { .. } => (Family::RotateRightI64Immediate, 2, 0),
         Kind::BitwiseAndI64Mask { .. } => (Family::BitwiseAndI64Mask, 2, 0),
         Kind::ReturnScalar => (Family::ReturnScalar, 1, 0),
         Kind::ReturnAggregate { fragment_count } => {

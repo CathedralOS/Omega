@@ -520,6 +520,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ShiftRightI64Immediate { .. } => {
             MachineSemanticKind::ShiftRightI64Immediate
         }
+        SelectedInstructionKind::RotateRightI64Immediate { .. } => {
+            MachineSemanticKind::RotateRightI64Immediate
+        }
         SelectedInstructionKind::BitwiseAndI64Mask { .. } => MachineSemanticKind::BitwiseAndI64Mask,
         SelectedInstructionKind::ExactMultiplyI64 { .. } => MachineSemanticKind::ExactMultiplyI64,
         SelectedInstructionKind::ExactRemainderU64 { .. } => MachineSemanticKind::ExactRemainderU64,

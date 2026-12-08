@@ -430,7 +430,9 @@ pub(crate) fn encode_unchecked(
         }
         Kind::AtomicAccess { form } => return super::atomic::encode(form, regs),
         Kind::PortWrite { port, value, .. } => {
-            bytes.extend_from_slice(&crate::x86_64_encoding::encode_immediate_port_write(port, value));
+            bytes.extend_from_slice(&crate::x86_64_encoding::encode_immediate_port_write(
+                port, value,
+            ));
         }
         Kind::AtomicFence => bytes.extend([0x0f, 0xae, 0xf0]),
         Kind::Crash => bytes.extend([0x0f, 0x0b]),
@@ -684,7 +686,8 @@ pub(crate) fn encode_unchecked(
         }
         Kind::ShiftLeftI64Immediate { shift }
         | Kind::ShiftRightU64Immediate { shift }
-        | Kind::ShiftRightI64Immediate { shift } => {
+        | Kind::ShiftRightI64Immediate { shift }
+        | Kind::RotateRightI64Immediate { shift } => {
             if !(1..=63).contains(&shift) {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -694,7 +697,8 @@ pub(crate) fn encode_unchecked(
             let ext = match kind {
                 Kind::ShiftLeftI64Immediate { .. } => 4,
                 Kind::ShiftRightU64Immediate { .. } => 5,
-                _ => 7,
+                Kind::ShiftRightI64Immediate { .. } => 7,
+                _ => 1,
             };
             bytes.extend([rex64(0, 0, regs[1]), 0xc1, modrm(3, ext, regs[1]), shift]);
         }
@@ -859,6 +863,7 @@ pub(crate) fn footprint(
         | Kind::ShiftLeftI64Immediate { .. }
         | Kind::ShiftRightU64Immediate { .. }
         | Kind::ShiftRightI64Immediate { .. }
+        | Kind::RotateRightI64Immediate { .. }
         | Kind::BitwiseAndI64Mask { .. } => (vec![0], vec![1], false),
         Kind::ExtendIntegerWord(_)
         | Kind::TrailingZerosU64

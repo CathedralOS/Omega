@@ -2057,3 +2057,51 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
         .is_err()
     );
 }
+
+#[test]
+fn rotate_right_i64_immediate_encodes_rorq_and_rejects_out_of_range_shift() {
+    let p = phys();
+    let alt = Key {
+        family: Family::RotateRightI64Immediate,
+        variant: 0,
+    };
+
+    // rorq $17, %rax == 48 c1 c8 11
+    let same = encode_x86_64_selected_form(
+        p,
+        Kind::RotateRightI64Immediate { shift: 17 },
+        alt,
+        &views(p, &["rax", "rax"]),
+    )
+    .expect("rorq $17, %rax");
+    assert_eq!(same.bytes(), [0x48, 0xc1, 0xc8, 0x11]);
+
+    // movq %rax, %r12; rorq $51, %r12 == 49 89 c4 49 c1 cc 33
+    let distinct = encode_x86_64_selected_form(
+        p,
+        Kind::RotateRightI64Immediate { shift: 51 },
+        alt,
+        &views(p, &["rax", "r12"]),
+    )
+    .expect("mov + rorq $51, %r12");
+    assert_eq!(distinct.bytes(), [0x49, 0x89, 0xc4, 0x49, 0xc1, 0xcc, 0x33]);
+
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::RotateRightI64Immediate { shift: 0 },
+            alt,
+            &views(p, &["rax", "rax"]),
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::RotateRightI64Immediate { shift: 64 },
+            alt,
+            &views(p, &["rax", "rax"]),
+        )
+        .is_err()
+    );
+}

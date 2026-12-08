@@ -3305,3 +3305,56 @@ fn packed_table_lookup_2_u8x16_encodes_tbl_and_alias_safe_fallback() {
     assert_eq!(rf[30], init_t1);
     assert_eq!(rf[tbl_rm], init_idx);
 }
+
+#[test]
+fn rotate_right_i64_immediate_encodes_extr_and_rejects_out_of_range_shift() {
+    use selected_instructions::{
+        MachineAlternativeFamily as Fam, MachineAlternativeKey, SelectedInstructionKind as Kind,
+    };
+
+    let physical = crate::validated_aarch64_physical_register_model();
+    let reg = |name: &str| physical.model().view_named(name).unwrap().id;
+    let alt = MachineAlternativeKey {
+        family: Fam::RotateRightI64Immediate,
+        variant: 0,
+    };
+
+    // ror x0, x0, #17 == extr x0, x0, x0, #17 == 0x93c0_4400
+    let same = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::RotateRightI64Immediate { shift: 17 },
+        alt,
+        &[reg("x0"), reg("x0")],
+    )
+    .expect("ror x0, x0, #17");
+    assert_eq!(same.bytes, 0x93c0_4400u32.to_le_bytes());
+
+    // ror x3, x5, #51 == extr x3, x5, x5, #51 == 0x93c5_cca3
+    let distinct = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::RotateRightI64Immediate { shift: 51 },
+        alt,
+        &[reg("x5"), reg("x3")],
+    )
+    .expect("ror x3, x5, #51");
+    assert_eq!(distinct.bytes, 0x93c5_cca3u32.to_le_bytes());
+
+    assert!(
+        crate::encode_aarch64_selected_form(
+            physical,
+            Kind::RotateRightI64Immediate { shift: 0 },
+            alt,
+            &[reg("x0"), reg("x0")],
+        )
+        .is_err()
+    );
+    assert!(
+        crate::encode_aarch64_selected_form(
+            physical,
+            Kind::RotateRightI64Immediate { shift: 64 },
+            alt,
+            &[reg("x0"), reg("x0")],
+        )
+        .is_err()
+    );
+}
