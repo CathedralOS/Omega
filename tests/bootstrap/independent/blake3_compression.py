@@ -6,20 +6,27 @@ from independent.construct import encode
 
 def compression(message, digest):
     source = (ROOT / "source/library/core/crypto/blake3.omg").read_text()
-    iv = source[source.index("const IV:"):source.index("];", source.index("const IV:")) + 2]
-    rounds = source[source.index("machine rotr32("):source.index("machine compress_parent(")]
-    block = ", ".join(str(byte) for byte in message.ljust(64, b"\0"))
+    ivs = source[source.index("const IV0:"):source.index("\n\n", source.index("const IV7:"))]
+    hasher = source[source.index("public data Hasher {"):source.index("\n}", source.index("public data Hasher {")) + 2]
+    set_iv = source[source.index("machine set_iv("):source.index("\n}", source.index("machine set_iv(")) + 2]
+    rounds = source[source.index("machine rotr32("):source.index("machine compress_parent_into(")]
+    padded = message.ljust(64, b"\0")
+    inits = " ".join(f"h.block[{i}] = {byte}u8;" for i, byte in enumerate(padded))
     expected = bytes.fromhex(digest)
     checks = " && ".join(
         f"hash[{word}] == {int.from_bytes(expected[4 * word:4 * word + 4], 'little')}u32"
         for word in range(8)
     )
-    return iv + "\n" + rounds + f"""
+    return ivs + "\n" + hasher + "\n" + set_iv + "\n" + rounds + f"""
 machine main() -> u8 {{
-    let input: [u8; 64] = [{block}];
-    let iv: [u32; 8] = IV;
-    let words: [u32; 16] = load_block_words(@input);
-    let hash: [u32; 8] = compress_words(@iv, words, 0u64, {len(message)}u32, 11u32);
+    mutable h: Hasher;
+    {inits}
+    mutable iv: [u32; 8];
+    set_iv(@mutable iv);
+    mutable words: [u32; 16];
+    load_block_words_into(@h, @mutable words);
+    mutable hash: [u32; 8];
+    compress_into(@iv, @words, 0u64, {len(message)}u32, 11u32, @mutable hash);
     match {checks} {{ true -> 42, _ -> 7 }}
 }}
 """
