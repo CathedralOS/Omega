@@ -10,8 +10,9 @@ headers, refusing any image with referenced imports before mutating it.
 Dynamically linked executables run a direct three-step pipeline:
 1. `dynamic_layout`: preflight inputs, plan the 14 ELF64 sections and 5 program
    headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), and assign
-   virtual addresses and file offsets under `ELF_MAX_PAGE_SIZE = 0x1_0000` so
-   every binary loads on 4 KiB, 16 KiB, and 64 KiB page kernels.
+   virtual addresses and file offsets under `elf_page_size` (`0x1000` on
+   x86-64, `0x1_0000` on AArch64) so every binary loads on its target's
+   supported kernel page sizes.
    `AARCH64_RELOCATION_PAGE_SIZE` (`0x1000`) stays separate because ADRP page
    arithmetic always uses 4 KiB pages regardless of kernel page size.
 2. `dynamic_relocation`: build dynamic symbol/string/hash/version tables and
@@ -64,11 +65,15 @@ mod constants {
     pub(crate) const PROGRAM_HEADER_SIZE: usize = 56;
     pub(crate) const PROGRAM_HEADER_COUNT: usize = 2;
     pub(crate) const IMAGE_BASE: u64 = 0x400000;
-    /// Linux arm64 kernels run with 4 KiB, 16 KiB or 64 KiB pages, and the
-    /// x86-64 psABI allows pages up to 64 KiB, so a `PT_LOAD` segment that
-    /// starts on a smaller boundary can share a page with its neighbour and
-    /// the kernel refuses or overlaps the mapping.
-    pub(crate) const ELF_MAX_PAGE_SIZE: u64 = 0x1_0000;
+    /// Linux arm64 kernels run with 4 KiB, 16 KiB or 64 KiB pages, so AArch64
+    /// `PT_LOAD` segments align to 64 KiB (`0x1_0000`), while Linux x86-64
+    /// uses 4 KiB pages (`0x1000`).
+    pub(crate) const fn elf_page_size(architecture: target::Architecture) -> u64 {
+        match architecture {
+            target::Architecture::X86_64 => 0x1000,
+            target::Architecture::Aarch64 => 0x1_0000,
+        }
+    }
 
     pub(crate) const SECTION_COUNT: usize = 14;
     pub(crate) const ELF64_SECTION_HEADER_SIZE: usize = 64;

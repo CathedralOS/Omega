@@ -2,7 +2,7 @@ use super::{
     COMPLETE_SECTION_NAME_TABLE, DynamicSectionIndex, PF_R, PF_W, PF_X, PT_DYNAMIC, PT_INTERP,
     PT_LOAD, aarch64_page_delta_covers_extent, plan_dynamic_layout,
 };
-use crate::constants::ELF_MAX_PAGE_SIZE;
+use crate::constants::elf_page_size;
 use crate::test_support::{IMPORTS, dynamic_import_inputs, import_image, text_entry};
 use target::TargetProfile;
 
@@ -23,11 +23,12 @@ fn both_targets_plan_ordered_congruent_wx_segments_and_fourteen_sections() {
         assert_eq!(plan.program_headers[3].segment_type, PT_LOAD);
         assert_eq!(plan.program_headers[3].flags, PF_R | PF_W);
         assert_eq!(plan.program_headers[4].segment_type, PT_DYNAMIC);
+        let page_size = elf_page_size(target.native_target().architecture);
         for load in &plan.program_headers[1..=3] {
-            assert_eq!(load.alignment, ELF_MAX_PAGE_SIZE);
+            assert_eq!(load.alignment, page_size);
             assert_eq!(
-                load.file_offset % ELF_MAX_PAGE_SIZE,
-                load.virtual_address % ELF_MAX_PAGE_SIZE
+                load.file_offset % page_size,
+                load.virtual_address % page_size
             );
         }
         let shstrtab = plan.section(DynamicSectionIndex::SectionNameTable);

@@ -1,5 +1,5 @@
 use super::emit_elf_dynamic_executable;
-use crate::constants::ELF_MAX_PAGE_SIZE;
+use crate::constants::elf_page_size;
 use crate::test_support::{
     IMPORTS, UTF8_IMPORTS, dynamic_import_inputs, import_fixture_interpreter_path,
     import_with_text_relocations, interpreter, text_entry,
@@ -276,11 +276,12 @@ fn both_linux_targets_emit_deterministic_elf64_headers_sections_and_dynamic_tags
         assert_eq!(read_u16(bytes, 60), 14);
         assert_eq!(read_u16(bytes, 62), 13);
 
-        // Check that every PT_LOAD segment honours 64 KiB page alignment.
+        // Check that every PT_LOAD segment honours its target's page alignment.
+        let page_size = elf_page_size(target.native_target().architecture);
         for index in 1..=3 {
             let ph = 64 + index * 56;
             assert_eq!(read_u32(bytes, ph), 1);
-            assert_eq!(read_u64(bytes, ph + 48), ELF_MAX_PAGE_SIZE);
+            assert_eq!(read_u64(bytes, ph + 48), page_size);
         }
         assert_eq!(
             first.output().import_data_regions.regions.len(),

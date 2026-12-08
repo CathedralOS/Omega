@@ -1,14 +1,15 @@
 /*
 Step 1 of the dynamic ELF pipeline: preflight inputs, plan the 14 ELF64 sections
 and 5 program headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), assign
-virtual addresses and file offsets under 64 KiB page alignment (`ELF_MAX_PAGE_SIZE`),
-and verify segment congruence, W^X policy, and ISA branch/page envelopes.
+virtual addresses and file offsets under `elf_page_size` (`0x1000` on x86-64,
+`0x1_0000` on AArch64), and verify segment congruence, W^X policy, and ISA
+branch/page envelopes.
 */
 
 use crate::constants::{
-    ELF_HEADER_SIZE, ELF_MAX_PAGE_SIZE, ELF64_DYNAMIC_ROW_SIZE, ELF64_RELA_SIZE,
-    ELF64_SECTION_HEADER_SIZE, ELF64_SYMBOL_SIZE, IMAGE_BASE, PROGRAM_HEADER_SIZE, SECTION_COUNT,
-    SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE,
+    ELF_HEADER_SIZE, ELF64_DYNAMIC_ROW_SIZE, ELF64_RELA_SIZE, ELF64_SECTION_HEADER_SIZE,
+    ELF64_SYMBOL_SIZE, IMAGE_BASE, PROGRAM_HEADER_SIZE, SECTION_COUNT, SHF_ALLOC, SHF_EXECINSTR,
+    SHF_WRITE, elf_page_size,
 };
 use crate::dynamic_relocation::{LinkageClassification, classify_import_relocations};
 use crate::dynamic_tables::{
@@ -412,7 +413,8 @@ pub(crate) fn plan_dynamic_layout(
     }
     let read_only_end = ro_cursor;
 
-    let read_execute_base = checked_align_u64(read_only_end, ELF_MAX_PAGE_SIZE)?;
+    let page_size = elf_page_size(target.native_target().architecture);
+    let read_execute_base = checked_align_u64(read_only_end, page_size)?;
     let text_size = checked_u64(image.memory.text.len(), "source text size")?;
     let text_end = checked_sum_u64(read_execute_base, text_size, "source text end")?;
     let mut rx_cursor = checked_align_u64(text_end, max_rx_align)?;
@@ -423,7 +425,7 @@ pub(crate) fn plan_dynamic_layout(
     }
     let read_execute_end = rx_cursor;
 
-    let read_write_base = checked_align_u64(read_execute_end, ELF_MAX_PAGE_SIZE)?;
+    let read_write_base = checked_align_u64(read_execute_end, page_size)?;
     let mut rw_cursor = read_write_base;
     for &idx in &PHYSICAL_ORDER {
         if sections[idx].region == Some(SectionRegion::ReadWrite) {
@@ -500,7 +502,7 @@ pub(crate) fn plan_dynamic_layout(
             physical_address: IMAGE_BASE,
             file_size: read_only_end,
             memory_size: read_only_end,
-            alignment: ELF_MAX_PAGE_SIZE,
+            alignment: page_size,
         },
         PlannedProgramHeader {
             segment_type: PT_LOAD,
@@ -510,7 +512,7 @@ pub(crate) fn plan_dynamic_layout(
             physical_address: text_address,
             file_size: read_execute_end - read_execute_base,
             memory_size: read_execute_end - read_execute_base,
-            alignment: ELF_MAX_PAGE_SIZE,
+            alignment: page_size,
         },
         PlannedProgramHeader {
             segment_type: PT_LOAD,
@@ -520,7 +522,7 @@ pub(crate) fn plan_dynamic_layout(
             physical_address: checked_sum_u64(IMAGE_BASE, read_write_base, "RW load address")?,
             file_size: data_end - read_write_base,
             memory_size: read_write_memory_end - read_write_base,
-            alignment: ELF_MAX_PAGE_SIZE,
+            alignment: page_size,
         },
         PlannedProgramHeader {
             segment_type: PT_DYNAMIC,
@@ -647,9 +649,10 @@ fn validate_abi_and_envelopes(
     image_layout: &FinalImageLayout,
     linkage: &LinkageClassification,
 ) -> Result<(), Diagnostic> {
+    let page_size = elf_page_size(target.native_target().architecture);
     for header in &program_headers[1..=3] {
         require(
-            header.alignment == ELF_MAX_PAGE_SIZE
+            header.alignment == page_size
                 && header.alignment.is_power_of_two()
                 && header.file_offset % header.alignment
                     == header.virtual_address % header.alignment,
