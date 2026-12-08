@@ -325,6 +325,39 @@ fn run_status(cmd: &mut Command, label: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn host_artifact_store_base() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        return std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|home| home.join("Library").join("Caches"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+            let path = PathBuf::from(xdg);
+            if path.is_absolute() {
+                return Some(path);
+            }
+        }
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|home| home.join(".cache"))
+    }
+    #[cfg(all(not(unix), not(target_os = "windows")))]
+    {
+        None
+    }
+}
+
 fn run_suite(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
     let omega = resolve_omega(root, args.omega.as_deref())?;
     let out_dir = resolve_path(
@@ -376,18 +409,22 @@ fn run_suite(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             "out/generated",
             "--run-program-timeout",
             &timeout,
-        ])
-        .arg(root.join("tools/bench/build.omg"))
-        .args([
-            "--",
-            "run",
-            "--mode",
-            mode,
-            "--runs",
-            &runs.to_string(),
-            "--out",
-            &tsv_logical,
         ]);
+    if let Some(store_base) = host_artifact_store_base()
+        && fs::create_dir_all(&store_base).is_ok()
+    {
+        cmd.arg("--run-program-artifact-store").arg(store_base);
+    }
+    cmd.arg(root.join("tools/bench/build.omg")).args([
+        "--",
+        "run",
+        "--mode",
+        mode,
+        "--runs",
+        &runs.to_string(),
+        "--out",
+        &tsv_logical,
+    ]);
     if let Some(w) = args.warmup {
         cmd.args(["--warmup", &w.to_string()]);
     }

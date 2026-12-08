@@ -81,7 +81,11 @@ impl PrivateArtifactStoreRoot {
     }
 
     fn open_omega_lane(segments: &[&str]) -> Result<Self, SourceResolveError> {
-        let base = current_user_cache_base()?;
+        let base = artifact_store_base()?;
+        Self::open_omega_lane_at(base, segments)
+    }
+
+    fn open_omega_lane_at(base: PathBuf, segments: &[&str]) -> Result<Self, SourceResolveError> {
         std::fs::create_dir_all(&base).map_err(|error| io_error(&base, error))?;
         let mut current = base;
         let mut parent_dir = open_absolute_directory_nofollow(&current)
@@ -213,6 +217,15 @@ impl PrivateArtifactStoreRoot {
     }
 }
 
+fn artifact_store_base() -> Result<PathBuf, SourceResolveError> {
+    match std::env::var_os("OMEGA_ARTIFACT_STORE_BASE") {
+        Some(value) => {
+            super::storage::absolute_path_from_environment("OMEGA_ARTIFACT_STORE_BASE", value)
+        }
+        None => current_user_cache_base(),
+    }
+}
+
 fn ensure_private_directory_chain(
     target: &Path,
 ) -> Result<CapabilityDirectory, SourceResolveError> {
@@ -291,5 +304,32 @@ mod tests {
                 .unwrap();
             assert!(root.read_verified_entry("link.bin", 16).is_err());
         }
+    }
+
+    #[test]
+    fn omega_lane_store_opens_nested_private_directory_and_round_trips() {
+        let temp = TemporaryDirectory::create("omega-lane-store", false).unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let lane = PrivateArtifactStoreRoot::open_omega_lane_at(
+            base.clone(),
+            &["CathedralOS", "Omega", "bundled-build-store", "v1"],
+        )
+        .unwrap();
+        lane.write_verified_entry("entry.bin", b"bundled-payload")
+            .unwrap();
+        assert_eq!(
+            lane.read_verified_entry("entry.bin", 64)
+                .unwrap()
+                .as_deref(),
+            Some(b"bundled-payload".as_slice())
+        );
+        // Reject relative base paths just like `artifact_store_base()` rejects relative env vars.
+        assert!(
+            super::super::storage::absolute_path_from_environment(
+                "OMEGA_ARTIFACT_STORE_BASE",
+                std::ffi::OsString::from("relative/cache"),
+            )
+            .is_err()
+        );
     }
 }

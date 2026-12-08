@@ -647,3 +647,170 @@ machine build(builder: @mutable BuildPlan) {
         );
     }
 }
+
+#[test]
+fn runtime_program_launch_passes_artifact_store_base_only_when_granted() {
+    let dir = TemporaryDirectory::create("run-program-artifact-store", false).unwrap();
+    let root = dir.path();
+    let store_dir = root.join("artifact-store");
+    fs::create_dir_all(&store_dir).unwrap();
+    let src = root.join("env_probe.rs");
+    let exe = if cfg!(windows) {
+        root.join("env_probe.exe")
+    } else {
+        root.join("env_probe")
+    };
+    fs::write(
+        &src,
+        r#"use std::{env, io::{self, Write}, process};
+fn main() {
+    match env::var_os("OMEGA_ARTIFACT_STORE_BASE") {
+        Some(value) => {
+            // Confirm no other env var leaks alongside OMEGA_ARTIFACT_STORE_BASE.
+            if env::vars_os().count() != 1 {
+                process::exit(4);
+            }
+            io::stdout().write_all(value.to_string_lossy().as_bytes()).unwrap();
+        }
+        None => {
+            if env::vars_os().next().is_some() {
+                process::exit(3);
+            }
+            io::stdout().write_all(b"EMPTY").unwrap();
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("rustc")
+        .args(["-O", "-o"])
+        .arg(&exe)
+        .arg(&src)
+        .status()
+        .expect("rustc must compile env probe executable");
+    assert!(status.success(), "rustc failed building env probe");
+
+    fs::write(
+        root.join("env_check.omg"),
+        r#"use {omega}/language/core/process/program_launch.omg as authority;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {system}/console.omg as console;
+use {system}/program_launch.omg as plaunch;
+
+machine main()
+reaches |authority|::ProgramLaunch, |proc_auth|::StandardOutput
+blocks?
+terminates? {
+    mutable out_buf: [u8; 512];
+    mutable err_buf: [u8; 128];
+    let args: [@[u8]; 0] = [];
+    let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured(
+        "/tools/env_probe",
+        @args[..],
+        0,
+        @mutable out_buf[..],
+        @mutable err_buf[..]
+    );
+    match cap.outcome {
+        |plaunch|::RunResult::Exited { status } -> {
+            transition status == 0 && cap.stdout_len <= 512 {
+                true -> {
+                    _ = |console|::Console::write(@out_buf[0..cap.stdout_len]);
+                },
+                false -> {}
+            }
+        },
+        _ -> {}
+    };
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("build.omg"),
+        r#"use env_check.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {omega}/language/core/authority/process_authority.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "artifact_store_test" };
+    let allowed: [BoundaryServiceReference; 2] = [
+        Build::service::<|program_launch|::ProgramLaunch>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+
+    let exe_str = exe.to_str().unwrap();
+    let store_str = store_dir.to_str().unwrap();
+    let missing_str = root.join("missing-store").to_str().unwrap().to_owned();
+
+    // Without --run-program-artifact-store, child env must remain completely empty.
+    let ungranted = run_omega(
+        root,
+        &[
+            "run",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/env_probe",
+            exe_str,
+            "build.omg",
+        ],
+    );
+    assert!(ungranted.status.success(), "{}", show(&ungranted));
+    assert_eq!(String::from_utf8_lossy(&ungranted.stdout), "EMPTY");
+
+    // With --run-program-artifact-store, child receives ONLY canonical OMEGA_ARTIFACT_STORE_BASE.
+    let granted = run_omega(
+        root,
+        &[
+            "run",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/env_probe",
+            exe_str,
+            "--run-program-artifact-store",
+            store_str,
+            "build.omg",
+        ],
+    );
+    assert!(granted.status.success(), "{}", show(&granted));
+    assert_eq!(
+        String::from_utf8_lossy(&granted.stdout),
+        store_dir.canonicalize().unwrap().to_string_lossy()
+    );
+
+    // Non-existent artifact store directory must be rejected at launch binding.
+    let missing = run_omega(
+        root,
+        &[
+            "run",
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/env_probe",
+            exe_str,
+            "--run-program-artifact-store",
+            &missing_str,
+            "build.omg",
+        ],
+    );
+    assert!(
+        !missing.status.success(),
+        "expected missing store rejection"
+    );
+}

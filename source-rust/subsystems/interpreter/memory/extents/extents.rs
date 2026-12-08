@@ -718,6 +718,8 @@ mod roots {
         }
     }
 }
+#[cfg(test)]
+use access_vocabulary::extent_contracts::*;
 pub use activation_claims::{
     ActivationClaim, ActivationClaimId, ActivationClaimLedger, ActivationClaimProvenance,
     ActivationClaimRequest, ClaimDrainError, ClaimEstablishmentError,
@@ -726,8 +728,6 @@ pub use extent::{
     AttenuationError, Extent, ExtentSharingMode, MergeError, OwnedExtentPartition,
     OwnedPartitionError, SplitError,
 };
-#[cfg(test)]
-use access_vocabulary::extent_contracts::*;
 pub use external_loans::{
     CompletionObligations, ExternalCompletionError, ExternalCompletionReceipt, ExternalLoan,
     ExternalLoanCompletion, ExternalLoanDirection, ExternalLoanGrant, ExternalLoanStartError,

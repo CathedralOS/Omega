@@ -8,8 +8,8 @@ use crate::storage::byte_sequences::{
     binding::{ByteOwnerHome, ByteSequenceBinding},
 };
 use crate::storage::runtime_rows::RuntimeRows;
-use build_model::accounting::EvaluationInvocationAccount;
 use access_vocabulary::extent_contracts::ActivationClaimSiteId;
+use build_model::accounting::EvaluationInvocationAccount;
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 use terminal_semantics::resource_bounds::ActivationClaimBranch;

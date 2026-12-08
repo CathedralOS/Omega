@@ -13,7 +13,7 @@ use terminal_codec::CanonicalTerminalArtifact;
 pub(super) struct PublishedNativeEntry<'a> {
     artifact: &'a Arc<CanonicalTerminalArtifact>,
     nomination: &'a PublishedEntryNomination,
-    providers: &'a [build_providers::plans::ProviderPlan],
+    providers: &'a build_providers::selections::SelectedProviderPlanFacts,
 }
 
 impl<'a> PublishedNativeEntry<'a> {
@@ -43,7 +43,7 @@ impl<'a> PublishedNativeEntry<'a> {
         Ok(Self {
             artifact,
             nomination,
-            providers: realization.provider_declarations(),
+            providers: realization.plans(),
         })
     }
 

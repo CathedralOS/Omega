@@ -414,19 +414,31 @@ pub fn validate_selected_service_schemas(
     plans: &[ProviderPlan],
     module: &terminal_psi::TerminalModule,
 ) -> Result<(), String> {
+    let mut selection_index: Vec<(
+        (&str, Option<semantic_vocabulary::PackageKeyIdentity>),
+        usize,
+    )> = module
+        .interfaces
+        .provider_selections
+        .iter()
+        .enumerate()
+        .map(|(index, choice)| ((choice.target.as_str(), choice.provider_package), index))
+        .collect();
+    selection_index.sort_unstable();
     for selected in plans {
         let plan = selected;
-        let mut choices = module
-            .interfaces
-            .provider_selections
+        let key = (plan.target.as_str(), plan.provider_type_package_identity);
+        let begin = selection_index.partition_point(|(candidate, _)| *candidate < key);
+        let end =
+            begin + selection_index[begin..].partition_point(|(candidate, _)| *candidate == key);
+        let mut choices = selection_index[begin..end]
             .iter()
+            .map(|(_, index)| &module.interfaces.provider_selections[*index])
             .filter(|choice| {
-                choice.target == plan.target
-                    && module.identities.text(choice.provider_declaration)
-                        == selected.provider_declaration.as_deref()
+                module.identities.text(choice.provider_declaration)
+                    == selected.provider_declaration.as_deref()
                     && module.identities.text(choice.provider_identity)
                         == Some(plan.provider_type.as_str())
-                    && choice.provider_package == plan.provider_type_package_identity
             });
         let mut matched = None;
         for choice in &mut choices {

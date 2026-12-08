@@ -27,6 +27,8 @@ enum CallingStorageScope<'account> {
 #[derive(Debug)]
 pub struct CallingProgram {
     pub artifact: std::sync::Arc<CanonicalTerminalArtifact>,
+    inhabitation:
+        std::sync::OnceLock<Result<terminal_semantics::inhabitation::Inhabitation, String>>,
 }
 
 impl PartialEq for CallingProgram {
@@ -38,6 +40,25 @@ impl PartialEq for CallingProgram {
 impl Eq for CallingProgram {}
 
 impl CallingProgram {
+    pub fn new(artifact: std::sync::Arc<CanonicalTerminalArtifact>) -> Self {
+        Self {
+            artifact,
+            inhabitation: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn inhabitation(&self) -> Result<&terminal_semantics::inhabitation::Inhabitation, String> {
+        self.inhabitation
+            .get_or_init(|| {
+                let contracts = terminal_semantics::inhabitation::TerminalContracts::new(
+                    &self.artifact.semantic_module().types.structural_types,
+                );
+                terminal_semantics::inhabitation::Inhabitation::prepare(&contracts)
+                    .map_err(|error| format!("calling result domain is malformed: {error:?}"))
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
     /// The interpreter's view of this artifact. Build one view and one
     /// [`terminal_interpreter::TerminalCallableAnalysis`] per provider
     /// selection, and pass that analysis to every [`Self::evaluate`] under
@@ -161,12 +182,14 @@ impl CallingProgram {
             target.target_name(),
             declaration,
         )?;
+        let inhabitation = self.inhabitation()?;
         self.with_storage_extents(&demand, target, scope, providers, |extents| {
             CanonicalCallingSignature::materialize(
                 self.artifact.closed_module(),
                 demand.declaration().id(),
                 target,
                 extents,
+                Some(inhabitation),
             )
         })
     }

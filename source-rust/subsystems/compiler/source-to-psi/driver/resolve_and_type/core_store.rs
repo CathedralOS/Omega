@@ -19,6 +19,7 @@ use syntax_trees_to_symbol_resolved_trees as resolution;
 
 const CORE_MAGIC: &[u8; 8] = b"OMGCOR01";
 const KEY_DOMAIN: &[u8] = b"omega-prechecked-core-key-v1";
+const BASE_KEY_DOMAIN: &[u8] = b"omega-prechecked-core-base-key-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-payload-v1";
 const MAXIMUM_CORE_ENTRY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_IN_PROCESS_CORES: usize = 8;
@@ -26,8 +27,15 @@ const MAX_IN_PROCESS_CORES: usize = 8;
 static RETAINED_CORES: OnceLock<Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>> =
     OnceLock::new();
 
+static RETAINED_BASES: OnceLock<Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>> =
+    OnceLock::new();
+
 fn retained_cores() -> &'static Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>> {
     RETAINED_CORES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>> {
+    RETAINED_BASES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 #[derive(record_storage::Record)]
@@ -124,7 +132,27 @@ pub(super) fn has_toolchain_sources(sources: &SourceMap) -> bool {
         .any(|file| file.origin.is_toolchain())
 }
 
-fn encode_body_demand(body_demand: &BodyDemandRequest) -> Option<Vec<u8>> {
+fn encode_body_demand(body_demand: &BodyDemandRequest, sources: &SourceMap) -> Option<Vec<u8>> {
+    let encode_conformances =
+        |provider_conformances: &[(std::path::PathBuf, source_text::Span)]| {
+            provider_conformances
+                .iter()
+                .map(|(path, span)| {
+                    let ids = sources.matching_source_ids(path);
+                    if !ids.is_empty() {
+                        (true, ids, String::new(), span.start, span.end)
+                    } else {
+                        (
+                            false,
+                            Vec::new(),
+                            path.to_string_lossy().into_owned(),
+                            span.start,
+                            span.end,
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
     match body_demand {
         BodyDemandRequest::Default => Some(vec![0u8]),
         BodyDemandRequest::DeclarationEntryFiles(_) => None,
@@ -134,10 +162,7 @@ fn encode_body_demand(body_demand: &BodyDemandRequest) -> Option<Vec<u8>> {
             provider_conformances,
             ..
         } => {
-            let conformances: Vec<(String, usize, usize)> = provider_conformances
-                .iter()
-                .map(|(path, span)| (path.to_string_lossy().into_owned(), span.start, span.end))
-                .collect();
+            let conformances = encode_conformances(provider_conformances);
             let subjects: Vec<u64> = subject_files.iter().map(|id| id.0 as u64).collect();
             let payload = (
                 1u8,
@@ -154,10 +179,7 @@ fn encode_body_demand(body_demand: &BodyDemandRequest) -> Option<Vec<u8>> {
             extra_files,
             provider_conformances,
         } => {
-            let conformances: Vec<(String, usize, usize)> = provider_conformances
-                .iter()
-                .map(|(path, span)| (path.to_string_lossy().into_owned(), span.start, span.end))
-                .collect();
+            let conformances = encode_conformances(provider_conformances);
             let subjects: Vec<u64> = subject_files.iter().map(|id| id.0 as u64).collect();
             let extras: Vec<u64> = extra_files.iter().map(|id| id.0 as u64).collect();
             let payload = (2u8, subjects, extras, conformances);
@@ -249,7 +271,7 @@ pub(super) fn prechecked_core_key(
     if !has_toolchain_sources(sources) {
         return None;
     }
-    let demand_bytes = encode_body_demand(body_demand)?;
+    let demand_bytes = encode_body_demand(body_demand, sources)?;
     let compiler_id = core_store::compiler_binary_identity();
     let toolchain_id = core_store::toolchain_identity()?;
     let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
@@ -267,9 +289,9 @@ pub(super) fn prechecked_core_key(
     let (has_scope, scope_matrix) = snapshot_scope(context.declaration_scope.as_deref(), &packages);
     let scope_bytes =
         record_storage::encode(&(has_scope, scope_matrix), core_record_limits()).ok()?;
-    let encoded_sources = record_storage::encode(sources, core_record_limits()).ok()?;
+    let encoded_sources = sources.canonical_core_inputs_bytes(core_record_limits())?;
     let files_digest = core_store::hash_domain(
-        b"omega-prechecked-core-sources-v2",
+        b"omega-prechecked-core-sources-v3",
         &[&encoded_sources, selection_digest],
     );
     Some(core_store::hash_domain(
@@ -288,6 +310,119 @@ pub(super) fn prechecked_core_key(
             &files_digest,
         ],
     ))
+}
+
+pub(super) fn prechecked_base_key(
+    base_sources: &SourceMap,
+    base_selection_digest: &[u8; 32],
+    base_bindings: &[SourceScopedTopLevelBinding],
+    base_scope: Option<&PackageDeclarationScope>,
+    build_helper_identity: &str,
+    purpose: DependencyScope,
+    scope: &PrecheckedCoreScope,
+) -> Option<[u8; 32]> {
+    if !has_toolchain_sources(base_sources) {
+        return None;
+    }
+    let compiler_id = core_store::compiler_binary_identity();
+    let toolchain_id = core_store::toolchain_identity()?;
+    let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
+    let opt_bytes = scope.optimizations.encode();
+    let mut sorted_targets = scope.target_profiles.clone();
+    sorted_targets.sort_unstable();
+    sorted_targets.dedup();
+    let targets_bytes = record_storage::encode(&sorted_targets, core_record_limits()).ok()?;
+    let purpose_byte = match purpose {
+        DependencyScope::Build => [0u8],
+        DependencyScope::Product => [1u8],
+    };
+    let bindings_bytes =
+        record_storage::encode(&base_bindings.to_vec(), core_record_limits()).ok()?;
+    let packages = non_toolchain_packages(base_sources);
+    let (has_scope, scope_matrix) = snapshot_scope(base_scope, &packages);
+    let scope_bytes =
+        record_storage::encode(&(has_scope, scope_matrix), core_record_limits()).ok()?;
+    let encoded_sources = record_storage::encode(base_sources, core_record_limits()).ok()?;
+    let files_digest = core_store::hash_domain(
+        b"omega-prechecked-core-base-sources-v1",
+        &[&encoded_sources, base_selection_digest],
+    );
+    Some(core_store::hash_domain(
+        BASE_KEY_DOMAIN,
+        &[
+            compiler_id.as_bytes(),
+            toolchain_id.as_bytes(),
+            &vocab_version,
+            &opt_bytes,
+            &targets_bytes,
+            &purpose_byte,
+            build_helper_identity.as_bytes(),
+            &bindings_bytes,
+            &scope_bytes,
+            &files_digest,
+        ],
+    ))
+}
+
+pub(super) fn load_prechecked_base_by_key(
+    key: [u8; 32],
+    activation_sources: &Arc<SourceMap>,
+) -> Option<SourceCompletionInput> {
+    if let Ok(guard) = retained_bases().lock()
+        && let Some((_, input)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
+        && input
+            .typing
+            .typed()
+            .symbols
+            .source_map()
+            .is_some_and(|stored| stored.equivalent_selected_for_base_reuse(activation_sources))
+    {
+        let mut rebound = (**input).clone();
+        rebound
+            .typing
+            .replace_sources(Arc::clone(activation_sources));
+        rebound
+            .pending_bodies
+            .replace_sources(Arc::clone(activation_sources));
+        return Some(rebound);
+    }
+    let backend = core_store::backend()?;
+    let key_hex = core_store::format_hex_digest(&key);
+    let bytes = backend.read_entry("base", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
+    let mut restored = decode_core_entry(&bytes, &key)?;
+    if !restored
+        .typing
+        .typed()
+        .symbols
+        .source_map()
+        .is_some_and(|stored| stored.equivalent_selected_for_base_reuse(activation_sources))
+    {
+        return None;
+    }
+    restored
+        .typing
+        .replace_sources(Arc::clone(activation_sources));
+    restored
+        .pending_bodies
+        .replace_sources(Arc::clone(activation_sources));
+    insert_in_process_table(retained_bases(), key, Arc::new(restored.clone()));
+    Some(restored)
+}
+
+pub(super) fn store_prechecked_base_with_key(
+    key: [u8; 32],
+    base_sources: &SourceMap,
+    input: &Arc<SourceCompletionInput>,
+) {
+    insert_in_process_table(retained_bases(), key, Arc::clone(input));
+    let Some(backend) = core_store::backend() else {
+        return;
+    };
+    let Some(bytes) = encode_core_entry(base_sources, input, &key) else {
+        return;
+    };
+    let key_hex = core_store::format_hex_digest(&key);
+    backend.write_entry("base", &key_hex, &bytes);
 }
 
 #[cfg(test)]
@@ -313,32 +448,36 @@ pub(super) fn load_prechecked_core(
 
 pub(super) fn load_prechecked_core_by_key(
     key: [u8; 32],
-    sources: &SourceMap,
+    sources: &Arc<SourceMap>,
 ) -> Option<Arc<SourceCompletionInput>> {
     if let Ok(guard) = retained_cores().lock()
         && let Some((_, input)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-        && input
-            .typing
-            .typed()
-            .symbols
-            .source_map()
-            .is_some_and(|stored| stored.as_ref() == sources)
+        && let Some(stored) = input.typing.typed().symbols.source_map()
     {
-        return Some(Arc::clone(input));
+        if stored.as_ref() == sources.as_ref() {
+            return Some(Arc::clone(input));
+        }
+        if stored.equivalent_for_core_reuse(sources.as_ref()) {
+            let mut rebound = (**input).clone();
+            rebound.typing.replace_sources(Arc::clone(sources));
+            rebound.pending_bodies.replace_sources(Arc::clone(sources));
+            return Some(Arc::new(rebound));
+        }
+        return None;
     }
     let backend = core_store::backend()?;
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("core", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
-    let restored = Arc::new(decode_core_entry(&bytes, &key)?);
-    if !restored
-        .typing
-        .typed()
-        .symbols
-        .source_map()
-        .is_some_and(|stored| stored.as_ref() == sources)
-    {
+    let mut restored = decode_core_entry(&bytes, &key)?;
+    let stored = restored.typing.typed().symbols.source_map()?;
+    if !stored.equivalent_for_core_reuse(sources.as_ref()) {
         return None;
     }
+    if stored.as_ref() != sources.as_ref() {
+        restored.typing.replace_sources(Arc::clone(sources));
+        restored.pending_bodies.replace_sources(Arc::clone(sources));
+    }
+    let restored = Arc::new(restored);
     insert_in_process(key, Arc::clone(&restored));
     Some(restored)
 }
@@ -360,7 +499,15 @@ pub(super) fn store_prechecked_core_with_key(
 }
 
 fn insert_in_process(key: [u8; 32], input: Arc<SourceCompletionInput>) {
-    if let Ok(mut guard) = retained_cores().lock() {
+    insert_in_process_table(retained_cores(), key, input);
+}
+
+fn insert_in_process_table(
+    table: &Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>,
+    key: [u8; 32],
+    input: Arc<SourceCompletionInput>,
+) {
+    if let Ok(mut guard) = table.lock() {
         if guard.iter().any(|(entry_key, _)| *entry_key == key) {
             return;
         }
@@ -663,5 +810,103 @@ mod tests {
         .unwrap();
         assert_ne!(key_a, key_b);
         assert_ne!(key_a, key_roots);
+    }
+
+    #[test]
+    fn core_key_matches_relocated_user_root_and_rejects_mismatched_logical_name() {
+        let make_sources = |user_root: &str, file_rel: &str, text: &str| {
+            let mut sources = SourceMap::default();
+            let _ = sources.add_checked_instance(
+                PathBuf::from(format!("{user_root}/{file_rel}")),
+                text,
+                PathBuf::from(user_root),
+                None,
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            );
+            let _ = sources.add_checked_instance(
+                PathBuf::from("/toolchain/core/sample.omg"),
+                "machine id(x: u64) -> u64 { x }",
+                PathBuf::from("/toolchain"),
+                None,
+                SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            );
+            sources
+        };
+
+        let stage_a = make_sources(
+            "/tmp/omega-program-launch-aaa/workloads/floor",
+            "main.omg",
+            "machine main() -> u64 { 0 }\n",
+        );
+        let stage_b = make_sources(
+            "/tmp/omega-program-launch-bbb/workloads/floor",
+            "main.omg",
+            "machine main() -> u64 { 0 }\n",
+        );
+        let other_rel = make_sources(
+            "/tmp/omega-program-launch-bbb/workloads/floor",
+            "other.omg",
+            "machine main() -> u64 { 0 }\n",
+        );
+        let other_src = make_sources(
+            "/tmp/omega-program-launch-bbb/workloads/floor",
+            "main.omg",
+            "machine main() -> u64 { 1 }\n",
+        );
+
+        assert!(stage_a.equivalent_for_core_reuse(&stage_b));
+        assert!(!stage_a.equivalent_for_core_reuse(&other_rel));
+        assert!(!stage_a.equivalent_for_core_reuse(&other_src));
+
+        let context = SourceContext {
+            bindings: Vec::new(),
+            declaration_scope: None,
+            build_helper_identity: std::borrow::Cow::Borrowed(""),
+            purpose: DependencyScope::Product,
+        };
+        let scope = PrecheckedCoreScope {
+            optimizations: optimization::PsiOptimizationSelections::default(),
+            target_profiles: vec!["linux_x86_64".to_owned()],
+        };
+        let empty_selection = [0u8; 32];
+        let key_a = prechecked_core_key(
+            &stage_a,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::Default,
+        )
+        .unwrap();
+        let key_b = prechecked_core_key(
+            &stage_b,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::Default,
+        )
+        .unwrap();
+        let key_rel = prechecked_core_key(
+            &other_rel,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::Default,
+        )
+        .unwrap();
+        let key_src = prechecked_core_key(
+            &other_src,
+            &empty_selection,
+            &context,
+            &scope,
+            &BodyDemandRequest::Default,
+        )
+        .unwrap();
+        assert_eq!(key_a, key_b);
+        assert_ne!(key_a, key_rel);
+        assert_ne!(key_a, key_src);
     }
 }

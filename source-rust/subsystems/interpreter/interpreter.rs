@@ -126,8 +126,8 @@ pub use embedding::adapters::{
 pub use embedding::instance::{
     TerminalBindingRejection, TerminalComponentBinding, TerminalDiscardStatus, TerminalInstance,
     TerminalInstanceCloseError, TerminalInstanceError, TerminalObservationRoot,
-    TerminalOutstandingCustody, TerminalProcessExitAdmission, TerminalStorageObservationError,
-    TerminalStorageObservationValue,
+    TerminalOutstandingCustody, TerminalProcessExitAdmission, TerminalStorageCursor,
+    TerminalStorageObservationError, TerminalStorageObservationValue,
 };
 pub use embedding::program::{
     TerminalInstantiation, TerminalProgram, TerminalProgramEntry, TerminalScalarApplicationRequest,

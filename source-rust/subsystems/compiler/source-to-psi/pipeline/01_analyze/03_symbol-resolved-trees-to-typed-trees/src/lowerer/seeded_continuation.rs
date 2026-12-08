@@ -43,6 +43,11 @@ impl SeededTypingBase {
         Arc::clone(&self.resolved)
     }
 
+    pub fn replace_sources(&mut self, sources: Arc<SourceMap>) {
+        Arc::make_mut(&mut self.resolved).replace_sources(Arc::clone(&sources));
+        Arc::make_mut(&mut self.typed).replace_sources(sources);
+    }
+
     pub fn activate_body_completion(
         mut self,
         activation: crate::source_resolved::continuations::ResolvedSourceActivation,

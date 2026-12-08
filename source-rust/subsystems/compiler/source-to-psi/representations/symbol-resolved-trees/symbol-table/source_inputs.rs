@@ -1008,6 +1008,334 @@ impl SourceMap {
             .map(|file| file.text_at(source_span.span))
             .unwrap_or("")
     }
+
+    pub fn matching_source_ids(&self, path: &std::path::Path) -> Vec<u64> {
+        self.files
+            .iter()
+            .filter(|file| file.path == path)
+            .map(|file| file.source_id.0 as u64)
+            .collect()
+    }
+
+    /// Canonical encoding of admitted files and scope edges independent of the
+    /// staging directory prefix of non-toolchain `package_root`s.
+    pub fn canonical_core_inputs_bytes(
+        &self,
+        limits: record_storage::RecordLimits,
+    ) -> Option<Vec<u8>> {
+        #[derive(record_storage::Record)]
+        enum CanonicalLocation {
+            Toolchain {
+                path: String,
+                package_root: String,
+            },
+            Logical {
+                root_ordinal: u64,
+                logical_filename: String,
+            },
+            Raw {
+                path: String,
+                package_root: String,
+            },
+        }
+
+        #[derive(record_storage::Record)]
+        enum CanonicalRoot {
+            Ordinal(u64),
+            Raw(String),
+        }
+
+        #[derive(record_storage::Record)]
+        struct CanonicalFile {
+            source_id: SourceId,
+            package_identity: Option<PackageKeyIdentity>,
+            dependency_scope: DependencyScope,
+            origin: SourceOrigin,
+            resolution_stratum: SourceResolutionStratum,
+            source: Arc<str>,
+            location: CanonicalLocation,
+        }
+
+        #[derive(record_storage::Record)]
+        struct CanonicalSourceMap {
+            files: Vec<CanonicalFile>,
+            selection: SourceSelection,
+            source_rejoins: Vec<(SourceId, SourceId)>,
+            product_dependencies:
+                BTreeMap<PackageKeyIdentity, BTreeMap<String, PackageKeyIdentity>>,
+            query_dependencies: Option<(CanonicalRoot, BTreeMap<String, PackageKeyIdentity>)>,
+            returned_product: Option<(CanonicalRoot, PackageKeyIdentity, PackageKeyIdentity)>,
+        }
+
+        fn root_ordinal_for<'a>(
+            distinct_roots: &mut Vec<&'a std::path::Path>,
+            root: &'a std::path::Path,
+        ) -> u64 {
+            if let Some(position) = distinct_roots.iter().position(|existing| *existing == root) {
+                position as u64
+            } else {
+                let index = distinct_roots.len() as u64;
+                distinct_roots.push(root);
+                index
+            }
+        }
+
+        let mut distinct_roots: Vec<&std::path::Path> = Vec::new();
+        let mut files = Vec::with_capacity(self.files.len());
+        for (index, file) in self.files.iter().enumerate() {
+            let location = if file.origin.is_toolchain() {
+                CanonicalLocation::Toolchain {
+                    path: file.path.to_string_lossy().into_owned(),
+                    package_root: file.package_root.to_string_lossy().into_owned(),
+                }
+            } else {
+                let root_ordinal = root_ordinal_for(&mut distinct_roots, &file.package_root);
+                match self.logical_filenames.get(index) {
+                    Some(Ok(logical_filename)) => CanonicalLocation::Logical {
+                        root_ordinal,
+                        logical_filename: logical_filename.clone(),
+                    },
+                    _ => CanonicalLocation::Raw {
+                        path: file.path.to_string_lossy().into_owned(),
+                        package_root: file.package_root.to_string_lossy().into_owned(),
+                    },
+                }
+            };
+            files.push(CanonicalFile {
+                source_id: file.source_id,
+                package_identity: file.package_identity,
+                dependency_scope: file.dependency_scope,
+                origin: file.origin,
+                resolution_stratum: file.resolution_stratum,
+                source: Arc::clone(&file.source),
+                location,
+            });
+        }
+
+        let encode_root = |root: &std::path::Path| -> CanonicalRoot {
+            distinct_roots
+                .iter()
+                .position(|existing| *existing == root)
+                .map_or_else(
+                    || CanonicalRoot::Raw(root.to_string_lossy().into_owned()),
+                    |position| CanonicalRoot::Ordinal(position as u64),
+                )
+        };
+        let query_dependencies = self
+            .query_dependencies
+            .as_ref()
+            .map(|(root, edges)| (encode_root(root), edges.clone()));
+        let returned_product = self.returned_product.as_ref().map(|returned| {
+            (
+                encode_root(&returned.root),
+                returned.build,
+                returned.product,
+            )
+        });
+
+        let canonical = CanonicalSourceMap {
+            files,
+            selection: self.selection.clone(),
+            source_rejoins: self.source_rejoins.clone(),
+            product_dependencies: self.product_dependencies.clone(),
+            query_dependencies,
+            returned_product,
+        };
+        record_storage::encode(&canonical, limits).ok()
+    }
+
+    /// Verifies that `other` matches `self` semantically for pre-checked core
+    /// reuse, allowing relocated non-toolchain `package_root`s under a strict
+    /// bijection with identical logical filenames and contents.
+    pub fn equivalent_for_core_reuse(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) || self == other {
+            return true;
+        }
+        if self.files.len() != other.files.len()
+            || self.selection != other.selection
+            || self.source_rejoins != other.source_rejoins
+            || self.product_dependencies != other.product_dependencies
+        {
+            return false;
+        }
+        let mut root_pairs: Vec<(&std::path::Path, &std::path::Path)> = Vec::new();
+        for ((index, left), right) in self.files.iter().enumerate().zip(&other.files) {
+            if left.source_id != right.source_id
+                || left.origin != right.origin
+                || left.dependency_scope != right.dependency_scope
+                || left.resolution_stratum != right.resolution_stratum
+                || left.package_identity != right.package_identity
+                || left.source != right.source
+            {
+                return false;
+            }
+            if left.origin.is_toolchain() {
+                if left.path != right.path || left.package_root != right.package_root {
+                    return false;
+                }
+                continue;
+            }
+            let left_root = left.package_root.as_path();
+            let right_root = right.package_root.as_path();
+            if let Some((_, existing_right)) = root_pairs
+                .iter()
+                .find(|(existing_left, _)| *existing_left == left_root)
+            {
+                if *existing_right != right_root {
+                    return false;
+                }
+            } else if root_pairs
+                .iter()
+                .any(|(_, existing_right)| *existing_right == right_root)
+            {
+                return false;
+            } else {
+                root_pairs.push((left_root, right_root));
+            }
+            let same_name = match (
+                self.logical_filenames.get(index),
+                other.logical_filenames.get(index),
+            ) {
+                (Some(Ok(a)), Some(Ok(b))) => a == b,
+                _ => left.path == right.path && left.package_root == right.package_root,
+            };
+            if !same_name {
+                return false;
+            }
+        }
+        let roots_match = |left_root: &std::path::Path, right_root: &std::path::Path| -> bool {
+            if let Some((_, mapped)) = root_pairs
+                .iter()
+                .find(|(existing_left, _)| *existing_left == left_root)
+            {
+                *mapped == right_root
+            } else if root_pairs
+                .iter()
+                .any(|(_, existing_right)| *existing_right == right_root)
+            {
+                false
+            } else {
+                left_root == right_root
+            }
+        };
+        let query_ok = match (&self.query_dependencies, &other.query_dependencies) {
+            (Some((left_root, left_edges)), Some((right_root, right_edges))) => {
+                left_edges == right_edges && roots_match(left_root, right_root)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !query_ok {
+            return false;
+        }
+        match (&self.returned_product, &other.returned_product) {
+            (Some(left), Some(right)) => {
+                left.build == right.build
+                    && left.product == right.product
+                    && roots_match(&left.root, &right.root)
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// Build a base `SourceMap` keeping only files accepted by `keep`, while
+    /// replacing unselected slots with neutral placeholders so `SourceId`s stay aligned
+    /// without baking local paths or temporary root package keys into base keys.
+    pub fn masked_for_base(&self, mut keep: impl FnMut(&SourceFile) -> bool) -> Self {
+        let mut kept_flags = Vec::with_capacity(self.files.len());
+        let mut files = Vec::with_capacity(self.files.len());
+        let mut kept_packages = Vec::new();
+        for file in &self.files {
+            let selected = self.source_is_selected(file.source_id) && keep(file);
+            kept_flags.push(selected);
+            if selected {
+                if let Some(pkg) = file.package_identity
+                    && !kept_packages.contains(&pkg)
+                {
+                    kept_packages.push(pkg);
+                }
+                files.push(file.clone());
+            } else {
+                files.push(SourceFile {
+                    source_id: file.source_id,
+                    path: PathBuf::new(),
+                    package_root: PathBuf::new(),
+                    package_identity: None,
+                    dependency_scope: DependencyScope::Product,
+                    origin: SourceOrigin::User,
+                    resolution_stratum: SourceResolutionStratum::Base,
+                    source: Arc::from(""),
+                });
+            }
+        }
+        let bundled_files = files.iter().map(recognize_bundled_file).collect();
+        let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
+        let logical_filenames = files.iter().map(SourceFile::logical_filename).collect();
+        let selection = SourceSelection::Explicit(kept_flags);
+        let selected_toolchain_identities =
+            build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
+        let source_rejoins = self
+            .source_rejoins
+            .iter()
+            .copied()
+            .filter(|(orig, sel)| selection.includes(*orig) && selection.includes(*sel))
+            .collect();
+        let product_dependencies = self
+            .product_dependencies
+            .iter()
+            .filter(|(pkg, _)| kept_packages.contains(pkg))
+            .map(|(pkg, edges)| (*pkg, edges.clone()))
+            .collect();
+        Self {
+            files,
+            bundled_files,
+            toolchain_digests,
+            logical_filenames,
+            selected_toolchain_identities,
+            selection,
+            source_rejoins,
+            product_dependencies,
+            query_dependencies: None,
+            returned_product: None,
+        }
+    }
+
+    /// Checks whether every selected file in `self` and `other` matches (ignoring
+    /// unselected masked placeholder slots and unselected package dependency edges).
+    pub fn equivalent_selected_for_base_reuse(&self, other: &Self) -> bool {
+        if self.files.len() != other.files.len() || self.selection != other.selection {
+            return false;
+        }
+        let matching_rejoins =
+            other.source_rejoins.iter().copied().filter(|(orig, sel)| {
+                self.selection.includes(*orig) && self.selection.includes(*sel)
+            });
+        if !self.source_rejoins.iter().copied().eq(matching_rejoins) {
+            return false;
+        }
+        let mut kept_packages = Vec::new();
+        for (index, (left, right)) in self.files.iter().zip(&other.files).enumerate() {
+            if !self.selection.includes(SourceId(index)) {
+                continue;
+            }
+            if left != right {
+                return false;
+            }
+            if let Some(pkg) = left.package_identity
+                && !kept_packages.contains(&pkg)
+            {
+                kept_packages.push(pkg);
+            }
+        }
+        let matching_dependencies: BTreeMap<_, _> = other
+            .product_dependencies
+            .iter()
+            .filter(|(pkg, _)| kept_packages.contains(pkg))
+            .map(|(pkg, edges)| (*pkg, edges.clone()))
+            .collect();
+        self.product_dependencies == matching_dependencies
+    }
 }
 
 fn same_package_files(left: &SourceFile, right: &SourceFile) -> bool {

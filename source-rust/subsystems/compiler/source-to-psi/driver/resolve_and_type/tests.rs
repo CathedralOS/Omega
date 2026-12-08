@@ -401,6 +401,65 @@ fn prechecked_core_store_reuses_matching_key_and_rejects_mismatched_scope() {
         first.typed().machines().len(),
         warm.typed().machines().len()
     );
+
+    // Relocated user package_root with identical logical filename and content still hits
+    // and rebinds its live SourceMap paths.
+    let mut relocated_sources = crate::source_inputs::SourceMap::default();
+    let relocated_user = relocated_sources
+        .add_checked_instance(
+            "/tmp/omega-program-launch-relocated/core_reuse_app/main.omg".into(),
+            "machine entry_fn(x: u64) -> u64 { x }\n",
+            "/tmp/omega-program-launch-relocated/core_reuse_app".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([21; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let _relocated_core = relocated_sources
+        .add_checked_instance(
+            "toolchain/core/helper.omg".into(),
+            "machine core_used(x: u64) -> u64 { x + 1 }\n\
+             machine core_unused(x: u64) -> u64 { x + 2 }\n",
+            "toolchain".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let mut req_relocated = crate::ParsedStageSources::parse(
+        Arc::new(relocated_sources),
+        vec![relocated_user],
+        Vec::new(),
+    )
+    .unwrap()
+    .into_request("", DependencyScope::Product, relocated_user)
+    .unwrap();
+    req_relocated.core_scope = PrecheckedCoreScope {
+        optimizations: Default::default(),
+        target_profiles: vec!["linux_x86_64".to_owned()],
+    };
+    let reused_relocated = core_store::load_prechecked_core(
+        &req_relocated,
+        &context_same,
+        &super::BodyDemandRequest::Default,
+    )
+    .expect("relocated staging root should hit stored PrecheckedCoreStore");
+    let rebound_user = reused_relocated
+        .typing
+        .typed()
+        .symbols
+        .source_map()
+        .unwrap()
+        .get(relocated_user)
+        .unwrap()
+        .path
+        .clone();
+    assert_eq!(
+        rebound_user,
+        std::path::PathBuf::from("/tmp/omega-program-launch-relocated/core_reuse_app/main.omg")
+    );
 }
 
 #[test]
@@ -532,5 +591,109 @@ fn demanded_lowering_prunes_unreachable_toolchain_declarations_while_keeping_aut
     assert!(
         !names.iter().any(|name| name == "unused_helper"),
         "{names:?}"
+    );
+}
+
+#[test]
+fn base_reuse_survives_root_package_identity_change() {
+    use source_provenance::DependencyScope;
+
+    let build_sources = |path: &str, root: &str, pkg_byte: u8, body: &str| {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let user_id = sources
+            .add_checked_instance(
+                path.into(),
+                body,
+                root.into(),
+                Some(semantic_vocabulary::PackageKeyIdentity::from_digest([pkg_byte; 32]).unwrap()),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let _core_id = sources
+            .add_checked_instance(
+                "toolchain/core/base_reuse_helper.omg".into(),
+                "machine shared_base_helper(x: u64) -> u64 { x + 7 }\n",
+                "toolchain".into(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        (Arc::new(sources), user_id)
+    };
+
+    let (sources_a, user_a) = build_sources(
+        "/tmp/omega-program-launch-a/base_reuse_app/main.omg",
+        "/tmp/omega-program-launch-a/base_reuse_app",
+        31,
+        "machine entry_a(x: u64) -> u64 { shared_base_helper(x) }\n",
+    );
+    let mut req_a = crate::ParsedStageSources::parse(sources_a, vec![user_a], Vec::new())
+        .unwrap()
+        .into_request("", DependencyScope::Product, user_a)
+        .unwrap();
+    req_a.core_scope = PrecheckedCoreScope {
+        optimizations: Default::default(),
+        target_profiles: vec!["linux_x86_64".to_owned()],
+    };
+    let mut timings = crate::CompileTimings::default();
+    let compiled_a = req_a.prepare(&mut timings).unwrap();
+    assert!(
+        compiled_a
+            .typed()
+            .machines()
+            .iter()
+            .any(|m| compiled_a.typed().symbols.name(m.symbol) == "entry_a")
+    );
+
+    let (sources_b, user_b) = build_sources(
+        "/tmp/omega-program-launch-b/base_reuse_app/main.omg",
+        "/tmp/omega-program-launch-b/base_reuse_app",
+        99,
+        "machine entry_b(x: u64) -> u64 { shared_base_helper(x + 1) }\n",
+    );
+    let mut req_b = crate::ParsedStageSources::parse(sources_b, vec![user_b], Vec::new())
+        .unwrap()
+        .into_request("", DependencyScope::Product, user_b)
+        .unwrap();
+    req_b.core_scope = PrecheckedCoreScope {
+        optimizations: Default::default(),
+        target_profiles: vec!["linux_x86_64".to_owned()],
+    };
+    let context_b = SourceContext {
+        bindings: Vec::new(),
+        declaration_scope: None,
+        build_helper_identity: std::borrow::Cow::Borrowed(""),
+        purpose: DependencyScope::Product,
+    };
+    // Tier-1 misses because the root PackageKeyIdentity and user body differ.
+    assert!(
+        core_store::load_prechecked_core(&req_b, &context_b, &super::BodyDemandRequest::Default)
+            .is_none()
+    );
+    // Preparing B reuses Tier-2 base instead of re-resolving toolchain sources and
+    // intentionally skips storing a duplicate Tier-1 core entry.
+    let compiled_b = req_b.clone().prepare(&mut timings).unwrap();
+    assert!(
+        compiled_b
+            .typed()
+            .machines()
+            .iter()
+            .any(|m| compiled_b.typed().symbols.name(m.symbol) == "entry_b")
+    );
+    assert!(
+        compiled_b
+            .typed()
+            .machines()
+            .iter()
+            .any(|m| compiled_b.typed().symbols.name(m.symbol) == "shared_base_helper")
+    );
+    assert!(
+        core_store::load_prechecked_core(&req_b, &context_b, &super::BodyDemandRequest::Default)
+            .is_none(),
+        "Tier-2 base reuse must skip writing redundant Tier-1 core entries"
     );
 }

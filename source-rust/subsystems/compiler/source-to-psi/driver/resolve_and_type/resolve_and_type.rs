@@ -238,6 +238,7 @@ impl ResolveAndTypeRequest {
             }
             return Ok(source);
         }
+        let mut used_base = false;
         let activation = activation::select_retained_source(&self, &context, timings)?;
         let mut retained_requests = Ok(());
         if let Some(activation) = &activation {
@@ -250,107 +251,141 @@ impl ResolveAndTypeRequest {
             }
             activation.remove_retained_syntax(&mut self.syntax.trees, &self.source_items);
         }
-        let syntax = self.syntax.trees;
-        let pre_check = PreCheckEvaluation::new(self.selection_authority);
-        let (mut typing, mut pending_bodies, mut pending_pre_checks) =
-            if let Some(mut activation) = activation {
-                let base = activation.typing.resolved_base_for_extension()?;
-                let (typing, frontier) = extend_declarations(
-                    activation.typing,
-                    resolution::ExtensionRequest {
-                        base,
-                        syntax,
-                        sources: Arc::clone(&self.sources),
-                        // Activation already installed the complete binding set for these sources.
-                        top_level_bindings: Vec::new(),
-                    },
-                    timings,
-                )?;
-                (typing, frontier, activation.pre_checks)
+        let pre_check = PreCheckEvaluation::new(self.selection_authority.clone());
+        let (mut typing, mut pending_bodies, mut pending_pre_checks) = if let Some(mut activation) =
+            activation
+        {
+            let syntax = self.syntax.trees;
+            let base = activation.typing.resolved_base_for_extension()?;
+            let (typing, frontier) = extend_declarations(
+                activation.typing,
+                resolution::ExtensionRequest {
+                    base,
+                    syntax,
+                    sources: Arc::clone(&self.sources),
+                    // Activation already installed the complete binding set for these sources.
+                    top_level_bindings: Vec::new(),
+                },
+                timings,
+            )?;
+            (typing, frontier, activation.pre_checks)
+        } else if let Some((base_typing, base_pre_checks, remaining_syntax)) =
+            try_prepare_via_prechecked_base(
+                &self.syntax.trees,
+                &self.source_items,
+                &self.root_sources,
+                &self.sources,
+                &self.core_scope,
+                &context,
+                should_store_core,
+                &mut used_base,
+                timings,
+            )?
+        {
+            let base_requests = PreCheckEvaluation::require_recorded_requests(base_typing.typed());
+            if base_pre_checks.is_empty() {
+                retained_requests = base_requests;
             } else {
-                let frontier = resolve_eager_bodies(
-                    resolution::ResolutionRequest {
-                        syntax,
-                        sources: Some(Arc::clone(&self.sources)),
-                        top_level_bindings: self.top_level_bindings,
-                        retained_base: None,
-                    },
-                    eager_scope,
-                    &body_demand,
-                    timings,
-                )?;
-                let finalized_without_frontier = !will_retain
-                    && !should_store_core
-                    && (matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
-                        || frontier.pending_machines().next().is_none());
-                if finalized_without_frontier {
-                    let input_symbols = timings
-                        .is_enabled()
-                        .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
-                    // Drop `SyntaxTrees` and deferred frontier scratch before typing,
-                    // then move shared tables out of `SymbolResolvedTrees` by `mem::take`.
-                    let resolved = frontier.into_trees();
-                    let mut typed = timings
-                        .record_result_counted(
-                            stages::TYPE,
-                            || {
-                                typing::lower_symbol_resolved_trees_owned(resolved)
-                                    .map_err(|diagnostic| vec![diagnostic])
-                            },
-                            |result| {
-                                let input = input_symbols.unwrap_or(0);
-                                match result {
-                                    Ok(typed) => BoundaryCounts::new(
-                                        input,
-                                        "symbols",
-                                        typed_node_count(typed),
-                                        "typed_nodes",
-                                    ),
-                                    Err(_) => BoundaryCounts::input(input, "symbols"),
-                                }
-                            },
-                        )
-                        .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?;
-                    PreCheckEvaluation::defer_declared_requests(&mut typed)?;
-                    retained_requests?;
-                    return Ok(SourceTypingCheckpoint {
-                        state: CheckpointState::Finalized(Arc::new(FinalizedSource {
-                            typed: Arc::new(typed),
-                            pending_pre_checks: vec![pre_check],
-                        })),
-                        completions: Default::default(),
-                    });
-                }
-                let typing = {
-                    let input_symbols = timings
-                        .is_enabled()
-                        .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
-                    timings
-                        .record_result_counted(
-                            stages::TYPE,
-                            || {
-                                typing::lower_symbol_resolved_trees_to_seeded_base(
-                                    frontier.shared_trees(),
-                                )
+                base_requests?;
+            }
+            let mut base_typing = base_typing;
+            let base = base_typing.resolved_base_for_extension()?;
+            let (typing, frontier) = extend_declarations(
+                base_typing,
+                resolution::ExtensionRequest {
+                    base,
+                    syntax: remaining_syntax,
+                    sources: Arc::clone(&self.sources),
+                    top_level_bindings: Vec::new(),
+                },
+                timings,
+            )?;
+            (typing, frontier, base_pre_checks)
+        } else {
+            let syntax = self.syntax.trees;
+            let frontier = resolve_eager_bodies(
+                resolution::ResolutionRequest {
+                    syntax,
+                    sources: Some(Arc::clone(&self.sources)),
+                    top_level_bindings: self.top_level_bindings,
+                    retained_base: None,
+                },
+                eager_scope,
+                &body_demand,
+                timings,
+            )?;
+            let finalized_without_frontier = !will_retain
+                && !should_store_core
+                && (matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_))
+                    || frontier.pending_machines().next().is_none());
+            if finalized_without_frontier {
+                let input_symbols = timings
+                    .is_enabled()
+                    .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
+                // Drop `SyntaxTrees` and deferred frontier scratch before typing,
+                // then move shared tables out of `SymbolResolvedTrees` by `mem::take`.
+                let resolved = frontier.into_trees();
+                let mut typed = timings
+                    .record_result_counted(
+                        stages::TYPE,
+                        || {
+                            typing::lower_symbol_resolved_trees_owned(resolved)
                                 .map_err(|diagnostic| vec![diagnostic])
-                            },
-                            |result| {
-                                let input = input_symbols.unwrap_or(0);
-                                match result {
-                                    Ok(seeded) => BoundaryCounts::new(
-                                        input,
-                                        "symbols",
-                                        typed_node_count(seeded.typed()),
-                                        "typed_nodes",
-                                    ),
-                                    Err(_) => BoundaryCounts::input(input, "symbols"),
-                                }
-                            },
-                        )
-                        .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?
-                };
-                (typing, frontier, Vec::new())
+                        },
+                        |result| {
+                            let input = input_symbols.unwrap_or(0);
+                            match result {
+                                Ok(typed) => BoundaryCounts::new(
+                                    input,
+                                    "symbols",
+                                    typed_node_count(typed),
+                                    "typed_nodes",
+                                ),
+                                Err(_) => BoundaryCounts::input(input, "symbols"),
+                            }
+                        },
+                    )
+                    .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?;
+                PreCheckEvaluation::defer_declared_requests(&mut typed)?;
+                retained_requests?;
+                return Ok(SourceTypingCheckpoint {
+                    state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                        typed: Arc::new(typed),
+                        pending_pre_checks: vec![pre_check],
+                    })),
+                    completions: Default::default(),
+                });
+            }
+            let typing = {
+                let input_symbols = timings
+                    .is_enabled()
+                    .then(|| frontier.trees().symbols.symbols().nodes().len() as u64);
+                timings
+                    .record_result_counted(
+                        stages::TYPE,
+                        || {
+                            typing::lower_symbol_resolved_trees_to_seeded_base(
+                                frontier.shared_trees(),
+                            )
+                            .map_err(|diagnostic| vec![diagnostic])
+                        },
+                        |result| {
+                            let input = input_symbols.unwrap_or(0);
+                            match result {
+                                Ok(seeded) => BoundaryCounts::new(
+                                    input,
+                                    "symbols",
+                                    typed_node_count(seeded.typed()),
+                                    "typed_nodes",
+                                ),
+                                Err(_) => BoundaryCounts::input(input, "symbols"),
+                            }
+                        },
+                    )
+                    .map_err(|rows| DiagnosticStage::Typing.attribute(rows))?
             };
+            (typing, frontier, Vec::new())
+        };
         // Each typed cohort records the requests of the whole program it
         // returns (`type_completed_bodies`). Only a typing that no cohort
         // completed still needs its requests recorded here.
@@ -410,7 +445,7 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
-        if let Some(key) = core_key {
+        if !used_base && let Some(key) = core_key {
             core_store::store_prechecked_core_with_key(key, &self.sources, &input);
         }
         if !will_retain && has_no_pending {
@@ -1067,6 +1102,188 @@ fn type_completed_bodies(
     // helpers stay deferred and demanding one still raises its refusal.
     PreCheckEvaluation::defer_declared_requests(typing.typed_mut())?;
     Ok((typing, frontier))
+}
+
+fn try_prepare_via_prechecked_base(
+    syntax_trees: &syntax_trees::SyntaxTrees,
+    source_items: &[(source_text::SourceId, crate::SourceItems)],
+    root_sources: &[source_text::SourceId],
+    sources: &Arc<crate::source_inputs::SourceMap>,
+    core_scope: &PrecheckedCoreScope,
+    context: &SourceContext,
+    should_store_core: bool,
+    used_base: &mut bool,
+    timings: &mut CompileTimings,
+) -> Result<
+    Option<(
+        typing::SeededTypingBase,
+        Vec<PreCheckEvaluation>,
+        syntax_trees::SyntaxTrees,
+    )>,
+    Vec<Diagnostic>,
+> {
+    if !should_store_core {
+        return Ok(None);
+    }
+    let mut root_packages = Vec::new();
+    for &root_id in root_sources {
+        if let Some(pkg) = sources.get(root_id).and_then(|file| file.package_identity)
+            && !root_packages.contains(&pkg)
+        {
+            root_packages.push(pkg);
+        }
+    }
+    let is_base_file = |file: &source_admission::SourceFile| -> bool {
+        file.origin.is_toolchain()
+            || file
+                .package_identity
+                .is_some_and(|pkg| !root_packages.contains(&pkg))
+    };
+    let mut has_base = false;
+    let mut has_user = false;
+    for file in sources.selected_files() {
+        if is_base_file(file) {
+            has_base = true;
+        } else {
+            has_user = true;
+        }
+        if has_base && has_user {
+            break;
+        }
+    }
+    if !has_base || !has_user {
+        return Ok(None);
+    }
+    let mut activation_sources = sources.as_ref().clone();
+    activation_sources.retain_selected_sources(is_base_file);
+    let activation_sources = Arc::new(activation_sources);
+    let base_sources = sources.masked_for_base(is_base_file);
+    let base_root_sources: Vec<_> = root_sources
+        .iter()
+        .copied()
+        .filter(|id| activation_sources.source_is_selected(*id))
+        .collect();
+    let base_source_items: Vec<_> = source_items
+        .iter()
+        .filter(|(id, _)| activation_sources.source_is_selected(*id))
+        .cloned()
+        .collect();
+    let Some(base_selection_digest) =
+        core_store::source_selection_digest(&base_root_sources, &base_source_items, syntax_trees)
+    else {
+        return Ok(None);
+    };
+    let base_bindings: Vec<_> = context
+        .bindings
+        .iter()
+        .filter(|binding| activation_sources.source_is_selected(binding.reference_source()))
+        .cloned()
+        .collect();
+    let Some(base_key) = core_store::prechecked_base_key(
+        &base_sources,
+        &base_selection_digest,
+        &base_bindings,
+        context.declaration_scope.as_deref(),
+        context.build_helper_identity.as_ref(),
+        context.purpose,
+        core_scope,
+    ) else {
+        return Ok(None);
+    };
+
+    if let Some(loaded) = core_store::load_prechecked_base_by_key(base_key, &activation_sources) {
+        let mut pre_checks = loaded.pending_pre_checks.clone();
+        let rejoined = pre_checks.iter_mut().all(|pending| {
+            pending
+                .rejoin_source_authority(&activation_sources, context.declaration_scope.clone())
+                .is_ok()
+        });
+        if rejoined {
+            let mut remaining_syntax = syntax_trees.clone();
+            activation::remove_syntax_for_sources(
+                &mut remaining_syntax,
+                source_items,
+                &activation_sources,
+            );
+            let typing = loaded.typing.activate_sources(
+                activation_sources,
+                Arc::clone(sources),
+                context.bindings.clone(),
+            )?;
+            *used_base = true;
+            return Ok(Some((typing, pre_checks, remaining_syntax)));
+        }
+    }
+
+    let mut remaining_sources = sources.as_ref().clone();
+    remaining_sources.retain_selected_sources(|file| !is_base_file(file));
+    let mut base_syntax = syntax_trees.clone();
+    activation::remove_syntax_for_sources(&mut base_syntax, source_items, &remaining_sources);
+
+    let base_sources_arc = Arc::new(base_sources);
+    let base_pre_check = PreCheckEvaluation::new(context.declaration_scope.clone());
+    let Ok(base_frontier) = resolve_eager_bodies(
+        resolution::ResolutionRequest {
+            syntax: base_syntax,
+            sources: Some(Arc::clone(&base_sources_arc)),
+            top_level_bindings: base_bindings.clone(),
+            retained_base: None,
+        },
+        resolution::DeferredBodyScope::All,
+        &BodyDemandRequest::Default,
+        timings,
+    ) else {
+        return Ok(None);
+    };
+    let Ok(base_typing) =
+        typing::lower_symbol_resolved_trees_to_seeded_base(base_frontier.shared_trees())
+    else {
+        return Ok(None);
+    };
+    let Ok((mut base_typing, base_pending)) = complete_pending_bodies(
+        base_typing,
+        base_frontier,
+        resolution::DeferredBodyScope::All,
+        timings,
+    ) else {
+        return Ok(None);
+    };
+    if PreCheckEvaluation::defer_declared_requests(base_typing.typed_mut()).is_err() {
+        return Ok(None);
+    }
+    let base_context = SourceContext {
+        bindings: base_bindings,
+        declaration_scope: context.declaration_scope.clone(),
+        build_helper_identity: context.build_helper_identity.clone(),
+        purpose: context.purpose,
+    };
+    let base_input = Arc::new(SourceCompletionInput {
+        typing: base_typing,
+        pending_bodies: base_pending,
+        pending_pre_checks: vec![base_pre_check],
+        context: base_context,
+        demand_completed: false,
+    });
+    core_store::store_prechecked_base_with_key(base_key, &base_sources_arc, &base_input);
+
+    let mut pre_checks = base_input.pending_pre_checks.clone();
+    if pre_checks.iter_mut().any(|pending| {
+        pending
+            .rejoin_source_authority(&activation_sources, context.declaration_scope.clone())
+            .is_err()
+    }) {
+        return Ok(None);
+    }
+    let mut rebound_typing = base_input.typing.clone();
+    rebound_typing.replace_sources(Arc::clone(&activation_sources));
+    let typing = rebound_typing.activate_sources(
+        Arc::clone(&activation_sources),
+        Arc::clone(sources),
+        context.bindings.clone(),
+    )?;
+    let mut remaining_syntax = syntax_trees.clone();
+    activation::remove_syntax_for_sources(&mut remaining_syntax, source_items, &activation_sources);
+    Ok(Some((typing, pre_checks, remaining_syntax)))
 }
 
 /// Resolve and type an appended source forest against its exact predecessor.

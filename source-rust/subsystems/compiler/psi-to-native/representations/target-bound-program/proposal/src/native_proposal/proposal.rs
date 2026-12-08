@@ -469,122 +469,133 @@ fn project_callback_occurrences(
         .map(|placement| placement.application_index)
         .collect::<Vec<_>>();
     application_indices.sort_unstable();
-    let operations = crate::settlement::callback_settlement::CallbackTerminalOperations::new(
-        module
-            .interfaces
-            .callback_applications
-            .iter()
-            .map(|application| (application.registrar_machine, application.registrar)),
-        module.machines.iter().flat_map(|machine| {
-            machine
-                .operations()
-                .map(move |operation| (machine.id, operation))
-        }),
-    );
-    for application in &module.interfaces.callback_applications {
-        let first = application_indices.partition_point(|application_index| {
-            *application_index < application.application_index
-        });
-        let last = application_indices.partition_point(|application_index| {
-            *application_index <= application.application_index
-        });
-        let operation = operations
-            .find((application.registrar_machine, application.registrar))
-            .map_err(|_| {
+    if !module.interfaces.callback_applications.is_empty() {
+        let operations = crate::settlement::callback_settlement::CallbackTerminalOperations::new(
+            module
+                .interfaces
+                .callback_applications
+                .iter()
+                .map(|application| (application.registrar_machine, application.registrar)),
+            module.machines.iter().flat_map(|machine| {
+                machine
+                    .operations()
+                    .map(move |operation| (machine.id, operation))
+            }),
+        );
+        for application in &module.interfaces.callback_applications {
+            let first = application_indices.partition_point(|application_index| {
+                *application_index < application.application_index
+            });
+            let last = application_indices.partition_point(|application_index| {
+                *application_index <= application.application_index
+            });
+            let operation = operations
+                .find((application.registrar_machine, application.registrar))
+                .map_err(|_| {
+                    vec![
+                        Diagnostic::error(
+                            "callback application has no unique canonical registrar operation",
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                    ]
+                })?;
+            let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
+                return Err(vec![
+                    Diagnostic::error("callback application registrar is not a boundary operation")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
+                ]);
+            };
+            let declaration = module.boundary_machine(boundary).ok_or_else(|| {
                 vec![
-                    Diagnostic::error(
-                        "callback application has no unique canonical registrar operation",
-                    )
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-                ]
-            })?;
-        let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
-            return Err(vec![
-                Diagnostic::error("callback application registrar is not a boundary operation")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]);
-        };
-        let declaration = module.boundary_machine(boundary).ok_or_else(|| {
-            vec![
-                Diagnostic::error("callback registrar has no exact boundary declaration")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]
-        })?;
-        let requirement = module
-            .identities
-            .text(declaration.identity)
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error("callback registrar has no exact boundary identity")
+                    Diagnostic::error("callback registrar has no exact boundary declaration")
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                 ]
             })?;
-        let Some((plan, row)) = selected.selected_requirement_row(requirement) else {
-            if native_bindings
-                .rows
-                .iter()
-                .any(|row| row.boundary == boundary)
-            {
-                if last - first != 1 {
+            let requirement = module
+                .identities
+                .text(declaration.identity)
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error("callback registrar has no exact boundary identity")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                    ]
+                })?;
+            let Some((plan, row)) = selected.selected_requirement_row(requirement) else {
+                if native_bindings
+                    .rows
+                    .iter()
+                    .any(|row| row.boundary == boundary)
+                {
+                    if last - first != 1 {
+                        return Err(vec![
+                            Diagnostic::error(
+                                "Terminal callback application has no unique checked placement",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::NativeProposalInvalid,
+                            ),
+                        ]);
+                    }
+                    continue;
+                }
+                if last != first {
                     return Err(vec![
                         Diagnostic::error(
-                            "Terminal callback application has no unique checked placement",
+                            "unselected callback registrar retained a native placement",
                         )
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                     ]);
                 }
                 continue;
-            }
-            if last != first {
-                return Err(vec![
-                    Diagnostic::error("unselected callback registrar retained a native placement")
+            };
+            if let build_providers::plans::ProviderBinding::CheckedAdapter {
+                machine_identity,
+                ..
+            } = &row.binding
+            {
+                let machine = selected
+                    .specialized_requirement_row(requirement)
+                    .map_or_else(
+                        || plan.identity_text(*machine_identity),
+                        |specialization| {
+                            selected
+                                .identities()
+                                .text(specialization.machine_identity)
+                                .unwrap_or_default()
+                        },
+                    );
+                if machine.is_empty() {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "ordinary callback forwarding has no exact selected machine identity",
+                        )
                         .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-                ]);
+                    ]);
+                }
+                let mut adapters = checked_adapters.iter().filter(|adapter| {
+                    adapter.requirement_identity == requirement
+                        && adapter.selected_requirement_identity
+                            == plan.identities.text(row.requirement_identity)
+                        && adapter.provider_plan_digest == plan.identity_digest()
+                        && adapter.machine_identity == machine
+                });
+                if adapters.next().is_none() || adapters.next().is_some() || last != first {
+                    return Err(vec![Diagnostic::error(
+                    "ordinary callback forwarding lacks its exact selected checked body or retains a native registrar placement",
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
+                }
+                continue;
             }
-            continue;
-        };
-        if let build_providers::plans::ProviderBinding::CheckedAdapter {
-            machine_identity, ..
-        } = &row.binding
-        {
-            let machine = selected
-                .specialized_requirement_row(requirement)
-                .map_or_else(
-                    || plan.identity_text(*machine_identity),
-                    |specialization| {
-                        selected
-                            .identities()
-                            .text(specialization.machine_identity)
-                            .unwrap_or_default()
-                    },
-                );
-            if machine.is_empty() {
+            if last - first != 1 {
                 return Err(vec![
                     Diagnostic::error(
-                        "ordinary callback forwarding has no exact selected machine identity",
+                        "Terminal callback application has no unique checked placement",
                     )
                     .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
                 ]);
             }
-            let mut adapters = checked_adapters.iter().filter(|adapter| {
-                adapter.requirement_identity == requirement
-                    && adapter.selected_requirement_identity
-                        == plan.identities.text(row.requirement_identity)
-                    && adapter.provider_plan_digest == plan.identity_digest()
-                    && adapter.machine_identity == machine
-            });
-            if adapters.next().is_none() || adapters.next().is_some() || last != first {
-                return Err(vec![Diagnostic::error(
-                    "ordinary callback forwarding lacks its exact selected checked body or retains a native registrar placement",
-                ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
-            }
-            continue;
-        }
-        if last - first != 1 {
-            return Err(vec![
-                Diagnostic::error("Terminal callback application has no unique checked placement")
-                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid),
-            ]);
         }
     }
     let occurrences = callback_placements

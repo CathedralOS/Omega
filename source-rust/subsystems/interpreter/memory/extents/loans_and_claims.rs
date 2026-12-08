@@ -503,12 +503,12 @@ pub(crate) mod activation_claims {
 pub(crate) mod external_loans {
     use crate::extents::extent::diagnostic::ExtentDiagnostic;
     use crate::extents::loans::ExtentLoan;
-    use arena::NormalizedIdentitySet;
     use access_vocabulary::extent_contracts::{
         AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, ExternalBorrowerId,
         ExternalCompletionFactId, ExternalLoanId, ExternalReachReceiptId, LoanPolarity,
         MappingEraId,
     };
+    use arena::NormalizedIdentitySet;
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum ExternalLoanDirection {

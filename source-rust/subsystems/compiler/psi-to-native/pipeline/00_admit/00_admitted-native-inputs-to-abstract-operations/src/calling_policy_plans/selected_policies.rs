@@ -89,10 +89,12 @@ fn require_unselected_calling_policy(
 }
 
 fn admit_calling_policy_providers(
+    reach: &psi_provider_selections::logical_reach::ProviderReach<'_>,
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     target: &str,
     entry: terminal_psi::TargetMachineCallable,
     shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
+    empty_providers: &mut Option<psi_provider_selections::AdmittedProviderSelections>,
 ) -> Result<(psi_provider_selections::AdmittedProviderSelections, bool), String> {
     use semantic_vocabulary::source_selections::CompositionMode;
     use terminal_semantics::logical_providers::LogicalRealization;
@@ -109,7 +111,10 @@ fn admit_calling_policy_providers(
             .entry(selected.terminal_psi(), module, entry)
             .map_err(|error| format!("calling policy canonical selection: {error}"))?;
         let identity = artifact.view().identity();
-        let closure = match shared_analyses.and_then(|access| access.get().ok()) {
+        let closure = match shared_analyses
+            .and_then(|access| access.get().ok())
+            .filter(|analyses| std::ptr::eq(analyses.module(), module))
+        {
             Some(analyses) => {
                 psi_provider_selections::logical_reach::close_providers_with_analyses(
                     module,
@@ -120,10 +125,7 @@ fn admit_calling_policy_providers(
                     &[],
                 )
             }
-            None => psi_provider_selections::logical_reach::ProviderReach::with_identity(
-                module, identity,
-            )
-            .close(target, Some(selected_entry), &[]),
+            None => reach.close(target, Some(selected_entry), &[]),
         }
         .map_err(|diagnostics| {
             diagnostics
@@ -167,9 +169,20 @@ fn admit_calling_policy_providers(
         selections.dedup();
     }
     let has_selected_providers = !selections.is_empty();
-    let providers =
+    let providers = if !has_selected_providers {
+        if let Some(empty) = empty_providers {
+            empty.clone()
+        } else {
+            let admitted =
+                psi_provider_selections::admit_provider_installation(artifact.view(), &[])
+                    .map_err(|error| format!("{error:?}"))?;
+            *empty_providers = Some(admitted.clone());
+            admitted
+        }
+    } else {
         psi_provider_selections::admit_provider_installation(artifact.view(), &selections)
-            .map_err(|error| format!("{error:?}"))?;
+            .map_err(|error| format!("{error:?}"))?
+    };
     Ok((providers, has_selected_providers))
 }
 
@@ -180,7 +193,8 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     authority: Option<&'program dyn DeclarationSelectionAuthority>,
     shared_analyses: Option<&'program crate::execution::CallAnalysesAccess<'analyses, 'program>>,
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
-    analysis: Option<terminal_interpreter::TerminalCallableAnalysis<'program, 'artifact>>,
+    provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
+    empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>,
     evaluated: BTreeMap<(usize, CallingSignatureId), BoundaryCallingApplication>,
 }
 
@@ -212,7 +226,11 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             authority,
             shared_analyses,
             requests: calling_policy_instances(artifact.semantic_module()).map_err(refuse)?,
-            analysis: None,
+            provider_reach: psi_provider_selections::logical_reach::ProviderReach::with_identity(
+                artifact.semantic_module(),
+                artifact.view().identity(),
+            ),
+            empty_providers: None,
             evaluated: BTreeMap::new(),
         })
     }
@@ -236,11 +254,13 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             .policy
             .as_ref()
             .map_err(|reason| refuse_policy(reason.clone()))?;
-        let (providers, has_selected_providers) = admit_calling_policy_providers(
+        let (providers, _has_selected_providers) = admit_calling_policy_providers(
+            &self.provider_reach,
             artifact,
             self.profile.target_name(),
             policy_entry,
             self.shared_analyses,
+            &mut self.empty_providers,
         )
         .map_err(refuse_policy)?;
         let local_analysis;
@@ -253,12 +273,9 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 .terminal
                 .callable_analysis_with_shared(shared, Some(&providers));
             &local_analysis
-        } else if has_selected_providers {
+        } else {
             local_analysis = self.terminal.callable_analysis(Some(&providers));
             &local_analysis
-        } else {
-            self.analysis
-                .get_or_insert_with(|| self.terminal.callable_analysis(Some(&providers)))
         };
         let admission = build_model::admission::admit_compiler_evaluation(
             artifact.view(),

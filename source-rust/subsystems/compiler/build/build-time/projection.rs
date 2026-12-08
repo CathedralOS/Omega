@@ -340,12 +340,11 @@ fn is_finite_family_descriptor_record(
 /// Project a `$finite_family_<N>` descriptor record back to the single uncaptured
 /// template machine family whose specializations populate every row.
 fn read_finite_family_callable(
-    instance: &TerminalInstance<'_, '_>,
-    root: TerminalObservationRoot,
+    program: &TerminalProgram<'_>,
+    cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
     fields: &[StructuralFieldDeclaration],
     path: &mut Vec<Path>,
 ) -> Result<BuildTimeValue, String> {
-    let program = instance.program();
     let module = program.module();
     let mut selected: Option<(String, String, Option<String>)> = None;
     for field in fields {
@@ -353,7 +352,7 @@ fn read_finite_family_callable(
             continue;
         }
         path.push(Path::Field(field.id));
-        let observed = instance.observe_storage(root, path);
+        let observed = cursor.observe(path);
         path.pop();
         let observed = observed.map_err(|error| {
             format!(
@@ -430,6 +429,14 @@ pub fn scalar_result(
     value: TerminalScalarValue,
 ) -> Result<BuildTimeValue, String> {
     let owner = closed_types(program)?;
+    scalar_result_with_catalog(owner, program, value)
+}
+
+fn scalar_result_with_catalog(
+    owner: &terminal_codec::ClosedTypeCatalog,
+    program: &TerminalProgram<'_>,
+    value: TerminalScalarValue,
+) -> Result<BuildTimeValue, String> {
     match value {
         TerminalScalarValue::Boolean(value) => Ok(BuildTimeValue::Bool(value)),
         TerminalScalarValue::IeeeFloat(value) => Ok(BuildTimeValue::Float(value)),
@@ -498,16 +505,20 @@ pub fn result_value(
         &BuildTimeValue,
     )],
 ) -> Result<BuildTimeValue, String> {
-    closed_types(instance.program())?;
+    let owner = closed_types(instance.program())?;
     if opaque_inputs.windows(2).any(|pair| {
         (pair[0].0.opaque_identity, pair[0].0.structural_type)
             >= (pair[1].0.opaque_identity, pair[1].0.structural_type)
     }) {
         return Err("opaque result bindings are not in unique input identity order".into());
     }
+    let cursor = instance
+        .observation_cursor(TerminalObservationRoot::Result)
+        .map_err(|error| format!("Terminal result contents: {error:?}"))?;
     read_structural(
-        instance,
-        TerminalObservationRoot::Result,
+        instance.program(),
+        owner,
+        &cursor,
         structural_type,
         &mut Vec::new(),
         opaque_inputs,
@@ -520,22 +531,26 @@ pub fn field_value(
     root: TerminalObservationRoot,
     field: &StructuralFieldDeclaration,
 ) -> Result<BuildTimeValue, String> {
-    closed_types(instance.program())?;
+    let owner = closed_types(instance.program())?;
     if field.relevance.is_erased() {
         return Err("cannot project an erased field".to_owned());
     }
+    let cursor = instance
+        .observation_cursor(root)
+        .map_err(|error| format!("Terminal result contents: {error:?}"))?;
     let mut path = vec![Path::Field(field.id)];
     match field.field_type {
         StructuralFieldType::Structural(child) => {
-            read_structural(instance, root, child, &mut path, &[])
+            read_structural(instance.program(), owner, &cursor, child, &mut path, &[])
         }
-        _ => read_leaf(instance, root, &path),
+        _ => read_leaf(instance.program(), owner, &cursor, &path),
     }
 }
 
 fn read_structural(
-    instance: &TerminalInstance<'_, '_>,
-    root: TerminalObservationRoot,
+    program: &TerminalProgram<'_>,
+    owner: &terminal_codec::ClosedTypeCatalog,
+    cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
     structural_type: StructuralTypeId,
     path: &mut Vec<Path>,
     opaque_inputs: &[(
@@ -543,7 +558,6 @@ fn read_structural(
         &BuildTimeValue,
     )],
 ) -> Result<BuildTimeValue, String> {
-    let program = instance.program();
     let declaration = program
         .structural_type(structural_type)
         .ok_or("Terminal result lost its structural declaration")?;
@@ -555,8 +569,8 @@ fn read_structural(
             Err("build-time observation cannot expose an opaque owner's borrowed contents".into())
         }
         StructuralTypeShape::Opaque => {
-            let observed = instance
-                .observe_storage(root, path)
+            let observed = cursor
+                .observe(path)
                 .map_err(|error| format!("Terminal opaque result: {error:?}"))?;
             let TerminalStorageObservationValue::Opaque(observed) = observed else {
                 return Err("opaque result has no supplying host value".into());
@@ -576,16 +590,16 @@ fn read_structural(
         StructuralTypeShape::Record { fields, .. } => {
             let type_name = label(program, declaration.identity)?;
             if is_finite_family_descriptor_record(program, type_name, fields) {
-                return read_finite_family_callable(instance, root, fields, path);
+                return read_finite_family_callable(program, cursor, fields, path);
             }
             Ok(BuildTimeValue::Struct {
                 type_name: type_name.to_owned(),
-                fields: read_fields(instance, root, fields, path, opaque_inputs)?,
+                fields: read_fields(program, owner, cursor, fields, path, opaque_inputs)?,
             })
         }
         StructuralTypeShape::Sum { cases } => {
-            let observed = instance
-                .observe_storage(root, path)
+            let observed = cursor
+                .observe(path)
                 .map_err(|error| format!("Terminal result tag: {error:?}"))?;
             let TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(selected)) =
                 observed
@@ -597,7 +611,7 @@ fn read_structural(
                 .find(|case| case.id == selected)
                 .ok_or("Terminal result case is outside its declaration")?;
             path.push(Path::Case(selected));
-            let payload = read_fields(instance, root, &case.fields, path, opaque_inputs);
+            let payload = read_fields(program, owner, cursor, &case.fields, path, opaque_inputs);
             path.pop();
             Ok(BuildTimeValue::Case {
                 variant: label(program, case.identity)?.to_owned(),
@@ -605,8 +619,8 @@ fn read_structural(
             })
         }
         StructuralTypeShape::ElementView { element, .. } => {
-            let length = instance
-                .observe_sequence_length(root, path)
+            let length = cursor
+                .sequence_length(path)
                 .map_err(|error| format!("Terminal result sequence backing: {error:?}"))?;
             let count = usize::try_from(length)
                 .map_err(|_| "Terminal result sequence extent exceeds usize")?;
@@ -614,10 +628,20 @@ fn read_structural(
             elements
                 .try_reserve_exact(count)
                 .map_err(|reason| format!("Terminal result sequence snapshot: {reason}"))?;
+            let mut element_path = Vec::new();
             for ordinal in 0..length {
-                path.push(Path::FixedIndex(ordinal));
-                let result = read_structural(instance, root, *element, path, opaque_inputs);
-                path.pop();
+                let element_cursor = cursor
+                    .descend_element(path, ordinal)
+                    .map_err(|error| format!("Terminal result element {ordinal}: {error:?}"))?;
+                element_path.clear();
+                let result = read_structural(
+                    program,
+                    owner,
+                    &element_cursor,
+                    *element,
+                    &mut element_path,
+                    opaque_inputs,
+                );
                 elements
                     .push(result.map_err(|reason| {
                         format!("Terminal result element {ordinal}: {reason}")
@@ -632,7 +656,7 @@ fn read_structural(
             let mut elements = Vec::new();
             for ordinal in 0..length {
                 path.push(Path::FixedIndex(ordinal));
-                let result = read_structural(instance, root, *element, path, opaque_inputs);
+                let result = read_structural(program, owner, cursor, *element, path, opaque_inputs);
                 path.pop();
                 elements
                     .push(result.map_err(|reason| {
@@ -642,15 +666,16 @@ fn read_structural(
             Ok(BuildTimeValue::Array(elements))
         }
         StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_) => {
-            read_leaf(instance, root, path)
+            read_leaf(program, owner, cursor, path)
         }
         _ => Err("internal compiler error: Psi result has no plain value representation".into()),
     }
 }
 
 fn read_fields(
-    instance: &TerminalInstance<'_, '_>,
-    root: TerminalObservationRoot,
+    program: &TerminalProgram<'_>,
+    owner: &terminal_codec::ClosedTypeCatalog,
+    cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
     fields: &[StructuralFieldDeclaration],
     path: &mut Vec<Path>,
     opaque_inputs: &[(
@@ -666,12 +691,12 @@ fn read_fields(
         path.push(Path::Field(field.id));
         let value = match field.field_type {
             StructuralFieldType::Structural(child) => {
-                read_structural(instance, root, child, path, opaque_inputs)
+                read_structural(program, owner, cursor, child, path, opaque_inputs)
             }
-            _ => read_leaf(instance, root, path),
+            _ => read_leaf(program, owner, cursor, path),
         };
         path.pop();
-        let name = label(instance.program(), field.identity)?.to_owned();
+        let name = label(program, field.identity)?.to_owned();
         let value = value.map_err(|reason| format!("Terminal result field `{name}`: {reason}"))?;
         values.push((name, value));
     }
@@ -679,13 +704,13 @@ fn read_fields(
 }
 
 fn read_leaf(
-    instance: &TerminalInstance<'_, '_>,
-    root: TerminalObservationRoot,
+    program: &TerminalProgram<'_>,
+    owner: &terminal_codec::ClosedTypeCatalog,
+    cursor: &terminal_interpreter::TerminalStorageCursor<'_, '_>,
     path: &[Path],
 ) -> Result<BuildTimeValue, String> {
-    closed_types(instance.program())?;
-    match instance
-        .observe_storage(root, path)
+    match cursor
+        .observe(path)
         .map_err(|error| format!("Terminal result contents: {error:?}"))?
     {
         TerminalStorageObservationValue::Bytes(bytes) => {
@@ -697,7 +722,7 @@ fn read_leaf(
         }
         TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
             value, ..
-        }) => scalar_result(instance.program(), value),
+        }) => scalar_result_with_catalog(owner, program, value),
         _ => Err("Terminal result leaf is outside the compiler-owned vocabulary".into()),
     }
 }
