@@ -479,6 +479,33 @@ impl ZeroedLeafSink for ZeroedSelections {
     }
 }
 
+#[derive(Default)]
+struct ZeroedSumPresence {
+    count: usize,
+    has_selection: bool,
+}
+
+impl ZeroedLeafSink for ZeroedSumPresence {
+    fn count(&self) -> usize {
+        self.count
+    }
+
+    fn leaf(&mut self, _: impl FnOnce() -> ZeroedStructuralLeaf) {
+        self.count += 1;
+    }
+
+    fn selection(
+        &mut self,
+        _: &[StructuralPathSegment],
+        _: StructuralTypeId,
+        _: StructuralCaseId,
+        _: ScalarType,
+    ) {
+        self.count += 1;
+        self.has_selection = true;
+    }
+}
+
 fn zeroed_structural_leaves_impl<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,
@@ -709,6 +736,17 @@ pub(crate) fn zeroed_sum_selections_indexed(
     let mut selections = ZeroedSelections::default();
     walk_zeroed_leaves(index, root, &[], false, None, &mut selections)?;
     Some(selections.selections)
+}
+
+/// Whether `EstablishZeroedStructural` on `root` is valid and establishes at
+/// least one nested sum case. Avoids allocating per-element selection paths.
+pub(crate) fn has_zeroed_sum_selections_indexed(
+    index: &StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> bool {
+    let mut presence = ZeroedSumPresence::default();
+    walk_zeroed_leaves(index, root, &[], false, None, &mut presence).is_some()
+        && presence.has_selection
 }
 
 /// Judge the actual default bytes of each selected carrier. A byte view

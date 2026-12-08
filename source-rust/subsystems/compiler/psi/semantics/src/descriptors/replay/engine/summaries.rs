@@ -726,7 +726,7 @@ impl<'a> Replay<'a> {
                         return None;
                     }
                     self.unknown_contents_type(machine, &returned.location)?;
-                    if cases.excludes_payload(structural_type, &packet.path) {
+                    if cases.excludes_payload(&*self.type_index, structural_type, &packet.path) {
                         continue;
                     }
                     let origins = match self.read(machine, state, &returned.location) {
@@ -794,7 +794,7 @@ impl<'a> Replay<'a> {
                         return None;
                     }
                     if is_empty_case_slot(&origins)
-                        && cases.excludes_payload(structural_type, &slot.path)
+                        && cases.excludes_payload(&*self.type_index, structural_type, &slot.path)
                     {
                         continue;
                     }
@@ -812,7 +812,7 @@ impl<'a> Replay<'a> {
                     }
                 }
                 if let Some(accumulated) = &mut result_cases {
-                    accumulated.join(&cases);
+                    accumulated.join(&*self.type_index, &cases);
                 } else {
                     result_cases = Some(cases);
                 }
@@ -822,7 +822,9 @@ impl<'a> Replay<'a> {
                     packet.origins.is_empty()
                         && !result_type
                             .zip(result_cases.as_ref())
-                            .is_some_and(|(ty, cases)| cases.excludes_payload(ty, &packet.path))
+                            .is_some_and(|(ty, cases)| {
+                                cases.excludes_payload(&*self.type_index, ty, &packet.path)
+                            })
                 })
             }) {
                 return None;
@@ -833,7 +835,9 @@ impl<'a> Replay<'a> {
                 if slot.origins.is_empty() {
                     if !result_type
                         .zip(result_cases.as_ref())
-                        .is_some_and(|(ty, cases)| cases.excludes_payload(ty, &slot.path))
+                        .is_some_and(|(ty, cases)| {
+                            cases.excludes_payload(&*self.type_index, ty, &slot.path)
+                        })
                     {
                         return None;
                     }

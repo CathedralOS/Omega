@@ -342,6 +342,7 @@ fn adapt<'a>(
         place_types: Default::default(),
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),

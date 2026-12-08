@@ -183,10 +183,11 @@ pub fn reference_result_contents(
             .map(|position| packets[position])
             .ok_or("unknown result contents lost their custody packet")?;
         if packet.origins.is_empty() {
-            if contents
-                .case_facts
-                .excludes_payload(result.structural_type, &packet.path)
-            {
+            if contents.case_facts.excludes_payload(
+                types.iter(),
+                result.structural_type,
+                &packet.path,
+            ) {
                 continue;
             }
             return Err("unknown result contents repeat or omit their origins");

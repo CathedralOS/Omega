@@ -694,7 +694,11 @@ pub(super) fn sort_and_merge_assigned(assigned: &mut Vec<(DescriptorLocation, Va
     }
 }
 
-pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
+pub(super) fn merge_state<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    existing: &mut State,
+    incoming: &State,
+) -> bool {
     if Arc::ptr_eq(&existing.slots, &incoming.slots)
         && Arc::ptr_eq(&existing.arrival_backing, &incoming.arrival_backing)
         && Arc::ptr_eq(&existing.cases, &incoming.cases)
@@ -708,7 +712,7 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
     let prior_cases =
         (!Arc::ptr_eq(&existing.slots, &incoming.slots)).then(|| Arc::clone(&existing.cases));
     if !existing.cases.is_empty() && !Arc::ptr_eq(&existing.cases, &incoming.cases) {
-        let cases = super::super::case_flow::join(&existing.cases, &incoming.cases);
+        let cases = super::super::case_flow::join(types.clone(), &existing.cases, &incoming.cases);
         if cases != *existing.cases {
             existing.cases = Arc::new(cases);
             changed = true;
@@ -770,12 +774,14 @@ pub(super) fn merge_state(existing: &mut State, incoming: &State) -> bool {
     }
     if let Some(prior_cases) = prior_cases {
         changed |= merge_slots(
+            types.clone(),
             &mut existing.slots,
             &incoming.slots,
             Some((&prior_cases, &incoming.cases)),
         );
     }
     changed |= merge_slots(
+        types,
         &mut existing.arrival_backing,
         &incoming.arrival_backing,
         None,
@@ -790,7 +796,8 @@ pub(super) fn is_empty_case_slot(origins: &OriginSet) -> bool {
         )
 }
 
-pub(super) fn merge_slots(
+pub(super) fn merge_slots<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     existing: &mut Arc<Slots>,
     incoming: &Arc<Slots>,
     cases: Option<(
@@ -816,11 +823,15 @@ pub(super) fn merge_slots(
                 (_, Some((value, None))) => Arc::clone(value),
                 (Some(left), Some((value, Some(right)))) => {
                     if is_empty_case_slot(left)
-                        && cases.is_some_and(|(before, _)| before.excludes_payload(location))
+                        && cases.is_some_and(|(before, _)| {
+                            before.excludes_payload(types.clone(), location)
+                        })
                     {
                         Arc::clone(value)
                     } else if (is_empty_case_slot(right)
-                        && cases.is_some_and(|(_, incoming)| incoming.excludes_payload(location)))
+                        && cases.is_some_and(|(_, incoming)| {
+                            incoming.excludes_payload(types.clone(), location)
+                        }))
                         || right.is_subset(left)
                     {
                         return;

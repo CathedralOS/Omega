@@ -78,6 +78,7 @@ fn forked_history(branches: &[u64]) -> (DescriptorMachine, PayloadMembershipCont
         scalar_payload_writes: BTreeMap::new(),
         payload_invalidations: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         private_storage: Default::default(),
         unresolved_contents_writes: BTreeSet::new(),

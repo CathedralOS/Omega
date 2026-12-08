@@ -198,6 +198,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         entry: positions[0],
         flow: flow.clone(),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
@@ -521,7 +522,7 @@ fn equal_input_states_still_materialize_incoming_contents_at_join() {
         .contents_mut()
         .insert(query.clone(), Some(original.clone()));
     let mut joined = before.clone();
-    assert!(merge_state(&mut joined, &before));
+    assert!(merge_state(std::iter::empty(), &mut joined, &before));
     let mut expected = original.clone();
     expected.insert(Origin::IncomingContents(
         query.clone(),
@@ -529,7 +530,7 @@ fn equal_input_states_still_materialize_incoming_contents_at_join() {
     ));
     assert_eq!(joined.contents.get(&query), Some(&Some(expected)));
     assert_eq!(before.contents.get(&query), Some(&Some(original)));
-    assert!(!merge_state(&mut joined, &before));
+    assert!(!merge_state(std::iter::empty(), &mut joined, &before));
 }
 #[test]
 fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
@@ -596,7 +597,7 @@ fn ordered_slot_join_preserves_absence_unknown_and_captured_origins() {
                     expected.slots_mut().insert(key, value);
                 }
                 let expected_changed = expected != snapshot;
-                let changed = merge_state(&mut before, &incoming);
+                let changed = merge_state(std::iter::empty(), &mut before, &incoming);
                 assert_eq!(changed, expected_changed);
                 assert_eq!(before.slots, expected.slots);
                 assert_eq!(before.contents_invalidated, expected.contents_invalidated);
@@ -626,7 +627,7 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     assert_eq!(Arc::strong_count(&existing.slots), 1);
     assert_eq!(Arc::weak_count(&existing.slots), 0);
     let unique_map = Arc::as_ptr(&existing.slots);
-    assert!(merge_state(&mut existing, &incoming));
+    assert!(merge_state(std::iter::empty(), &mut existing, &incoming));
     assert_eq!(Arc::as_ptr(&existing.slots), unique_map);
     assert_eq!(
         existing.slots.get(&location(64)),
@@ -637,14 +638,14 @@ fn join_slot_updates_release_only_the_scratch_snapshot_before_writing() {
     );
     let retained = existing.clone();
     incoming.slots = Arc::new((*existing.slots).clone());
-    assert!(!merge_state(&mut existing, &incoming));
+    assert!(!merge_state(std::iter::empty(), &mut existing, &incoming));
     assert!(Arc::ptr_eq(&existing.slots, &retained.slots));
     let original_slots = (*retained.slots).clone();
     incoming.slots_mut().insert(
         location(64),
         Some(OriginSet::from([Origin::Storage(location(201))])),
     );
-    assert!(merge_state(&mut existing, &incoming));
+    assert!(merge_state(std::iter::empty(), &mut existing, &incoming));
     assert!(!Arc::ptr_eq(&existing.slots, &retained.slots));
     assert_eq!(*retained.slots, original_slots);
     // Every unchanged origin set on the edited page stays shared with
@@ -718,6 +719,7 @@ fn bare_machine(
         entry,
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
@@ -3297,7 +3299,11 @@ fn check_indexed_arrival_capture(contents_available: bool) {
     let mut missing = after.clone();
     Arc::make_mut(&mut missing.arrival_backing).insert(captured.clone(), None);
     let mut joined_missing = after.clone();
-    assert!(merge_state(&mut joined_missing, &missing));
+    assert!(merge_state(
+        std::iter::empty(),
+        &mut joined_missing,
+        &missing
+    ));
     assert!(
         replay
             .resolve_storage(&graph[0], &joined_missing, &captured, None)

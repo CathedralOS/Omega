@@ -223,10 +223,11 @@ impl<'a> DescriptorAnalysis<'a> {
                     .ok_or_else(incomplete_step)?;
                 step.definitions.push(destination.clone());
                 if packet.origins.is_empty() {
-                    if !summary
-                        .result_cases
-                        .excludes_payload(result_type, &packet.path)
-                    {
+                    if !summary.result_cases.excludes_payload(
+                        &*self.replay.type_index,
+                        result_type,
+                        &packet.path,
+                    ) {
                         return Err(incomplete_step());
                     }
                     continue;

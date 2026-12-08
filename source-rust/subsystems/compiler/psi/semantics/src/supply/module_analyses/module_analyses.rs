@@ -34,19 +34,23 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use semantic_vocabulary::{MachineId, PlaceId, StructuralCaseId, StructuralTypeId};
+use semantic_vocabulary::{MachineId, StructuralTypeId};
+#[cfg(test)]
+use semantic_vocabulary::{PlaceId, StructuralCaseId};
 use terminal_psi::{StructuralTypeDeclaration, TerminalMachine, TerminalModule};
 
 use crate::callable_values::{
     BoundCallableValues, CallableBoundaryImplementation, CallableValuePreparationError,
     CallableValueProgram, CallableValueRows, CallableValueView, ReachedBoundaryCalls,
 };
-use crate::descriptors::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPathSegment, StructuralTypeIndex,
-};
+use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
+#[cfg(test)]
+use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPathSegment};
+#[cfg(test)]
+use crate::descriptors::descriptor_results::DescriptorCasePredicate;
 use crate::descriptors::descriptor_results::{
-    DescriptorAnalysis, DescriptorCasePredicate, DescriptorGraphError, DescriptorInvocationTarget,
-    DescriptorMachine, DescriptorSlotKind, GenericCallInputs, ModuleSummaries, terminal_flow,
+    DescriptorAnalysis, DescriptorGraphError, DescriptorInvocationTarget, DescriptorMachine,
+    DescriptorSlotKind, GenericCallInputs, ModuleSummaries, terminal_flow,
 };
 use crate::synchronous_calls::SynchronousCallGraph;
 
@@ -187,34 +191,48 @@ impl MachineSlots {
     }
 }
 
+#[cfg(test)]
 type ZeroedCaseRows = Vec<(Vec<DescriptorPathSegment>, StructuralCaseId)>;
 
-/// The case each zeroed sum starts in, resolved once per structural type.
+/// Whether each zeroed structural type establishes any sum cases, resolved
+/// once per type.
 ///
-/// The resolved paths do not depend on the root place, so the first request
-/// for a type fills its row and every later root reuses it. Rows fill through
-/// `OnceLock`, so threads that share the bundle may ask concurrently.
+/// Rows fill through `OnceLock`, so threads that share the bundle may ask
+/// concurrently.
 pub(crate) struct ReusableZeroedCases {
     types: crate::descriptor_lifetimes::locations::ReusableStructuralTypeIndex,
+    #[cfg(test)]
     by_position: Box<[OnceLock<ZeroedCaseRows>]>,
+    has_cases: Box<[OnceLock<bool>]>,
 }
 
 pub(crate) struct ZeroedCases<'m> {
     types: StructuralTypeIndex<'m>,
+    #[cfg(test)]
     by_position: Box<[OnceLock<ZeroedCaseRows>]>,
+    has_cases: Box<[OnceLock<bool>]>,
 }
 
 impl<'m> ZeroedCases<'m> {
     pub(crate) fn new(types: &'m [StructuralTypeDeclaration]) -> Self {
         let types = StructuralTypeIndex::new(types);
+        #[cfg(test)]
         let by_position = (0..types.len()).map(|_| OnceLock::new()).collect();
-        Self { types, by_position }
+        let has_cases = (0..types.len()).map(|_| OnceLock::new()).collect();
+        Self {
+            types,
+            #[cfg(test)]
+            by_position,
+            has_cases,
+        }
     }
 
     pub(crate) fn into_reusable(self) -> ReusableZeroedCases {
         ReusableZeroedCases {
             types: self.types.into_reusable(),
+            #[cfg(test)]
             by_position: self.by_position,
+            has_cases: self.has_cases,
         }
     }
 
@@ -222,12 +240,14 @@ impl<'m> ZeroedCases<'m> {
         types: &'m [StructuralTypeDeclaration],
         carried: ReusableZeroedCases,
     ) -> Self {
-        if types.len() != carried.by_position.len() {
+        if types.len() != carried.has_cases.len() {
             return Self::new(types);
         }
         Self {
             types: StructuralTypeIndex::from_reusable(types, carried.types),
+            #[cfg(test)]
             by_position: carried.by_position,
+            has_cases: carried.has_cases,
         }
     }
 
@@ -235,6 +255,23 @@ impl<'m> ZeroedCases<'m> {
         &self.types
     }
 
+    pub(crate) fn has_zeroed_cases(&self, structural_type: StructuralTypeId) -> bool {
+        let Some(row) = self
+            .types
+            .unique_position(structural_type)
+            .and_then(|position| self.has_cases.get(position))
+        else {
+            return false;
+        };
+        *row.get_or_init(|| {
+            crate::structural::zeroed_structural::has_zeroed_sum_selections_indexed(
+                &self.types,
+                structural_type,
+            )
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn predicates_for(
         &self,
         root: PlaceId,
@@ -260,6 +297,7 @@ impl<'m> ZeroedCases<'m> {
             .collect()
     }
 
+    #[cfg(test)]
     fn selected_paths(&self, root: PlaceId, structural_type: StructuralTypeId) -> ZeroedCaseRows {
         let Some(selections) = crate::structural::zeroed_structural::zeroed_sum_selections_indexed(
             &self.types,
