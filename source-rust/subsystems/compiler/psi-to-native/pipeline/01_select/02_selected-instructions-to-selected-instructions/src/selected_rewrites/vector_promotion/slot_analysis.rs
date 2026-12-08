@@ -350,3 +350,146 @@ pub(super) fn analyze_non_escaping_slots(
         structural_edge_written_slots,
     }
 }
+
+/// Clear `EdgeTransferContinuation` `structural_bindings` whose destination slot
+/// is prunable and no longer has any memory accesses (reads, writes, or
+/// non-address uses) anywhere in the function. `EdgeTransfer` blocks already
+/// materialized their copies as explicit instructions; once vector promotion and
+/// dead-store elimination remove those instructions, keeping the stale binding
+/// pins both the source `FrameAddress` register and the dead parameter slot in
+/// `local_storage_slots`.
+pub(super) fn clear_dead_edge_transfer_structural_bindings(
+    function: &mut SelectedFunction,
+    non_escaping_slots: &HashSet<LocalStorageSlotId>,
+    frame_slot_ptr: &HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)>,
+) -> bool {
+    let mut accessed_slots: HashSet<LocalStorageSlotId> = HashSet::new();
+    for record in &function.normalized_foreign_calls {
+        if let Some((operation, result)) = record
+            .call
+            .result
+            .structural_home()
+            .and_then(|home| home.operation_result())
+        {
+            accessed_slots.insert(LocalStorageSlotId::Structural {
+                operation,
+                place: result.place,
+            });
+        }
+    }
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            match &inst.kind {
+                SelectedInstructionKind::FrameAddress { .. }
+                | SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::AddressOffset { .. } => {}
+                SelectedInstructionKind::HostedReadByte { slot }
+                | SelectedInstructionKind::HostedWriteByteI32 { slot }
+                | SelectedInstructionKind::SaveFloatingControl { slot }
+                | SelectedInstructionKind::RestoreFloatingControl { slot } => {
+                    accessed_slots.insert(*slot);
+                }
+                _ => {
+                    if let Some((FrameStorageSlotId::Local(s), ..)) =
+                        direct_frame_access(&inst.kind)
+                    {
+                        accessed_slots.insert(s);
+                    }
+                    for op in &inst.operands {
+                        if !matches!(op.access, RegisterOperandAccess::Def)
+                            && let Some(&(FrameStorageSlotId::Local(s), _)) =
+                                frame_slot_ptr.get(&op.virtual_register)
+                        {
+                            accessed_slots.insert(s);
+                        }
+                    }
+                }
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        for op in &term.operands {
+            if let Some(&(FrameStorageSlotId::Local(s), _)) =
+                frame_slot_ptr.get(&op.virtual_register)
+            {
+                accessed_slots.insert(s);
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(case) = &succ.structural_case
+                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                    case.source
+            {
+                accessed_slots.insert(slot);
+            }
+            if !matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+                for sb in &succ.structural_bindings {
+                    match sb.transport {
+                        selected_instructions::SelectedStructuralTransport::Address {
+                            base,
+                            destination,
+                            ..
+                        }
+                        | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                            base,
+                            destination,
+                            ..
+                        } => {
+                            accessed_slots.insert(destination);
+                            if let selected_instructions::SelectedAddressBase::Local(s) = base {
+                                accessed_slots.insert(s);
+                            }
+                        }
+                        selected_instructions::SelectedStructuralTransport::WholeValue {
+                            destination,
+                            ..
+                        } => {
+                            accessed_slots.insert(destination);
+                        }
+                        selected_instructions::SelectedStructuralTransport::Unused => {}
+                    }
+                }
+            }
+        }
+    }
+
+    let mut changed = false;
+    for block in &mut function.blocks {
+        for succ in selected_instructions::terminator_successors_mut(&mut block.terminator) {
+            if !matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+                continue;
+            }
+            for sb in &mut succ.structural_bindings {
+                let dest = match sb.transport {
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue {
+                        destination,
+                        ..
+                    } => destination,
+                    selected_instructions::SelectedStructuralTransport::Unused => continue,
+                };
+                let is_prunable_slot = matches!(
+                    dest,
+                    LocalStorageSlotId::Structural { .. }
+                        | LocalStorageSlotId::StructuralParameter { .. }
+                        | LocalStorageSlotId::StructuralBlockParameter { .. }
+                        | LocalStorageSlotId::EdgeSnapshot { .. }
+                        | LocalStorageSlotId::Inlined { .. }
+                );
+                if (non_escaping_slots.contains(&dest) || is_prunable_slot)
+                    && !accessed_slots.contains(&dest)
+                {
+                    sb.transport = selected_instructions::SelectedStructuralTransport::Unused;
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
+}

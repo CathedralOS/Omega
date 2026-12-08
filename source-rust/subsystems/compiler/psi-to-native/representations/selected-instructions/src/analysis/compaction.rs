@@ -128,7 +128,11 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
     function.local_storage_slots.retain(|slot| {
         !matches!(
             slot.id,
-            LocalStorageSlotId::Structural { .. } | LocalStorageSlotId::Inlined { .. }
+            LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
+                | LocalStorageSlotId::StructuralBlockParameter { .. }
+                | LocalStorageSlotId::EdgeSnapshot { .. }
+                | LocalStorageSlotId::Inlined { .. }
         ) || live_slots.contains(&slot.id)
     });
 

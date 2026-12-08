@@ -2406,6 +2406,13 @@ pub(super) fn dce_and_copy_prop(
         ) {
             changed = true;
         }
+        if slot_analysis::clear_dead_edge_transfer_structural_bindings(
+            function,
+            non_escaping_slots,
+            &frame_slot_ptr,
+        ) {
+            changed = true;
+        }
 
         if !changed {
             break;

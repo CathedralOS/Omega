@@ -190,7 +190,7 @@ machine build(builder: @mutable BuildPlan) {
         assert!(disasm.status.success());
         let text = String::from_utf8_lossy(&disasm.stdout);
         // Locate `sum5_i16x8` by its 4 `add.8h` instructions operating directly on `v0..v4`
-        // without any `fmov` or `mov.d` round-trips.
+        // without any `fmov`, `mov.d`, stack frame (`sub sp`), or dead `FrameAddress` (`sp`).
         let mut found_clean_sum5 = false;
         for section in text.split("_omega_terminal_machine_").skip(1) {
             let add8h_count = section.matches("add.8h").count();
@@ -199,6 +199,8 @@ machine build(builder: @mutable BuildPlan) {
                 && section.contains("v4")
                 && !section.contains("fmov")
                 && !section.contains("mov.d")
+                && !section.contains("sub\tsp, sp")
+                && !section.contains(", sp")
             {
                 found_clean_sum5 = true;
                 break;
@@ -206,7 +208,142 @@ machine build(builder: @mutable BuildPlan) {
         }
         assert!(
             found_clean_sum5,
-            "expected a non-inlined sum5_i16x8 passing v0..v4 directly without fmov/mov.d:\n{text}"
+            "expected a non-inlined sum5_i16x8 passing v0..v4 directly with 0-byte stack frame and 0 dead FrameAddress:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}
+
+#[test]
+fn splat_store_to_struct_field_emits_broadcast_and_packed_store128() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {system}/simd/simd.omg;
+use {system}/simd/i16x8.omg;
+
+data VecThresh {
+    alpha_v: |simd|::Lanes<i16, 8>;
+    beta_v: |simd|::Lanes<i16, 8>;
+}
+
+machine fill_vec_thresh(n: u64, a: i16, b: i16, out: @mutable VecThresh)
+terminates? {
+    out.alpha_v = |i16x8|::splat(a);
+    out.beta_v = |simd|::Lanes::<i16, 8> { values: [b, b, b, b, b, b, b, b] };
+    transition n == 0u64 {
+        true -> {},
+        false -> fill_vec_thresh(n - 1u64, a, b, out)
+    }
+}
+
+public machine main()
+terminates? reaches |process_exit|::ProcessExit {
+    mutable t: VecThresh = VecThresh {
+        alpha_v: |i16x8|::splat(0i16),
+        beta_v: |i16x8|::splat(0i16)
+    };
+    fill_vec_thresh(1u64, 17i16, -23i16, @mutable t);
+    let ok: bool =
+        t.alpha_v.values[0] == 17i16
+        && t.alpha_v.values[7] == 17i16
+        && t.beta_v.values[0] == -23i16
+        && t.beta_v.values[7] == -23i16;
+    transition ok {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "splat_store_struct_field" };
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "splat-store-struct-field",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        let mut found_clean_fill = false;
+        for section in text.split("_omega_terminal_machine_").skip(1) {
+            if section.matches("dup.8h").count() == 2
+                && section.matches("str\tq").count() == 2
+                && !section.contains("strh")
+                && !section.contains("sub\tsp, sp")
+            {
+                found_clean_fill = true;
+                break;
+            }
+        }
+        assert!(
+            found_clean_fill,
+            "expected fill_vec_thresh to emit 2x dup.8h + 2x str q with 0 strh and 0-byte stack frame:\n{text}"
         );
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let bin = scratch.path().join("out-linux-x86_64/omega-program");

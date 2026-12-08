@@ -2387,3 +2387,389 @@ fn promotes_local_gpr_splat_for_1_2_4_8_byte_lanes_to_packed_broadcast_gpr() {
         }
     }
 }
+
+#[test]
+fn coalesces_gpr_splat_external_store_pair_to_broadcast_and_packed_store128() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let ret_key = keys.return_unit;
+        let frame_row = env.constraint(frame_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let gpr_class = frame_row.operands[0].class;
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  constraint: RegisterConstraintKey,
+                  row: &register_model::RegisterInstructionConstraint,
+                  ops: &[VirtualRegisterId]| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint,
+                operands: ops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| op_from(row, i, v))
+                    .collect(),
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        for lane_bytes in [1u8, 2u8, 4u8, 8u8] {
+            let scalar_in = VirtualRegisterId(0);
+            let out_ptr = VirtualRegisterId(1);
+            let slot_ptr = VirtualRegisterId(2);
+            let lo_val = VirtualRegisterId(3);
+            let hi_val = VirtualRegisterId(4);
+            let slot = LocalStorageSlotId::Structural {
+                operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            };
+
+            let mut vregs: Vec<VirtualRegister> = [scalar_in, out_ptr]
+                .into_iter()
+                .enumerate()
+                .map(|(i, id)| VirtualRegister {
+                    id,
+                    scalar_type: i64_ty(),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(i as u64 + 1).unwrap(),
+                        parameter_index: i,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+                .collect();
+
+            let mut insts = vec![mk(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[slot_ptr],
+            )];
+            vregs.push(VirtualRegister {
+                id: slot_ptr,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            let mut next_id = 1u32;
+            let count = 16 / u32::from(lane_bytes);
+            for lane in 0..count {
+                insts.push(mk(
+                    next_id,
+                    SelectedInstructionKind::Store {
+                        byte_offset: lane * u32::from(lane_bytes),
+                        byte_size: lane_bytes,
+                    },
+                    store_key,
+                    store_row,
+                    &[slot_ptr, scalar_in],
+                ));
+                next_id += 1;
+            }
+            let load_lo_id = SelectedInstructionId(next_id);
+            insts.push(mk(
+                next_id,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[slot_ptr, lo_val],
+            ));
+            next_id += 1;
+            insts.push(mk(
+                next_id,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, lo_val],
+            ));
+            next_id += 1;
+            let load_hi_id = SelectedInstructionId(next_id);
+            insts.push(mk(
+                next_id,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                load64_key,
+                load64_row,
+                &[slot_ptr, hi_val],
+            ));
+            next_id += 1;
+            insts.push(mk(
+                next_id,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[out_ptr, hi_val],
+            ));
+            next_id += 1;
+
+            vregs.push(VirtualRegister {
+                id: lo_val,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_lo_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+            vregs.push(VirtualRegister {
+                id: hi_val,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load_hi_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+
+            let mut func = base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 16,
+                    alignment: 16,
+                }],
+                vregs,
+                insts,
+                SelectedInstructionId(next_id),
+                ret_key,
+            );
+            promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+            let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+            assert!(
+                kinds.contains(&SelectedInstructionKind::PackedBroadcastGpr { lane_bytes }),
+                "{target:?} lane_bytes={lane_bytes}: expected PackedBroadcastGpr({lane_bytes}): kinds={kinds:?}"
+            );
+            assert!(
+                kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+                "{target:?} lane_bytes={lane_bytes}: expected PackedStore128(0): kinds={kinds:?}"
+            );
+            assert!(
+                !kinds.iter().any(|k| matches!(
+                    k,
+                    SelectedInstructionKind::Store { .. }
+                        | SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::FrameAddress { .. }
+                )),
+                "{target:?} lane_bytes={lane_bytes}: expected all local stores, loads, and frame addresses eliminated: kinds={kinds:?}"
+            );
+            assert!(
+                func.local_storage_slots.is_empty(),
+                "{target:?} lane_bytes={lane_bytes}: expected dead local slot pruned: slots={:?}",
+                func.local_storage_slots
+            );
+        }
+    }
+}
+
+#[test]
+fn prunes_dead_structural_parameter_slot_and_edge_transfer_frame_address() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let frame_key = keys.frame_address.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let jump_key = keys.jump;
+    let ret_key = keys.return_unit;
+    let frame_row = env.constraint(frame_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let jump_row = env.constraint(jump_key).unwrap();
+    let ret_row = env.constraint(ret_key).unwrap();
+    let gpr_class = frame_row.operands[0].class;
+    let vec_class = store128_row.operands[1].class;
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              constraint: RegisterConstraintKey,
+              row: &register_model::RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+
+    let param_place = semantic_vocabulary::PlaceId::new(10).unwrap();
+    let block_param_place = semantic_vocabulary::PlaceId::new(11).unwrap();
+    let block2 = semantic_vocabulary::BlockId::new(2).unwrap();
+    let edge1 = semantic_vocabulary::EdgeId::new(1).unwrap();
+    let param_slot = LocalStorageSlotId::StructuralParameter { place: param_place };
+    let block_param_slot = LocalStorageSlotId::StructuralBlockParameter {
+        block: block2,
+        place: block_param_place,
+    };
+
+    let vec_in = VirtualRegisterId(0);
+    let param_ptr = VirtualRegisterId(1);
+
+    let vregs = vec![
+        VirtualRegister {
+            id: vec_in,
+            scalar_type: packed_vector_scalar_type(),
+            class: vec_class,
+            origin: VirtualRegisterOrigin::StructuralParameter {
+                place: param_place,
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: param_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let entry_block = SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::EdgeTransfer {
+            edge: edge1,
+            target: block2,
+        },
+        instructions: vec![
+            mk(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(param_slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[param_ptr],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[param_ptr, vec_in],
+            ),
+        ],
+        terminator: SelectedTerminator::Jump {
+            instruction: mk(2, SelectedInstructionKind::Jump, jump_key, jump_row, &[]),
+            successor: selected_instructions::SelectedSuccessor {
+                block: SelectedBlockId(1),
+                psi_edge: Some(edge1),
+                source_target: block2,
+                role: SelectedSuccessorRole::EdgeTransferContinuation,
+                bindings: vec![],
+                structural_bindings: vec![selected_instructions::SelectedStructuralBinding {
+                    semantic: operation_operands::values::AbstractStructuralBinding {
+                        parameter: block_param_place,
+                        argument: terminal_psi::StructuralArgument::whole(
+                            param_place,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        ),
+                    },
+                    transport: selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(param_ptr),
+                        byte_offset: 0,
+                        byte_count: 16,
+                        destination: block_param_slot,
+                    },
+                    source_indices: vec![],
+                }],
+                structural_case: None,
+                work: vec![],
+            },
+        },
+    };
+    let exit_block = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(block2),
+        instructions: vec![],
+        terminator: SelectedTerminator::Return {
+            instruction: mk(
+                3,
+                SelectedInstructionKind::ReturnUnit,
+                ret_key,
+                ret_row,
+                &[],
+            ),
+            psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
+        },
+    };
+
+    let mut func = base_function(
+        vec![
+            SelectedLocalStorageSlot {
+                id: param_slot,
+                byte_size: 16,
+                alignment: 16,
+            },
+            SelectedLocalStorageSlot {
+                id: block_param_slot,
+                byte_size: 16,
+                alignment: 16,
+            },
+        ],
+        vregs,
+        vec![],
+        SelectedInstructionId(4),
+        ret_key,
+    );
+    func.blocks = vec![entry_block, exit_block].into();
+
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    assert!(
+        func.local_storage_slots.is_empty(),
+        "expected dead StructuralParameter and StructuralBlockParameter slots pruned: {:?}",
+        func.local_storage_slots
+    );
+    for block in &func.blocks {
+        assert!(
+            !block
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })),
+            "expected dead FrameAddress eliminated in block {:?}: {:?}",
+            block.id,
+            block.instructions
+        );
+    }
+}
