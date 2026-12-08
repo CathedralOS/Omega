@@ -267,6 +267,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedBitSelectI16x8Reg
         | SelectedInstructionKind::PackedMulI16x8Reg
         | SelectedInstructionKind::PackedTblU8x16Reg
+        | SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
+        | SelectedInstructionKind::PackedTblU8x16RawReg
         | SelectedInstructionKind::PackedBitOrU8x16Reg
         | SelectedInstructionKind::PackedMulI32x4Reg
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
@@ -457,12 +459,15 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ExactMultiplyI64 { .. }
         | SelectedInstructionKind::ExactAddI64Immediate { .. }
         | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+        | SelectedInstructionKind::WrappingAddI64Immediate { .. }
         | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
         | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
         | SelectedInstructionKind::RotateRightI64Immediate { .. }
         | SelectedInstructionKind::BitwiseAndI64Mask { .. }
+        | SelectedInstructionKind::BitwiseAndI64Immediate { .. }
+        | SelectedInstructionKind::BitwiseXorI64Immediate { .. }
         | SelectedInstructionKind::ConditionalBranchNonZero
         | SelectedInstructionKind::ConditionalBranchZero
         | SelectedInstructionKind::BranchIfNonZeroI64

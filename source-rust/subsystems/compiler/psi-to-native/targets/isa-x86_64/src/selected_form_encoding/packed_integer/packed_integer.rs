@@ -2062,6 +2062,75 @@ fn build_validated(
     })
 }
 
+fn encode_indexed32(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let is_load = match kind {
+        Kind::PackedLoad32ZeroExtendIndexed => {
+            check_alt(physical, alternative, Family::PackedLoad32ZeroExtendIndexed)?;
+            true
+        }
+        Kind::PackedStore32Indexed => {
+            check_alt(physical, alternative, Family::PackedStore32Indexed)?;
+            false
+        }
+        _ => return Err(Error::EncodedFormMismatch),
+    };
+    let &[base_id, index_id, vec_id] = operands else {
+        return Err(Error::OperandCountMismatch);
+    };
+    let base = resolve_gpr(physical, base_id)?;
+    let index = resolve_gpr(physical, index_id)?;
+    let xmm = resolve_xmm(physical, vec_id)?;
+    if index == 4 {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let mut bytes = Vec::with_capacity(7);
+    let r_inv = (!(xmm >> 3) & 1) << 7;
+    if index < 8 && base < 8 {
+        bytes.extend_from_slice(&[0xc5, r_inv | 0x79]);
+    } else {
+        let x_inv = (!(index >> 3) & 1) << 6;
+        let b_inv = (!(base >> 3) & 1) << 5;
+        bytes.extend_from_slice(&[0xc4, r_inv | x_inv | b_inv | 0x01, 0x79]);
+    }
+    bytes.push(if is_load { 0x6e } else { 0x7e });
+    let needs_disp8 = (base & 7) == 5;
+    bytes.push((if needs_disp8 { 0x40 } else { 0x00 }) | ((xmm & 7) << 3) | 4);
+    bytes.push((2 << 6) | ((index & 7) << 3) | (base & 7));
+    if needs_disp8 {
+        bytes.push(0);
+    }
+    let spec = PackedSpec {
+        instructions: Vec::new(),
+        reads: if is_load {
+            vec![base_id, index_id]
+        } else {
+            vec![base_id, index_id, vec_id]
+        },
+        writes: if is_load { vec![vec_id] } else { Vec::new() },
+        ext_reads: if is_load { vec![0, 1] } else { vec![0, 1, 2] },
+        ext_writes: if is_load { vec![2] } else { Vec::new() },
+        clobbers: &[],
+        memory: if is_load {
+            MemEff::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            }
+        } else {
+            MemEff::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            }
+        },
+        trap: Trap::MayArchitecturalFaultV1,
+    };
+    build_validated(physical, spec, bytes)
+}
+
 pub(super) fn encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -2070,6 +2139,12 @@ pub(super) fn encode(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     if avx2_vector256::handles(kind) {
         return avx2_vector256::encode(physical, kind, alternative, operands);
+    }
+    if matches!(
+        kind,
+        Kind::PackedLoad32ZeroExtendIndexed | Kind::PackedStore32Indexed
+    ) {
+        return encode_indexed32(physical, kind, alternative, operands);
     }
     let spec = spec(physical, kind, alternative, operands)?;
     let bytes = encode_spec(&spec)?;
@@ -2085,6 +2160,16 @@ pub(super) fn validate(
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     if avx2_vector256::handles(kind) {
         return avx2_vector256::validate(physical, kind, alternative, operands, bytes);
+    }
+    if matches!(
+        kind,
+        Kind::PackedLoad32ZeroExtendIndexed | Kind::PackedStore32Indexed
+    ) {
+        let expected = encode_indexed32(physical, kind, alternative, operands)?;
+        if bytes != expected.bytes() {
+            return Err(Error::EncodedFormMismatch);
+        }
+        return Ok(expected);
     }
     let spec = spec(physical, kind, alternative, operands)?;
     let expected = encode_spec(&spec)?;

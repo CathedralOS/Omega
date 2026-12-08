@@ -199,7 +199,7 @@ pub(crate) fn scale_by_stride(
         let scaled = transport_register(builder, place, byte_offset)?;
         builder.emit(
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: shift_b },
-            builder.constraints.keys.copy_i64,
+            builder.constraints.keys.extend_integer_word,
             &[index_register, scaled],
             scale_provenance,
         )?;

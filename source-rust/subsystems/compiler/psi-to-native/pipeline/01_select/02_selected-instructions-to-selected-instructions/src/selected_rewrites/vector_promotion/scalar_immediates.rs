@@ -16,12 +16,14 @@ pub(super) fn fold_scalar_immediates(
 ) {
     let mat_row = environment.constraint(keys.materialize_i64);
     let copy_row = environment.constraint(keys.copy_i64);
+    let ext_row = environment.constraint(keys.extend_integer_word);
     let ao_key = keys.address_offset;
     let ao_row = ao_key.and_then(|k| environment.constraint(k));
     let add_imm_row = environment.constraint(keys.add_i64_immediate);
     let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
     let cmp0_row = environment.constraint(keys.compare_i64_zero);
     let cmp_imm_row = environment.constraint(keys.compare_i64_immediate);
+    let is_x86_64 = environment.physical().model().architecture == target::Architecture::X86_64;
 
     let is_untied = |row: &RegisterInstructionConstraint, expected_len: usize| -> bool {
         row.operands.len() == expected_len
@@ -93,6 +95,7 @@ pub(super) fn fold_scalar_immediates(
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         let mut consts: HashMap<VirtualRegisterId, u64> = HashMap::new();
+        let mut clean_bits: HashMap<VirtualRegisterId, u8> = HashMap::new();
         let mut u8_clean: HashSet<VirtualRegisterId> = HashSet::new();
         let mut u16_clean: HashSet<VirtualRegisterId> = HashSet::new();
         let mut u32_clean: HashSet<VirtualRegisterId> = HashSet::new();
@@ -148,10 +151,12 @@ pub(super) fn fold_scalar_immediates(
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
                         if !multi_def_vregs.contains(&dst)
                             && let Some(v) = integer_value_to_u64(value)
                         {
                             consts.insert(dst, v);
+                            clean_bits.insert(dst, (64 - v.leading_zeros()) as u8);
                             if v <= 0xff {
                                 u8_clean.insert(dst);
                             }
@@ -172,11 +177,15 @@ pub(super) fn fold_scalar_immediates(
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
                             if let Some(&v) = consts.get(&src) {
                                 consts.insert(dst, v);
                             } else {
                                 consts.remove(&dst);
+                            }
+                            if let Some(&b) = clean_bits.get(&src) {
+                                clean_bits.insert(dst, b);
                             }
                             if let Some(&lin) = linear_offset.get(&src) {
                                 linear_offset.insert(dst, lin);
@@ -212,7 +221,37 @@ pub(super) fn fold_scalar_immediates(
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
+                        if let Some(&c) = consts.get(&src)
+                            && let Some(row) = mat_row
+                            && is_untied(row, 1)
+                        {
+                            let val = c.wrapping_add(u64::from(byte_offset));
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                            continue;
+                        }
                         if !multi_def_vregs.contains(&dst) && !multi_def_vregs.contains(&src) {
                             let (root, base_off) =
                                 linear_offset.get(&src).copied().unwrap_or((src, 0));
@@ -231,7 +270,37 @@ pub(super) fn fold_scalar_immediates(
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
                         linear_offset.remove(&dst);
+                        if let (Some(&c), Some(imm), Some(row)) =
+                            (consts.get(&src), integer_value_to_u64(immediate), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c.wrapping_add(imm);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                            continue;
+                        }
                         if !multi_def_vregs.contains(&dst)
                             && !multi_def_vregs.contains(&src)
                             && let Some(imm) = integer_value_to_u64(immediate)
@@ -244,7 +313,439 @@ pub(super) fn fold_scalar_immediates(
                         }
                         continue;
                     }
+                    SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(imm), Some(row)) =
+                            (consts.get(&src), integer_value_to_u64(immediate), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c.wrapping_sub(imm);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift }
+                        if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c.wrapping_shl(u32::from(shift));
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift }
+                        if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c.wrapping_shr(u32::from(shift));
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        } else if !multi_def_vregs.contains(&dst) {
+                            let rem = 64u8.saturating_sub(shift);
+                            let src_bits = clean_bits.get(&src).copied().unwrap_or(64);
+                            let out_bits = src_bits.saturating_sub(shift).min(rem);
+                            clean_bits.insert(dst, out_bits);
+                            if out_bits <= 8 {
+                                u8_clean.insert(dst);
+                            }
+                            if out_bits <= 16 {
+                                u16_clean.insert(dst);
+                            }
+                            if out_bits <= 32 {
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ShiftRightI64Immediate { shift }
+                        if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = ((c as i64).wrapping_shr(u32::from(shift))) as u64;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::RotateRightI64Immediate { shift }
+                        if inst.operands.len() == 2 && (1..=63).contains(&shift) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c.rotate_right(u32::from(shift));
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c.wrapping_add(i64::from(offset) as u64);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::BitwiseAndI64Immediate { mask }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let mask_u64 = i64::from(mask) as u64;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c & mask_u64;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        } else if !multi_def_vregs.contains(&dst) && mask >= 0 {
+                            clean_bits.insert(dst, (64 - mask_u64.leading_zeros()) as u8);
+                            if mask_u64 <= 0xff {
+                                u8_clean.insert(dst);
+                            }
+                            if mask_u64 <= 0xffff {
+                                u16_clean.insert(dst);
+                            }
+                            if mask_u64 <= 0xffff_ffff {
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::BitwiseXorI64Immediate { mask }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let mask_u64 = i64::from(mask) as u64;
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c ^ mask_u64;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::BitwiseAndI64Mask { width }
+                        if inst.operands.len() == 2 && (1..=63).contains(&width) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let mask = (1u64 << width) - 1;
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c & mask;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            consts.remove(&dst);
+                            u8_clean.remove(&dst);
+                            u16_clean.remove(&dst);
+                            u32_clean.remove(&dst);
+                            clean_bits.remove(&dst);
+                            linear_offset.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                            continue;
+                        }
+                        if clean_bits.get(&src).is_some_and(|&b| b <= width)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[src, dst],
+                            );
+                        } else if matches!(width, 8 | 16 | 32)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            let zext = match width {
+                                8 => SelectedInstructionKind::ZeroExtendU8,
+                                16 => SelectedInstructionKind::ZeroExtendU16,
+                                _ => SelectedInstructionKind::ZeroExtendU32,
+                            };
+                            rewrite(inst, zext, keys.copy_i64, row, &[src, dst]);
+                        }
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        clean_bits.remove(&dst);
+                        linear_offset.remove(&dst);
+                        if !multi_def_vregs.contains(&dst) {
+                            let out_bits = clean_bits.get(&src).copied().unwrap_or(64).min(width);
+                            clean_bits.insert(dst, out_bits);
+                            if out_bits <= 8 {
+                                u8_clean.insert(dst);
+                            }
+                            if out_bits <= 16 {
+                                u16_clean.insert(dst);
+                            }
+                            if out_bits <= 32 {
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
                     SelectedInstructionKind::Load8 { .. }
+                    | SelectedInstructionKind::Load8Frame { .. }
                     | SelectedInstructionKind::Load8Indexed => {
                         if let Some(dst_op) = inst
                             .operands
@@ -253,7 +754,9 @@ pub(super) fn fold_scalar_immediates(
                         {
                             let dst = dst_op.virtual_register;
                             consts.remove(&dst);
+                            clean_bits.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
+                                clean_bits.insert(dst, 8);
                                 u8_clean.insert(dst);
                                 u16_clean.insert(dst);
                                 u32_clean.insert(dst);
@@ -262,6 +765,7 @@ pub(super) fn fold_scalar_immediates(
                         continue;
                     }
                     SelectedInstructionKind::Load16 { .. }
+                    | SelectedInstructionKind::Load16Frame { .. }
                     | SelectedInstructionKind::Load16Indexed => {
                         if let Some(dst_op) = inst
                             .operands
@@ -270,8 +774,10 @@ pub(super) fn fold_scalar_immediates(
                         {
                             let dst = dst_op.virtual_register;
                             consts.remove(&dst);
+                            clean_bits.remove(&dst);
                             u8_clean.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
+                                clean_bits.insert(dst, 16);
                                 u16_clean.insert(dst);
                                 u32_clean.insert(dst);
                             }
@@ -279,6 +785,7 @@ pub(super) fn fold_scalar_immediates(
                         continue;
                     }
                     SelectedInstructionKind::Load32 { .. }
+                    | SelectedInstructionKind::Load32Frame { .. }
                     | SelectedInstructionKind::Load32Indexed => {
                         if let Some(dst_op) = inst
                             .operands
@@ -287,9 +794,11 @@ pub(super) fn fold_scalar_immediates(
                         {
                             let dst = dst_op.virtual_register;
                             consts.remove(&dst);
+                            clean_bits.remove(&dst);
                             u8_clean.remove(&dst);
                             u16_clean.remove(&dst);
                             if !multi_def_vregs.contains(&dst) {
+                                clean_bits.insert(dst, 32);
                                 u32_clean.insert(dst);
                             }
                         }
@@ -298,6 +807,28 @@ pub(super) fn fold_scalar_immediates(
                     SelectedInstructionKind::ZeroExtendU8 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c & 0xff;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                u8_clean.insert(dst);
+                                u16_clean.insert(dst);
+                                u32_clean.insert(dst);
+                            }
+                            continue;
+                        }
                         if u8_clean.contains(&src)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
@@ -311,7 +842,10 @@ pub(super) fn fold_scalar_immediates(
                             );
                         }
                         consts.remove(&dst);
+                        clean_bits.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
+                            clean_bits
+                                .insert(dst, clean_bits.get(&src).copied().unwrap_or(8).min(8));
                             u8_clean.insert(dst);
                             u16_clean.insert(dst);
                             u32_clean.insert(dst);
@@ -321,6 +855,30 @@ pub(super) fn fold_scalar_immediates(
                     SelectedInstructionKind::ZeroExtendU16 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c & 0xffff;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                u16_clean.insert(dst);
+                                u32_clean.insert(dst);
+                            }
+                            continue;
+                        }
                         if u16_clean.contains(&src)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
@@ -334,8 +892,11 @@ pub(super) fn fold_scalar_immediates(
                             );
                         }
                         consts.remove(&dst);
+                        clean_bits.remove(&dst);
                         u8_clean.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
+                            clean_bits
+                                .insert(dst, clean_bits.get(&src).copied().unwrap_or(16).min(16));
                             if u8_clean.contains(&src) {
                                 u8_clean.insert(dst);
                             }
@@ -347,6 +908,32 @@ pub(super) fn fold_scalar_immediates(
                     SelectedInstructionKind::ZeroExtendU32 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
+                        if let (Some(&c), Some(row)) = (consts.get(&src), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = c & 0xffff_ffff;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                u32_clean.insert(dst);
+                            }
+                            continue;
+                        }
                         if u32_clean.contains(&src)
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
@@ -360,9 +947,12 @@ pub(super) fn fold_scalar_immediates(
                             );
                         }
                         consts.remove(&dst);
+                        clean_bits.remove(&dst);
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         if !multi_def_vregs.contains(&dst) {
+                            clean_bits
+                                .insert(dst, clean_bits.get(&src).copied().unwrap_or(32).min(32));
                             if u8_clean.contains(&src) {
                                 u8_clean.insert(dst);
                             }
@@ -408,6 +998,41 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
+                        if let (Some(a), Some(b), Some(row)) =
+                            (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = a & b;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            consts.remove(&dst);
+                            clean_bits.remove(&dst);
+                            u8_clean.remove(&dst);
+                            u16_clean.remove(&dst);
+                            u32_clean.remove(&dst);
+                            masked_mod64.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                            continue;
+                        }
                         let pair = get_const(rhs, &consts)
                             .map(|c| (lhs, c))
                             .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
@@ -415,9 +1040,42 @@ pub(super) fn fold_scalar_immediates(
                             && let Some(row) = copy_row
                             && is_untied(row, 2)
                         {
-                            if (c == 0xff && u8_clean.contains(&base))
+                            if c == 0
+                                && let Some(mrow) = mat_row
+                                && is_untied(mrow, 1)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::MaterializeI64 {
+                                        value: IntegerValue::Unsigned(0),
+                                    },
+                                    keys.materialize_i64,
+                                    mrow,
+                                    &[dst],
+                                );
+                                consts.remove(&dst);
+                                clean_bits.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                if !multi_def_vregs.contains(&dst) {
+                                    consts.insert(dst, 0);
+                                    clean_bits.insert(dst, 0);
+                                    u8_clean.insert(dst);
+                                    u16_clean.insert(dst);
+                                    u32_clean.insert(dst);
+                                }
+                                continue;
+                            } else if c == u64::MAX
+                                || (c == 0xff && u8_clean.contains(&base))
                                 || (c == 0xffff && u16_clean.contains(&base))
                                 || (c == 0xffff_ffff && u32_clean.contains(&base))
+                                || (c > 0
+                                    && c < u64::MAX
+                                    && (c & (c + 1)) == 0
+                                    && clean_bits
+                                        .get(&base)
+                                        .is_some_and(|&b| b <= (c + 1).trailing_zeros() as u8))
                             {
                                 rewrite(
                                     inst,
@@ -426,13 +1084,41 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                            } else if (1..=0x7fff_ffff).contains(&c) && (c & (c + 1)) == 0 {
+                            } else if c == 0xff {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ZeroExtendU8,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            } else if c == 0xffff {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ZeroExtendU16,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            } else if c == 0xffff_ffff {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ZeroExtendU32,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            } else if (1..=0x7fff_ffff).contains(&c)
+                                && (c & (c + 1)) == 0
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
                                 let width = (c + 1).trailing_zeros() as u8;
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::BitwiseAndI64Mask { width },
-                                    keys.copy_i64,
-                                    row,
+                                    keys.extend_integer_word,
+                                    erow,
                                     &[base, dst],
                                 );
                                 if width == 6
@@ -446,15 +1132,31 @@ pub(super) fn fold_scalar_immediates(
                                         mask6_defs.insert(dst, (b_idx, i_idx));
                                     }
                                 }
+                            } else if is_x86_64
+                                && i32::try_from(c as i64).is_ok()
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::BitwiseAndI64Immediate {
+                                        mask: c as i64 as i32,
+                                    },
+                                    keys.extend_integer_word,
+                                    erow,
+                                    &[base, dst],
+                                );
                             }
                         }
                         consts.remove(&dst);
+                        clean_bits.remove(&dst);
                         u8_clean.remove(&dst);
                         u16_clean.remove(&dst);
                         u32_clean.remove(&dst);
                         if !multi_def_vregs.contains(&dst)
                             && let Some((_, c)) = pair
                         {
+                            clean_bits.insert(dst, (64 - c.leading_zeros()) as u8);
                             if c <= 0xff {
                                 u8_clean.insert(dst);
                             }
@@ -465,6 +1167,146 @@ pub(super) fn fold_scalar_immediates(
                                 u32_clean.insert(dst);
                             }
                         }
+                        continue;
+                    }
+                    SelectedInstructionKind::BitwiseXorI64 if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = a ^ b;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            consts.remove(&dst);
+                            clean_bits.remove(&dst);
+                            u8_clean.remove(&dst);
+                            u16_clean.remove(&dst);
+                            u32_clean.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                            continue;
+                        }
+                        let pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = pair {
+                            if c == 0
+                                && let Some(row) = copy_row
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            } else if is_x86_64
+                                && i32::try_from(c as i64).is_ok()
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::BitwiseXorI64Immediate {
+                                        mask: c as i64 as i32,
+                                    },
+                                    keys.extend_integer_word,
+                                    erow,
+                                    &[base, dst],
+                                );
+                            }
+                        }
+                        consts.remove(&dst);
+                        clean_bits.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        continue;
+                    }
+                    SelectedInstructionKind::BitwiseOrI64 if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let val = a | b;
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(val)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            consts.remove(&dst);
+                            clean_bits.remove(&dst);
+                            u8_clean.remove(&dst);
+                            u16_clean.remove(&dst);
+                            u32_clean.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, val);
+                                clean_bits.insert(dst, (64 - val.leading_zeros()) as u8);
+                                if val <= 0xff {
+                                    u8_clean.insert(dst);
+                                }
+                                if val <= 0xffff {
+                                    u16_clean.insert(dst);
+                                }
+                                if val <= 0xffff_ffff {
+                                    u32_clean.insert(dst);
+                                }
+                            }
+                            continue;
+                        }
+                        let pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, 0)) = pair
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[base, dst],
+                            );
+                        }
+                        consts.remove(&dst);
+                        clean_bits.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
                         continue;
                     }
                     SelectedInstructionKind::WrappingMultiplyI64
@@ -515,14 +1357,18 @@ pub(super) fn fold_scalar_immediates(
                                 u16_clean.remove(&dst);
                                 u32_clean.remove(&dst);
                                 continue;
-                            } else if c >= 2 && c.is_power_of_two() {
+                            } else if c >= 2
+                                && c.is_power_of_two()
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftLeftI64Immediate {
                                         shift: c.trailing_zeros() as u8,
                                     },
-                                    keys.copy_i64,
-                                    row,
+                                    keys.extend_integer_word,
+                                    erow,
                                     &[base, dst],
                                 );
                                 consts.remove(&dst);
@@ -557,14 +1403,17 @@ pub(super) fn fold_scalar_immediates(
                                 u16_clean.remove(&dst);
                                 u32_clean.remove(&dst);
                                 continue;
-                            } else if (1..=63).contains(&c) {
+                            } else if (1..=63).contains(&c)
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftLeftI64Immediate {
                                         shift: c as u8,
                                     },
-                                    keys.copy_i64,
-                                    row,
+                                    keys.extend_integer_word,
+                                    erow,
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
@@ -599,14 +1448,17 @@ pub(super) fn fold_scalar_immediates(
                                 u16_clean.remove(&dst);
                                 u32_clean.remove(&dst);
                                 continue;
-                            } else if (1..=63).contains(&c) {
+                            } else if (1..=63).contains(&c)
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftRightU64Immediate {
                                         shift: c as u8,
                                     },
-                                    keys.copy_i64,
-                                    row,
+                                    keys.extend_integer_word,
+                                    erow,
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
@@ -614,6 +1466,8 @@ pub(super) fn fold_scalar_immediates(
                                 u16_clean.remove(&dst);
                                 u32_clean.remove(&dst);
                                 if !multi_def_vregs.contains(&dst) {
+                                    let out_bits = 64u8.saturating_sub(c as u8);
+                                    clean_bits.insert(dst, out_bits);
                                     if c >= 56 {
                                         u8_clean.insert(dst);
                                     }
@@ -652,14 +1506,17 @@ pub(super) fn fold_scalar_immediates(
                                 u16_clean.remove(&dst);
                                 u32_clean.remove(&dst);
                                 continue;
-                            } else if (1..=63).contains(&c) {
+                            } else if (1..=63).contains(&c)
+                                && let Some(erow) = ext_row
+                                && is_untied(erow, 2)
+                            {
                                 rewrite(
                                     inst,
                                     SelectedInstructionKind::ShiftRightI64Immediate {
                                         shift: c as u8,
                                     },
-                                    keys.copy_i64,
-                                    row,
+                                    keys.extend_integer_word,
+                                    erow,
                                     &[lhs, dst],
                                 );
                                 consts.remove(&dst);
@@ -718,6 +1575,21 @@ pub(super) fn fold_scalar_immediates(
                                         immediate: IntegerValue::Unsigned(u128::from(c)),
                                     },
                                     keys.subtract_i64_immediate,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                masked_mod64.remove(&dst);
+                                continue;
+                            } else if is_x86_64
+                                && let Ok(offset) = i32::try_from(c.wrapping_neg() as i64)
+                                && let Some(row) = add_imm_row
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::WrappingAddI64Immediate { offset },
+                                    keys.add_i64_immediate,
                                     row,
                                     &[lhs, dst],
                                 );
@@ -793,6 +1665,21 @@ pub(super) fn fold_scalar_immediates(
                                         linear_offset.insert(dst, (root, total));
                                     }
                                 }
+                                continue;
+                            } else if is_x86_64
+                                && matches!(inst.kind, SelectedInstructionKind::WrappingAddI64)
+                                && let Ok(offset) = i32::try_from(c as i64)
+                                && let Some(row) = add_imm_row
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::WrappingAddI64Immediate { offset },
+                                    keys.add_i64_immediate,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
                                 continue;
                             }
                         }
@@ -945,6 +1832,24 @@ pub(super) fn fold_scalar_immediates(
                                     &[lhs],
                                 );
                                 continue;
+                            } else if is_x86_64
+                                && let Ok(signed_imm) = i32::try_from(c as i64)
+                                && let Some(row) = cmp_imm_row
+                                && is_untied(row, 1)
+                            {
+                                let immediate = if signed_imm >= 0 {
+                                    IntegerValue::Unsigned(u128::from(signed_imm as u64))
+                                } else {
+                                    IntegerValue::Signed(i128::from(signed_imm))
+                                };
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CompareI64Immediate { immediate },
+                                    keys.compare_i64_immediate,
+                                    row,
+                                    &[lhs],
+                                );
+                                continue;
                             }
                         }
                     }
@@ -986,6 +1891,7 @@ pub(super) fn fold_scalar_immediates(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
                     consts.remove(&op.virtual_register);
+                    clean_bits.remove(&op.virtual_register);
                     u8_clean.remove(&op.virtual_register);
                     u16_clean.remove(&op.virtual_register);
                     u32_clean.remove(&op.virtual_register);

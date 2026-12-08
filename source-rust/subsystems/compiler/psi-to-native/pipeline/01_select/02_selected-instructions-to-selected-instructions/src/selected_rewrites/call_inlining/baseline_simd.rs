@@ -340,6 +340,18 @@ pub(super) fn inline_with_policy(
             };
             fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
             merge_single_predecessor_blocks(&mut functions[caller_idx]);
+            if simplify_unmodified
+                && crate::selected_rewrites::vector_promotion::fold_constant_branches_in_function(
+                    &mut functions[caller_idx],
+                    environment,
+                    false,
+                )
+            {
+                super::thread_trivial_jump_blocks(&mut functions[caller_idx]);
+                fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
+                merge_single_predecessor_blocks(&mut functions[caller_idx]);
+                super::thread_trivial_jump_blocks(&mut functions[caller_idx]);
+            }
             if fold_branchless_float_minmax_diamonds(&mut functions[caller_idx], environment) {
                 merge_single_predecessor_blocks(&mut functions[caller_idx]);
             }

@@ -1046,7 +1046,7 @@ pub(crate) fn emit(
                     SelectedInstructionKind::BitwiseAndI64Mask {
                         width: folded.width,
                     },
-                    constraints.keys.copy_i64,
+                    constraints.keys.extend_integer_word,
                     &[other_register, output],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -1419,16 +1419,19 @@ pub(crate) fn emit(
                     return Err(invalid());
                 }
                 let raw = builder.register(result.value, result.definition_site, scalar_type)?;
-                let kind = if folded.shift == 0 {
-                    SelectedInstructionKind::CopyI64
+                let (kind, key) = if folded.shift == 0 {
+                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
                 } else {
-                    SelectedInstructionKind::ShiftLeftI64Immediate {
-                        shift: folded.shift,
-                    }
+                    (
+                        SelectedInstructionKind::ShiftLeftI64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
                 };
                 builder.emit_integer(
                     kind,
-                    constraints.keys.copy_i64,
+                    key,
                     &[other_register, raw],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -1531,25 +1534,34 @@ pub(crate) fn emit(
                 {
                     return Err(invalid());
                 }
-                let kind = if folded.shift == 0 {
-                    SelectedInstructionKind::CopyI64
+                let (kind, key) = if folded.shift == 0 {
+                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
                 } else if left_shift {
-                    SelectedInstructionKind::ShiftLeftI64Immediate {
-                        shift: folded.shift,
-                    }
+                    (
+                        SelectedInstructionKind::ShiftLeftI64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
                 } else if signed {
-                    SelectedInstructionKind::ShiftRightI64Immediate {
-                        shift: folded.shift,
-                    }
+                    (
+                        SelectedInstructionKind::ShiftRightI64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
                 } else {
-                    SelectedInstructionKind::ShiftRightU64Immediate {
-                        shift: folded.shift,
-                    }
+                    (
+                        SelectedInstructionKind::ShiftRightU64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
                 };
                 let raw = builder.register(result.value, result.definition_site, scalar_type)?;
                 builder.emit_integer(
                     kind,
-                    constraints.keys.copy_i64,
+                    key,
                     &[value_register, raw],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -1739,20 +1751,26 @@ pub(crate) fn emit(
                     return Err(invalid());
                 }
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
-                let kind = if folded.shift == 0 {
-                    SelectedInstructionKind::CopyI64
+                let (kind, key) = if folded.shift == 0 {
+                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
                 } else if folded.is_divide {
-                    SelectedInstructionKind::ShiftRightU64Immediate {
-                        shift: folded.shift,
-                    }
+                    (
+                        SelectedInstructionKind::ShiftRightU64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
                 } else {
-                    SelectedInstructionKind::ShiftLeftI64Immediate {
-                        shift: folded.shift,
-                    }
+                    (
+                        SelectedInstructionKind::ShiftLeftI64Immediate {
+                            shift: folded.shift,
+                        },
+                        constraints.keys.extend_integer_word,
+                    )
                 };
                 builder.emit_integer(
                     kind,
-                    constraints.keys.copy_i64,
+                    key,
                     &[other_register, output],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -1930,7 +1948,7 @@ fn power_of_two_remainder(
     if let Some(width) = bitwise_and_mask_width(mask, builder.environment.target().architecture) {
         builder.emit_integer(
             SelectedInstructionKind::BitwiseAndI64Mask { width },
-            builder.constraints.keys.copy_i64,
+            builder.constraints.keys.extend_integer_word,
             &[left_register, output],
             provenance,
         )?;

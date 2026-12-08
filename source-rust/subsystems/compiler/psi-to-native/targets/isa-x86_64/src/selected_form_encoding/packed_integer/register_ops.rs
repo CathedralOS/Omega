@@ -259,6 +259,48 @@ pub(super) fn spec(
             });
             Ok(pure_spec(instructions, operands, 2))
         }
+        Kind::PackedSanitizeTblIndicesU8x16Reg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedSanitizeTblIndicesU8x16Reg,
+            )?;
+            let &[indices, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (indices, result) = (
+                resolve_xmm(physical, indices)?,
+                resolve_xmm(physical, result)?,
+            );
+            if result == indices {
+                return Err(Error::EncodedFormMismatch);
+            }
+            Ok(pure_spec(
+                Vec::from(table_selectors(result, indices)),
+                operands,
+                1,
+            ))
+        }
+        Kind::PackedTblU8x16RawReg => {
+            check_alt(physical, alternative, Family::PackedTblU8x16RawReg)?;
+            let &[table, indices, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (table, indices, result) = (
+                resolve_xmm(physical, table)?,
+                resolve_xmm(physical, indices)?,
+                resolve_xmm(physical, result)?,
+            );
+            Ok(pure_spec(
+                vec![Insn::Vpshufb {
+                    destination_xmm: result,
+                    left_xmm: table,
+                    right_xmm: indices,
+                }],
+                operands,
+                2,
+            ))
+        }
         Kind::PackedTableLookup2U8x16Reg => {
             const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
             check_alt(physical, alternative, Family::PackedTableLookup2U8x16Reg)?;

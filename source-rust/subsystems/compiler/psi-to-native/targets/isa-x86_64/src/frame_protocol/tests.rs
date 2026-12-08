@@ -19,7 +19,7 @@ fn full_vector_frame_transfer_uses_unaligned_128_bit_moves() {
     for (load, opcode) in [(false, 0x11), (true, 0x10)] {
         assert_eq!(
             super::encode_x86_64_frame_memory(model, vector, 8, 16, load).unwrap(),
-            vec![0x44, 0x0f, opcode, 0x7c, 0x24, 8]
+            vec![0xc5, 0x78, opcode, 0x7c, 0x24, 8]
         );
     }
     let integer = model.model().view_named("r15").unwrap().id;
@@ -44,19 +44,13 @@ fn physical_frame_transfers_keep_byte_and_float_store_extents() {
     for (name, offset, width, load, expected) in [
         ("rsi", 3, 1, false, vec![0x40, 0x88, 0x74, 0x24, 3]),
         ("r9", 2, 2, true, vec![0x44, 0x0f, 0xb7, 0x4c, 0x24, 2]),
-        (
-            "xmm8",
-            4,
-            4,
-            false,
-            vec![0xf3, 0x44, 0x0f, 0x11, 0x44, 0x24, 4],
-        ),
+        ("xmm8", 4, 4, false, vec![0xc5, 0x7a, 0x11, 0x44, 0x24, 4]),
         (
             "xmm8",
             256,
             4,
             false,
-            vec![0xf3, 0x44, 0x0f, 0x11, 0x84, 0x24, 0, 1, 0, 0],
+            vec![0xc5, 0x7a, 0x11, 0x84, 0x24, 0, 1, 0, 0],
         ),
     ] {
         let view = model.model().view_named(name).unwrap().id;
@@ -82,7 +76,7 @@ fn pointer_transfers_encode_extended_base_and_exact_tail_width() {
             4,
             8,
             true,
-            vec![0xf2, 0x41, 0x0f, 0x10, 0x44, 0x24, 4],
+            vec![0xc4, 0xc1, 0x7b, 0x10, 0x44, 0x24, 4],
         ),
         (
             "xmm0",
@@ -90,7 +84,7 @@ fn pointer_transfers_encode_extended_base_and_exact_tail_width() {
             256,
             8,
             true,
-            vec![0xf2, 0x41, 0x0f, 0x10, 0x84, 0x24, 0, 1, 0, 0],
+            vec![0xc4, 0xc1, 0x7b, 0x10, 0x84, 0x24, 0, 1, 0, 0],
         ),
     ] {
         let value = model.model().view_named(value).unwrap().id;
@@ -331,15 +325,15 @@ fn encodes_xmm_callee_save_slots_and_unwind_effects() {
         &[
             0x48, 0x83, 0xec, 64, // sub rsp, 64
             0x48, 0x89, 0x1c, 0x24, // mov [rsp], rbx
-            0x0f, 0x11, 0x74, 0x24, 16, // movups [rsp+16], xmm6
-            0x44, 0x0f, 0x11, 0x64, 0x24, 32, // movups [rsp+32], xmm12
+            0xc5, 0xf8, 0x11, 0x74, 0x24, 16, // vmovups [rsp+16], xmm6
+            0xc5, 0x78, 0x11, 0x64, 0x24, 32, // vmovups [rsp+32], xmm12
         ]
     );
     assert_eq!(
         encoded.epilogue,
         &[
-            0x44, 0x0f, 0x10, 0x64, 0x24, 32, // movups xmm12, [rsp+32]
-            0x0f, 0x10, 0x74, 0x24, 16, // movups xmm6, [rsp+16]
+            0xc5, 0x78, 0x10, 0x64, 0x24, 32, // vmovups xmm12, [rsp+32]
+            0xc5, 0xf8, 0x10, 0x74, 0x24, 16, // vmovups xmm6, [rsp+16]
             0x48, 0x8b, 0x1c, 0x24, // mov rbx, [rsp]
             0x48, 0x83, 0xc4, 64, // add rsp, 64
         ]
@@ -359,14 +353,14 @@ fn encodes_xmm_callee_save_slots_and_unwind_effects() {
                 },
             },
             FrameProtocolStep {
-                end_offset: 13,
+                end_offset: 14,
                 effect: FrameProtocolEffect::Register {
                     register: MachineRegister::X86Xmm(6),
                     frame_offset_bytes: 16,
                 },
             },
             FrameProtocolStep {
-                end_offset: 19,
+                end_offset: 20,
                 effect: FrameProtocolEffect::Register {
                     register: MachineRegister::X86Xmm(12),
                     frame_offset_bytes: 32,

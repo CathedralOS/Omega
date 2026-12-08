@@ -500,6 +500,7 @@ pub fn admits_address_operation(
                 byte_offset: k_off,
                 byte_size: k_size,
                 scale: k_scale,
+                ..
             },
             Operation::LoadIndexed {
                 base_operand: 0,

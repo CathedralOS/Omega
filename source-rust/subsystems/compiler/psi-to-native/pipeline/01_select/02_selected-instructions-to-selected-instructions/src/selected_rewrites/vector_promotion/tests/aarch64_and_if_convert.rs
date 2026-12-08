@@ -4145,6 +4145,7 @@ fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
             byte_offset: 0,
             byte_size: 8,
             scale: 1,
+            signed: false,
         }
     );
     assert_eq!(

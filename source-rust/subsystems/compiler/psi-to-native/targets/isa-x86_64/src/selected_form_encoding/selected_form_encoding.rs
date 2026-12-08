@@ -357,6 +357,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
             | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
             | SelectedInstructionKind::PackedTblU8x16Reg
+            | SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
+            | SelectedInstructionKind::PackedTblU8x16RawReg
+            | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | SelectedInstructionKind::PackedStore32Indexed
             | SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. }
             | SelectedInstructionKind::PackedCmpEqU8x16Reg
             | SelectedInstructionKind::PackedCmpGtI8x16Reg

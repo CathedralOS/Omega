@@ -241,7 +241,7 @@ fn declaration(
         | Semantic::ExactShiftLeftI64
         | Semantic::ExactShiftRightI64
         | Semantic::ExactShiftRightU64 => {
-            vec![always(Size::ExactBytes(6))?]
+            vec![always(Size::ExactBytes(5))?]
         }
         Semantic::MaterializeI64 => vec![
             always(size(semantic))?,
@@ -391,7 +391,6 @@ fn encoded_effects(
         Semantic::ScalarFloatBinaryReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("mxcsr");
-            effects.implicit_unit_clobbers = units_of(&["xmm4", "xmm5"]);
             effects
         }
         Semantic::ScalarFloatUnaryReg => {
@@ -403,6 +402,13 @@ fn encoded_effects(
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("mxcsr");
             effects.implicit_unit_clobbers = units("condition_flags");
+            effects
+        }
+        Semantic::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),
+        Semantic::ScalarFloatCompareFlags => {
+            let mut effects = plain(vec![0, 1], vec![]);
+            effects.implicit_unit_uses = units("mxcsr");
+            effects.implicit_unit_defs = units("condition_flags");
             effects
         }
         Semantic::CopyFloat64 => plain(vec![0], vec![1]),
@@ -484,7 +490,14 @@ fn encoded_effects(
         | Semantic::TrailingZerosU64
         | Semantic::TrailingZerosU32
         | Semantic::LeadingZerosU64
-        | Semantic::LeadingZerosU32 => clobber_flags(vec![0], vec![1]),
+        | Semantic::LeadingZerosU32
+        | Semantic::ShiftLeftI64Immediate
+        | Semantic::ShiftRightU64Immediate
+        | Semantic::ShiftRightI64Immediate
+        | Semantic::RotateRightI64Immediate
+        | Semantic::BitwiseAndI64Mask
+        | Semantic::BitwiseAndI64Immediate
+        | Semantic::BitwiseXorI64Immediate => clobber_flags(vec![0], vec![1]),
         Semantic::MaterializeI64 if variant == 1 => clobber_flags(vec![], vec![0]),
         Semantic::MaterializeI64 | Semantic::ImageAddress | Semantic::PackedMaterializeZero => {
             plain(vec![], vec![0])
@@ -523,12 +536,8 @@ fn encoded_effects(
         | Semantic::SwapBytesU32
         | Semantic::ExactAddI64Immediate
         | Semantic::ExactSubtractI64Immediate
-        | Semantic::WrappingSubtractI64Immediate
-        | Semantic::ShiftLeftI64Immediate
-        | Semantic::ShiftRightU64Immediate
-        | Semantic::ShiftRightI64Immediate
-        | Semantic::RotateRightI64Immediate
-        | Semantic::BitwiseAndI64Mask => plain(vec![0], vec![1]),
+        | Semantic::WrappingAddI64Immediate
+        | Semantic::WrappingSubtractI64Immediate => plain(vec![0], vec![1]),
         Semantic::ByteViewAddress
         | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64
@@ -637,6 +646,7 @@ fn encoded_effects(
         }
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedTblU8x16Reg
+        | Semantic::PackedTblU8x16RawReg
         | Semantic::PackedAlignRightBytesU8x16Reg
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedMulI32x4Reg
@@ -646,6 +656,7 @@ fn encoded_effects(
         | Semantic::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | Semantic::PackedNarrowPairI16x8ToU8x16SaturatingReg => plain(vec![0, 1], vec![2]),
         Semantic::PackedShiftRightArithmeticI32x4Reg
+        | Semantic::PackedSanitizeTblIndicesU8x16Reg
         | Semantic::PackedShiftLeftU32x4Reg
         | Semantic::PackedShiftRightLogicalU32x4Reg
         | Semantic::PackedShiftLeftI16x8Reg
@@ -719,19 +730,19 @@ fn encoded_effects(
         Semantic::ExactSubtractI64 | Semantic::WrappingSubtractI64 if variant == 0 => {
             clobber_flags(vec![], vec![2])
         }
+        Semantic::WrappingShiftLeftI64
+        | Semantic::WrappingShiftRightI64
+        | Semantic::WrappingShiftRightU64
+        | Semantic::ExactShiftLeftI64
+        | Semantic::ExactShiftRightI64
+        | Semantic::ExactShiftRightU64 => plain(vec![0, 1], vec![2]),
         Semantic::BitwiseAndI64
         | Semantic::BitwiseOrI64
         | Semantic::BitwiseXorI64
         | Semantic::ExactSubtractI64
         | Semantic::WrappingSubtractI64
         | Semantic::ExactMultiplyI64
-        | Semantic::WrappingMultiplyI64
-        | Semantic::WrappingShiftLeftI64
-        | Semantic::WrappingShiftRightI64
-        | Semantic::WrappingShiftRightU64
-        | Semantic::ExactShiftLeftI64
-        | Semantic::ExactShiftRightI64
-        | Semantic::ExactShiftRightU64 => clobber_flags(vec![0, 1], vec![2]),
+        | Semantic::WrappingMultiplyI64 => clobber_flags(vec![0, 1], vec![2]),
         Semantic::Jump
         | Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero
@@ -771,6 +782,11 @@ fn encoded_effects(
             effects.control = MachineEncodedControlEffect::ReturnFromActivationStackV1;
             effects
         }
+        Semantic::SelectI64 => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_uses = units("condition_flags");
+            effects
+        }
         // These forms need their declaration's exact memory or call context.
         Semantic::CallScalar
         | Semantic::InvokeNoNormal
@@ -784,15 +800,10 @@ fn encoded_effects(
         | Semantic::HostedWriteByteI32
         | Semantic::Float64ToVector128
         | Semantic::Vector128ToFloat64
-        | Semantic::MaterializeScalarFloatImmediate
-        | Semantic::ScalarFloatCompareFlags
-        | Semantic::SelectI64
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
         | Semantic::ShiftedAluI64
-        | Semantic::PackedLoad32ZeroExtendIndexed
-        | Semantic::PackedStore32Indexed
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -850,9 +861,12 @@ fn size(semantic: Semantic) -> Size {
         Semantic::NearestIeeeFloatArithmetic(_) => {
             unreachable!("float arithmetic uses its dedicated declaration")
         }
-        Semantic::ScalarFloatBinaryReg => crate::encoder_resolved(4, Some(15)),
+        Semantic::ScalarFloatBinaryReg => crate::encoder_resolved(4, Some(5)),
         Semantic::ScalarFloatUnaryReg => crate::encoder_resolved(4, Some(5)),
-        Semantic::ScalarFloatCompareReg => crate::encoder_resolved(8, Some(17)),
+        Semantic::ScalarFloatCompareReg => crate::encoder_resolved(9, Some(17)),
+        Semantic::MaterializeScalarFloatImmediate | Semantic::ScalarFloatCompareFlags => {
+            crate::encoder_resolved(4, Some(5))
+        }
         Semantic::CopyFloat64 => crate::encoder_resolved(0, Some(5)),
         Semantic::Crash => Size::ExactBytes(2),
         Semantic::PrivilegedCrash => Size::ExactBytes(4),
@@ -866,6 +880,7 @@ fn size(semantic: Semantic) -> Size {
         // A copy between the same register encodes to nothing.
         Semantic::CopyI64 => crate::encoder_resolved(0, Some(3)),
         Semantic::CompareI64Immediate => crate::encoder_resolved(4, Some(7)),
+        Semantic::SelectI64 => crate::encoder_resolved(4, Some(7)),
         Semantic::Float32ToBits | Semantic::BitsToFloat32 => crate::encoder_resolved(4, Some(5)),
         Semantic::Float64ToBits | Semantic::BitsToFloat64 => Size::ExactBytes(5),
         Semantic::PackedMaterializeZero
@@ -998,6 +1013,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedCmpEqU64x2Reg
         | Semantic::PackedCmpGtI64x2Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
+        Semantic::PackedSanitizeTblIndicesU8x16Reg => crate::encoder_resolved(25, Some(31)),
+        Semantic::PackedTblU8x16RawReg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedAlignRightBytesU8x16Reg => Size::ExactBytes(6),
         Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => {
             crate::encoder_resolved(0, Some(5))
@@ -1045,15 +1062,17 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64
         | Semantic::ExactAddI64 => crate::encoder_resolved(4, Some(5)),
-        Semantic::ExactAddI64Immediate => crate::encoder_resolved(4, Some(8)),
-        Semantic::ExactSubtractI64Immediate | Semantic::WrappingSubtractI64Immediate => {
-            crate::encoder_resolved(4, Some(8))
-        }
+        Semantic::ExactAddI64Immediate
+        | Semantic::WrappingAddI64Immediate
+        | Semantic::ExactSubtractI64Immediate
+        | Semantic::WrappingSubtractI64Immediate => crate::encoder_resolved(4, Some(8)),
         Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate
         | Semantic::RotateRightI64Immediate => crate::encoder_resolved(4, Some(7)),
-        Semantic::BitwiseAndI64Mask => crate::encoder_resolved(4, Some(10)),
+        Semantic::BitwiseAndI64Mask
+        | Semantic::BitwiseAndI64Immediate
+        | Semantic::BitwiseXorI64Immediate => crate::encoder_resolved(4, Some(10)),
         Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero
         | Semantic::ConditionalBranchU64LessThan
@@ -1087,15 +1106,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::HostedWriteByteI32
         | Semantic::Float64ToVector128
         | Semantic::Vector128ToFloat64
-        | Semantic::MaterializeScalarFloatImmediate
-        | Semantic::ScalarFloatCompareFlags
-        | Semantic::SelectI64
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
         | Semantic::ShiftedAluI64
-        | Semantic::PackedLoad32ZeroExtendIndexed
-        | Semantic::PackedStore32Indexed
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

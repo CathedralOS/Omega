@@ -91,6 +91,7 @@ fn arm_instructions_are_safe(
     mem_access_insts: &HashSet<SelectedInstructionId>,
     vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     gpr64_class: RegisterClassId,
+    clobberable_flag_units: Option<&[register_model::RegisterUnitId]>,
 ) -> bool {
     if insts.len() > MAX_PER_ARM_INSTS || count_non_copy(insts) > MAX_PER_ARM_NON_COPY {
         return false;
@@ -99,10 +100,10 @@ fn arm_instructions_are_safe(
         if !is_if_convert_pure_kind(&inst.kind) {
             return false;
         }
-        if !inst.implicit_uses.is_empty()
-            || !inst.implicit_defs.is_empty()
-            || !inst.clobbers.is_empty()
-        {
+        let clobbers_ok = inst.clobbers.is_empty()
+            || clobberable_flag_units
+                .is_some_and(|flags| inst.clobbers.iter().all(|unit| flags.contains(unit)));
+        if !inst.implicit_uses.is_empty() || !inst.implicit_defs.is_empty() || !clobbers_ok {
             return false;
         }
         if mem_access_insts.contains(&inst.id) {
@@ -729,6 +730,7 @@ pub(super) fn if_convert_diamonds(
             origin_vregs_by_inst.entry(inst_id).or_default().push(r.id);
         }
     }
+    let use_counts = cleanup::collect_vreg_use_counts(function);
     let mem_access_insts: HashSet<SelectedInstructionId> = function
         .memory_accesses
         .iter()
@@ -893,18 +895,108 @@ pub(super) fn if_convert_diamonds(
             continue;
         };
 
+        let can_clobber_flags = zero_cmp_vreg.is_some()
+            || function.blocks[header_idx]
+                .instructions
+                .last()
+                .is_some_and(|inst| {
+                    is_pure_flag_setter(inst)
+                        && nzcv_units.iter().all(|u| inst.implicit_defs.contains(u))
+                });
+        let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
+
+        // Check if both arms end with an identical-slot `Store64(Local(slot), off, val)`
+        // that can be sunk past the join via `SelectI64(cond, t_val, e_val)`.
+        let sunk_store64_ty: Option<ScalarType> = (|| {
+            let &then_last = then_blocks.last()?;
+            let &else_last = else_blocks.last()?;
+            let st_t = function.blocks[then_last].instructions.last()?;
+            let st_e = function.blocks[else_last].instructions.last()?;
+            let (
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot_t),
+                    byte_offset: off_t,
+                },
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot_e),
+                    byte_offset: off_e,
+                },
+            ) = (st_t.kind, st_e.kind)
+            else {
+                return None;
+            };
+            let scratch_ok = match (st_t.operands.len(), st_e.operands.len()) {
+                (1, 1) => !origin_vregs_by_inst.contains_key(&st_e.id),
+                (2, 2) => {
+                    let s_t = &st_t.operands[1];
+                    let s_e = &st_e.operands[1];
+                    s_t.access == RegisterOperandAccess::Def
+                        && s_e.access == RegisterOperandAccess::Def
+                        && s_t.fixed_view.is_none()
+                        && s_e.fixed_view.is_none()
+                        && s_t.tied_to.is_none()
+                        && s_e.tied_to.is_none()
+                        && use_counts.get(&s_t.virtual_register).copied().unwrap_or(0) == 0
+                        && use_counts.get(&s_e.virtual_register).copied().unwrap_or(0) == 0
+                        && origin_vregs_by_inst
+                            .get(&st_e.id)
+                            .is_none_or(|regs| regs.iter().all(|&r| r == s_e.virtual_register))
+                }
+                _ => false,
+            };
+            if slot_t != slot_e
+                || off_t != off_e
+                || st_t.constraint != st_e.constraint
+                || !scratch_ok
+                || st_t.operands[0].access != RegisterOperandAccess::Use
+                || st_e.operands[0].access != RegisterOperandAccess::Use
+                || st_t.operands[0].fixed_view.is_some()
+                || st_e.operands[0].fixed_view.is_some()
+                || st_t.operands[0].tied_to.is_some()
+                || st_e.operands[0].tied_to.is_some()
+                || st_t.clobbers != st_e.clobbers
+                || st_t.clobbers.iter().any(|u| !nzcv_units.contains(u))
+                || !st_t.implicit_uses.is_empty()
+                || !st_e.implicit_uses.is_empty()
+                || !st_t.implicit_defs.is_empty()
+                || !st_e.implicit_defs.is_empty()
+                || !st_t.provenance.obligations.is_empty()
+                || !st_e.provenance.obligations.is_empty()
+            {
+                return None;
+            }
+            let &(c_t, ty_t) = vreg_info.get(&st_t.operands[0].virtual_register)?;
+            let &(c_e, ty_e) = vreg_info.get(&st_e.operands[0].virtual_register)?;
+            if c_t != gpr64_class || c_e != gpr64_class || ty_t != ty_e {
+                return None;
+            }
+            Some(ty_t)
+        })();
+        let has_sunk_store64 = sunk_store64_ty.is_some();
+        let then_last_blk = then_blocks.last().copied();
+        let else_last_blk = else_blocks.last().copied();
+        let arm_slice = |idx: usize| -> &[SelectedInstruction] {
+            let insts = &function.blocks[idx].instructions;
+            if has_sunk_store64 && (Some(idx) == then_last_blk || Some(idx) == else_last_blk) {
+                &insts[..insts.len() - 1]
+            } else {
+                insts.as_slice()
+            }
+        };
+
         let total_non_copy: usize = then_blocks
             .iter()
             .chain(else_blocks.iter())
-            .map(|&idx| count_non_copy(&function.blocks[idx].instructions))
+            .map(|&idx| count_non_copy(arm_slice(idx)))
             .sum();
         if total_non_copy > MAX_TOTAL_NON_COPY
             || !then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
                 arm_instructions_are_safe(
-                    &function.blocks[idx].instructions,
+                    arm_slice(idx),
                     &mem_access_insts,
                     &vreg_info,
                     gpr64_class,
+                    clobberable_flag_units,
                 )
             })
         {
@@ -914,17 +1006,11 @@ pub(super) fn if_convert_diamonds(
         // Check shared multi-def destinations across the two arms.
         let mut then_mdefs = BTreeSet::new();
         for &idx in &then_blocks {
-            then_mdefs.extend(collect_arm_mdefs(
-                &function.blocks[idx].instructions,
-                &multi_def_vregs,
-            ));
+            then_mdefs.extend(collect_arm_mdefs(arm_slice(idx), &multi_def_vregs));
         }
         let mut else_mdefs = BTreeSet::new();
         for &idx in &else_blocks {
-            else_mdefs.extend(collect_arm_mdefs(
-                &function.blocks[idx].instructions,
-                &multi_def_vregs,
-            ));
+            else_mdefs.extend(collect_arm_mdefs(arm_slice(idx), &multi_def_vregs));
         }
         let mut shared_mdefs = BTreeSet::new();
         shared_mdefs.extend(then_mdefs.iter().copied());
@@ -1022,7 +1108,10 @@ pub(super) fn if_convert_diamonds(
                 }
             }
         }
-        if !bindings_ok || binding_selects.len() + shared_mdefs.len() > MAX_SELECTS_PER_DIAMOND {
+        if !bindings_ok
+            || binding_selects.len() + shared_mdefs.len() + usize::from(has_sunk_store64)
+                > MAX_SELECTS_PER_DIAMOND
+        {
             continue;
         }
 
@@ -1078,6 +1167,14 @@ pub(super) fn if_convert_diamonds(
         for &idx in &else_blocks {
             raw_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
         }
+        let sunk_stores = if has_sunk_store64 {
+            Some((
+                raw_then.pop().expect("checked non-empty then Store64"),
+                raw_else.pop().expect("checked non-empty else Store64"),
+            ))
+        } else {
+            None
+        };
 
         let mut new_vregs = Vec::new();
         let mut elided_inst_ids: HashSet<SelectedInstructionId> = HashSet::new();
@@ -1336,6 +1433,77 @@ pub(super) fn if_convert_diamonds(
                 argument: sel_vreg,
                 parameter: param,
             };
+        }
+
+        // 3. Emit `SelectI64` + single sunk `Store64` for identical-slot local stores.
+        if let (Some((mut then_store, else_store)), Some(scalar_type)) =
+            (sunk_stores, sunk_store64_ty)
+        {
+            let raw_t = then_store.operands[0].virtual_register;
+            let raw_e = else_store.operands[0].virtual_register;
+            let true_arg = then_remap.get(&raw_t).copied().unwrap_or(raw_t);
+            let false_arg = else_remap.get(&raw_e).copied().unwrap_or(raw_e);
+            let stored_vreg = if true_arg == false_arg {
+                true_arg
+            } else {
+                let sel_inst_id = SelectedInstructionId(next_inst_id);
+                next_inst_id += 1;
+                let sel_vreg = VirtualRegisterId(next_vreg_id);
+                next_vreg_id += 1;
+                new_vregs.push(VirtualRegister {
+                    id: sel_vreg,
+                    scalar_type,
+                    class: gpr64_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: sel_inst_id,
+                        operand: 2,
+                    },
+                    entry_fixed_view: None,
+                    definition_site: None,
+                });
+                select_insts.push(SelectedInstruction {
+                    id: sel_inst_id,
+                    kind: SelectedInstructionKind::SelectI64 { condition: cond },
+                    constraint: select_key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: true_arg,
+                            access: RegisterOperandAccess::Use,
+                            class: gpr64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: false_arg,
+                            access: RegisterOperandAccess::Use,
+                            class: gpr64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 2,
+                            virtual_register: sel_vreg,
+                            access: RegisterOperandAccess::Def,
+                            class: gpr64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: nzcv_units.clone(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+                sel_vreg
+            };
+            then_store.operands[0].virtual_register = stored_vreg;
+            merge_provenance_data(&mut then_store.provenance, else_store.provenance);
+            select_insts.push(then_store);
         }
 
         // If `join_idx` had only the two diamond edges entering it (pred_counts == 2),
@@ -1707,21 +1875,155 @@ pub(super) fn fold_select_flag_reuse(
                         break;
                     }
                 }
+                let mut term_new_cond: Option<SelectI64Condition> = None;
                 if !hit_flag_write && term_reads_nzcv {
-                    can_fold = false;
+                    let (candidate_cond, edges_pair) = match &block.terminator {
+                        SelectedTerminator::ConditionalBranch {
+                            instruction,
+                            when_nonzero,
+                            when_zero,
+                        } if instruction.kind
+                            == SelectedInstructionKind::ConditionalBranchNonZero
+                            && instruction.operands.is_empty() =>
+                        {
+                            (Some(orig_cond), Some((when_nonzero, when_zero)))
+                        }
+                        SelectedTerminator::ConditionalBranchZero {
+                            instruction,
+                            when_zero,
+                            when_nonzero,
+                        } if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                            && instruction.operands.is_empty() =>
+                        {
+                            (Some(orig_cond.invert()), Some((when_zero, when_nonzero)))
+                        }
+                        _ => (None, None),
+                    };
+                    let (has_op_cont, has_case_dispatch_cont) = match edges_pair {
+                        Some((a, b)) => (
+                            matches!(
+                                a.role,
+                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+                            ) || matches!(
+                                b.role,
+                                selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
+                            ),
+                            a.role
+                                == selected_instructions::SelectedSuccessorRole::CaseDispatchContinuation
+                                || b.role
+                                    == selected_instructions::SelectedSuccessorRole::CaseDispatchContinuation,
+                        ),
+                        None => (false, false),
+                    };
+                    match candidate_cond {
+                        Some(c @ (SelectI64Condition::NotEqual | SelectI64Condition::Equal))
+                            if !has_op_cont =>
+                        {
+                            term_new_cond = Some(c);
+                        }
+                        Some(
+                            c @ (SelectI64Condition::U64LessThan
+                            | SelectI64Condition::I64LessThan
+                            | SelectI64Condition::U64GreaterOrEqual
+                            | SelectI64Condition::I64GreaterOrEqual),
+                        ) if !has_op_cont && !has_case_dispatch_cont => {
+                            term_new_cond = Some(c);
+                        }
+                        _ => {
+                            can_fold = false;
+                        }
+                    }
                 }
-                if can_fold && !select_targets.is_empty() {
-                    let first_target = select_targets[0].0;
-                    for (j, new_cond) in select_targets {
+                if can_fold && (!select_targets.is_empty() || term_new_cond.is_some()) {
+                    for &(j, new_cond) in &select_targets {
                         block.instructions[j].kind = SelectedInstructionKind::SelectI64 {
                             condition: new_cond,
                         };
                     }
                     let folded_prov = std::mem::take(&mut block.instructions[i].provenance);
-                    merge_provenance_data(
-                        &mut block.instructions[first_target].provenance,
-                        folded_prov,
-                    );
+                    if let Some(new_cond) = term_new_cond {
+                        let (mut term_inst, taken, fallthrough) = match block.terminator.clone() {
+                            SelectedTerminator::ConditionalBranch {
+                                instruction,
+                                when_nonzero,
+                                when_zero,
+                            } => (instruction, when_nonzero, when_zero),
+                            SelectedTerminator::ConditionalBranchZero {
+                                instruction,
+                                when_zero,
+                                when_nonzero,
+                            } => (instruction, when_zero, when_nonzero),
+                            _ => unreachable!("checked above"),
+                        };
+                        if select_targets.is_empty() {
+                            merge_provenance_data(&mut term_inst.provenance, folded_prov);
+                        } else {
+                            merge_provenance_data(
+                                &mut block.instructions[select_targets[0].0].provenance,
+                                folded_prov,
+                            );
+                        }
+                        block.terminator = match new_cond {
+                            SelectI64Condition::NotEqual => {
+                                term_inst.kind = SelectedInstructionKind::ConditionalBranchNonZero;
+                                SelectedTerminator::ConditionalBranch {
+                                    instruction: term_inst,
+                                    when_nonzero: taken,
+                                    when_zero: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::Equal => {
+                                term_inst.kind = SelectedInstructionKind::ConditionalBranchZero;
+                                SelectedTerminator::ConditionalBranchZero {
+                                    instruction: term_inst,
+                                    when_zero: taken,
+                                    when_nonzero: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::U64LessThan => {
+                                term_inst.kind =
+                                    SelectedInstructionKind::ConditionalBranchU64LessThan;
+                                SelectedTerminator::ConditionalBranchU64LessThan {
+                                    instruction: term_inst,
+                                    when_less: taken,
+                                    when_not_less: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::I64LessThan => {
+                                term_inst.kind =
+                                    SelectedInstructionKind::ConditionalBranchI64LessThan;
+                                SelectedTerminator::ConditionalBranchI64LessThan {
+                                    instruction: term_inst,
+                                    when_less: taken,
+                                    when_not_less: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::U64GreaterOrEqual => {
+                                term_inst.kind =
+                                    SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual;
+                                SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                                    instruction: term_inst,
+                                    when_not_less: taken,
+                                    when_less: fallthrough,
+                                }
+                            }
+                            SelectI64Condition::I64GreaterOrEqual => {
+                                term_inst.kind =
+                                    SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual;
+                                SelectedTerminator::ConditionalBranchI64GreaterOrEqual {
+                                    instruction: term_inst,
+                                    when_not_less: taken,
+                                    when_less: fallthrough,
+                                }
+                            }
+                            _ => unreachable!("filtered above"),
+                        };
+                    } else {
+                        merge_provenance_data(
+                            &mut block.instructions[select_targets[0].0].provenance,
+                            folded_prov,
+                        );
+                    }
                     delete[i] = true;
                     if let Some(c) = use_counts.get_mut(&cond_vreg) {
                         *c = c.saturating_sub(1);

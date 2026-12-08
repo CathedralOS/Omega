@@ -634,6 +634,34 @@ pub fn x86_64_register_constraint_catalog(
             implicit_defs: Vec::new(),
             clobbers: Vec::new(),
         },
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key: crate::X86_64_SELECT_I64,
+            operands: vec![
+                allocatable(0, Access::Use, GPR64),
+                allocatable(1, Access::Use, GPR64),
+                allocatable(2, Access::Def, GPR64),
+            ],
+            implicit_uses: units(&["condition_flags"]),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+        },
+        instruction_row(
+            RegisterConstraintId(0),
+            crate::X86_64_MATERIALIZE_SCALAR_FLOAT_IMMEDIATE,
+            vec![allocatable(0, Access::Def, VECTOR128)],
+        ),
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key: crate::X86_64_SCALAR_FLOAT_COMPARE_FLAGS,
+            operands: vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+            ],
+            implicit_uses: units(&["mxcsr"]),
+            implicit_defs: units(&["condition_flags"]),
+            clobbers: Vec::new(),
+        },
         instruction_row(
             RegisterConstraintId(7),
             X86_64_COPY_I64,
@@ -759,15 +787,18 @@ pub fn x86_64_register_constraint_catalog(
     fixed_rax_pair!(X86_64_REMAINDER_I64);
     fixed_rax_pair!(X86_64_DIVIDE_I64);
     fixed_rax_pair!(X86_64_REMAINDER_U64);
-    constraints.push(condition_clobbering_row(
-        RegisterConstraintId(0),
-        X86_64_SHIFT_I64,
-        vec![
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: X86_64_SHIFT_I64,
+        operands: vec![
             allocatable(0, Access::Use, GPR64),
-            fixed(1, Access::Use, "rcx"),
-            super::early_clobber(allocatable(2, Access::Def, GPR64)),
+            allocatable(1, Access::Use, GPR64),
+            allocatable(2, Access::Def, GPR64),
         ],
-    ));
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
     for key in [X86_64_DIVIDE_U64, X86_64_SATURATING_DIVIDE_SIGNED] {
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
@@ -1212,7 +1243,7 @@ pub fn x86_64_register_constraint_catalog(
             crate::X86_64_SCALAR_FLOAT_BINARY_REG,
             2u16,
             VECTOR128,
-            &["xmm4", "xmm5"][..],
+            &[][..],
         ),
         (crate::X86_64_SCALAR_FLOAT_UNARY_REG, 1, VECTOR128, &[][..]),
         (

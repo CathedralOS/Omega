@@ -136,7 +136,6 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             bytes.push(r);
         }
     };
-    let sp = |double: bool| if double { 0xf2 } else { 0xf3 };
     match op {
         Op::AdjustRsp(d) => bytes.extend([0x48, 0x8d, 0x64, 0x24, d as u8]),
         Op::Mxcsr { load, disp } => {
@@ -161,17 +160,33 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             xmm,
             gpr,
         } => {
-            bytes.push(0x66);
-            opt_rex(bytes, 0x40 | (u8::from(wide) << 3) | (gpr >> 3));
-            bytes.extend([0x0f, if to_xmm { 0x6e } else { 0x7e }, mr(xmm, gpr)]);
+            // VEX.128.66.0F.W0/W1 6E/7E /r: vmovd/vmovq (avoids AVX-SSE transition stall).
+            let op = if to_xmm { 0x6e } else { 0x7e };
+            if !wide && gpr < 8 {
+                bytes.extend([0xc5, 0xf9, op, mr(xmm, gpr)]);
+            } else {
+                let b_inv = (!(gpr >> 3) & 1) << 5;
+                bytes.extend([
+                    0xc4,
+                    0xc1 | b_inv,
+                    (u8::from(wide) << 7) | 0x79,
+                    op,
+                    mr(xmm, gpr),
+                ]);
+            }
         }
         Op::Scalar {
             double,
             opcode,
             dst,
             src,
-        } => bytes.extend([sp(double), 0x0f, opcode, mr(dst, src)]),
-        Op::AllOnes(xmm) => bytes.extend([0x66, 0x0f, 0x76, mr(xmm, xmm)]),
+        } => {
+            let pp = if double { 3 } else { 2 };
+            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | pp, opcode, mr(dst, src)]);
+        }
+        Op::AllOnes(xmm) => {
+            bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1, 0x76, mr(xmm, xmm)]);
+        }
         Op::ShlXmm { quad, xmm, count } => {
             if xmm < 8 {
                 bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1]);
@@ -198,10 +213,8 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             ]);
         }
         Op::XorXmm { double, dst, src } => {
-            if double {
-                bytes.push(0x66);
-            }
-            bytes.extend([0x0f, 0x57, mr(dst, src)]);
+            let pp = u8::from(double);
+            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | pp, 0x57, mr(dst, src)]);
         }
         Op::IntToFloat {
             double,
@@ -209,35 +222,62 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             xmm,
             gpr,
         } => {
-            bytes.push(sp(double));
-            opt_rex(bytes, 0x40 | (u8::from(wide) << 3) | (gpr >> 3));
-            bytes.extend([0x0f, 0x2a, mr(xmm, gpr)]);
+            let pp = if double { 3 } else { 2 };
+            let vvvv = (!xmm & 0xf) << 3;
+            if !wide && gpr < 8 {
+                bytes.extend([0xc5, 0x80 | vvvv | pp, 0x2a, mr(xmm, gpr)]);
+            } else {
+                let b_inv = (!(gpr >> 3) & 1) << 5;
+                bytes.extend([
+                    0xc4,
+                    0xc1 | b_inv,
+                    (u8::from(wide) << 7) | vvvv | pp,
+                    0x2a,
+                    mr(xmm, gpr),
+                ]);
+            }
         }
         Op::Mov32 { dst, src } => {
             opt_rex(bytes, 0x40 | ((src >> 3) << 2) | (dst >> 3));
             bytes.extend([0x89, mr(src, dst)]);
         }
-        Op::MovA { dst, src } => bytes.extend([0x66, 0x0f, 0x28, mr(dst, src)]),
+        Op::MovA { dst, src } => bytes.extend([0xc5, 0xf9, 0x28, mr(dst, src)]),
         Op::CmpScalar {
             double,
             pred,
             dst,
             src,
-        } => bytes.extend([sp(double), 0x0f, 0xc2, mr(dst, src), pred]),
-        Op::AndXmm { dst, src } => bytes.extend([0x66, 0x0f, 0x54, mr(dst, src)]),
+        } => {
+            let pp = if double { 3 } else { 2 };
+            bytes.extend([
+                0xc5,
+                0x80 | ((!dst & 0xf) << 3) | pp,
+                0xc2,
+                mr(dst, src),
+                pred,
+            ]);
+        }
+        Op::AndXmm { dst, src } => {
+            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | 1, 0x54, mr(dst, src)]);
+        }
         Op::MovImm64 { gpr, val } => {
             bytes.extend([0x48 | (gpr >> 3), 0xb8 | (gpr & 7)]);
             bytes.extend(val.to_le_bytes());
         }
         Op::FloatToInt { wide, gpr, xmm } => {
-            bytes.push(0xf2);
-            opt_rex(bytes, 0x40 | (u8::from(wide) << 3) | ((gpr >> 3) << 2));
-            bytes.extend([0x0f, 0x2c, mr(gpr, xmm)]);
+            let r_inv = (!(gpr >> 3) & 1) << 7;
+            if !wide {
+                bytes.extend([0xc5, r_inv | 0x7b, 0x2c, mr(gpr, xmm)]);
+            } else {
+                bytes.extend([0xc4, r_inv | 0x61, 0xfb, 0x2c, mr(gpr, xmm)]);
+            }
         }
         Op::Sext32 { dst, src } => {
             bytes.extend([0x48 | ((dst >> 3) << 2) | (src >> 3), 0x63, mr(dst, src)])
         }
-        Op::OrXmm { dst, src } => bytes.extend([0x66, 0x0f, 0xeb, mr(dst, src)]),
+        Op::OrXmm { dst, src } => {
+            bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | 1, 0xeb, mr(dst, src)]);
+        }
         Op::ShiftGpr64 { left, gpr, count } => bytes.extend([
             0x48 | (gpr >> 3),
             0xc1,

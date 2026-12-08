@@ -279,6 +279,8 @@ impl SelectedInstructionKind {
             | Self::PackedBitSelectI16x8Reg
             | Self::PackedMulI16x8Reg
             | Self::PackedTblU8x16Reg
+            | Self::PackedSanitizeTblIndicesU8x16Reg
+            | Self::PackedTblU8x16RawReg
             | Self::PackedBitOrU8x16Reg
             | Self::PackedMulI32x4Reg
             | Self::PackedShiftRightArithmeticI32x4Reg { .. }
@@ -542,12 +544,15 @@ impl SelectedInstructionKind {
             | Self::ExactSubtractI64 { .. }
             | Self::ExactAddI64Immediate { .. }
             | Self::ExactSubtractI64Immediate { .. }
+            | Self::WrappingAddI64Immediate { .. }
             | Self::WrappingSubtractI64Immediate { .. }
             | Self::ShiftLeftI64Immediate { .. }
             | Self::ShiftRightU64Immediate { .. }
             | Self::ShiftRightI64Immediate { .. }
             | Self::RotateRightI64Immediate { .. }
-            | Self::BitwiseAndI64Mask { .. } => InstructionEffect {
+            | Self::BitwiseAndI64Mask { .. }
+            | Self::BitwiseAndI64Immediate { .. }
+            | Self::BitwiseXorI64Immediate { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: true,
@@ -935,6 +940,8 @@ impl SelectedInstructionKind {
             | Self::PackedBitSelectI16x8Reg
             | Self::PackedMulI16x8Reg
             | Self::PackedTblU8x16Reg
+            | Self::PackedSanitizeTblIndicesU8x16Reg
+            | Self::PackedTblU8x16RawReg
             | Self::PackedBitOrU8x16Reg
             | Self::PackedMulI32x4Reg
             | Self::PackedShiftRightArithmeticI32x4Reg { .. }
@@ -1131,12 +1138,15 @@ impl SelectedInstructionKind {
             | Self::ExactMultiplyI64 { .. }
             | Self::ExactAddI64Immediate { .. }
             | Self::ExactSubtractI64Immediate { .. }
+            | Self::WrappingAddI64Immediate { .. }
             | Self::WrappingSubtractI64Immediate { .. }
             | Self::ShiftLeftI64Immediate { .. }
             | Self::ShiftRightU64Immediate { .. }
             | Self::ShiftRightI64Immediate { .. }
             | Self::RotateRightI64Immediate { .. }
             | Self::BitwiseAndI64Mask { .. }
+            | Self::BitwiseAndI64Immediate { .. }
+            | Self::BitwiseXorI64Immediate { .. }
             | Self::ConditionalBranchNonZero
             | Self::ConditionalBranchZero
             | Self::BranchIfNonZeroI64

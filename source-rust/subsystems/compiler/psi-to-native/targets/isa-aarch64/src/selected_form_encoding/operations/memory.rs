@@ -488,6 +488,7 @@ pub fn encode_aarch64_selected_memory_form(
             byte_offset,
             byte_size,
             scale,
+            signed: false,
         }
         | Kind::StoreIndexed {
             byte_offset,

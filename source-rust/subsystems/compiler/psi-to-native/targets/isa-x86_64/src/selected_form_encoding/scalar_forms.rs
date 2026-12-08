@@ -44,6 +44,14 @@ fn u12(value: IntegerValue) -> Result<u32, Error> {
     }
 }
 
+fn i32_imm(value: IntegerValue) -> Result<i32, Error> {
+    match value {
+        IntegerValue::Unsigned(v) if v <= i32::MAX as u128 => Ok(v as i32),
+        IntegerValue::Signed(v) => i32::try_from(v).map_err(|_| Error::ImmediateOutsideU12),
+        _ => Err(Error::ImmediateOutsideU12),
+    }
+}
+
 fn sat_op(kind: Kind) -> Option<(SaturatingOperation, SaturatingCarrier)> {
     Some(match kind {
         Kind::SaturatingAdd { carrier } => (SaturatingOperation::Add, carrier),
@@ -522,10 +530,49 @@ pub(crate) fn encode_unchecked(
         Kind::CopyI64 => rr64(&mut bytes, 0x89, regs[0], regs[1]),
         Kind::CompareI64Zero => append_self_test(&mut bytes, regs[0]),
         Kind::CompareI64 => rr64(&mut bytes, 0x39, regs[1], regs[0]),
+        Kind::SelectI64 { condition } => {
+            use selected_instructions::SelectI64Condition as C;
+            let cc: u8 = match condition {
+                C::Equal => 0x4,
+                C::NotEqual => 0x5,
+                C::U64LessThan => 0x2,
+                C::U64GreaterOrEqual => 0x3,
+                C::U64LessOrEqual => 0x6,
+                C::U64GreaterThan => 0x7,
+                C::I64LessThan => 0xc,
+                C::I64GreaterOrEqual => 0xd,
+                C::I64LessOrEqual => 0xe,
+                C::I64GreaterThan => 0xf,
+            };
+            let (true_val, false_val, dst) = (regs[0], regs[1], regs[2]);
+            if dst == false_val {
+                bytes.extend([
+                    rex64(dst, 0, true_val),
+                    0x0f,
+                    0x40 | cc,
+                    modrm(3, dst, true_val),
+                ]);
+            } else if dst == true_val {
+                bytes.extend([
+                    rex64(dst, 0, false_val),
+                    0x0f,
+                    0x40 | (cc ^ 1),
+                    modrm(3, dst, false_val),
+                ]);
+            } else {
+                rr64(&mut bytes, 0x89, false_val, dst);
+                bytes.extend([
+                    rex64(dst, 0, true_val),
+                    0x0f,
+                    0x40 | cc,
+                    modrm(3, dst, true_val),
+                ]);
+            }
+        }
         Kind::CompareI64Immediate { immediate } => {
-            let imm = u12(immediate)?;
-            if imm <= 127 {
-                bytes.extend([rex64(0, 0, regs[0]), 0x83, modrm(3, 7, regs[0]), imm as u8]);
+            let imm = i32_imm(immediate)?;
+            if let Ok(imm8) = i8::try_from(imm) {
+                bytes.extend([rex64(0, 0, regs[0]), 0x83, modrm(3, 7, regs[0]), imm8 as u8]);
             } else {
                 bytes.extend([rex64(0, 0, regs[0]), 0x81, modrm(3, 7, regs[0])]);
                 bytes.extend(imm.to_le_bytes());
@@ -688,6 +735,9 @@ pub(crate) fn encode_unchecked(
         | Kind::WrappingSubtractI64Immediate { immediate } => {
             append_lea_imm(&mut bytes, regs[0], regs[1], -(u12(immediate)? as i32));
         }
+        Kind::WrappingAddI64Immediate { offset } => {
+            append_lea_imm(&mut bytes, regs[0], regs[1], offset);
+        }
         Kind::ShiftLeftI64Immediate { shift }
         | Kind::ShiftRightU64Immediate { shift }
         | Kind::ShiftRightI64Immediate { shift }
@@ -721,6 +771,27 @@ pub(crate) fn encode_unchecked(
                 bytes.extend(mask.to_le_bytes());
             }
         }
+        Kind::BitwiseAndI64Immediate { mask } | Kind::BitwiseXorI64Immediate { mask } => {
+            if regs[1] != regs[0] {
+                rr64(&mut bytes, 0x89, regs[0], regs[1]);
+            }
+            let ext = if matches!(kind, Kind::BitwiseAndI64Immediate { .. }) {
+                4
+            } else {
+                6
+            };
+            if let Ok(imm8) = i8::try_from(mask) {
+                bytes.extend([
+                    rex64(0, 0, regs[1]),
+                    0x83,
+                    modrm(3, ext, regs[1]),
+                    imm8 as u8,
+                ]);
+            } else {
+                bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, ext, regs[1])]);
+                bytes.extend(mask.to_le_bytes());
+            }
+        }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
             0 => append_self_clear(&mut bytes, regs[2]),
             1 => rr64(&mut bytes, 0x29, regs[1], regs[2]),
@@ -749,16 +820,17 @@ pub(crate) fn encode_unchecked(
         | Kind::WrappingShiftRightU64
         | exact_shift_i64_pair_pattern!()
         | Kind::ExactShiftRightU64 { .. } => {
-            if regs[1] != 1 {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let digit = match kind {
-                Kind::WrappingShiftLeftI64 | Kind::ExactShiftLeftI64 { .. } => 4,
-                Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 5,
-                _ => 7,
+            // BMI2 3-address flag-preserving variable shifts (VEX.LZ.{66,F3,F2}.0F38.W1 F7 /r):
+            //   SHLX (pp=1), SARX (pp=2), SHRX (pp=3): dst = src <op> (count & 63).
+            let pp: u8 = match kind {
+                Kind::WrappingShiftLeftI64 | Kind::ExactShiftLeftI64 { .. } => 1,
+                Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 3,
+                _ => 2,
             };
-            rr64(&mut bytes, 0x89, regs[0], regs[2]);
-            bytes.extend([rex64(0, 0, regs[2]), 0xd3, modrm(3, digit, regs[2])]);
+            let [src, count, dst] = [regs[0], regs[1], regs[2]];
+            let vex1 = (((!(dst >> 3)) & 1) << 7) | 0x40 | (((!(src >> 3)) & 1) << 5) | 0x02;
+            let vex2 = 0x80 | (((!count) & 0x0f) << 3) | pp;
+            bytes.extend([0xc4, vex1, vex2, 0xf7, modrm(3, dst, src)]);
         }
         Kind::MultiplyAddI64 | Kind::ShiftedAluI64 { .. } => {
             return Err(Error::AlternativeMismatch);
@@ -866,17 +938,20 @@ pub(crate) fn footprint(
         | Kind::SwapBytesU64
         | Kind::SwapBytesU32
         | exact_add_or_sub_pair_pattern!(..)
-        | Kind::WrappingSubtractI64Immediate { .. }
-        | Kind::ShiftLeftI64Immediate { .. }
-        | Kind::ShiftRightU64Immediate { .. }
-        | Kind::ShiftRightI64Immediate { .. }
-        | Kind::RotateRightI64Immediate { .. }
-        | Kind::BitwiseAndI64Mask { .. } => (vec![0], vec![1], false),
+        | Kind::WrappingAddI64Immediate { .. }
+        | Kind::WrappingSubtractI64Immediate { .. } => (vec![0], vec![1], false),
         Kind::ExtendIntegerWord(_)
         | Kind::TrailingZerosU64
         | Kind::TrailingZerosU32
         | Kind::LeadingZerosU64
-        | Kind::LeadingZerosU32 => (vec![0], vec![1], true),
+        | Kind::LeadingZerosU32
+        | Kind::ShiftLeftI64Immediate { .. }
+        | Kind::ShiftRightU64Immediate { .. }
+        | Kind::ShiftRightI64Immediate { .. }
+        | Kind::RotateRightI64Immediate { .. }
+        | Kind::BitwiseAndI64Mask { .. }
+        | Kind::BitwiseAndI64Immediate { .. }
+        | Kind::BitwiseXorI64Immediate { .. } => (vec![0], vec![1], true),
         Kind::CompareI64Zero | Kind::CompareI64Immediate { .. } => (vec![0], vec![], true),
         Kind::CompareI64 => (vec![0, 1], vec![], true),
         Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
@@ -884,7 +959,13 @@ pub(crate) fn footprint(
         Kind::ByteViewAddress
         | Kind::AddShiftedLeftI64 { .. }
         | Kind::WrappingAddI64
-        | Kind::ExactAddI64 { .. } => (vec![0, 1], vec![2], false),
+        | Kind::ExactAddI64 { .. }
+        | Kind::SelectI64 { .. }
+        | Kind::WrappingShiftLeftI64
+        | Kind::WrappingShiftRightI64
+        | Kind::WrappingShiftRightU64
+        | exact_shift_i64_pair_pattern!()
+        | Kind::ExactShiftRightU64 { .. } => (vec![0, 1], vec![2], false),
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
             (vec![], vec![2], true)
         }
@@ -892,11 +973,6 @@ pub(crate) fn footprint(
         | Kind::WrappingSubtractI64
         | Kind::ExactMultiplyI64 { .. }
         | Kind::WrappingMultiplyI64
-        | Kind::WrappingShiftLeftI64
-        | Kind::WrappingShiftRightI64
-        | Kind::WrappingShiftRightU64
-        | exact_shift_i64_pair_pattern!()
-        | Kind::ExactShiftRightU64 { .. }
         | Kind::BitwiseAndI64
         | Kind::BitwiseOrI64
         | Kind::BitwiseXorI64 => (vec![0, 1], vec![2], true),
@@ -964,6 +1040,7 @@ pub(crate) fn footprint(
                     | Kind::MaterializeBooleanI64LessThan
                     | Kind::MaterializeBooleanU64LessOrEqual
                     | Kind::MaterializeBooleanI64LessOrEqual
+                    | Kind::SelectI64 { .. }
             ) {
                 e.implicit_unit_uses = units("condition_flags");
             }

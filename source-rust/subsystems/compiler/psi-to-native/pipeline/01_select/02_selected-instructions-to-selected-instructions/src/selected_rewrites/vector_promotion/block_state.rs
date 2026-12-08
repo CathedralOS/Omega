@@ -1122,7 +1122,7 @@ impl<'a> BlockCtx<'a> {
             let (_, g1_hi) = self.emit_def_inst(
                 out,
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
-                self.keys.copy_i64,
+                self.keys.extend_integer_word,
                 &[g1],
                 false,
                 SelectedInstructionProvenance::default(),
@@ -1146,7 +1146,7 @@ impl<'a> BlockCtx<'a> {
             let (_, g3_hi) = self.emit_def_inst(
                 out,
                 SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
-                self.keys.copy_i64,
+                self.keys.extend_integer_word,
                 &[g3],
                 false,
                 SelectedInstructionProvenance::default(),

@@ -121,7 +121,7 @@ pub(crate) fn shift(
     };
     builder.emit(
         kind,
-        builder.constraints.keys.copy_i64,
+        builder.constraints.keys.extend_integer_word,
         &[input, output],
         provenance(row),
     )?;
@@ -154,12 +154,12 @@ pub(crate) fn mask_low_bits(
     };
     if let Some(kind) = unary_kind {
         let output = transport_register(builder, place, 0)?;
-        builder.emit(
-            kind,
-            builder.constraints.keys.copy_i64,
-            &[input, output],
-            provenance(row),
-        )?;
+        let key = if matches!(kind, SelectedInstructionKind::BitwiseAndI64Mask { .. }) {
+            builder.constraints.keys.extend_integer_word
+        } else {
+            builder.constraints.keys.copy_i64
+        };
+        builder.emit(kind, key, &[input, output], provenance(row))?;
         return Ok(output);
     }
     let mask_bits = mask(width)?;

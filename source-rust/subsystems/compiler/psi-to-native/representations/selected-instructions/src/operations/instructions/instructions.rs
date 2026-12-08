@@ -525,6 +525,8 @@ pub enum SelectedInstructionKind {
     PackedBitSelectI16x8Reg,
     PackedMulI16x8Reg,
     PackedTblU8x16Reg,
+    PackedSanitizeTblIndicesU8x16Reg,
+    PackedTblU8x16RawReg,
     PackedBitOrU8x16Reg,
     PackedMulI32x4Reg,
     PackedShiftRightArithmeticI32x4Reg {
@@ -727,6 +729,7 @@ pub enum SelectedInstructionKind {
         byte_offset: i32,
         byte_size: u8,
         scale: u8,
+        signed: bool,
     },
     StoreIndexed {
         byte_offset: i32,
@@ -941,6 +944,15 @@ pub enum SelectedInstructionKind {
     },
     BitwiseAndI64Mask {
         width: u8,
+    },
+    WrappingAddI64Immediate {
+        offset: i32,
+    },
+    BitwiseAndI64Immediate {
+        mask: i32,
+    },
+    BitwiseXorI64Immediate {
+        mask: i32,
     },
     ConditionalBranchNonZero,
     ConditionalBranchZero,
@@ -1243,6 +1255,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulI16x8Reg
             | $crate::SelectedInstructionKind::PackedTblU8x16Reg
+            | $crate::SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg
+            | $crate::SelectedInstructionKind::PackedTblU8x16RawReg
             | $crate::SelectedInstructionKind::PackedBitOrU8x16Reg
             | $crate::SelectedInstructionKind::PackedCmpEqU8x16Reg
             | $crate::SelectedInstructionKind::PackedCmpGtI8x16Reg

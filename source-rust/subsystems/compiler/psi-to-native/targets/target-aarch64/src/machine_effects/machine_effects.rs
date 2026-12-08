@@ -917,7 +917,10 @@ fn encoded_effects(
         | S::ShiftRightU64Immediate
         | S::ShiftRightI64Immediate
         | S::RotateRightI64Immediate
-        | S::BitwiseAndI64Mask => plain(vec![0], vec![1]),
+        | S::BitwiseAndI64Mask
+        | S::WrappingAddI64Immediate
+        | S::BitwiseAndI64Immediate
+        | S::BitwiseXorI64Immediate => plain(vec![0], vec![1]),
         S::SaturatingAdd(_)
         | S::SaturatingSubtract(_)
         | S::SaturatingDivide(_)
@@ -1663,6 +1666,8 @@ fn encoded_effects(
         | S::PackedMulF32x8Reg
         | S::PackedFmaF32x8Reg
         | S::PackedHsumF32x8ToF32Reg
+        | S::PackedSanitizeTblIndicesU8x16Reg
+        | S::PackedTblU8x16RawReg
         | S::CompareMemI64
         | S::CompareMemByteImmediate
         | S::CompareMemI64Immediate

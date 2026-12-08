@@ -543,6 +543,7 @@ fn build_instruction(
             byte_offset,
             byte_size,
             scale,
+            ..
         } => Some(Address::LoadIndexed {
             base_operand: 0,
             index_operand: 1,

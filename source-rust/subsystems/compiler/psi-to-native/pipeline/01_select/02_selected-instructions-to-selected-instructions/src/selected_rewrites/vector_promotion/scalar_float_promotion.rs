@@ -57,12 +57,14 @@ struct ScalarFloatKeys<'a> {
     store_64_key: RegisterConstraintKey,
     store_64_row: &'a RegisterInstructionConstraint,
     copy_128: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
+    shuffle_u32x4: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
+    add_f32x4: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
     float64_to_vec128: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
     vec128_to_float64: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
     copy_float64: Option<(RegisterConstraintKey, &'a RegisterInstructionConstraint)>,
     gpr64_class: RegisterClassId,
-    copy_i64_key: RegisterConstraintKey,
-    copy_i64_row: &'a RegisterInstructionConstraint,
+    extend_i64_key: RegisterConstraintKey,
+    extend_i64_row: &'a RegisterInstructionConstraint,
     add_i64_key: RegisterConstraintKey,
     add_i64_row: &'a RegisterInstructionConstraint,
 }
@@ -323,14 +325,28 @@ impl<'a> ScalarFloatKeys<'a> {
         let copy_128 = packed_keys
             .copy_128_reg
             .and_then(|k| Some((k, environment.constraint(k)?)));
+        let shuffle_u32x4 = (scalar_float_class == vec128_class)
+            .then(|| {
+                packed_keys
+                    .shuffle_u32x4_reg
+                    .and_then(|k| Some((k, environment.constraint(k)?)))
+            })
+            .flatten();
+        let add_f32x4 = (scalar_float_class == vec128_class)
+            .then(|| {
+                packed_keys
+                    .add_f32x4_reg
+                    .and_then(|k| Some((k, environment.constraint(k)?)))
+            })
+            .flatten();
         let scalar_copy = if scalar_float_class == vec128_class {
             copy_128
         } else {
             copy_float64
         };
-        let copy_i64_row = environment.constraint(keys.copy_i64)?;
+        let extend_i64_row = environment.constraint(keys.extend_integer_word)?;
         let add_i64_row = environment.constraint(keys.add_i64)?;
-        let gpr64_class = copy_i64_row.operands.first()?.class;
+        let gpr64_class = extend_i64_row.operands.first()?.class;
 
         Some(Self {
             binary_key,
@@ -365,12 +381,14 @@ impl<'a> ScalarFloatKeys<'a> {
             store_64_key: packed_keys.store_64,
             store_64_row,
             copy_128,
+            shuffle_u32x4,
+            add_f32x4,
             float64_to_vec128,
             vec128_to_float64,
             copy_float64,
             gpr64_class,
-            copy_i64_key: keys.copy_i64,
-            copy_i64_row,
+            extend_i64_key: keys.extend_integer_word,
+            extend_i64_row,
             add_i64_key: keys.add_i64,
             add_i64_row,
         })
@@ -513,6 +531,92 @@ struct FloatBlockParam {
     param_source_value: ValueId,
 }
 
+fn ranges_overlap(off_a: u32, len_a: u32, off_b: u32, len_b: u32) -> bool {
+    let end_a = u64::from(off_a) + u64::from(len_a);
+    let end_b = u64::from(off_b) + u64::from(len_b);
+    u64::from(off_a) < end_b && u64::from(off_b) < end_a
+}
+
+/// Matches a 4-lane binary32 horizontal sum tree `((a0 + a1) + (b0 + b1))`
+/// over one `Lanes<f32, 4>` vector, returning `(shuf1_ctrl, swap_vaddps, shuf2_ctrl, swap_vaddss)`
+/// that preserves exact IEEE-754 operand order.
+fn match_f32x4_hsum_tree(a: (u8, u8), b: (u8, u8)) -> Option<(u8, bool, u8, bool)> {
+    match (a, b) {
+        ((0, 2), (1, 3)) => Some((0x0e, false, 0x01, false)),
+        ((1, 3), (0, 2)) => Some((0x0e, false, 0x01, true)),
+        ((2, 0), (3, 1)) => Some((0x0e, true, 0x01, false)),
+        ((3, 1), (2, 0)) => Some((0x0e, true, 0x01, true)),
+        ((0, 1), (2, 3)) => Some((0xb1, false, 0x02, false)),
+        ((2, 3), (0, 1)) => Some((0xb1, false, 0x02, true)),
+        ((1, 0), (3, 2)) => Some((0xb1, true, 0x02, false)),
+        ((3, 2), (1, 0)) => Some((0xb1, true, 0x02, true)),
+        _ => None,
+    }
+}
+
+fn collect_non_escaping_frame_addrs(
+    function: &SelectedFunction,
+    non_escaping_slots: &HashSet<LocalStorageSlotId>,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> {
+    let mut map: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> = HashMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset,
+            } = inst.kind
+                && inst.operands.len() == 1
+                && non_escaping_slots.contains(&slot)
+            {
+                let dst = inst.operands[0].virtual_register;
+                if !multi_def_vregs.contains(&dst) {
+                    map.insert(dst, (slot, byte_offset));
+                }
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                match inst.kind {
+                    SelectedInstructionKind::AddressOffset { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && !map.contains_key(&dst)
+                            && let Some(&(slot, base_off)) = map.get(&base)
+                            && let Some(sum) = base_off.checked_add(byte_offset)
+                        {
+                            map.insert(dst, (slot, sum));
+                            changed = true;
+                        }
+                    }
+                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && !map.contains_key(&dst)
+                            && let Some(&origin) = map.get(&src)
+                        {
+                            map.insert(dst, origin);
+                            changed = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    map
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn promote_scalar_floats(
     function: &mut SelectedFunction,
@@ -520,6 +624,7 @@ pub(super) fn promote_scalar_floats(
     keys: &SelectedConstraintKeys,
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
+    non_escaping_slots: &HashSet<LocalStorageSlotId>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
@@ -529,6 +634,8 @@ pub(super) fn promote_scalar_floats(
     let Some(sf) = ScalarFloatKeys::resolve(environment, keys, packed_keys, vec128_class) else {
         return;
     };
+    let global_frame_addrs =
+        collect_non_escaping_frame_addrs(function, non_escaping_slots, multi_def_vregs);
 
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
 
@@ -774,6 +881,12 @@ pub(super) fn promote_scalar_floats(
                 HashMap::new()
             };
         let mut pending_loads: HashMap<VirtualRegisterId, PendingScalarLoad> = HashMap::new();
+        let mut local_vec128_stores: HashMap<(LocalStorageSlotId, u32), VirtualRegisterId> =
+            HashMap::new();
+        let mut pending_vec_lanes: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> =
+            HashMap::new();
+        let mut pending_lane_add: HashMap<VirtualRegisterId, (VirtualRegisterId, u8, u8)> =
+            HashMap::new();
         let mut shifted_by: HashMap<VirtualRegisterId, (VirtualRegisterId, u8)> = HashMap::new();
         let mut shifted_vregs: HashMap<(VirtualRegisterId, u8), VirtualRegisterId> = HashMap::new();
         let mut indexed_addrs: HashMap<
@@ -788,6 +901,9 @@ pub(super) fn promote_scalar_floats(
              gpr_to_xmm: &mut HashMap<(VirtualRegisterId, bool), VirtualRegisterId>,
              gpr_to_f64: &mut HashMap<(VirtualRegisterId, bool), VirtualRegisterId>,
              pending_loads: &mut HashMap<VirtualRegisterId, PendingScalarLoad>,
+             local_vec128_stores: &mut HashMap<(LocalStorageSlotId, u32), VirtualRegisterId>,
+             pending_vec_lanes: &mut HashMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
+             pending_lane_add: &mut HashMap<VirtualRegisterId, (VirtualRegisterId, u8, u8)>,
              shifted_by: &mut HashMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
              shifted_vregs: &mut HashMap<(VirtualRegisterId, u8), VirtualRegisterId>,
              indexed_addrs: &mut HashMap<
@@ -805,6 +921,11 @@ pub(super) fn promote_scalar_floats(
                     PendingScalarAddr::Offset { base, .. } => base != vreg,
                     PendingScalarAddr::Indexed { base, index, .. } => base != vreg && index != vreg,
                 });
+                local_vec128_stores.retain(|_, &mut v| v != vreg);
+                pending_vec_lanes.remove(&vreg);
+                pending_vec_lanes.retain(|_, &mut (v, _)| v != vreg);
+                pending_lane_add.remove(&vreg);
+                pending_lane_add.retain(|_, &mut (v, _, _)| v != vreg);
                 shifted_by.remove(&vreg);
                 shifted_by.retain(|_, (idx, _)| *idx != vreg);
                 shifted_vregs.retain(|&(idx, _), &mut dst| idx != vreg && dst != vreg);
@@ -818,6 +939,7 @@ pub(super) fn promote_scalar_floats(
              out: &mut Vec<SelectedInstruction>,
              gpr_to_xmm: &mut HashMap<(VirtualRegisterId, bool), VirtualRegisterId>,
              gpr_to_f64: &HashMap<(VirtualRegisterId, bool), VirtualRegisterId>,
+             pending_vec_lanes: &HashMap<VirtualRegisterId, (VirtualRegisterId, u8)>,
              pending_loads: &HashMap<VirtualRegisterId, PendingScalarLoad>,
              next_inst_id: &mut u32,
              next_vreg_id: &mut u32,
@@ -826,6 +948,35 @@ pub(super) fn promote_scalar_floats(
              -> VirtualRegisterId {
                 if let Some(&xmm) = gpr_to_xmm.get(&(gpr, double)) {
                     return xmm;
+                }
+                if !double
+                    && sf.scalar_float_class == vec128_class
+                    && let Some(&(vec_vreg, lane)) = pending_vec_lanes.get(&gpr)
+                {
+                    if lane == 0 {
+                        if !multi_def_vregs.contains(&gpr) {
+                            gpr_to_xmm.insert((gpr, false), vec_vreg);
+                        }
+                        return vec_vreg;
+                    }
+                    if let Some((shuf_key, shuf_row)) = sf.shuffle_u32x4 {
+                        let shuf_id = SelectedInstructionId(*next_inst_id);
+                        *next_inst_id += 1;
+                        let xmm =
+                            alloc_vec128_vreg(next_vreg_id, added_vregs, vec128_class, shuf_id, 1);
+                        out.push(build_inst(
+                            shuf_id,
+                            SelectedInstructionKind::PackedShuffleU32x4Reg { control: lane },
+                            shuf_key,
+                            shuf_row,
+                            &[vec_vreg, xmm],
+                            SelectedInstructionProvenance::default(),
+                        ));
+                        if !multi_def_vregs.contains(&gpr) {
+                            gpr_to_xmm.insert((gpr, false), xmm);
+                        }
+                        return xmm;
+                    }
                 }
                 if sf.bits_use_float64
                     && let Some(&f_val) = gpr_to_f64.get(&(gpr, double))
@@ -934,6 +1085,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -954,6 +1108,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -972,6 +1129,32 @@ pub(super) fn promote_scalar_floats(
                         out.push(inst);
                         continue;
                     }
+                    SelectedInstructionKind::PackedStore128 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let base = inst.operands[0].virtual_register;
+                        let vec_vreg = inst.operands[1].virtual_register;
+                        if let Some(&(slot, base_off)) = global_frame_addrs.get(&base)
+                            && let Some(total_off) = base_off.checked_add(byte_offset)
+                        {
+                            local_vec128_stores.retain(|&(s, s_off), _| {
+                                s != slot || !ranges_overlap(s_off, 16, total_off, 16)
+                            });
+                            if !multi_def_vregs.contains(&vec_vreg) {
+                                local_vec128_stores.insert((slot, total_off), vec_vreg);
+                            }
+                            pending_loads.retain(|_, l| match l.addr {
+                                PendingScalarAddr::Offset { base: lb, .. } => global_frame_addrs
+                                    .get(&lb)
+                                    .is_none_or(|&(ls, _)| ls != slot),
+                                PendingScalarAddr::Indexed { .. } => true,
+                            });
+                        } else {
+                            pending_loads.clear();
+                        }
+                        out.push(inst);
+                        continue;
+                    }
                     SelectedInstructionKind::Load32 { byte_offset } if inst.operands.len() == 2 => {
                         let base = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -980,11 +1163,36 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
                         );
+                        let mut forwarded_lane = false;
                         if !multi_def_vregs.contains(&dst)
+                            && sf.scalar_float_class == vec128_class
+                            && let Some(&(slot, base_off)) = global_frame_addrs.get(&base)
+                            && let Some(total_off) = base_off.checked_add(byte_offset)
+                            && let Some((&(_, vec_off), &vec_vreg)) =
+                                local_vec128_stores.iter().find(|&(&(s, s_off), _)| {
+                                    s == slot
+                                        && total_off >= s_off
+                                        && total_off < s_off + 16
+                                        && (total_off - s_off).is_multiple_of(4)
+                                })
+                            && !multi_def_vregs.contains(&vec_vreg)
+                        {
+                            let lane = ((total_off - vec_off) / 4) as u8;
+                            pending_vec_lanes.insert(dst, (vec_vreg, lane));
+                            if lane == 0 {
+                                gpr_to_xmm.insert((dst, false), vec_vreg);
+                            }
+                            forwarded_lane = true;
+                        }
+                        if !forwarded_lane
+                            && !multi_def_vregs.contains(&dst)
                             && !multi_def_vregs.contains(&base)
                             && packed_mem_offset_supported(arch, byte_offset, 4)
                         {
@@ -1009,6 +1217,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1043,6 +1254,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1076,6 +1290,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1091,6 +1308,12 @@ pub(super) fn promote_scalar_floats(
                             }
                             if let Some(&load) = pending_loads.get(&src) {
                                 pending_loads.insert(dst, load);
+                            }
+                            if let Some(&vl) = pending_vec_lanes.get(&src) {
+                                pending_vec_lanes.insert(dst, vl);
+                            }
+                            if let Some(&la) = pending_lane_add.get(&src) {
+                                pending_lane_add.insert(dst, la);
                             }
                         }
                         out.push(inst);
@@ -1108,6 +1331,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1130,6 +1356,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1152,6 +1381,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1165,6 +1397,63 @@ pub(super) fn promote_scalar_floats(
                             inst.implicit_uses = copy_row.implicit_uses.clone();
                             inst.implicit_defs = copy_row.implicit_defs.clone();
                             inst.clobbers = copy_row.clobbers.clone();
+                            if !double
+                                && !multi_def_vregs.contains(&xmm)
+                                && let Some(&lane_info) = pending_vec_lanes.get(&gpr)
+                            {
+                                pending_vec_lanes.insert(xmm, lane_info);
+                            }
+                        } else if !double
+                            && let Some(&(vec_vreg, lane)) = pending_vec_lanes.get(&gpr)
+                            && lane > 0
+                            && let Some((shuf_key, shuf_row)) = sf.shuffle_u32x4
+                        {
+                            inst.kind =
+                                SelectedInstructionKind::PackedShuffleU32x4Reg { control: lane };
+                            inst.constraint = shuf_key;
+                            inst.operands = make_operands(shuf_row, &[vec_vreg, xmm]);
+                            inst.implicit_uses = shuf_row.implicit_uses.clone();
+                            inst.implicit_defs = shuf_row.implicit_defs.clone();
+                            inst.clobbers = shuf_row.clobbers.clone();
+                            if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&xmm) {
+                                gpr_to_xmm.insert((gpr, false), xmm);
+                            }
+                            if !multi_def_vregs.contains(&xmm) {
+                                pending_vec_lanes.insert(xmm, (vec_vreg, lane));
+                            }
+                        } else if let Some(&load) = pending_loads.get(&gpr)
+                            && load.double == double
+                            && let PendingScalarAddr::Offset { base, byte_offset } = load.addr
+                        {
+                            let (load_kind, load_key, load_row) = if double {
+                                (
+                                    SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset },
+                                    sf.load_64_key,
+                                    sf.load_64_row,
+                                )
+                            } else {
+                                (
+                                    SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset },
+                                    sf.load_32_key,
+                                    sf.load_32_row,
+                                )
+                            };
+                            let load_prov = std::mem::take(&mut out[load.out_idx].provenance);
+                            cleanup::merge_provenance_into(&mut inst.provenance, load_prov);
+                            inst.kind = load_kind;
+                            inst.constraint = load_key;
+                            inst.operands = make_operands(load_row, &[base, xmm]);
+                            inst.implicit_uses = load_row.implicit_uses.clone();
+                            inst.implicit_defs = load_row.implicit_defs.clone();
+                            inst.clobbers = load_row.clobbers.clone();
+                            folded_ext_load_groups.push(FoldedExtLoadGroup::from_pair(
+                                load.load_id,
+                                None,
+                                inst.id,
+                            ));
+                            if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&xmm) {
+                                gpr_to_xmm.insert((gpr, double), xmm);
+                            }
                         } else if !multi_def_vregs.contains(&gpr) && !multi_def_vregs.contains(&xmm)
                         {
                             gpr_to_xmm.insert((gpr, double), xmm);
@@ -1184,6 +1473,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1229,8 +1521,8 @@ pub(super) fn promote_scalar_floats(
                                                 SelectedInstructionKind::ShiftLeftI64Immediate {
                                                     shift,
                                                 },
-                                                sf.copy_i64_key,
-                                                sf.copy_i64_row,
+                                                sf.extend_i64_key,
+                                                sf.extend_i64_row,
                                                 &[index, s],
                                                 SelectedInstructionProvenance::default(),
                                             ));
@@ -1315,6 +1607,124 @@ pub(super) fn promote_scalar_floats(
                         out.push(inst);
                         continue;
                     }
+                    SelectedInstructionKind::ScalarFloatBinaryReg { form }
+                        if form.is_binary32()
+                            && form.operation == FloatOp::Add
+                            && sf.scalar_float_class == vec128_class
+                            && inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some((shuf_key, shuf_row)) = sf.shuffle_u32x4
+                            && let Some((vadd_key, vadd_row)) = sf.add_f32x4
+                            && let Some(&(v1, a0, a1)) = pending_lane_add.get(&lhs)
+                            && let Some(&(v2, b0, b1)) = pending_lane_add.get(&rhs)
+                            && v1 == v2
+                            && let Some((shuf1, swap_vadd, shuf2, swap_sadd)) =
+                                match_f32x4_hsum_tree((a0, a1), (b0, b1))
+                        {
+                            let s1_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t1 = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                s1_id,
+                                1,
+                            );
+                            out.push(build_inst(
+                                s1_id,
+                                SelectedInstructionKind::PackedShuffleU32x4Reg { control: shuf1 },
+                                shuf_key,
+                                shuf_row,
+                                &[v1, t1],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            let va_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t2 = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                va_id,
+                                2,
+                            );
+                            let (va_l, va_r) = if swap_vadd { (t1, v1) } else { (v1, t1) };
+                            out.push(build_inst(
+                                va_id,
+                                SelectedInstructionKind::PackedAddF32x4Reg,
+                                vadd_key,
+                                vadd_row,
+                                &[va_l, va_r, t2],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            let s2_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t3 = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                s2_id,
+                                1,
+                            );
+                            out.push(build_inst(
+                                s2_id,
+                                SelectedInstructionKind::PackedShuffleU32x4Reg { control: shuf2 },
+                                shuf_key,
+                                shuf_row,
+                                &[t2, t3],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            let (sa_l, sa_r) = if swap_sadd { (t3, t2) } else { (t2, t3) };
+                            out.push(build_inst(
+                                inst.id,
+                                SelectedInstructionKind::ScalarFloatBinaryReg { form },
+                                sf.binary_key,
+                                sf.binary_row,
+                                &[sa_l, sa_r, dst],
+                                inst.provenance,
+                            ));
+                            invalidate_vreg(
+                                dst,
+                                &mut gpr_to_xmm,
+                                &mut gpr_to_f64,
+                                &mut pending_loads,
+                                &mut local_vec128_stores,
+                                &mut pending_vec_lanes,
+                                &mut pending_lane_add,
+                                &mut shifted_by,
+                                &mut shifted_vregs,
+                                &mut indexed_addrs,
+                            );
+                            continue;
+                        }
+                        let pair_lane_info = pending_vec_lanes
+                            .get(&lhs)
+                            .zip(pending_vec_lanes.get(&rhs))
+                            .and_then(|(&(v1, l0), &(v2, l1))| {
+                                (v1 == v2 && l0 != l1).then_some((v1, l0, l1))
+                            });
+                        invalidate_vreg(
+                            dst,
+                            &mut gpr_to_xmm,
+                            &mut gpr_to_f64,
+                            &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
+                            &mut shifted_by,
+                            &mut shifted_vregs,
+                            &mut indexed_addrs,
+                        );
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(info) = pair_lane_info
+                        {
+                            pending_lane_add.insert(dst, info);
+                        }
+                        out.push(inst);
+                        continue;
+                    }
                     SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
                         if is_supported_binary(form.operation) && inst.operands.len() == 3 =>
                     {
@@ -1322,12 +1732,129 @@ pub(super) fn promote_scalar_floats(
                         let lhs_gpr = inst.operands[0].virtual_register;
                         let rhs_gpr = inst.operands[1].virtual_register;
                         let dst_gpr = inst.operands[2].virtual_register;
+                        if !double
+                            && form.operation == FloatOp::Add
+                            && sf.scalar_float_class == vec128_class
+                            && let Some((shuf_key, shuf_row)) = sf.shuffle_u32x4
+                            && let Some((vadd_key, vadd_row)) = sf.add_f32x4
+                            && let Some(&(v1, a0, a1)) = pending_lane_add.get(&lhs_gpr)
+                            && let Some(&(v2, b0, b1)) = pending_lane_add.get(&rhs_gpr)
+                            && v1 == v2
+                            && let Some((shuf1, swap_vadd, shuf2, swap_sadd)) =
+                                match_f32x4_hsum_tree((a0, a1), (b0, b1))
+                        {
+                            let s1_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t1 = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                s1_id,
+                                1,
+                            );
+                            out.push(build_inst(
+                                s1_id,
+                                SelectedInstructionKind::PackedShuffleU32x4Reg { control: shuf1 },
+                                shuf_key,
+                                shuf_row,
+                                &[v1, t1],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            let va_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t2 = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                va_id,
+                                2,
+                            );
+                            let (va_l, va_r) = if swap_vadd { (t1, v1) } else { (v1, t1) };
+                            out.push(build_inst(
+                                va_id,
+                                SelectedInstructionKind::PackedAddF32x4Reg,
+                                vadd_key,
+                                vadd_row,
+                                &[va_l, va_r, t2],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            let s2_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            let t3 = alloc_vec128_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                vec128_class,
+                                s2_id,
+                                1,
+                            );
+                            out.push(build_inst(
+                                s2_id,
+                                SelectedInstructionKind::PackedShuffleU32x4Reg { control: shuf2 },
+                                shuf_key,
+                                shuf_row,
+                                &[t2, t3],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            let dst_xmm = alloc_scalar_float_vreg(
+                                next_vreg_id,
+                                &mut added_vregs,
+                                &sf,
+                                inst.id,
+                                2,
+                            );
+                            let (sa_l, sa_r) = if swap_sadd { (t3, t2) } else { (t2, t3) };
+                            out.push(build_inst(
+                                inst.id,
+                                SelectedInstructionKind::ScalarFloatBinaryReg { form },
+                                sf.binary_key,
+                                sf.binary_row,
+                                &[sa_l, sa_r, dst_xmm],
+                                inst.provenance,
+                            ));
+                            let conv_id = SelectedInstructionId(*next_inst_id);
+                            *next_inst_id += 1;
+                            out.push(build_inst(
+                                conv_id,
+                                sf.vec32_to_gpr_kind,
+                                sf.vec32_to_gpr_key,
+                                sf.vec32_to_gpr_row,
+                                &[dst_xmm, dst_gpr],
+                                SelectedInstructionProvenance::default(),
+                            ));
+                            rebound_defs.insert((dst_gpr, inst.id), conv_id);
+                            invalidate_vreg(
+                                dst_gpr,
+                                &mut gpr_to_xmm,
+                                &mut gpr_to_f64,
+                                &mut pending_loads,
+                                &mut local_vec128_stores,
+                                &mut pending_vec_lanes,
+                                &mut pending_lane_add,
+                                &mut shifted_by,
+                                &mut shifted_vregs,
+                                &mut indexed_addrs,
+                            );
+                            if !multi_def_vregs.contains(&dst_gpr) {
+                                gpr_to_xmm.insert((dst_gpr, false), dst_xmm);
+                            }
+                            continue;
+                        }
+                        let pair_lane_info = (!double
+                            && form.operation == FloatOp::Add
+                            && sf.scalar_float_class == vec128_class)
+                            .then(|| {
+                                let &(v1, l0) = pending_vec_lanes.get(&lhs_gpr)?;
+                                let &(v2, l1) = pending_vec_lanes.get(&rhs_gpr)?;
+                                (v1 == v2 && l0 != l1).then_some((v1, l0, l1))
+                            })
+                            .flatten();
                         let lhs_xmm = ensure_xmm(
                             lhs_gpr,
                             double,
                             &mut out,
                             &mut gpr_to_xmm,
                             &gpr_to_f64,
+                            &pending_vec_lanes,
                             &pending_loads,
                             next_inst_id,
                             next_vreg_id,
@@ -1340,6 +1867,7 @@ pub(super) fn promote_scalar_floats(
                             &mut out,
                             &mut gpr_to_xmm,
                             &gpr_to_f64,
+                            &pending_vec_lanes,
                             &pending_loads,
                             next_inst_id,
                             next_vreg_id,
@@ -1390,12 +1918,18 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
                         );
                         if !multi_def_vregs.contains(&dst_gpr) {
                             gpr_to_xmm.insert((dst_gpr, double), dst_xmm);
+                            if let Some(info) = pair_lane_info {
+                                pending_lane_add.insert(dst_gpr, info);
+                            }
                         }
                         continue;
                     }
@@ -1416,6 +1950,7 @@ pub(super) fn promote_scalar_floats(
                             &mut out,
                             &mut gpr_to_xmm,
                             &gpr_to_f64,
+                            &pending_vec_lanes,
                             &pending_loads,
                             next_inst_id,
                             next_vreg_id,
@@ -1466,6 +2001,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1488,6 +2026,7 @@ pub(super) fn promote_scalar_floats(
                             &mut out,
                             &mut gpr_to_xmm,
                             &gpr_to_f64,
+                            &pending_vec_lanes,
                             &pending_loads,
                             next_inst_id,
                             next_vreg_id,
@@ -1500,6 +2039,7 @@ pub(super) fn promote_scalar_floats(
                             &mut out,
                             &mut gpr_to_xmm,
                             &gpr_to_f64,
+                            &pending_vec_lanes,
                             &pending_loads,
                             next_inst_id,
                             next_vreg_id,
@@ -1519,6 +2059,9 @@ pub(super) fn promote_scalar_floats(
                             &mut gpr_to_xmm,
                             &mut gpr_to_f64,
                             &mut pending_loads,
+                            &mut local_vec128_stores,
+                            &mut pending_vec_lanes,
+                            &mut pending_lane_add,
                             &mut shifted_by,
                             &mut shifted_vregs,
                             &mut indexed_addrs,
@@ -1597,7 +2140,23 @@ pub(super) fn promote_scalar_floats(
                                 inst.clobbers = sf.store_32_row.clobbers.clone();
                             }
                         }
-                        pending_loads.clear();
+                        if let Some(&(slot, base_off)) = global_frame_addrs.get(&base) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                local_vec128_stores.retain(|&(s, s_off), _| {
+                                    s != slot || !ranges_overlap(s_off, 16, total_off, 4)
+                                });
+                            } else {
+                                local_vec128_stores.retain(|&(s, _), _| s != slot);
+                            }
+                            pending_loads.retain(|_, l| match l.addr {
+                                PendingScalarAddr::Offset { base: lb, .. } => global_frame_addrs
+                                    .get(&lb)
+                                    .is_none_or(|&(ls, _)| ls != slot),
+                                PendingScalarAddr::Indexed { .. } => true,
+                            });
+                        } else {
+                            pending_loads.clear();
+                        }
                         out.push(inst);
                         continue;
                     }
@@ -1673,7 +2232,23 @@ pub(super) fn promote_scalar_floats(
                                 inst.clobbers = sf.store_64_row.clobbers.clone();
                             }
                         }
-                        pending_loads.clear();
+                        if let Some(&(slot, base_off)) = global_frame_addrs.get(&base) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                local_vec128_stores.retain(|&(s, s_off), _| {
+                                    s != slot || !ranges_overlap(s_off, 16, total_off, 8)
+                                });
+                            } else {
+                                local_vec128_stores.retain(|&(s, _), _| s != slot);
+                            }
+                            pending_loads.retain(|_, l| match l.addr {
+                                PendingScalarAddr::Offset { base: lb, .. } => global_frame_addrs
+                                    .get(&lb)
+                                    .is_none_or(|&(ls, _)| ls != slot),
+                                PendingScalarAddr::Indexed { .. } => true,
+                            });
+                        } else {
+                            pending_loads.clear();
+                        }
                         out.push(inst);
                         continue;
                     }
@@ -1692,6 +2267,9 @@ pub(super) fn promote_scalar_floats(
                         &mut gpr_to_xmm,
                         &mut gpr_to_f64,
                         &mut pending_loads,
+                        &mut local_vec128_stores,
+                        &mut pending_vec_lanes,
+                        &mut pending_lane_add,
                         &mut shifted_by,
                         &mut shifted_vregs,
                         &mut indexed_addrs,
@@ -1702,6 +2280,36 @@ pub(super) fn promote_scalar_floats(
                 && !pointer_access(&inst.kind).is_some_and(|(writes, ..)| !writes)
             {
                 pending_loads.clear();
+                for op in &inst.operands {
+                    if let Some(&(slot, _)) = global_frame_addrs.get(&op.virtual_register) {
+                        local_vec128_stores.retain(|&(s, _), _| s != slot);
+                    }
+                }
+                match inst.kind {
+                    SelectedInstructionKind::Store8Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        ..
+                    }
+                    | SelectedInstructionKind::Store16Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        ..
+                    }
+                    | SelectedInstructionKind::Store32Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        ..
+                    }
+                    | SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(slot),
+                        ..
+                    }
+                    | SelectedInstructionKind::PackedStore128Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        ..
+                    } => {
+                        local_vec128_stores.retain(|&(s, _), _| s != slot);
+                    }
+                    _ => {}
+                }
             }
             out.push(inst);
         }
@@ -1737,6 +2345,7 @@ pub(super) fn promote_scalar_floats(
                     &mut out,
                     &mut gpr_to_xmm,
                     &gpr_to_f64,
+                    &pending_vec_lanes,
                     &pending_loads,
                     next_inst_id,
                     next_vreg_id,

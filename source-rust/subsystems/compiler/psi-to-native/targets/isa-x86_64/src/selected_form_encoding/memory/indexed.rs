@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Copy)]
 struct IndexedRequest {
     is_store: bool,
+    signed: bool,
     width: u16,
     scale: u8,
     disp: i32,
@@ -19,16 +20,21 @@ fn request(
 ) -> Result<IndexedRequest, Error> {
     guard_canonical(physical)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    let (family, is_store, width, scale, expected_disp, use_scaled_mem_effect) = match kind {
-        Kind::Load8Indexed => (Family::Load8Indexed, false, 1u16, 1u8, 0i32, false),
-        Kind::Load16Indexed => (Family::Load16Indexed, false, 2, 2, 0, true),
-        Kind::Load32Indexed => (Family::Load32Indexed, false, 4, 4, 0, true),
-        Kind::Load64Indexed => (Family::Load64Indexed, false, 8, 8, 0, true),
+    let (family, is_store, signed, width, scale, expected_disp, use_scaled_mem_effect) = match kind
+    {
+        Kind::Load8Indexed => (Family::Load8Indexed, false, false, 1u16, 1u8, 0i32, false),
+        Kind::Load16Indexed => (Family::Load16Indexed, false, false, 2, 2, 0, true),
+        Kind::Load32Indexed => (Family::Load32Indexed, false, false, 4, 4, 0, true),
+        Kind::Load64Indexed => (Family::Load64Indexed, false, false, 8, 8, 0, true),
         Kind::LoadIndexed {
             byte_offset,
             byte_size,
             scale,
-        } if matches!(byte_size, 1 | 2 | 4 | 8) && matches!(scale, 1 | 2 | 4 | 8) => {
+            signed,
+        } if matches!(byte_size, 1 | 2 | 4 | 8)
+            && (!signed || byte_size != 8)
+            && matches!(scale, 1 | 2 | 4 | 8) =>
+        {
             let family = match byte_size {
                 1 => Family::LoadIndexed8,
                 2 => Family::LoadIndexed16,
@@ -38,6 +44,7 @@ fn request(
             (
                 family,
                 false,
+                signed,
                 u16::from(byte_size),
                 scale,
                 byte_offset,
@@ -51,6 +58,7 @@ fn request(
         } if matches!(byte_size, 1 | 2 | 4 | 8) && matches!(scale, 1 | 2 | 4 | 8) => (
             Family::StoreIndexed,
             true,
+            false,
             u16::from(byte_size),
             scale,
             byte_offset,
@@ -69,6 +77,7 @@ fn request(
     }
     Ok(IndexedRequest {
         is_store,
+        signed,
         width,
         scale,
         disp,
@@ -89,6 +98,14 @@ fn encode_bytes(req: IndexedRequest) -> Vec<u8> {
             bytes.push(rex_b);
         }
         bytes.push(if req.width == 1 { 0x88 } else { 0x89 });
+    } else if req.signed {
+        bytes.push(rex(true, reg, index, base));
+        match req.width {
+            1 => bytes.extend([0x0f, 0xbe]),
+            2 => bytes.extend([0x0f, 0xbf]),
+            4 => bytes.push(0x63),
+            _ => unreachable!("validated non-8 signed width"),
+        }
     } else {
         let rex_b = rex(req.width == 8, reg, index, base);
         if rex_b != 0x40 {

@@ -145,6 +145,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedStore64
             | Semantic::PackedLoad32ZeroExtend
             | Semantic::PackedStore32
+            | Semantic::PackedLoad32ZeroExtendIndexed
+            | Semantic::PackedStore32Indexed
             | Semantic::CopyBytes
             | Semantic::ZeroBytes
             | Semantic::LoadEncodedScalar
@@ -635,6 +637,28 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(4, Some(10)),
         ),
+        Semantic::PackedLoad32ZeroExtendIndexed => (
+            MachineMemoryEffect::PackedVectorLoadBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            crate::encoder_resolved(5, Some(7)),
+        ),
+        Semantic::PackedStore32Indexed => (
+            MachineMemoryEffect::PackedVectorStoreBytesV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            crate::encoder_resolved(5, Some(7)),
+        ),
         Semantic::PackedDeinterleave3U8x16MemToRegs => (
             MachineMemoryEffect::PackedVectorLoadBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -700,7 +724,7 @@ pub(super) fn declaration(
                 destination_pointer_operand: 1,
                 count_operand: 2,
             },
-            crate::encoder_resolved(24, Some(30)),
+            Size::ExactBytes(60),
         ),
         Semantic::ZeroBytes => (
             MachineMemoryEffect::ZeroBytesV1,
@@ -711,7 +735,7 @@ pub(super) fn declaration(
                 destination_pointer_operand: 0,
                 count_operand: 1,
             },
-            crate::encoder_resolved(19, Some(22)),
+            Size::ExactBytes(54),
         ),
         Semantic::LoadEncodedScalar => (
             MachineMemoryEffect::ReadEncodedScalarV1,
@@ -929,14 +953,25 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(3, Some(9)),
         ),
-        Semantic::Load32 | Semantic::Load64 => (
+        Semantic::Load32 => (
             MachineMemoryEffect::ReadPointerV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0],
             vec![1],
             MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 0,
-                byte_count: if semantic == Semantic::Load32 { 4 } else { 8 },
+                byte_count: 4,
+            },
+            crate::encoder_resolved(2, Some(8)),
+        ),
+        Semantic::Load64 => (
+            MachineMemoryEffect::ReadPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![1],
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count: 8,
             },
             crate::encoder_resolved(2, Some(8)),
         ),
@@ -1023,7 +1058,7 @@ pub(super) fn declaration(
                 stack_pointer,
                 byte_count: 16,
             },
-            crate::encoder_resolved(4, Some(28)),
+            crate::encoder_resolved(4, Some(30)),
         ),
         Semantic::PackedStore128Frame => (
             MachineMemoryEffect::WriteFrameStorageV1,
@@ -1034,7 +1069,7 @@ pub(super) fn declaration(
                 stack_pointer,
                 byte_count: 16,
             },
-            crate::encoder_resolved(4, Some(28)),
+            crate::encoder_resolved(4, Some(30)),
         ),
         Semantic::FrameAddress => (
             MachineMemoryEffect::NoneV1,
