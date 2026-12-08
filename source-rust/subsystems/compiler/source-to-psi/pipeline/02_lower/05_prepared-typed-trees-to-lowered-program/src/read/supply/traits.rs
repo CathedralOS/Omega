@@ -78,7 +78,7 @@ fn implementation_members<'program, 'row>(
     let receivers =
         crate::source_state::service_declarations::projection::inherited_scopes(typed, application)
             .map_err(|diagnostic| inherited_scopes_refusal(context, diagnostic))?;
-    let mut requirements = std::collections::HashMap::new();
+    let mut requirements = arena::HandleKeyMap::default();
     for receiver in &receivers {
         for signature in typed.trait_machine_signatures(receiver.declaration) {
             if requirements

@@ -30,7 +30,7 @@ pub(crate) struct WitnessInputs<'scope> {
     pub(crate) outcome_subjects: Option<&'scope [Option<PackageKeyIdentity>]>,
     pub(crate) callee_summaries: Option<&'scope CalleeSummaries>,
     pub(crate) selected_boundary_providers:
-        Option<&'scope std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>>,
+        Option<&'scope arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>>,
     pub(crate) parallel_machines: bool,
 }
 
@@ -203,7 +203,10 @@ pub(crate) fn prepare_witness<'source>(
                 arguments,
                 implementation,
                 expected,
-                WitnessInputs { callee_summaries: None, ..inputs },
+                WitnessInputs {
+                    callee_summaries: None,
+                    ..inputs
+                },
             );
         }
     }

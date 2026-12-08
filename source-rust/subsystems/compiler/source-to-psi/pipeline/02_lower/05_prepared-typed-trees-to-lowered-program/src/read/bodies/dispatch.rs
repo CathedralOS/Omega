@@ -26,7 +26,10 @@ impl Program<'_> {
         let table = &self.typed.expression_table;
         let captures = table.match_captures(*matched);
         let mut subjects = Vec::with_capacity(captures.len());
-        let mut seen = std::collections::HashSet::with_capacity(captures.len());
+        let mut seen = std::collections::HashSet::with_capacity_and_hasher(
+            captures.len(),
+            arena::BuildIndexHasher,
+        );
         for &capture in captures {
             if !seen.insert(capture)
                 || !table.contains_value_capture(capture)
