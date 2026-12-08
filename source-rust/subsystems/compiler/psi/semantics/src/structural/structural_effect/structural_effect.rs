@@ -642,7 +642,7 @@ fn validate_structural_effect_schema(
                         == StructuralEffectFrontierPolicy::RequiresViewAndEstablishesBorrowedView
             }
             StructuralEffectAction::ReadByteSequence => {
-                schema.result == StructuralEffectResultShape::Byte
+                schema.result == StructuralEffectResultShape::Scalar
                     && schema.custody == StructuralEffectCustody::ExactImmutableByteView
                     && schema.external_effect == StructuralEffectExternalEffect::None
                     && schema.frontier
@@ -827,4 +827,15 @@ fn validate_structural_effect_result(
         .ok_or(OperationSemanticError::StructuralEffectResultShapeMismatch(
             tag,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_structural_effect_row_passes_schema_validation() {
+        validate_structural_effect_semantic_rows(&StructuralEffectSemanticRow::ALL)
+            .expect("every declared structural-effect row must match its schema validator");
+    }
 }
