@@ -120,6 +120,7 @@ fn keys() -> SelectedConstraintKeys {
             vector128_to_float64: Some(instruction(1059)),
             materialize_scalar_float_immediate: Some(instruction(1060)),
             scalar_float_compare_flags: Some(instruction(1061)),
+            select_i64: Some(instruction(1218)),
             packed_from_gpr64_pair: Some(instruction(938)),
             packed_add_i16x8_reg: Some(instruction(939)),
             packed_sub_i16x8_reg: Some(instruction(940)),
@@ -1040,7 +1041,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 435] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 436] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1308,6 +1309,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 435] = [
         430,
     ),
     (MachineAlternativeFamily::ScalarFloatCompareFlags, 431),
+    (MachineAlternativeFamily::SelectI64, 564),
     (MachineAlternativeFamily::CopyFloat64, 432),
     (MachineAlternativeFamily::PackedSubU8x16, 436),
     (MachineAlternativeFamily::PackedMinU8x16, 437),

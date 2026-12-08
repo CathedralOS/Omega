@@ -73,6 +73,34 @@ impl SelectedInstruction {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SelectI64Condition {
+    Equal,
+    NotEqual,
+    U64LessThan,
+    I64LessThan,
+    U64GreaterOrEqual,
+    I64GreaterOrEqual,
+}
+
+impl SelectI64Condition {
+    pub const fn from_conditional_branch(kind: SelectedInstructionKind) -> Option<Self> {
+        match kind {
+            SelectedInstructionKind::ConditionalBranchZero => Some(Self::Equal),
+            SelectedInstructionKind::ConditionalBranchNonZero => Some(Self::NotEqual),
+            SelectedInstructionKind::ConditionalBranchU64LessThan => Some(Self::U64LessThan),
+            SelectedInstructionKind::ConditionalBranchI64LessThan => Some(Self::I64LessThan),
+            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual => {
+                Some(Self::U64GreaterOrEqual)
+            }
+            SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual => {
+                Some(Self::I64GreaterOrEqual)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedCallTarget {
     Machine(MachineId),
@@ -769,6 +797,9 @@ pub enum SelectedInstructionKind {
     MaterializeBooleanI64LessThan,
     MaterializeBooleanU64LessOrEqual,
     MaterializeBooleanI64LessOrEqual,
+    SelectI64 {
+        condition: SelectI64Condition,
+    },
     SaveFloatingControl {
         slot: crate::LocalStorageSlotId,
     },
@@ -1015,6 +1046,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::ScalarFloatCompareReg { .. }
             | $crate::SelectedInstructionKind::CopyFloat64
             | $crate::SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+            | $crate::SelectedInstructionKind::SelectI64 { .. }
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg

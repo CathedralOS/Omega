@@ -1197,6 +1197,11 @@ fn encoded_effects(
             effects.implicit_unit_defs = units("nzcv")?;
             effects
         }
+        S::SelectI64 => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_uses = units("nzcv")?;
+            effects
+        }
         S::PackedFmaF32x4Reg | S::PackedFmaF64x2Reg | S::PackedMulAddI32x4Reg => {
             plain(vec![0, 1, 2], vec![3])
         }
@@ -1512,9 +1517,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             minimum_bytes: 4,
             maximum_bytes: Some(8),
         },
-        MachineSemanticKind::ScalarFloatUnaryReg | MachineSemanticKind::ScalarFloatCompareFlags => {
-            MachineSizeKnowledge::ExactBytes(4)
-        }
+        MachineSemanticKind::ScalarFloatUnaryReg
+        | MachineSemanticKind::ScalarFloatCompareFlags
+        | MachineSemanticKind::SelectI64 => MachineSizeKnowledge::ExactBytes(4),
         MachineSemanticKind::ScalarFloatCompareReg => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedShuffleGeneralI16x8Reg => MachineSizeKnowledge::ExactBytes(32),
         MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs => {

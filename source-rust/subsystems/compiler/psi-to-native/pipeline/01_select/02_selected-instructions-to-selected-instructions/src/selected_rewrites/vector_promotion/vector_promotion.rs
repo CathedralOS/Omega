@@ -2078,6 +2078,24 @@ fn promote_function(
         renumber_function(function);
     }
 
+    // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
+    // (AArch64 `csel`), collapsing chains up to 4 levels deep.
+    let mut if_converted_any = false;
+    for _ in 0..4 {
+        if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
+            break;
+        }
+        if_converted_any = true;
+        prune_dead_metadata(function);
+        crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+        crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+    }
+    if if_converted_any {
+        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        prune_dead_metadata(function);
+        renumber_function(function);
+    }
+
     // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
     // clear upper YMM halves immediately before every call and every Return terminator.
     if insert_late_vzeroupper(function, environment, keys) {
@@ -2176,6 +2194,7 @@ mod block_promotion;
 mod block_state;
 mod cleanup;
 mod external_coalescing;
+mod if_convert;
 mod licm;
 mod scalar_float_promotion;
 mod slot_analysis;

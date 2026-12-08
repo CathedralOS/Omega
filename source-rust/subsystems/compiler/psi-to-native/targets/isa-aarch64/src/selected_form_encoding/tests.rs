@@ -2423,6 +2423,44 @@ fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
 }
 
 #[test]
+fn select_i64_encodes_single_csel_word_reading_nzcv_for_all_conditions() {
+    use selected_instructions::SelectI64Condition as C;
+    let p = phys();
+    let k = key(Fam::SelectI64);
+    let ops = vs(p, &["x1", "x2", "x0"]);
+
+    // csel x0, x1, x2, <cond>: 0x9a80_0000 | (2 << 16) | (cond << 12) | (1 << 5) | 0
+    // = 0x9a82_0020 | (cond << 12)
+    let cases = [
+        (C::Equal, 0x9a82_0020u32),             // eq = 0x0
+        (C::NotEqual, 0x9a82_1020u32),          // ne = 0x1
+        (C::U64LessThan, 0x9a82_3020u32),       // lo = 0x3
+        (C::I64LessThan, 0x9a82_b020u32),       // lt = 0xb
+        (C::U64GreaterOrEqual, 0x9a82_2020u32), // hs = 0x2
+        (C::I64GreaterOrEqual, 0x9a82_a020u32), // ge = 0xa
+    ];
+    for (condition, expected_word) in cases {
+        let kind = Kind::SelectI64 { condition };
+        let encoded = encode_aarch64_selected_form(p, kind, k, &ops).unwrap();
+        assert_eq!(encoded.bytes(), le(&[expected_word]));
+        assert!(!encoded.footprint().writes_nzcv);
+        assert_eq!(
+            encoded.footprint().encoded.implicit_unit_uses,
+            p.model().view_named("nzcv").unwrap().units
+        );
+        assert_eq!(encoded.footprint().register_reads, vs(p, &["x1", "x2"]));
+        assert_eq!(encoded.footprint().register_writes, vs(p, &["x0"]));
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, k, &ops, encoded.bytes()).unwrap(),
+            encoded
+        );
+        let mut flipped = encoded.bytes().to_vec();
+        flipped[0] ^= 1;
+        assert!(validate_aarch64_selected_form_encoding(p, kind, k, &ops, &flipped).is_err());
+    }
+}
+
+#[test]
 fn copy_float64_elides_same_register_and_encodes_fmov_between_d_registers() {
     let p = phys();
     let k = key(Fam::CopyFloat64);

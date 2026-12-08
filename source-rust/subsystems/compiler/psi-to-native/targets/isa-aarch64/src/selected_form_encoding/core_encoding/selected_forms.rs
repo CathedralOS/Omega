@@ -95,6 +95,7 @@ fn validate_request(
 enum SimpleForm {
     Fixed(u32),
     Cset(u8),
+    Csel(u8),
     Rr(u32),
     Rr2(u32, u32),
     Copy,
@@ -118,7 +119,7 @@ impl SimpleForm {
             | Self::RmRd(_)
             | Self::CmpReg
             | Self::Rri12(_, _) => 2,
-            Self::Rrr(_) | Self::Rem(_) => 3,
+            Self::Rrr(_) | Self::Rem(_) | Self::Csel(_) => 3,
         }
     }
 
@@ -126,6 +127,7 @@ impl SimpleForm {
         match self {
             Self::Fixed(_) => (vec![], vec![], false, false),
             Self::Cset(_) => (vec![], vec![0], false, true),
+            Self::Csel(_) => (vec![0, 1], vec![2], false, true),
             Self::Rr(_) | Self::Rr2(_, _) | Self::Copy | Self::RmRd(_) | Self::Rri12(_, _) => {
                 (vec![0], vec![1], false, false)
             }
@@ -141,6 +143,7 @@ impl SimpleForm {
             Self::Cset(cond) => {
                 w.push(0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(r[0]));
             }
+            Self::Csel(cond) => w.push(enc::csel(r[2], r[0], r[1], cond)),
             Self::Rr(op) => w.push(enc::rr(op, r[1], r[0])),
             Self::Rr2(op1, op2) => {
                 w.push(enc::rr(op1, r[1], r[0]));
@@ -182,6 +185,18 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::MaterializeBooleanI64LessThan => (Fam::MaterializeBooleanI64LessThan, S::Cset(enc::LT)),
         Kind::MaterializeBooleanU64LessOrEqual => (Fam::MaterializeBooleanU64LessOrEqual, S::Cset(enc::LS)),
         Kind::MaterializeBooleanI64LessOrEqual => (Fam::MaterializeBooleanI64LessOrEqual, S::Cset(enc::LE)),
+        Kind::SelectI64 { condition } => {
+            use selected_instructions::SelectI64Condition as C;
+            let cond = match condition {
+                C::Equal => enc::EQ,
+                C::NotEqual => enc::NE,
+                C::U64LessThan => enc::LO,
+                C::I64LessThan => enc::LT,
+                C::U64GreaterOrEqual => enc::HS,
+                C::I64GreaterOrEqual => enc::GE,
+            };
+            (Fam::SelectI64, S::Csel(cond))
+        }
         Kind::ExtendIntegerWord(extension) => {
             // SBFM/UBFM extract and extend bits [0, bits) from the source.
             let base = if extension.is_signed() { 0x9340_0000 } else { 0xd340_0000 };

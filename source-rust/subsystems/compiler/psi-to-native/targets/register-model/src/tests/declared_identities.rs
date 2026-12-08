@@ -346,6 +346,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         scalar_float_unary_reg: None,
         scalar_float_compare_reg: None,
         scalar_float_compare_flags: None,
+        select_i64: None,
         vzeroupper: None,
         packed_load_256: None,
         packed_store_256: None,

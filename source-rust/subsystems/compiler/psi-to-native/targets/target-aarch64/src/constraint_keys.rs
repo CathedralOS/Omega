@@ -288,6 +288,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             scalar_float_unary_reg: Some(crate::AARCH64_SCALAR_FLOAT_UNARY_REG),
             scalar_float_compare_reg: Some(crate::AARCH64_SCALAR_FLOAT_COMPARE_REG),
             scalar_float_compare_flags: Some(crate::AARCH64_SCALAR_FLOAT_COMPARE_FLAGS),
+            select_i64: Some(crate::AARCH64_SELECT_I64),
             vzeroupper: None,
             packed_load_256: None,
             packed_store_256: None,

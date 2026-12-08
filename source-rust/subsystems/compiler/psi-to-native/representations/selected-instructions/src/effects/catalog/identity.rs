@@ -503,6 +503,7 @@ macro_rules! effect_tag_arms {
             $enum::Vector128ToFloat64 => 428,
             $enum::MaterializeScalarFloatImmediate => 430,
             $enum::ScalarFloatCompareFlags => 431,
+            $enum::SelectI64 => 564,
             $enum::CopyFloat64 => 432,
             $enum::TailCall => 433,
             $enum::PackedSubU8x16 => 436,

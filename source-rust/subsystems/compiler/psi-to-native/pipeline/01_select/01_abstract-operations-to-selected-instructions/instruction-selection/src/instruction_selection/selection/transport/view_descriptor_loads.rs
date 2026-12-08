@@ -1608,6 +1608,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ScalarFloatUnaryReg { .. }
             | SelectedInstructionKind::ScalarFloatCompareReg { .. }
             | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+            | SelectedInstructionKind::SelectI64 { .. }
             | SelectedInstructionKind::CopyFloat64
             | SelectedInstructionKind::FloatResultPolicy { .. }
             | SelectedInstructionKind::ScanByteSequence { .. }
