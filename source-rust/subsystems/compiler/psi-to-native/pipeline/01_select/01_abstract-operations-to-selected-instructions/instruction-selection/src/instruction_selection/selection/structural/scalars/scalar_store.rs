@@ -139,6 +139,43 @@ pub(crate) fn emit(
         &pointer_slots,
     )?;
     let pointer = pointer.ok_or_else(invalid)?;
+    if pointer_slots
+        .last()
+        .is_none_or(|slot| !slot.scalar_descriptor)
+        && byte_offset == 0
+        && let Some(codec) = crate::instruction_selection::selection::reference_input::uniform_block_parameter_scalar_codec(
+            source,
+            destination.place(),
+        )
+        && matches!(codec.byte_size(), 1 | 2 | 4 | 8)
+    {
+        let (_, register, _, scalar) = builder
+            .resolve_or_materialize_gpr(value.value)?
+            .ok_or_else(invalid)?;
+        if scalar.as_checking() != value.scalar_type {
+            return Err(invalid());
+        }
+        let address = super::super::runtime_address::scalar_reference_address(
+            builder,
+            row,
+            destination.place(),
+            pointer,
+        )?;
+        return builder.emit_store(
+            0,
+            codec.byte_size(),
+            address,
+            register,
+            operation_provenance(
+                row,
+                indices
+                    .iter()
+                    .map(|index| index.operand.value)
+                    .chain([value.value])
+                    .collect(),
+            ),
+        );
+    }
     if let Some((address, codec)) = super::super::runtime_address::scalar_reference(
         source,
         builder,

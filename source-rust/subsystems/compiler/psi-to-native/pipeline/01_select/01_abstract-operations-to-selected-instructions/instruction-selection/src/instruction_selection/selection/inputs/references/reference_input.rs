@@ -104,6 +104,119 @@ pub(crate) fn borrowed_scalar_source(
     scalar_storage_type(parameter.structural_type, function.geometry())
 }
 
+/// Returns the unique static `ScalarStorageCodec` for a borrowed scalar
+/// `StructuralBlockParameter` when every incoming edge binding `place` projects
+/// concrete backing storage (never a runtime scalar descriptor) with the same
+/// codec.
+pub(crate) fn uniform_block_parameter_scalar_codec(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    place: PlaceId,
+) -> Option<runtime_abi::ScalarStorageCodec> {
+    let signature = function.structural.as_ref()?;
+    if signature
+        .parameters
+        .iter()
+        .any(|parameter| parameter.semantic.place == place)
+    {
+        return None;
+    }
+    let parameter = function
+        .block_structural_parameters()
+        .find(|parameter| parameter.place == place)?;
+    if parameter.access == StructuralAccess::Owned {
+        return None;
+    }
+    scalar_storage_type(parameter.structural_type, function.geometry())?;
+
+    let mut uniform: Option<runtime_abi::ScalarStorageCodec> = None;
+    let mut inspect_binding = |binding: &legalized_operations::LegalizedStructuralBinding| -> bool {
+        if binding.semantic.parameter != place {
+            return true;
+        }
+        let argument = &binding.semantic.argument;
+        let Some(root) = root_type(function, argument.place) else {
+            return false;
+        };
+        let formal = crate::instruction_selection::selection::arrival_parameter_input::parameter(
+            function,
+            argument.place,
+        );
+        let Some(geometry) =
+            reference_formation_geometry_at(root, formal, &argument.path, function.geometry())
+        else {
+            return false;
+        };
+        let is_descriptor = geometry
+            .pointer_slots
+            .last()
+            .is_some_and(|slot| slot.scalar_descriptor)
+            || (argument.path.is_empty()
+                && borrowed_scalar_source(function, argument.place).is_some());
+        if is_descriptor {
+            return false;
+        }
+        let Some(codec) = crate::instruction_selection::structural_inputs::structural_reference_input::projected_scalar_codec_at(
+                root,
+                formal,
+                &argument.path,
+                function.geometry(),
+            ) else {
+                return false;
+            };
+        match uniform {
+            None => {
+                uniform = Some(codec);
+                true
+            }
+            Some(existing) => existing == codec,
+        }
+    };
+
+    for block in &function.blocks {
+        match &block.terminator {
+            legalized_operations::LegalizedScalarTerminator::Jump { successor, .. } => {
+                for binding in &successor.structural_bindings {
+                    if !inspect_binding(binding) {
+                        return None;
+                    }
+                }
+            }
+            legalized_operations::LegalizedScalarTerminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                for binding in when_true
+                    .structural_bindings
+                    .iter()
+                    .chain(&when_false.structural_bindings)
+                {
+                    if !inspect_binding(binding) {
+                        return None;
+                    }
+                }
+            }
+            legalized_operations::LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    for binding in &case.structural_bindings {
+                        if !inspect_binding(binding) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            legalized_operations::LegalizedScalarTerminator::EliminateEmpty { .. }
+            | legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { .. }
+            | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. }
+            | legalized_operations::LegalizedScalarTerminator::Crash { .. }
+            | legalized_operations::LegalizedScalarTerminator::PrivilegeExit { .. }
+            | legalized_operations::LegalizedScalarTerminator::Return(_)
+            | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { .. } => {}
+        }
+    }
+    uniform
+}
+
 pub(crate) fn validate_scalar_foreign_export(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,

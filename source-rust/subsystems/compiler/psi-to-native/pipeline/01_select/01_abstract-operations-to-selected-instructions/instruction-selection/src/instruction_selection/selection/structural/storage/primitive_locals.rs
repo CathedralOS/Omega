@@ -131,6 +131,40 @@ pub(crate) fn read(
         | LegalizedScalarInstructionKind::ByteSequenceLength { indices, .. } => indices,
         _ => &[],
     };
+    if pointer_slots
+        .last()
+        .is_none_or(|slot| !slot.scalar_descriptor)
+        && byte_offset == 0
+        && let Some(codec) = crate::instruction_selection::selection::reference_input::uniform_block_parameter_scalar_codec(
+            source,
+            place,
+        )
+        && matches!(codec.byte_size(), 1 | 2 | 4 | 8)
+        && runtime_abi::ScalarStorageCodec::from_scalar(definition.scalar_type.as_checking())
+            == Some(codec)
+    {
+        let address = super::super::runtime_address::scalar_reference_address(
+            builder, row, place, pointer,
+        )?;
+        let output = builder.register(
+            definition.value,
+            definition.definition_site,
+            definition.scalar_type,
+        )?;
+        let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::load_transfer(
+            &builder.constraints.keys,
+            u32::from(codec.byte_size()),
+            0,
+        )
+        .ok_or_else(invalid)?;
+        builder.emit(
+            kind,
+            key.ok_or_else(invalid)?,
+            &[address, output],
+            operation_provenance(row, vec![definition.value]),
+        )?;
+        return normalize_storage_load(builder, definition, output);
+    }
     if let Some((address, codec)) =
         scalar_reference(source, builder, row, place, pointer, indices, pointer_slots)?
     {
