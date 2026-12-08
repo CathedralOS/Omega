@@ -73,12 +73,13 @@ fn element_view_read(
     else {
         return Err(invalid());
     };
-    let stride = if let Some(view) = descriptor
+    let active_view = descriptor
         .path
         .is_empty()
         .then(|| builder.transport.element_view(source))
         .flatten()
-    {
+        .copied();
+    let stride = if let Some(view) = active_view {
         view.element_stride
     } else {
         descriptor_operands::element_stride(function, descriptor).ok_or_else(invalid)?
@@ -96,10 +97,19 @@ fn element_view_read(
     ) {
         return Err(invalid());
     }
-    let pointer = descriptor_operands::backing(function, builder, row, descriptor, indices)?;
+    // Use the un-offset backing pointer whenever `active_view` is present,
+    // because `scaled_element_index` adds `view.byte_offset` to the element
+    // offset; calling `descriptor_operands::backing` would project
+    // `backing_pointer + byte_offset` and double-apply the subslice offset.
+    let pointer = if let Some(view) = active_view {
+        view.backing_pointer
+    } else {
+        descriptor_operands::backing(function, builder, row, descriptor, indices)?
+    };
     let physical_index = scaled_element_index(
         builder,
         source,
+        active_view,
         stride,
         index_register,
         index,
