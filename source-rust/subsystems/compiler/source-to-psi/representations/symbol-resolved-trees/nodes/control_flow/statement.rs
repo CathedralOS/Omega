@@ -1,6 +1,6 @@
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionSource};
 use crate::source_resolved::name::DiagnosticName;
-use arena::{Arena, Handle, HandleSpan};
+use arena::{Arena, Handle, HandleSpan, RetainedArena};
 use source_text::SourceSpan;
 use std::ops::{Deref, DerefMut};
 use symbols::SymbolHandle;
@@ -319,16 +319,16 @@ pub struct StatementTable {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct StatementNodeStorage {
-    statements: Arena<StatementNode>,
-    transition_targets: Arena<TransitionTargetNode>,
-    transition_patterns: Arena<TransitionPattern>,
-    outcome_proof_selectors: Arena<TableOutcomeProofSelector>,
+    statements: RetainedArena<StatementNode>,
+    transition_targets: RetainedArena<TransitionTargetNode>,
+    transition_patterns: RetainedArena<TransitionPattern>,
+    outcome_proof_selectors: RetainedArena<TableOutcomeProofSelector>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct StatementPathStorage {
-    expression_handles: Arena<crate::source_resolved::expression::ExpressionHandle>,
-    name_path_members: Arena<DiagnosticName>,
+    expression_handles: RetainedArena<crate::source_resolved::expression::ExpressionHandle>,
+    name_path_members: RetainedArena<DiagnosticName>,
 }
 
 impl StatementTable {
@@ -349,14 +349,14 @@ impl StatementTable {
     pub fn new() -> Self {
         Self {
             nodes: StatementNodeStorage {
-                statements: Arena::new(),
-                transition_targets: Arena::new(),
-                transition_patterns: Arena::new(),
-                outcome_proof_selectors: Arena::new(),
+                statements: RetainedArena::new(),
+                transition_targets: RetainedArena::new(),
+                transition_patterns: RetainedArena::new(),
+                outcome_proof_selectors: RetainedArena::new(),
             },
             paths: StatementPathStorage {
-                expression_handles: Arena::new(),
-                name_path_members: Arena::new(),
+                expression_handles: RetainedArena::new(),
+                name_path_members: RetainedArena::new(),
             },
         }
     }
@@ -553,43 +553,61 @@ impl StatementTable {
         transition_target_frontier: usize,
         rebase: crate::source_selections::AuthoredDeclarationSelectionSuffixRebase,
     ) {
-        self.nodes.statements.for_each_mut(|handle, statement| {
-            let StatementNode::Call(call) = statement else {
-                return;
-            };
-            if usize::try_from(handle.arena_index()).expect("statement index overflow")
-                > statement_frontier
-            {
-                call.authored_call_selection = call.authored_call_selection.map(|occurrence| {
-                    rebase
-                        .rebase_appended(occurrence)
-                        .expect("statement occurrence was validated before mutation")
-                });
-                for occurrence in call.authored_static_argument_selections.iter_mut() {
-                    *occurrence = rebase
-                        .rebase_appended(*occurrence)
-                        .expect("static input occurrence was validated before mutation");
-                }
-            }
-        });
-        self.nodes
-            .transition_targets
-            .for_each_mut(|handle, target| {
-                let TransitionTargetNode::Named {
-                    authored_call_selection: Some(occurrence),
-                    ..
-                } = target
-                else {
-                    return;
+        let statement_handles: Vec<_> = self
+            .nodes
+            .statements
+            .iter_from(statement_frontier)
+            .filter_map(|(handle, statement)| {
+                let StatementNode::Call(call) = statement else {
+                    return None;
                 };
-                if usize::try_from(handle.arena_index()).expect("transition target index overflow")
-                    > transition_target_frontier
-                {
-                    *occurrence = rebase
-                        .rebase_appended(*occurrence)
-                        .expect("extension occurrences were validated before mutation");
-                }
+                (call.authored_call_selection.is_some()
+                    || !call.authored_static_argument_selections.is_empty())
+                .then_some(handle)
+            })
+            .collect();
+        for handle in statement_handles {
+            let StatementNode::Call(call) = self.nodes.statements.get_mut(handle) else {
+                continue;
+            };
+            call.authored_call_selection = call.authored_call_selection.map(|occurrence| {
+                rebase
+                    .rebase_appended(occurrence)
+                    .expect("statement occurrence was validated before mutation")
             });
+            for occurrence in call.authored_static_argument_selections.iter_mut() {
+                *occurrence = rebase
+                    .rebase_appended(*occurrence)
+                    .expect("static input occurrence was validated before mutation");
+            }
+        }
+        let target_handles: Vec<_> = self
+            .nodes
+            .transition_targets
+            .iter_from(transition_target_frontier)
+            .filter_map(|(handle, target)| {
+                matches!(
+                    target,
+                    TransitionTargetNode::Named {
+                        authored_call_selection: Some(_),
+                        ..
+                    }
+                )
+                .then_some(handle)
+            })
+            .collect();
+        for handle in target_handles {
+            let TransitionTargetNode::Named {
+                authored_call_selection: Some(occurrence),
+                ..
+            } = self.nodes.transition_targets.get_mut(handle)
+            else {
+                continue;
+            };
+            *occurrence = rebase
+                .rebase_appended(*occurrence)
+                .expect("extension occurrences were validated before mutation");
+        }
     }
 
     pub fn insert_tree(

@@ -1,4 +1,4 @@
-use arena::{Arena, Handle, HandleSpan};
+use arena::{Arena, Handle, HandleSpan, RetainedArena};
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use symbols::SymbolHandle;
@@ -281,7 +281,7 @@ impl DerefMut for TypeReferenceArena {
 pub struct TypeReferenceTable {
     nodes: TypeReferenceNodeStorage,
     spans: TypeReferenceSpanStorage,
-    supplied_operand_owners: Arena<SuppliedOperandOwner>,
+    supplied_operand_owners: RetainedArena<SuppliedOperandOwner>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -293,26 +293,26 @@ struct SuppliedOperandOwner {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct TypeReferenceNodeStorage {
-    type_references: Arena<TypeReferenceNode>,
+    type_references: RetainedArena<TypeReferenceNode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct TypeReferenceSpanStorage {
-    type_reference_handles: Arena<TypeReferenceHandle>,
-    constraints: Arena<TypeConstraintNode>,
+    type_reference_handles: RetainedArena<TypeReferenceHandle>,
+    constraints: RetainedArena<TypeConstraintNode>,
 }
 
 impl TypeReferenceTable {
     pub fn new() -> Self {
         Self {
             nodes: TypeReferenceNodeStorage {
-                type_references: Arena::new(),
+                type_references: RetainedArena::new(),
             },
             spans: TypeReferenceSpanStorage {
-                type_reference_handles: Arena::new(),
-                constraints: Arena::new(),
+                type_reference_handles: RetainedArena::new(),
+                constraints: RetainedArena::new(),
             },
-            supplied_operand_owners: Arena::new(),
+            supplied_operand_owners: RetainedArena::new(),
         }
     }
 

@@ -13,9 +13,10 @@ use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::source_resolved::AuthoredDeclarationSelectionOccurrenceId;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_selections::CompilerDerivedSelectionPartition;
-use arena::{Arena, Handle, HandleSpan};
+use arena::{Handle, HandleSpan, RetainedArena};
 use numeric_literals::IntegerLiteral;
 use source_text::SourceSpan;
+use std::sync::Arc;
 use symbols::SymbolHandle;
 
 pub type ExpressionHandle = Handle<ExpressionNode>;
@@ -40,9 +41,8 @@ pub struct ExpressionTable {
     spans: ExpressionSpanStorage,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-struct ExpressionNodeStorage {
-    expressions: Arena<ExpressionNode>,
+#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+struct ExpressionMetadata {
     source_spans: Vec<SourceSpan>,
     unresolved_names: Vec<crate::source_symbols::UnresolvedName>,
     materialization_sources: Vec<ExpressionHandle>,
@@ -53,19 +53,25 @@ struct ExpressionNodeStorage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+struct ExpressionNodeStorage {
+    expressions: RetainedArena<ExpressionNode>,
+    metadata: Arc<ExpressionMetadata>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct ExpressionSpanStorage {
-    expression_handles: Arena<ExpressionHandle>,
-    name_path_members: Arena<DiagnosticName>,
-    name_path_member_symbols: Arena<SymbolHandle>,
-    struct_fields: Arena<TableStructLiteralField>,
-    match_arms: Arena<TableMatchArm>,
-    match_patterns: Arena<MatchPattern>,
-    match_capture_handles: Arena<Handle<MatchSubjectCapture>>,
-    match_fields: Arena<TableMatchField>,
-    match_subjects: Arena<MatchSubjectCapture>,
-    static_members: Arena<StaticMachineArgument>,
-    match_proof_selectors: Arena<crate::source_resolved::statement::OutcomeProofSelector>,
-    authored_selection_occurrence_ids: Arena<StoredAuthoredSelectionOccurrenceId>,
+    expression_handles: RetainedArena<ExpressionHandle>,
+    name_path_members: RetainedArena<DiagnosticName>,
+    name_path_member_symbols: RetainedArena<SymbolHandle>,
+    struct_fields: RetainedArena<TableStructLiteralField>,
+    match_arms: RetainedArena<TableMatchArm>,
+    match_patterns: RetainedArena<MatchPattern>,
+    match_capture_handles: RetainedArena<Handle<MatchSubjectCapture>>,
+    match_fields: RetainedArena<TableMatchField>,
+    match_subjects: RetainedArena<MatchSubjectCapture>,
+    static_members: RetainedArena<StaticMachineArgument>,
+    match_proof_selectors: RetainedArena<crate::source_resolved::statement::OutcomeProofSelector>,
+    authored_selection_occurrence_ids: RetainedArena<StoredAuthoredSelectionOccurrenceId>,
 }
 
 pub(crate) struct PreparedStaticArgumentRebase {
@@ -101,18 +107,13 @@ impl ExpressionTable {
     /// bulk lowering so resolution avoids repeated early `Vec` growth.
     pub fn reserve(&mut self, expressions: usize) {
         self.nodes.expressions.reserve(expressions);
-        self.nodes.source_spans.reserve(expressions);
-        self.nodes.unresolved_names.reserve(expressions);
-        self.nodes.materialization_sources.reserve(expressions);
-        self.nodes
-            .authored_expression_exposures
-            .reserve(expressions);
-        self.nodes
-            .compiler_selection_partitions
-            .reserve(expressions);
-        self.nodes
-            .authored_selection_occurrences
-            .reserve(expressions);
+        let metadata = Arc::make_mut(&mut self.nodes.metadata);
+        metadata.source_spans.reserve(expressions);
+        metadata.unresolved_names.reserve(expressions);
+        metadata.materialization_sources.reserve(expressions);
+        metadata.authored_expression_exposures.reserve(expressions);
+        metadata.compiler_selection_partitions.reserve(expressions);
+        metadata.authored_selection_occurrences.reserve(expressions);
         self.spans.expression_handles.reserve(expressions / 2);
         self.spans.name_path_members.reserve(expressions / 2);
         self.spans.name_path_member_symbols.reserve(expressions / 2);
@@ -274,39 +275,35 @@ impl ExpressionTable {
     pub fn new() -> Self {
         Self {
             nodes: ExpressionNodeStorage {
-                expressions: Arena::new(),
-                source_spans: Vec::new(),
-                unresolved_names: Vec::new(),
-                materialization_sources: Vec::new(),
-                authored_expression_exposures: Vec::new(),
-                compiler_selection_partitions: Vec::new(),
-                authored_selection_occurrences: Vec::new(),
+                expressions: RetainedArena::new(),
+                metadata: Arc::new(ExpressionMetadata::default()),
             },
             spans: ExpressionSpanStorage {
-                expression_handles: Arena::new(),
-                name_path_members: Arena::new(),
-                name_path_member_symbols: Arena::new(),
-                struct_fields: Arena::new(),
-                match_arms: Arena::new(),
-                match_patterns: Arena::new(),
-                match_capture_handles: Arena::new(),
-                match_fields: Arena::new(),
-                match_subjects: Arena::new(),
-                static_members: Arena::new(),
-                match_proof_selectors: Arena::new(),
-                authored_selection_occurrence_ids: Arena::new(),
+                expression_handles: RetainedArena::new(),
+                name_path_members: RetainedArena::new(),
+                name_path_member_symbols: RetainedArena::new(),
+                struct_fields: RetainedArena::new(),
+                match_arms: RetainedArena::new(),
+                match_patterns: RetainedArena::new(),
+                match_capture_handles: RetainedArena::new(),
+                match_fields: RetainedArena::new(),
+                match_subjects: RetainedArena::new(),
+                static_members: RetainedArena::new(),
+                match_proof_selectors: RetainedArena::new(),
+                authored_selection_occurrence_ids: RetainedArena::new(),
             },
         }
     }
 
     pub fn clear(&mut self) {
         self.nodes.expressions.retire_all_retain_capacity();
-        self.nodes.source_spans.clear();
-        self.nodes.unresolved_names.clear();
-        self.nodes.materialization_sources.clear();
-        self.nodes.authored_expression_exposures.clear();
-        self.nodes.compiler_selection_partitions.clear();
-        self.nodes.authored_selection_occurrences.clear();
+        let metadata = Arc::make_mut(&mut self.nodes.metadata);
+        metadata.source_spans.clear();
+        metadata.unresolved_names.clear();
+        metadata.materialization_sources.clear();
+        metadata.authored_expression_exposures.clear();
+        metadata.compiler_selection_partitions.clear();
+        metadata.authored_selection_occurrences.clear();
         self.spans.expression_handles.retire_all_retain_capacity();
         self.spans.name_path_members.retire_all_retain_capacity();
         self.spans
@@ -327,34 +324,36 @@ impl ExpressionTable {
 
     pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
         let handle = self.nodes.expressions.insert(expression);
-        self.nodes.source_spans.push(SourceSpan::default());
-        self.nodes.unresolved_names.push(Default::default());
-        self.nodes
+        let metadata = Arc::make_mut(&mut self.nodes.metadata);
+        metadata.source_spans.push(SourceSpan::default());
+        metadata.unresolved_names.push(Default::default());
+        metadata
             .materialization_sources
             .push(ExpressionHandle::invalid());
-        self.nodes.authored_expression_exposures.push(None);
-        self.nodes.compiler_selection_partitions.push(None);
-        self.nodes
+        metadata.authored_expression_exposures.push(None);
+        metadata.compiler_selection_partitions.push(None);
+        metadata
             .authored_selection_occurrences
             .push(HandleSpan::empty());
-        debug_assert_eq!(source_span_index(handle), self.nodes.source_spans.len() - 1);
+        debug_assert_eq!(source_span_index(handle), metadata.source_spans.len() - 1);
         debug_assert_eq!(
             source_span_index(handle),
-            self.nodes.authored_expression_exposures.len() - 1
+            metadata.authored_expression_exposures.len() - 1
         );
         debug_assert_eq!(
             source_span_index(handle),
-            self.nodes.compiler_selection_partitions.len() - 1
+            metadata.compiler_selection_partitions.len() - 1
         );
         debug_assert_eq!(
             source_span_index(handle),
-            self.nodes.authored_selection_occurrences.len() - 1
+            metadata.authored_selection_occurrences.len() - 1
         );
         handle
     }
 
     pub fn materialization_source(&self, handle: ExpressionHandle) -> ExpressionHandle {
         self.nodes
+            .metadata
             .materialization_sources
             .get(source_span_index(handle))
             .copied()
@@ -368,11 +367,12 @@ impl ExpressionTable {
     ) {
         assert!(value.is_valid() && authored.is_valid() && value != authored);
         assert!(!self.materialization_source(value).is_valid());
-        self.nodes.materialization_sources[source_span_index(value)] = authored;
+        Arc::make_mut(&mut self.nodes.metadata).materialization_sources[source_span_index(value)] =
+            authored;
     }
 
     pub fn source_span(&self, handle: ExpressionHandle) -> SourceSpan {
-        self.nodes.source_spans[source_span_index(handle)]
+        self.nodes.metadata.source_spans[source_span_index(handle)]
     }
 
     /// Resolution's outcome for this exact occurrence, not another source's name.
@@ -383,7 +383,7 @@ impl ExpressionTable {
         if !self.nodes.expressions.is_valid(handle) {
             return Default::default();
         }
-        self.nodes.unresolved_names[source_span_index(handle)]
+        self.nodes.metadata.unresolved_names[source_span_index(handle)]
     }
 
     pub fn set_unresolved_name(
@@ -391,18 +391,20 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         outcome: crate::source_symbols::UnresolvedName,
     ) {
-        self.nodes.unresolved_names[source_span_index(handle)] = outcome;
+        Arc::make_mut(&mut self.nodes.metadata).unresolved_names[source_span_index(handle)] =
+            outcome;
     }
 
     pub fn set_source_span(&mut self, handle: ExpressionHandle, source_span: SourceSpan) {
-        self.nodes.source_spans[source_span_index(handle)] = source_span;
+        Arc::make_mut(&mut self.nodes.metadata).source_spans[source_span_index(handle)] =
+            source_span;
     }
 
     pub fn authored_expression_exposure(
         &self,
         handle: ExpressionHandle,
     ) -> Option<AuthoredDeclarationSelectionExposure> {
-        self.nodes.authored_expression_exposures[source_span_index(handle)]
+        self.nodes.metadata.authored_expression_exposures[source_span_index(handle)]
     }
 
     pub fn set_authored_expression_exposure(
@@ -410,7 +412,8 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         exposure: AuthoredDeclarationSelectionExposure,
     ) {
-        let slot = &mut self.nodes.authored_expression_exposures[source_span_index(handle)];
+        let slot = &mut Arc::make_mut(&mut self.nodes.metadata).authored_expression_exposures
+            [source_span_index(handle)];
         if let Some(existing) = *slot {
             assert_eq!(
                 existing, exposure,
@@ -424,7 +427,7 @@ impl ExpressionTable {
         &self,
         handle: ExpressionHandle,
     ) -> Option<CompilerDerivedSelectionPartition> {
-        self.nodes.compiler_selection_partitions[source_span_index(handle)]
+        self.nodes.metadata.compiler_selection_partitions[source_span_index(handle)]
     }
 
     pub fn set_compiler_selection_partition(
@@ -432,7 +435,8 @@ impl ExpressionTable {
         handle: ExpressionHandle,
         partition: CompilerDerivedSelectionPartition,
     ) {
-        let slot = &mut self.nodes.compiler_selection_partitions[source_span_index(handle)];
+        let slot = &mut Arc::make_mut(&mut self.nodes.metadata).compiler_selection_partitions
+            [source_span_index(handle)];
         if let Some(existing) = *slot {
             assert_eq!(
                 existing, partition,
@@ -471,12 +475,12 @@ impl ExpressionTable {
                 unique.push(occurrence);
             }
         }
-        self.nodes.authored_selection_occurrences[source_span_index(handle)] =
-            self.spans.authored_selection_occurrence_ids.insert_many(
-                unique
-                    .into_iter()
-                    .map(StoredAuthoredSelectionOccurrenceId::new),
-            );
+        Arc::make_mut(&mut self.nodes.metadata).authored_selection_occurrences
+            [source_span_index(handle)] = self.spans.authored_selection_occurrence_ids.insert_many(
+            unique
+                .into_iter()
+                .map(StoredAuthoredSelectionOccurrenceId::new),
+        );
     }
 
     pub fn authored_selection_occurrences(
@@ -485,7 +489,9 @@ impl ExpressionTable {
     ) -> impl ExactSizeIterator<Item = AuthoredDeclarationSelectionOccurrenceId> + '_ {
         self.spans
             .authored_selection_occurrence_ids
-            .span_or_empty(self.nodes.authored_selection_occurrences[source_span_index(handle)])
+            .span_or_empty(
+                self.nodes.metadata.authored_selection_occurrences[source_span_index(handle)],
+            )
             .iter()
             .copied()
             .map(StoredAuthoredSelectionOccurrenceId::occurrence)
@@ -636,16 +642,20 @@ impl ExpressionTable {
                 call.machine_arguments = std::mem::take(&mut arguments);
             }
         }
-        for (index, occurrences) in remapped.into_iter().enumerate() {
-            let Some(occurrences) = occurrences else {
-                continue;
-            };
-            self.nodes.authored_selection_occurrences[index] =
-                self.spans.authored_selection_occurrence_ids.insert_many(
-                    occurrences
-                        .into_iter()
-                        .map(StoredAuthoredSelectionOccurrenceId::new),
-                );
+        if remapped.iter().any(Option::is_some) {
+            let occurrences_slots =
+                &mut Arc::make_mut(&mut self.nodes.metadata).authored_selection_occurrences;
+            for (index, occurrences) in remapped.into_iter().enumerate() {
+                let Some(occurrences) = occurrences else {
+                    continue;
+                };
+                occurrences_slots[index] =
+                    self.spans.authored_selection_occurrence_ids.insert_many(
+                        occurrences
+                            .into_iter()
+                            .map(StoredAuthoredSelectionOccurrenceId::new),
+                    );
+            }
         }
     }
 
@@ -923,7 +933,7 @@ impl ExpressionTable {
     }
 
     pub fn expression_slot_count(&self) -> usize {
-        self.nodes.expressions.storage_slice().len()
+        self.nodes.metadata.source_spans.len()
     }
 
     pub fn display_name(&self, handle: ExpressionHandle) -> String {
