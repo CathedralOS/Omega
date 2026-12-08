@@ -863,6 +863,30 @@ pub(super) fn lower(
                 right: right.clone(),
             })
         }
+        OperationKind::PackedIntegerTernary {
+            operation: ternary,
+            a,
+            b,
+            c,
+        } => {
+            let result =
+                operation
+                    .result
+                    .structural()
+                    .ok_or(LoweringError::InvalidOwnedValueTransfer {
+                        machine: machine.id,
+                        operation: operation.id,
+                        reason: "packed integer ternary operation requires a structural result",
+                    })?;
+            Ok(AbstractOperation::PackedIntegerTernary {
+                psi_operation: operation.id,
+                result: result.clone(),
+                operation: *ternary,
+                a: a.clone(),
+                b: b.clone(),
+                c: c.clone(),
+            })
+        }
         OperationKind::PackedFloatTernary {
             operation: ternary,
             a,

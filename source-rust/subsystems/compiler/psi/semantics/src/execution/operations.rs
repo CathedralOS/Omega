@@ -181,6 +181,7 @@ operation_semantic_rows! {
     EstablishStructuralArray => ("schema:operation:establish-structural-array", LeafDenotation, None),
     PackedIntegerUnary => ("schema:operation:packed-integer-unary", LeafDenotation, None),
     PackedIntegerBinary => ("schema:operation:packed-integer-binary", LeafDenotation, None),
+    PackedIntegerTernary => ("schema:operation:packed-integer-ternary", LeafDenotation, None),
     PackedFloatUnary => ("schema:operation:packed-float-unary", LeafDenotation, None),
     PackedFloatBinary => ("schema:operation:packed-float-binary", LeafDenotation, None),
     PackedFloatTernary => ("schema:operation:packed-float-ternary", LeafDenotation, None),

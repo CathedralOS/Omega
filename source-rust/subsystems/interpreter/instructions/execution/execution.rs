@@ -301,7 +301,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.release_reference(operation, source, path)?;
                                         OperationFlow::Advance
                                     }
-                                    OperationKind::PackedIntegerBinary { .. } | OperationKind::PackedIntegerUnary { .. } => {
+                                    OperationKind::PackedIntegerBinary { .. }
+                                    | OperationKind::PackedIntegerUnary { .. }
+                                    | OperationKind::PackedIntegerTernary { .. } => {
                                         self.execute_packed_integer(operation)?;
                                         OperationFlow::Advance
                                     }

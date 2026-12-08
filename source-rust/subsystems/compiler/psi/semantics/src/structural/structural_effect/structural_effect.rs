@@ -129,6 +129,7 @@ pub enum StructuralEffectAction {
     EstablishStructuralCase,
     PackedIntegerUnary,
     PackedIntegerBinary,
+    PackedIntegerTernary,
     PackedFloatUnary,
     PackedFloatBinary,
     PackedFloatTernary,
@@ -353,6 +354,7 @@ structural_effect_rows! {
     ReleaseReference => (Unit, ExactReferenceCarrier, ReleaseReference, None, ReleasesReferenceCarrier),
     PackedIntegerUnary => (Structural, ExactScalarArray, PackedIntegerUnary, None, AddsUnrestrictedPlace),
     PackedIntegerBinary => (Structural, ExactScalarArray, PackedIntegerBinary, None, AddsUnrestrictedPlace),
+    PackedIntegerTernary => (Structural, ExactScalarArray, PackedIntegerTernary, None, AddsUnrestrictedPlace),
     PackedFloatUnary => (Structural, ExactScalarArray, PackedFloatUnary, None, AddsUnrestrictedPlace),
     PackedFloatBinary => (Structural, ExactScalarArray, PackedFloatBinary, None, AddsUnrestrictedPlace),
     PackedFloatTernary => (Structural, ExactScalarArray, PackedFloatTernary, None, AddsUnrestrictedPlace),
@@ -504,6 +506,7 @@ fn validate_structural_effect_schema(
         }
         StructuralEffectAction::PackedIntegerUnary => OperationSemanticTag::PackedIntegerUnary,
         StructuralEffectAction::PackedIntegerBinary => OperationSemanticTag::PackedIntegerBinary,
+        StructuralEffectAction::PackedIntegerTernary => OperationSemanticTag::PackedIntegerTernary,
         StructuralEffectAction::PackedFloatUnary => OperationSemanticTag::PackedFloatUnary,
         StructuralEffectAction::PackedFloatBinary => OperationSemanticTag::PackedFloatBinary,
         StructuralEffectAction::PackedFloatTernary => OperationSemanticTag::PackedFloatTernary,
@@ -780,6 +783,7 @@ fn validate_structural_effect_schema(
             }
             StructuralEffectAction::PackedIntegerUnary
             | StructuralEffectAction::PackedIntegerBinary
+            | StructuralEffectAction::PackedIntegerTernary
             | StructuralEffectAction::PackedFloatUnary
             | StructuralEffectAction::PackedFloatBinary
             | StructuralEffectAction::PackedFloatTernary

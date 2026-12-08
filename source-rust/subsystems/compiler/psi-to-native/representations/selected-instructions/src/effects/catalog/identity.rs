@@ -643,6 +643,8 @@ macro_rules! effect_tag_arms {
             $enum::PackedMaxF32x4Reg => 582,
             $enum::PackedMinF64x2Reg => 583,
             $enum::PackedMaxF64x2Reg => 584,
+            $enum::PackedTableLookup2U8x16 => 586,
+            $enum::PackedTableLookup2U8x16Reg => 587,
             $enum::CopyBytes => 59,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,

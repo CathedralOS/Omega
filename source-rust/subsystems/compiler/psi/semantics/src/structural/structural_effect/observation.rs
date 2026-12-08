@@ -53,6 +53,13 @@ pub enum StructuralEffectObservation {
         left: StructuralArgument,
         right: StructuralArgument,
     },
+    PackedIntegerTernary {
+        operation: semantic_vocabulary::PackedIntegerTernaryOperation,
+        destination: PlaceId,
+        a: StructuralArgument,
+        b: StructuralArgument,
+        c: StructuralArgument,
+    },
     PackedFloatTernary {
         operation: semantic_vocabulary::PackedFloatTernaryOperation,
         destination: PlaceId,
@@ -783,6 +790,27 @@ pub(crate) fn structural_effect_leaf_observation_in(
                 destination: result.place,
                 left: left.clone(),
                 right: right.clone(),
+            }
+        }
+        (
+            StructuralEffectAction::PackedIntegerTernary,
+            OperationKind::PackedIntegerTernary {
+                operation: packed,
+                a,
+                b,
+                c,
+            },
+        ) => {
+            let result = operation
+                .result
+                .structural()
+                .ok_or(OperationSemanticError::StructuralEffectSchemaMismatch(tag))?;
+            StructuralEffectObservation::PackedIntegerTernary {
+                operation: *packed,
+                destination: result.place,
+                a: a.clone(),
+                b: b.clone(),
+                c: c.clone(),
             }
         }
         (

@@ -604,6 +604,42 @@ pub(crate) fn lower_operation(
             provenance.operations.push(*psi_operation);
             Ok(())
         }
+        AbstractOperation::PackedIntegerTernary { psi_operation, result, operation, a, b, c } => {
+            use terminal_semantics::PackedArrayRole;
+            let (function, types, live, operations, provenance) = site.parts();
+            let invalid = || LoweringError::UnsupportedStructuralArray(result.structural_type);
+            terminal_semantics::packed_integer_ternary_array_type(
+                types.values().copied(),
+                result.structural_type,
+                *operation,
+                PackedArrayRole::Result,
+            ).ok_or_else(invalid)?;
+            for source in [a, b, c] {
+                let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
+                let (_, selected) = terminal_semantics::canonical_static_projection(
+                    types.values().copied(), root, &source.path,
+                ).ok_or_else(invalid)?;
+                if source.access != terminal_psi::StructuralAccess::SharedBorrow
+                    || source.place == result.place
+                    || terminal_semantics::packed_integer_ternary_array_type(
+                        types.values().copied(),
+                        selected.id,
+                        *operation,
+                        PackedArrayRole::Input,
+                    )
+                    .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            let result_home = super::aggregate_results::established_home(live, *psi_operation, result, types, function.machine)?;
+            operations.push(TargetUnitOperation::PackedIntegerTernary {
+                psi_operation: *psi_operation, result_home, operation: *operation,
+                a: a.clone(), b: b.clone(), c: c.clone(),
+            });
+            provenance.operations.push(*psi_operation);
+            Ok(())
+        }
         AbstractOperation::PackedFloatTernary { psi_operation, result, operation, a, b, c } => {
             use terminal_semantics::PackedFloatRole;
             let (function, types, live, operations, provenance) = site.parts();

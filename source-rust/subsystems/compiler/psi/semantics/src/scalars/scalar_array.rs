@@ -110,6 +110,19 @@ pub fn packed_integer_array_type<'types>(
     packed_array_lane_type(types, root, sign, bits, lanes)
 }
 
+pub fn packed_integer_ternary_array_type<'types>(
+    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    operation: semantic_vocabulary::PackedIntegerTernaryOperation,
+    _role: PackedArrayRole,
+) -> Option<semantic_vocabulary::IntegerType> {
+    use semantic_vocabulary::{IntegerSign, PackedIntegerTernaryOperation::*};
+    let (sign, bits, lanes) = match operation {
+        TableLookup2U8x16 => (IntegerSign::Unsigned, 8, 16),
+    };
+    packed_array_lane_type(types, root, sign, bits, lanes)
+}
+
 pub fn packed_integer_unary_array_type<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     root: StructuralTypeId,

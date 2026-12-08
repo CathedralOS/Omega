@@ -127,7 +127,8 @@ pub use scalars::bounded_integer_type::BoundedIntegerType;
 pub use scalars::ieee_float_comparison_operation::IeeeFloatComparisonOperation;
 pub use scalars::packed_operations::{
     PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedFloatUnaryOperation,
-    PackedIntegerBinaryOperation, PackedIntegerUnaryOperation, ScalarBitOperation,
+    PackedIntegerBinaryOperation, PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
+    ScalarBitOperation,
 };
 pub use scalars::qualified_scalar_type::QualifiedScalarType;
 pub use scalars::scalar_refinement::{ScalarRefinement, ScalarRefinementError};

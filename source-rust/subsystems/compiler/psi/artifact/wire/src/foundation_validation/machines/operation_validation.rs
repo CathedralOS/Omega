@@ -556,7 +556,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         | OperationKind::BooleanStructuralField { .. } => {
             storage_foundations::validate_scalar_structural_field(module, machine, operation)?
         }
-        OperationKind::PackedIntegerBinary { .. } | OperationKind::PackedIntegerUnary { .. } => {
+        OperationKind::PackedIntegerBinary { .. }
+        | OperationKind::PackedIntegerUnary { .. }
+        | OperationKind::PackedIntegerTernary { .. } => {
             value_foundations::validate_packed_integer(module, machine, operation)?
         }
         OperationKind::PackedFloatUnary { .. }

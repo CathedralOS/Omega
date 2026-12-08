@@ -688,3 +688,9 @@ reaches none
 public machine vmaxpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
 reaches none
 ;
+
+// AArch64 2-register NEON table lookup (`tbl.16b Vd, {Vn, Vn+1}, Vm`): for each lane `i` in `0..16`,
+// `k = indices[i]`; yields `t0[k]` if `k < 16`, `t1[k - 16]` if `k < 32`, else `0`.
+public machine vtbl2_u8x16<'t0, 't1, 'idx>(t0: @'t0 [u8; 16], t1: @'t1 [u8; 16], indices: @'idx [u8; 16]) -> [u8; 16]
+reaches none
+;

@@ -209,7 +209,10 @@ impl PlaceAliasingFacts {
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
-                    Kind::PackedFloatTernary {
+                    Kind::PackedIntegerTernary {
+                        a, b, c, result, ..
+                    }
+                    | Kind::PackedFloatTernary {
                         a, b, c, result, ..
                     } => {
                         needs_memory_home.push(a.place);
@@ -1987,7 +1990,10 @@ fn instruction_mentions_place(row: &LegalizedScalarInstruction, target: PlaceId)
             result,
             ..
         } => left.place == target || right.place == target || result.place == target,
-        Kind::PackedFloatTernary {
+        Kind::PackedIntegerTernary {
+            a, b, c, result, ..
+        }
+        | Kind::PackedFloatTernary {
             a, b, c, result, ..
         } => a.place == target || b.place == target || c.place == target || result.place == target,
         Kind::EstablishRecord { result, fields, .. }
@@ -2241,6 +2247,7 @@ fn instruction_may_mutate_existing_memory(row: &LegalizedScalarInstruction) -> b
         | Kind::PackedFloatUnary { .. }
         | Kind::PackedIntegerBinary { .. }
         | Kind::PackedFloatBinary { .. }
+        | Kind::PackedIntegerTernary { .. }
         | Kind::PackedFloatTernary { .. } => false,
         // Calls, stores, descriptor mutations, atomics, and host/machine effects may
         // mutate existing memory.

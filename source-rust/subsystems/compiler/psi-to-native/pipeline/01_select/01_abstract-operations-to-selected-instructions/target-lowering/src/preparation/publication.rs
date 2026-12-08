@@ -526,7 +526,8 @@ fn scalar_array_is_read_only(
                         return false;
                     }
                 }
-                Operation::PackedFloatTernary { a, b, c, .. } => {
+                Operation::PackedIntegerTernary { a, b, c, .. }
+                | Operation::PackedFloatTernary { a, b, c, .. } => {
                     if !check_shared(&aliases, a)
                         || !check_shared(&aliases, b)
                         || !check_shared(&aliases, c)

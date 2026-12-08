@@ -1160,6 +1160,33 @@ pub(crate) fn emit(
             };
             (result, vec![(arg, 16)], kind, key)
         }
+        LegalizedScalarInstructionKind::PackedIntegerTernary {
+            result,
+            operation,
+            a,
+            b,
+            c,
+        } => {
+            terminal_semantics::packed_integer_ternary_array_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                terminal_semantics::PackedArrayRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key, inputs) = match operation {
+                semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => (
+                    SelectedInstructionKind::PackedTableLookup2U8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_table_lookup_2_u8x16
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+            };
+            (result, inputs, kind, key)
+        }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
             operation,
@@ -1274,6 +1301,18 @@ pub(crate) fn emit(
                     selected.id,
                     *operation,
                     terminal_semantics::PackedFloatRole::FirstInput,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
+                if terminal_semantics::packed_integer_ternary_array_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    terminal_semantics::PackedArrayRole::Input,
                 )
                 .is_none()
                 {
@@ -1822,6 +1861,10 @@ fn packed_reg_equivalent(
         K::PackedDivF32x4 => Some((K::PackedDivF32x4Reg, keys.packed_div_f32x4_reg?)),
         K::PackedFmaF32x4 => Some((K::PackedFmaF32x4Reg, keys.packed_fma_f32x4_reg?)),
         K::PackedFmaF64x2 => Some((K::PackedFmaF64x2Reg, keys.packed_fma_f64x2_reg?)),
+        K::PackedTableLookup2U8x16 => Some((
+            K::PackedTableLookup2U8x16Reg,
+            keys.packed_table_lookup_2_u8x16_reg?,
+        )),
         K::PackedAbsI8x16 => Some((K::PackedAbsI8x16Reg, keys.packed_abs_i8x16_reg?)),
         K::PackedAbsI32x4 => Some((K::PackedAbsI32x4Reg, keys.packed_abs_i32x4_reg?)),
         K::PackedAddF64x2 => Some((K::PackedAddF64x2Reg, keys.packed_add_f64x2_reg?)),
@@ -2368,6 +2411,26 @@ fn packed_consumer_admits_aarch64_vector(
                 | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, 16)
+        }
+        LegalizedScalarInstructionKind::PackedIntegerTernary {
+            result,
+            operation,
+            a,
+            b,
+            c,
+        } => {
+            if result.place == target {
+                return false;
+            }
+            let sel_kind = match operation {
+                semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => {
+                    SelectedInstructionKind::PackedTableLookup2U8x16
+                }
+            };
+            packed_reg_equivalent(sel_kind, keys).is_some()
+                && check_arg(a, 16)
+                && check_arg(b, 16)
+                && check_arg(c, 16)
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,

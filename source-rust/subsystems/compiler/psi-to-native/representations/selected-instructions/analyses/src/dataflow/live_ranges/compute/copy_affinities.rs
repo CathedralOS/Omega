@@ -10,21 +10,26 @@ pub(super) fn derive_consecutive_tuples(
     let mut tuples = Vec::new();
     for block in &selected.blocks {
         for instruction in &block.instructions {
-            let count = match instruction.kind {
+            let (start_operand, count, expected_len) = match instruction.kind {
                 SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
-                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => 3usize,
+                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => {
+                    (1usize, 3usize, 4usize)
+                }
                 SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
                 | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
-                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => 4usize,
+                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => {
+                    (1usize, 4usize, 5usize)
+                }
+                SelectedInstructionKind::PackedTableLookup2U8x16Reg => (0usize, 2usize, 4usize),
                 _ => continue,
             };
-            if instruction.operands.len() != 1 + count {
+            if instruction.operands.len() != expected_len {
                 continue;
             }
             let mut regs = [VirtualRegisterId(0); 4];
             let mut distinct = true;
             for i in 0..count {
-                let r = instruction.operands[1 + i].virtual_register;
+                let r = instruction.operands[start_operand + i].virtual_register;
                 if regs[..i].contains(&r) {
                     distinct = false;
                     break;

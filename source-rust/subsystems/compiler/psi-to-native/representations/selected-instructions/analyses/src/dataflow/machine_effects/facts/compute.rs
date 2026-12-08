@@ -646,6 +646,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMulF32x4 => MachineSemanticKind::PackedMulF32x4,
         SelectedInstructionKind::PackedFmaF32x4 => MachineSemanticKind::PackedFmaF32x4,
         SelectedInstructionKind::PackedFmaF64x2 => MachineSemanticKind::PackedFmaF64x2,
+        SelectedInstructionKind::PackedTableLookup2U8x16 => {
+            MachineSemanticKind::PackedTableLookup2U8x16
+        }
         SelectedInstructionKind::PackedAbsDiffI16x8 => MachineSemanticKind::PackedAbsDiffI16x8,
         SelectedInstructionKind::PackedMulI16x8 => MachineSemanticKind::PackedMulI16x8,
         SelectedInstructionKind::PackedTblU8x16 => MachineSemanticKind::PackedTblU8x16,
@@ -887,6 +890,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMulF32x4Reg => MachineSemanticKind::PackedMulF32x4Reg,
         SelectedInstructionKind::PackedFmaF32x4Reg => MachineSemanticKind::PackedFmaF32x4Reg,
         SelectedInstructionKind::PackedFmaF64x2Reg => MachineSemanticKind::PackedFmaF64x2Reg,
+        SelectedInstructionKind::PackedTableLookup2U8x16Reg => {
+            MachineSemanticKind::PackedTableLookup2U8x16Reg
+        }
         SelectedInstructionKind::PackedAbsDiffI16x8Reg => {
             MachineSemanticKind::PackedAbsDiffI16x8Reg
         }

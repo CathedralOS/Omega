@@ -665,6 +665,7 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
         | O::TransformContent { .. }
         | O::PackedIntegerUnary { .. }
         | O::PackedIntegerBinary { .. }
+        | O::PackedIntegerTernary { .. }
         | O::PackedFloatUnary { .. }
         | O::PackedFloatBinary { .. }
         | O::PackedFloatTernary { .. }
@@ -866,6 +867,7 @@ fn direct_uses(operation: &AbstractOperation) -> Vec<ValueId> {
         | O::TransformContent { .. }
         | O::PackedIntegerUnary { .. }
         | O::PackedIntegerBinary { .. }
+        | O::PackedIntegerTernary { .. }
         | O::PackedFloatUnary { .. }
         | O::PackedFloatBinary { .. }
         | O::PackedFloatTernary { .. }
@@ -1023,7 +1025,10 @@ pub(super) fn collect_places(operation: &AbstractOperation, places: &mut Vec<Pla
         } => {
             places.extend([result.place, left.place, right.place]);
         }
-        O::PackedFloatTernary {
+        O::PackedIntegerTernary {
+            a, b, c, result, ..
+        }
+        | O::PackedFloatTernary {
             a, b, c, result, ..
         } => {
             places.extend([result.place, a.place, b.place, c.place]);
@@ -1222,6 +1227,7 @@ pub fn operation_ownership(operation: &AbstractOperation) -> Vec<OwnershipEvent>
         | O::TransformContent { .. }
         | O::PackedIntegerUnary { .. }
         | O::PackedIntegerBinary { .. }
+        | O::PackedIntegerTernary { .. }
         | O::PackedFloatUnary { .. }
         | O::PackedFloatBinary { .. }
         | O::PackedFloatTernary { .. }

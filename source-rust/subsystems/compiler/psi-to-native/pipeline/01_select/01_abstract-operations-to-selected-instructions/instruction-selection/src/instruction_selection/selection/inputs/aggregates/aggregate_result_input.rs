@@ -173,7 +173,8 @@ pub(crate) fn parameter_homes(
                     mark(left.place);
                     mark(right.place);
                 }
-                LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
+                LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
+                | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
                     mark(a.place);
                     mark(b.place);
                     mark(c.place);

@@ -1107,7 +1107,7 @@ fn audit_instruction_places(
             check_generic(left.place, false, rejected);
             check_generic(right.place, false, rejected);
         }
-        Kind::PackedFloatTernary { a, b, c, .. } => {
+        Kind::PackedIntegerTernary { a, b, c, .. } | Kind::PackedFloatTernary { a, b, c, .. } => {
             check_generic(a.place, false, rejected);
             check_generic(b.place, false, rejected);
             check_generic(c.place, false, rejected);
@@ -1518,7 +1518,7 @@ fn rewrite_instruction_places(
             rewrite_place(&mut left.place, resolved);
             rewrite_place(&mut right.place, resolved);
         }
-        Kind::PackedFloatTernary { a, b, c, .. } => {
+        Kind::PackedIntegerTernary { a, b, c, .. } | Kind::PackedFloatTernary { a, b, c, .. } => {
             rewrite_place(&mut a.place, resolved);
             rewrite_place(&mut b.place, resolved);
             rewrite_place(&mut c.place, resolved);
@@ -2114,7 +2114,7 @@ fn audit_unsupported_scalar_uses(
             reject_path(&left.path, rejected);
             reject_path(&right.path, rejected);
         }
-        Kind::PackedFloatTernary { a, b, c, .. } => {
+        Kind::PackedIntegerTernary { a, b, c, .. } | Kind::PackedFloatTernary { a, b, c, .. } => {
             reject_path(&a.path, rejected);
             reject_path(&b.path, rejected);
             reject_path(&c.path, rejected);
@@ -2626,6 +2626,7 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::PackedIntegerBinary { .. }
             | Kind::PackedFloatUnary { .. }
             | Kind::PackedFloatBinary { .. }
+            | Kind::PackedIntegerTernary { .. }
             | Kind::PackedFloatTernary { .. }
             | Kind::EstablishStructuralArray { .. }
             | Kind::EstablishZeroedStructural { .. }

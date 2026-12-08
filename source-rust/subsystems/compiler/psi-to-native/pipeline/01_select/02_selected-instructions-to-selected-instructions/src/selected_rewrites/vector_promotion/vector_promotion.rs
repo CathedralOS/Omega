@@ -231,6 +231,7 @@ struct PackedRegKeys {
     cmplt_f64x2_reg: Option<RegisterConstraintKey>,
     cmple_f64x2_reg: Option<RegisterConstraintKey>,
     fma_f64x2_reg: Option<RegisterConstraintKey>,
+    table_lookup_2_u8x16_reg: Option<RegisterConstraintKey>,
     abs_i8x16_reg: Option<RegisterConstraintKey>,
     abs_i32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f32x4_reg: Option<RegisterConstraintKey>,
@@ -365,6 +366,7 @@ impl PackedRegKeys {
             cmplt_f64x2_reg: keys.packed_cmplt_f64x2_reg,
             cmple_f64x2_reg: keys.packed_cmple_f64x2_reg,
             fma_f64x2_reg: keys.packed_fma_f64x2_reg,
+            table_lookup_2_u8x16_reg: keys.packed_table_lookup_2_u8x16_reg,
             abs_i8x16_reg: keys.packed_abs_i8x16_reg,
             abs_i32x4_reg: keys.packed_abs_i32x4_reg,
             sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
@@ -652,13 +654,13 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
             in_count: 2,
             out_bytes: 16,
         }),
-        SelectedInstructionKind::PackedFmaF32x4 | SelectedInstructionKind::PackedFmaF64x2 => {
-            Some(PackedOpSpec {
-                in_widths: [16, 16, 16],
-                in_count: 3,
-                out_bytes: 16,
-            })
-        }
+        SelectedInstructionKind::PackedFmaF32x4
+        | SelectedInstructionKind::PackedFmaF64x2
+        | SelectedInstructionKind::PackedTableLookup2U8x16 => Some(PackedOpSpec {
+            in_widths: [16, 16, 16],
+            in_count: 3,
+            out_bytes: 16,
+        }),
         SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
         | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
@@ -2187,6 +2189,13 @@ fn promote_function(
         );
         reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
         prune_dead_metadata(function);
+        renumber_function(function);
+    }
+
+    // Fuse trailing `CompareI64Zero` / `CompareI64Immediate(0)` + `b.eq`/`b.ne`
+    // pairs exposed by inlining, immediate folding, and boolean branch folding
+    // into single-instruction AArch64 `cbz`/`cbnz`.
+    if cleanup::fuse_compare_zero_branches(function, environment, keys) {
         renumber_function(function);
     }
 

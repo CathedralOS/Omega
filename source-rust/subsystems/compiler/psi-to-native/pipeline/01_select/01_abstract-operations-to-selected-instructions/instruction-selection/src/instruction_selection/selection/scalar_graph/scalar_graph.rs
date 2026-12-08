@@ -1030,6 +1030,7 @@ pub(crate) fn select_function(
                     | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
                     | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
                     | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
                     | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
                     | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
                     | LegalizedScalarInstructionKind::EstablishScalarArray { .. }

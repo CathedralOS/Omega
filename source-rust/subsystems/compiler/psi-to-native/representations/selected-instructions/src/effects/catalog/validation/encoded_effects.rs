@@ -360,7 +360,9 @@ pub(super) fn validate_encoded_effects(
     }
     if matches!(
         declaration.semantic,
-        MachineSemanticKind::PackedFmaF32x4 | MachineSemanticKind::PackedFmaF64x2
+        MachineSemanticKind::PackedFmaF32x4
+            | MachineSemanticKind::PackedFmaF64x2
+            | MachineSemanticKind::PackedTableLookup2U8x16
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
         || !matches!(
             encoded.memory,

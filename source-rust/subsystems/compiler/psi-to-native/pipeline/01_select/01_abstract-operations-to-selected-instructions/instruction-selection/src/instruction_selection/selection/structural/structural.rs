@@ -472,6 +472,7 @@ pub(crate) fn operation(
         | Kind::PackedIntegerBinary { .. }
         | Kind::PackedFloatUnary { .. }
         | Kind::PackedFloatBinary { .. }
+        | Kind::PackedIntegerTernary { .. }
         | Kind::PackedFloatTernary { .. } => packed_integer::emit(source, row, builder)?,
         Kind::EstablishStructuralArray { .. } => structural_array::establish(source, row, builder)?,
         Kind::EstablishScalarArray { .. } => scalar_array::establish(source, row, builder)?,

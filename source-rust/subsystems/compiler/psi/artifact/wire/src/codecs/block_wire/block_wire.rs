@@ -358,6 +358,7 @@ operation_wire! {
         153 => PackedFloatUnary { operation: PackedFloatUnary, source: Argument },
         154 => FxState { operation: FxState, source: Argument },
         155 => IntegerBitOp { operation: wire_fields::ScalarBitOp, operand: Id },
+        156 => PackedIntegerTernary { operation: wire_fields::PackedIntegerTernary, a: Argument, b: Argument, c: Argument },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

@@ -300,6 +300,7 @@ pub enum SelectedInstructionKind {
     PackedMulF32x4,
     PackedFmaF32x4,
     PackedFmaF64x2,
+    PackedTableLookup2U8x16,
     PackedAbsDiffI16x8,
     PackedMulI16x8,
     PackedTblU8x16,
@@ -472,6 +473,7 @@ pub enum SelectedInstructionKind {
     PackedMulF32x4Reg,
     PackedFmaF32x4Reg,
     PackedFmaF64x2Reg,
+    PackedTableLookup2U8x16Reg,
     PackedAbsDiffI16x8Reg,
     PackedBitSelectI16x8Reg,
     PackedMulI16x8Reg,
@@ -1012,6 +1014,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMulF32x4
             | $crate::SelectedInstructionKind::PackedFmaF32x4
             | $crate::SelectedInstructionKind::PackedFmaF64x2
+            | $crate::SelectedInstructionKind::PackedTableLookup2U8x16
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x8
             | $crate::SelectedInstructionKind::PackedMulI16x8
             | $crate::SelectedInstructionKind::PackedTblU8x16
@@ -1144,6 +1147,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF64x2Reg
+            | $crate::SelectedInstructionKind::PackedTableLookup2U8x16Reg
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
             | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulI16x8Reg

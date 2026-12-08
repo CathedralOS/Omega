@@ -64,6 +64,7 @@ impl OperationKind {
             | Self::MergeActivationClaim { .. }
             | Self::PackedIntegerUnary { .. }
             | Self::PackedIntegerBinary { .. }
+            | Self::PackedIntegerTernary { .. }
             | Self::PackedFloatUnary { .. }
             | Self::PackedFloatBinary { .. }
             | Self::PackedFloatTernary { .. } => {}

@@ -1001,7 +1001,9 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes.is_empty()
         }
         (
-            SelectedInstructionKind::PackedFmaF32x4 | SelectedInstructionKind::PackedFmaF64x2,
+            SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedFmaF64x2
+            | SelectedInstructionKind::PackedTableLookup2U8x16,
             MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,
@@ -1657,6 +1659,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedMulF32x4
                 | SelectedInstructionKind::PackedFmaF32x4
                 | SelectedInstructionKind::PackedFmaF64x2
+                | SelectedInstructionKind::PackedTableLookup2U8x16
                 | SelectedInstructionKind::PackedAbsDiffI16x8
                 | SelectedInstructionKind::PackedMulI16x8
                 | SelectedInstructionKind::PackedTblU8x16

@@ -78,7 +78,8 @@ impl<'a> Storage<'a> {
                 self.observed_argument(left, concerns)?,
                 self.observed_argument(right, concerns)?,
             ]),
-            OperationKind::PackedFloatTernary { a, b, c, .. } => Ok(vec![
+            OperationKind::PackedIntegerTernary { a, b, c, .. }
+            | OperationKind::PackedFloatTernary { a, b, c, .. } => Ok(vec![
                 self.observed_argument(a, concerns)?,
                 self.observed_argument(b, concerns)?,
                 self.observed_argument(c, concerns)?,

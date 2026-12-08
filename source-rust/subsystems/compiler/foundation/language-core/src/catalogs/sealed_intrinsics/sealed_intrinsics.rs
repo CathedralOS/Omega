@@ -319,10 +319,11 @@ pub enum PackedIntegerPrimitive {
     MaxF32x4,
     MinF64x2,
     MaxF64x2,
+    TableLookup2U8x16,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 135] = [
+    pub const ALL: [Self; 136] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -458,6 +459,7 @@ impl PackedIntegerPrimitive {
         Self::MaxF32x4,
         Self::MinF64x2,
         Self::MaxF64x2,
+        Self::TableLookup2U8x16,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -602,6 +604,7 @@ impl PackedIntegerPrimitive {
             Self::MaxF32x4 => "vmaxps",
             Self::MinF64x2 => "vminpd",
             Self::MaxF64x2 => "vmaxpd",
+            Self::TableLookup2U8x16 => "vtbl2_u8x16",
         }
     }
 
@@ -707,7 +710,7 @@ impl PackedIntegerPrimitive {
             | Self::MaxF32x4
             | Self::MinF64x2
             | Self::MaxF64x2 => 2,
-            Self::FmaF32x4 | Self::FmaF32x8 | Self::FmaF64x2 => 3,
+            Self::FmaF32x4 | Self::FmaF32x8 | Self::FmaF64x2 | Self::TableLookup2U8x16 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -1994,6 +1997,14 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::MaxF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vtbl2_u8x16",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::TableLookup2U8x16,
         )),
     ),
     row(
