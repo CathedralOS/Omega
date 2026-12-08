@@ -24,6 +24,7 @@ at RVA 0x11000 / file 0x10200), targeting `IMAGE_FILE_MACHINE_ARM64 (0xAA64)`.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -181,40 +182,40 @@ machine write_idata_arm64(img: @mutable Pe64Arm64Image) terminates? {
     let fn2: [u8; 9]  = "WriteFile";    copy_slice(img, 66234, @fn2[..]);
 }
 
-machine copy_code_pe(img: @mutable Pe64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+machine copy_code_pe(img: @mutable Pe64Arm64Image, out: @|obuf|::OutputBuffer, i: u64)
 requires out.len <= 65512 terminates? {
     transition i < out.len && i < 65512 {
         true -> step(img, out, i),
         _ -> {}
     }
-    machine step(img: @mutable Pe64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine step(img: @mutable Pe64Arm64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= 65512, i < 65512 terminates? {
         img.bytes[536 + i] = out.bytes[i];
         transition { _ -> copy_code_pe(img, out, i + 1) }
     }
 }
 
-public machine emit_pe64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Arm64Image) -> bool terminates? {
+public machine emit_pe64_arm64(out: @|obuf|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Arm64Image) -> bool terminates? {
     reset_pe64_arm64(img);
     transition out.ok && out.len > 0 && out.len <= PE64_ARM64_MAX_CODE && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Pe64Arm64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 65512, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Pe64Arm64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 65512 terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, img),
             _ -> false
         }
     }
-    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Pe64Arm64Image) -> bool
+    machine build_img(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 65512, main_off < out.len terminates? {
         img.dirty_end = 536 + out.len;
         write_pe_headers(img);
@@ -239,7 +240,7 @@ public machine emit_pe64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, im
 // 8B ARM64 `RUNTIME_FUNCTION` `.pdata`, ARM64 `.xdata`, and CodeView `"RSDS"`.
 
 public machine emit_pe64_arm64_debug(
-    out: @|emit|::OutputBuffer,
+    out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     ut: @|ud|::UnwindTable,
     lm: @|ud|::LineMapTable,
@@ -252,7 +253,7 @@ public machine emit_pe64_arm64_debug(
         _ -> false
     }
 
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 63464, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
@@ -260,7 +261,7 @@ public machine emit_pe64_arm64_debug(
         }
     }
 
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 63464 terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, ut, lm, pdb_name, img),
@@ -268,7 +269,7 @@ public machine emit_pe64_arm64_debug(
         }
     }
 
-    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
+    machine build_img(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 63464, main_off < out.len terminates? {
         img.dirty_end = PE64_ARM64_IMAGE_SIZE;
         // User code starts at RVA 0x1018 (4120); .pdata @ 0xFE00 (RVA 0x12000); .xdata @ 0x10000 (RVA 0x13000):
@@ -284,7 +285,7 @@ public machine emit_pe64_arm64_debug(
         }
     }
 
-    machine finish_img(out: @|emit|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Arm64Image) -> bool
+    machine finish_img(out: @|obuf|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Arm64Image) -> bool
     requires out.len <= 63464, main_off < out.len terminates? {
         write_hdrs(img, pdata_sz);
         write_id(img);
@@ -301,13 +302,13 @@ public machine emit_pe64_arm64_debug(
         true
     }
 
-    machine copy_code_dbg(img: @mutable Pe64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine copy_code_dbg(img: @mutable Pe64Arm64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= 63464 terminates? {
         transition i < out.len && i < 63464 {
             true -> step_c(img, out, i),
             _ -> {}
         }
-        machine step_c(img: @mutable Pe64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+        machine step_c(img: @mutable Pe64Arm64Image, out: @|obuf|::OutputBuffer, i: u64)
         requires out.len <= 63464, i < 63464 terminates? {
             img.bytes[1048 + i] = out.bytes[i];
             transition { _ -> copy_code_dbg(img, out, i + 1) }

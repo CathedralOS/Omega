@@ -26,6 +26,5 @@
 6890 source/application/cli/standalone.omg
 3670 source/application/construction/alpha_compiler.omg
 5575 source/subsystems/compiler/foundation/program.omg
-7488 source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg
 3638 source/subsystems/compiler/source-to-psi/representations/mono.omg
 6761 source/subsystems/interpreter/psi_wire.omg

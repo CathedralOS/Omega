@@ -11,6 +11,7 @@ use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
@@ -599,7 +600,7 @@ machine test_g9_interpreted_build_eval_neg(ts: @mutable |lex|::TokenStream, prog
 // --- G10: Published PE64 Object Verification & Tamper Negative Twins ---
 
 machine test_g10_pe64_verify() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable img: |pe64|::Pe64Image;
     |emit|::reset_output(@mutable out);
     // Minimal valid x86-64 machine: `mov eax, 42; ret`
@@ -645,7 +646,7 @@ machine test_g10_pe64_verify() -> bool terminates? {
 // --- G11: Published ELF64 Object Verification & Tamper Negative Twins ---
 
 machine test_g11_elf64_verify() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable img: |elf64|::Elf64Image;
     |emit|::reset_output(@mutable out);
     out.bytes[0] = 184; out.bytes[1] = 42; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
@@ -682,7 +683,7 @@ machine test_g11_elf64_verify() -> bool terminates? {
     // Negative twins 5-7: Static ELF64 publication must refuse unresolved
     // Windows DLL import and IAT relocations (whether flagged or only in fixups[]).
     mutable neg_img: |elf64|::Elf64Image;
-    out.fixups[0] = |emit|::Fixup {
+    out.fixups[0] = |obuf|::Fixup {
         kind: |emit|::FIXUP_DLL_IMPORT,
         patch_pos: 0,
         target_id: |emit|::WIN32_IMP_GET_CMDLINE_W,
@@ -696,7 +697,7 @@ machine test_g11_elf64_verify() -> bool terminates? {
     out.dll_imp_mask = 0;
     let neg_dll_unflagged: bool = !|elf64|::emit_elf64(@out, 1, @mutable neg_img) && !neg_img.ok;
 
-    out.fixups[0] = |emit|::Fixup {
+    out.fixups[0] = |obuf|::Fixup {
         kind: |emit|::FIXUP_IAT_EXIT_PROCESS,
         patch_pos: 0,
         target_id: 0,
@@ -716,7 +717,7 @@ machine test_g11_elf64_verify() -> bool terminates? {
 // --- G12: Published Mach-O ARM64 Verification, Tamper Twins & M25 Diagnostic Messages ---
 
 machine test_g12_macho64_and_diags() -> bool terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable img: |macho|::MachO64Arm64Image;
     |emit|::reset_output(@mutable out);
     // Minimal AArch64 `mov w0, #42; ret` (8 bytes LE)

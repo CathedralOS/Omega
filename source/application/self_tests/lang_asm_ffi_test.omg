@@ -32,20 +32,21 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 
 // --- Compact byte-pattern helpers for native emission verification ---
 
-machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
+machine has_x64_seq2(out: @|obuf|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
     walk(out, b0, b1, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
         transition i < 65535 && i + 1 < out.len {
             true -> step(out, b0, b1, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
     requires i < 65535 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
             true -> true,
@@ -54,15 +55,15 @@ machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool termina
     }
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
+machine has_x64_seq3(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
     requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
@@ -71,15 +72,15 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
+machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
+    machine walk(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
-    machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
+    machine step(out: @|obuf|::OutputBuffer, want: u32, i: u64) -> bool
     requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
@@ -127,7 +128,7 @@ machine g1_asm_cfg_clobbers(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     // Positive A: Lexer recognizes `asm` and `clobbers` keywords
     let kw_src: [u8; 16] = "asm clobbers { }";
@@ -197,7 +198,7 @@ machine g2_asm_regs_mxcsr_barriers(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     // Positive: parallel registers, tracked memory load, mfence barrier, MXCSR modify + restore
     _ = reset_unit_ir(prog, ir);
@@ -321,7 +322,7 @@ machine g5_uefi_pe64(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable efi_img: |pe64|::Pe64Image;
 
@@ -370,7 +371,7 @@ machine g6_foreign_bindings(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     // Negative 1: Retired `via` and `ExternalBinding` rejected in Pass 1 with CHK_FOREIGN_RETIRED_VIA
     let bad_via: [u8; 32] = "machine f() via c_lib { 0 }     ";
@@ -478,7 +479,7 @@ machine g9_private_callbacks(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     // Positive: cited callback slot with acyclic invokes (slot 1 -> bit 2, slot 2 -> 0) + 1-to-1 thunk emission
     _ = reset_unit_ir(prog, ir);
@@ -633,7 +634,7 @@ public machine run_all_diag(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     transition {
         !g1_asm_cfg_clobbers(ts, prog, ir, cs, out)      -> 1,

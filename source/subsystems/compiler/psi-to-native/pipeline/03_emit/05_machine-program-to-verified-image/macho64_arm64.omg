@@ -10,7 +10,7 @@ helpers to `macho64_common.omg`.
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
-use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -67,27 +67,27 @@ public machine reset_macho64_arm64(img: @mutable MachO64Arm64Image) terminates? 
     |mc|::reset_macho64_bytes(@mutable img.bytes, lim);
 }
 
-public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable MachO64Arm64Image) -> bool terminates? {
+public machine emit_macho64_arm64(out: @|obuf|::OutputBuffer, main_decl_id: u64, img: @mutable MachO64Arm64Image) -> bool terminates? {
     reset_macho64_arm64(img);
     transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= MACHO64_MAX_CODE && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable MachO64Arm64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= MACHO64_MAX_CODE, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= MACHO64_MAX_CODE terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, img),
             _ -> false
         }
     }
-    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
+    machine build_img(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= MACHO64_MAX_CODE, main_off < out.len terminates? {
         let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
         img.dirty_end = total;
@@ -108,7 +108,7 @@ public machine emit_macho64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64,
 }
 
 public machine emit_macho64_arm64_debug(
-    out: @|emit|::OutputBuffer,
+    out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     ut: @|ud|::UnwindTable,
     lm: @|ud|::LineMapTable,
@@ -120,21 +120,21 @@ public machine emit_macho64_arm64_debug(
         true -> check_main(out, main_decl_id, ut, lm, src_name, img),
         _ -> false
     }
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= 32752, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
             _ -> false
         }
     }
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= 32752 terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_dbg(out, main_off, ut, lm, src_name, img),
             _ -> false
         }
     }
-    machine build_dbg(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
+    machine build_dbg(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= 32752, main_off < out.len terminates? {
         let total: u64 = MACHO_SIG_OFFSET + MACHO_SIG_SIZE; // 66168
         img.dirty_end = total;
@@ -149,7 +149,7 @@ public machine emit_macho64_arm64_debug(
             _ -> false
         }
     }
-    machine finish_dbg(out: @|emit|::OutputBuffer, main_off: u64, eh_len: u64, dl_len: u64, total: u64, img: @mutable MachO64Arm64Image) -> bool
+    machine finish_dbg(out: @|obuf|::OutputBuffer, main_off: u64, eh_len: u64, dl_len: u64, total: u64, img: @mutable MachO64Arm64Image) -> bool
     requires out.len <= 32752, main_off < out.len, eh_len <= 8192, dl_len <= 8192 terminates? {
         |mc|::write_dbg_macho_headers(@mutable img.bytes, out.len, eh_len, dl_len, CPU_TYPE_ARM64, 0, 2);
         let bl_delta: u32 = ((12 + main_off) >> 2) as u32;

@@ -23,6 +23,7 @@ Exact ELF64 layout (load address 0x400000, 64 KiB page alignment):
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
@@ -114,40 +115,40 @@ machine write_headers(img: @mutable Elf64Arm64Image, total_len: u64) terminates?
     put_u64(img, 112, 65536);     // p_align = 0x10000 (64 KiB page-safe)
 }
 
-machine copy_code(img: @mutable Elf64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+machine copy_code(img: @mutable Elf64Arm64Image, out: @|obuf|::OutputBuffer, i: u64)
 requires out.len <= |emit|::OUT_BUF_CAP terminates? {
     transition i < out.len && i < |emit|::OUT_BUF_CAP {
         true -> step(img, out, i),
         _ -> {}
     }
-    machine step(img: @mutable Elf64Arm64Image, out: @|emit|::OutputBuffer, i: u64)
+    machine step(img: @mutable Elf64Arm64Image, out: @|obuf|::OutputBuffer, i: u64)
     requires out.len <= |emit|::OUT_BUF_CAP, i < |emit|::OUT_BUF_CAP terminates? {
         img.bytes[136 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
 }
 
-public machine emit_elf64_arm64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Arm64Image) -> bool terminates? {
+public machine emit_elf64_arm64(out: @|obuf|::OutputBuffer, main_decl_id: u64, img: @mutable Elf64Arm64Image) -> bool terminates? {
     reset_elf64_arm64(img);
     transition out.ok && |elf64|::static_code_has_no_external_relocs(out) && out.len > 0 && out.len <= |emit|::OUT_BUF_CAP && (out.len & 3) == 0 && main_decl_id > 0 && main_decl_id < |arena|::MAX_DECLS {
         true -> check_main(out, main_decl_id, img),
         _ -> false
     }
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable Elf64Arm64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, img: @mutable Elf64Arm64Image) -> bool
     requires out.len <= |emit|::OUT_BUF_CAP, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], img),
             _ -> false
         }
     }
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image) -> bool
     requires out.len <= |emit|::OUT_BUF_CAP terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_img(out, main_off, img),
             _ -> false
         }
     }
-    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image) -> bool
+    machine build_img(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image) -> bool
     requires out.len <= |emit|::OUT_BUF_CAP, main_off < out.len terminates? {
         let total: u64 = 136 + out.len;
         img.dirty_end = total;
@@ -200,7 +201,7 @@ public machine validate_elf_arm64_pt_interp(interp: @[u8]) -> bool terminates? {
 // `.shstrtab`, and a 5-entry `Elf64_Shdr` table.
 
 public machine emit_elf64_arm64_debug(
-    out: @|emit|::OutputBuffer,
+    out: @|obuf|::OutputBuffer,
     main_decl_id: u64,
     ut: @|ud|::UnwindTable,
     lm: @|ud|::LineMapTable,
@@ -213,7 +214,7 @@ public machine emit_elf64_arm64_debug(
         _ -> false
     }
 
-    machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
+    machine check_main(out: @|obuf|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
     requires out.len <= 57344, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, src_name, img),
@@ -221,7 +222,7 @@ public machine emit_elf64_arm64_debug(
         }
     }
 
-    machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
+    machine check_off(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
     requires out.len <= 57344 terminates? {
         transition main_off < out.len && (main_off & 3) == 0 {
             true -> build_dbg(out, main_off, ut, lm, src_name, img),
@@ -229,7 +230,7 @@ public machine emit_elf64_arm64_debug(
         }
     }
 
-    machine build_dbg(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
+    machine build_dbg(out: @|obuf|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image) -> bool
     requires out.len <= 57344, main_off < out.len terminates? {
         let code_end: u64 = 136 + out.len;
         let eh_off: u64 = ((code_end + 7) / 8) * 8;
@@ -244,7 +245,7 @@ public machine emit_elf64_arm64_debug(
         }
     }
 
-    machine build_dl(out: @|emit|::OutputBuffer, main_off: u64, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image, eh_off: u64, eh_len: u64) -> bool
+    machine build_dl(out: @|obuf|::OutputBuffer, main_off: u64, lm: @|ud|::LineMapTable, src_name: @[u8], img: @mutable Elf64Arm64Image, eh_off: u64, eh_len: u64) -> bool
     requires out.len <= 57344, main_off < out.len, eh_off <= 65000, eh_len <= 8192, eh_off + eh_len <= 65000 terminates? {
         let dl_off: u64 = eh_off + eh_len;
         let dl_len: u64 = |ud|::write_dwarf_debug_line(lm, 4194440, src_name, @mutable img.bytes[..], dl_off, 65300);
@@ -254,7 +255,7 @@ public machine emit_elf64_arm64_debug(
         }
     }
 
-    machine build_fin(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image, eh_off: u64, eh_len: u64, dl_off: u64, dl_len: u64) -> bool
+    machine build_fin(out: @|obuf|::OutputBuffer, main_off: u64, img: @mutable Elf64Arm64Image, eh_off: u64, eh_len: u64, dl_off: u64, dl_len: u64) -> bool
     requires out.len <= 57344, main_off < out.len, eh_off <= 65000, eh_len <= 8192, dl_off <= 65000, dl_len <= 8192, dl_off + dl_len <= 65300 terminates? {
         let str_off: u64 = dl_off + dl_len;
         let sh_off: u64 = ((str_off + 39 + 7) / 8) * 8;
@@ -265,7 +266,7 @@ public machine emit_elf64_arm64_debug(
         }
     }
 
-    machine finish_dbg(img: @mutable Elf64Arm64Image, out: @|emit|::OutputBuffer, main_off: u64, eh_off: u64, eh_len: u64, dl_off: u64, dl_len: u64, str_off: u64, sh_off: u64, total: u64) -> bool
+    machine finish_dbg(img: @mutable Elf64Arm64Image, out: @|obuf|::OutputBuffer, main_off: u64, eh_off: u64, eh_len: u64, dl_off: u64, dl_len: u64, str_off: u64, sh_off: u64, total: u64) -> bool
     requires out.len <= 57344, main_off < out.len, eh_off <= 65000, eh_len <= 8192, str_off <= 65753, sh_off <= 65472, total <= 65792 terminates? {
         img.dirty_end = total;
         write_headers(img, eh_off + eh_len);

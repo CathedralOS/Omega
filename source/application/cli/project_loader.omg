@@ -37,6 +37,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm64;
 use {compiler_psi_to_native}/representations/regalloc_plan.omg as ra;
 use {compiler_psi_to_native}/driver/driver.omg as native;
@@ -6965,7 +6966,7 @@ machine flush_batch_to_link(
     fidx: u64,
     pkg_id: u16,
     fhash: u32,
-    out: @mutable |emit|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable StreamPassStats,
     link: @mutable StreamLinkView,
     fix_kind: @mutable [u8],
@@ -6985,7 +6986,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         fidx: u64,
         pkg_id: u16,
         fhash: u32,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7028,7 +7029,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         did: u64
     ) -> bool
@@ -7046,7 +7047,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         did: u64
     ) -> bool
@@ -7064,7 +7065,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         did: u64
     ) -> bool
@@ -7088,7 +7089,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         did: u64,
         d: |arena|::Decl,
@@ -7117,7 +7118,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         fk: @mutable [u8],
         fp: @mutable [u32],
@@ -7137,7 +7138,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         fk: @mutable [u8],
         fp: @mutable [u32],
@@ -7145,7 +7146,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         k: u64
     ) -> bool
     requires batch_base <= STREAM_CODE_CAP, k < |emit|::OUT_MAX_FIXUPS terminates? {
-        let f: |emit|::Fixup = out.fixups[k];
+        let f: |obuf|::Fixup = out.fixups[k];
         let ppos64: u64 = f.patch_pos as u64;
         transition {
             f.kind == |emit|::FIXUP_BLOCK -> record_fixups(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fk, fp, ft, k + 1),
@@ -7160,13 +7161,13 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         pkg_id: u16,
         fhash: u32,
         batch_base: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         link: @mutable StreamLinkView,
         fk: @mutable [u8],
         fp: @mutable [u32],
         ft: @mutable [u32],
         k: u64,
-        f: |emit|::Fixup,
+        f: |obuf|::Fixup,
         gpos: u32
     ) -> bool
     requires batch_base <= STREAM_CODE_CAP, k < |emit|::OUT_MAX_FIXUPS terminates? {
@@ -7272,7 +7273,7 @@ public machine stream_project_passes(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable StreamPassStats,
     link: @mutable StreamLinkView,
     fix_kind: @mutable [u8],
@@ -7345,7 +7346,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7367,7 +7368,7 @@ reaches |fsauth|::FilesystemContentRead
     machine finish_all(
         mode: u8,
         target: u8,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView
     ) -> bool terminates? {
@@ -7414,7 +7415,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7563,7 +7564,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7595,7 +7596,7 @@ reaches |fsauth|::FilesystemContentRead
             mt: @mutable |mono|::MonoTable,
             ir: @mutable |fir|::FlatIR,
             cs: @mutable |cst|::CheckState,
-            out: @mutable |emit|::OutputBuffer,
+            out: @mutable |obuf|::OutputBuffer,
             stats: @mutable StreamPassStats,
             link: @mutable StreamLinkView,
             fix_kind: @mutable [u8],
@@ -7685,7 +7686,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7722,7 +7723,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7759,7 +7760,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7803,7 +7804,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7840,7 +7841,7 @@ reaches |fsauth|::FilesystemContentRead
             mt: @mutable |mono|::MonoTable,
             ir: @mutable |fir|::FlatIR,
             cs: @mutable |cst|::CheckState,
-            out: @mutable |emit|::OutputBuffer,
+            out: @mutable |obuf|::OutputBuffer,
             stats: @mutable StreamPassStats,
             link: @mutable StreamLinkView,
             fix_kind: @mutable [u8],
@@ -7881,7 +7882,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7925,7 +7926,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -7975,7 +7976,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -8008,7 +8009,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         fix_kind: @mutable [u8],
@@ -8070,7 +8071,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
@@ -8155,7 +8156,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
@@ -8189,7 +8190,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
@@ -8232,7 +8233,7 @@ reaches |fsauth|::FilesystemContentRead
         mt: @mutable |mono|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
@@ -8287,7 +8288,7 @@ reaches |fsauth|::FilesystemContentRead
         prog: @mutable |arena|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,
@@ -8348,7 +8349,7 @@ reaches |fsauth|::FilesystemContentRead
         prog: @|arena|::ProgramArena,
         ir: @|fir|::FlatIR,
         cs: @|cst|::CheckState,
-        out: @mutable |emit|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable StreamPassStats,
         link: @mutable StreamLinkView,
         retry: @mutable BatchRetryState,

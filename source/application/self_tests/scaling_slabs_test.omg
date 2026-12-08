@@ -23,6 +23,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
@@ -77,7 +78,7 @@ machine g1_extent_slab_conservation() -> bool terminates? {
 machine g2_scaling_tokens_decls(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     let ok_tok: bool = test_tokens_5000();
     let ok_decl: bool = test_decls_550();
@@ -189,7 +190,7 @@ machine g2_scaling_tokens_decls(
     machine test_program_arena_1000(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        out: @mutable |emit|::OutputBuffer
+        out: @mutable |obuf|::OutputBuffer
     ) -> bool terminates? {
         mutable src: [u8; 20480];
         let p0: u64 = fill_consts(@mutable src, 0, 0, 960);
@@ -263,7 +264,7 @@ machine g2_scaling_tokens_decls(
             src: @[u8],
             ts: @mutable |lex|::TokenStream,
             prog: @mutable |arena|::ProgramArena,
-            out: @mutable |emit|::OutputBuffer
+            out: @mutable |obuf|::OutputBuffer
         ) -> bool terminates? {
             mutable mt: |mono|::MonoTable;
             mutable ir: |fir|::FlatIR;
@@ -810,7 +811,7 @@ machine g4_zero_relex_cross_pkg_link() -> bool terminates? {
 
 // --- Group 5: Dynamic >64 KiB `.text` + `.rdata` PE64 & ELF64 + Win64 `__chkstk` ---
 
-machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     // Leaf-allocated compact code (4096 B) + 12 KiB image buffer (reused for PE64 then ELF64)
     mutable code: [u8; 4096];
     code[0] = 195; // ret
@@ -1309,7 +1310,7 @@ machine g8_deterministic_blake3_fixed_point() -> bool terminates? {
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    out: @mutable |emit|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     transition {
         !g1_extent_slab_conservation()          -> 1,

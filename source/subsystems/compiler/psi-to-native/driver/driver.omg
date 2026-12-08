@@ -14,6 +14,7 @@ use representations/regalloc_plan.omg as ra;
 use pipeline/02_allocate/03_target-operations-to-machine-program/frame.omg as alloc00;
 use pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc01;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as x64;
+use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm64;
 
 public machine emit_body_with_plan(
@@ -22,7 +23,7 @@ public machine emit_body_with_plan(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     transition target {
         1 -> |x64|::emit_x64_append_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
@@ -41,7 +42,7 @@ public machine emit_body_with_plan_stats(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     let before: u64 = out.len;
@@ -60,7 +61,7 @@ public machine emit_body_with_ready_plan(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     transition target {
         1 -> |x64|::emit_x64_with_ready_plan(prog, ir, cs, |x64|::ABI_SYSV64, plan, out),
@@ -79,7 +80,7 @@ public machine emit_body_with_ready_plan_stats(
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     let before: u64 = out.len;
@@ -102,7 +103,7 @@ public machine emit_body_pipeline_with_stats(
     cs: @|chk|::CheckState,
     disable_opt: bool,
     plan: @mutable |ra|::RegAllocPlan,
-    out: @mutable |x64|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
@@ -119,7 +120,7 @@ public machine emit_body_pipeline_with_stats(
         cs: @|chk|::CheckState,
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |x64|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable |pir|::PipelineStats
     ) -> bool terminates? {
         let s0: |tp|::TargetOpSummary = |sel00|::select_target_operations(hdr, ir);
@@ -138,7 +139,7 @@ public machine emit_body_pipeline_with_stats(
         cs: @|chk|::CheckState,
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan,
-        out: @mutable |x64|::OutputBuffer,
+        out: @mutable |obuf|::OutputBuffer,
         stats: @mutable |pir|::PipelineStats
     ) -> bool terminates? {
         let m0: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(hdr, prog, ir, plan);
@@ -155,7 +156,7 @@ public machine emit_body(
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
-    out: @mutable |x64|::OutputBuffer
+    out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable plan: |ra|::RegAllocPlan;
     emit_body_with_plan(target, prog, ir, cs, @mutable plan, out)
@@ -166,7 +167,7 @@ public machine emit_body_with_stats(
     prog: @|arena|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
-    out: @mutable |x64|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
     let before: u64 = out.len;
@@ -179,14 +180,14 @@ public machine emit_body_with_stats(
     ok
 }
 
-public machine finish_program(target: u8, main_id: u64, out: @mutable |x64|::OutputBuffer) -> u64 terminates? {
+public machine finish_program(target: u8, main_id: u64, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
     transition main_id > 0 && patch_calls(target, out) {
         true -> main_id,
         _ -> 0
     }
 }
 
-public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> bool terminates? {
+public machine patch_calls(target: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     // Linux x86-64 (1), Windows x86-64 (4), and macOS x86-64 (6) share the x86 call encoding.
     transition target == 1 || target == 4 || target == 6 {
         true -> |x64|::patch_call_fixups(out),
@@ -197,7 +198,7 @@ public machine patch_calls(target: u8, out: @mutable |x64|::OutputBuffer) -> boo
 // Stream emitted machine code from fixed `OutputBuffer` into a growable
 // `arena_slab::OutputView` (>64 KiB code) and record allocated/peak bytes.
 public machine copy_output_to_slab_view(
-    out: @|x64|::OutputBuffer,
+    out: @|obuf|::OutputBuffer,
     view: @mutable |slab|::OutputView,
     bytes: @mutable [u8],
     stats: @mutable |pir|::PipelineStats

@@ -26,6 +26,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64_arm64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
@@ -424,7 +425,7 @@ reaches |process_authority|::StandardOutput
       + |fsauth|::FilesystemMetadataQuery
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable img: |pe64|::Pe64Image;
     reset_err_state(ts, prog, ir, cs);
     let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
@@ -436,7 +437,7 @@ reaches |process_authority|::StandardOutput
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer,
+        out: @|obuf|::OutputBuffer,
         img: @mutable |pe64|::Pe64Image
     ) blocks?
     reaches |process_authority|::StandardOutput
@@ -2469,7 +2470,7 @@ reaches |process_authority|::StandardError
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     mutable ef: |cli|::ExclFacts;
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     ir.ok = true;
     ir.err_kind = 0;
     ir.err_pos = 0;
@@ -2506,7 +2507,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2534,7 +2535,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2559,7 +2560,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2584,7 +2585,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2609,7 +2610,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2634,7 +2635,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -2654,7 +2655,7 @@ reaches |process_authority|::StandardError
             path: @[u8],
             out_path: @[u8],
             main_id: u64,
-            out: @|emit|::OutputBuffer,
+            out: @|obuf|::OutputBuffer,
             img: @mutable |pe64|::Pe64Image
         ) -> i32
         blocks?
@@ -2679,7 +2680,7 @@ reaches |process_authority|::StandardError
             path: @[u8],
             out_path: @[u8],
             main_id: u64,
-            out: @|emit|::OutputBuffer,
+            out: @|obuf|::OutputBuffer,
             img: @mutable |pe64|::Pe64Image
         ) -> i32
         blocks?
@@ -2706,7 +2707,7 @@ reaches |process_authority|::StandardError
         path: @[u8],
         out_path: @[u8],
         main_id: u64,
-        out: @|emit|::OutputBuffer
+        out: @|obuf|::OutputBuffer
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -5150,7 +5151,7 @@ machine resolve_decl_sym(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena
 }
 machine flush_batch_link(
     pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex,
-    fidx: u64, pkg_id: u16, fhash: u32, out: @mutable |emit|::OutputBuffer, stats: @mutable |loader|::StreamPassStats,
+    fidx: u64, pkg_id: u16, fhash: u32, out: @mutable |obuf|::OutputBuffer, stats: @mutable |loader|::StreamPassStats,
     link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
 blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
@@ -5160,7 +5161,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     }
     machine do_fl(
         pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex,
-        fidx: u64, pkg_id: u16, fhash: u32, out: @mutable |emit|::OutputBuffer, stats: @mutable |loader|::StreamPassStats,
+        fidx: u64, pkg_id: u16, fhash: u32, out: @mutable |obuf|::OutputBuffer, stats: @mutable |loader|::StreamPassStats,
         link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
     ) -> bool
     blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
@@ -5181,21 +5182,21 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
             _ -> true
         }
     }
-    machine rec_decls(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64) -> bool
+    machine rec_decls(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_rd(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did),
             _ -> true
         }
     }
-    machine step_rd(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64) -> bool
+    machine step_rd(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP, did < |arena|::MAX_DECLS terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> reg_one(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did),
             _ -> rec_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did + 1)
         }
     }
-    machine reg_one(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64) -> bool
+    machine reg_one(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP, did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
@@ -5208,7 +5209,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
             _ -> false
         }
     }
-    machine st_sym(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64, d: |arena|::Decl, sid: u32, sid64: u64, goff: u64) -> bool
+    machine st_sym(pool: @|loader|::ProjectPool, src: @[u8], prog: @|arena|::ProgramArena, fidx: u64, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, did: u64, d: |arena|::Decl, sid: u32, sid64: u64, goff: u64) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP, sid64 < |loader|::STREAM_MAX_SYMS, did < |arena|::MAX_DECLS terminates? {
         link.decl_offsets[sid64] = goff;
         link.decl_emitted[sid64] = 1;
@@ -5219,16 +5220,16 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
         };
         transition { _ -> rec_decls(pool, src, prog, fidx, pkg_id, fhash, batch_base, out, link, did + 1) }
     }
-    machine rec_fixes(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32], k: u64) -> bool
+    machine rec_fixes(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32], k: u64) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP terminates? {
         transition k < out.fixup_count && k < 2048 {
             true -> step_rf(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fk, fp, ft, k),
             _ -> true
         }
     }
-    machine step_rf(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32], k: u64) -> bool
+    machine step_rf(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32], k: u64) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP, k < 2048 terminates? {
-        let f: |emit|::Fixup = out.fixups[k];
+        let f: |obuf|::Fixup = out.fixups[k];
         let ppos64: u64 = f.patch_pos as u64;
         transition {
             f.kind == |emit|::FIXUP_BLOCK -> rec_fixes(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fk, fp, ft, k + 1),
@@ -5236,7 +5237,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
             _ -> false
         }
     }
-    machine push_fx(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, pkg_id: u16, fhash: u32, batch_base: u64, out: @|emit|::OutputBuffer, link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32], k: u64, f: |emit|::Fixup, gpos: u32) -> bool
+    machine push_fx(src: @[u8], prog: @|arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, pkg_id: u16, fhash: u32, batch_base: u64, out: @|obuf|::OutputBuffer, link: @mutable |loader|::StreamLinkView, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32], k: u64, f: |obuf|::Fixup, gpos: u32) -> bool
     requires batch_base <= |loader|::STREAM_CODE_CAP, k < 2048 terminates? {
         let ok: bool = match f.kind == |emit|::FIXUP_CALL || f.kind == 5 {
             true -> {
@@ -5255,7 +5256,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     }
 }
 
-machine finish_all(excl_active: bool, mode: u8, target: u8, out: @mutable |emit|::OutputBuffer, stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ledger: @mutable StreamExclLedger) -> bool terminates? {
+machine finish_all(excl_active: bool, mode: u8, target: u8, out: @mutable |obuf|::OutputBuffer, stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ledger: @mutable StreamExclLedger) -> bool terminates? {
     let do_emit: bool = mode == |loader|::STREAM_MODE_BUILD || mode == |loader|::STREAM_MODE_SCAN;
     let pre_ok: bool = stats.fail_machines == 0 && stats.fail_files == 0;
     let excl_ok: bool = !pre_ok || !excl_active || ledger_bfs_check(ledger);
@@ -5436,7 +5437,7 @@ requires src_s <= 262144, n <= 229376, n <= 262144 - src_s terminates? {
 machine do_mid_flush(
     pool: @|loader|::ProjectPool, src: @[u8], sidx: @|arena|::StreamDeclIndex,
     fidx: u64, pkg_id: u16, fhash: u32,
-    prog: @|arena|::ProgramArena, out: @mutable |emit|::OutputBuffer,
+    prog: @|arena|::ProgramArena, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView,
     fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5454,7 +5455,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
 machine run_p4(
     pool: @|loader|::ProjectPool, src: @[u8], sidx: @|arena|::StreamDeclIndex,
     fidx: u64, pkg_id: u16, fhash: u32, did: u64, target: u8,
-    prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView,
     fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5484,7 +5485,7 @@ machine run_p34(
     prov: @|arena|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool, is_ent: bool,
     fidx: u64, pkg_id: u16, fhash: u32, did: u64, mode: u8, target: u8, disable_opt: bool,
     prog: @mutable |arena|::ProgramArena,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, retry: @mutable PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5513,7 +5514,7 @@ blocks? reaches |fsauth|::FilesystemContentWrite terminates? {
     machine finish_p3_pass(
         pool: @|loader|::ProjectPool, src: @[u8], sidx: @|arena|::StreamDeclIndex,
         fidx: u64, pkg_id: u16, fhash: u32, did: u64, target: u8, do_emit: bool,
-        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+        prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
         stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView,
         retry: @mutable PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
     ) -> bool
@@ -5539,7 +5540,7 @@ machine run_one_m(
     prov: @|arena|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, did: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, retry: @mutable PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5579,7 +5580,7 @@ machine step_d_one(
     prov: @|arena|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, did: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, retry: @mutable PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5601,7 +5602,7 @@ machine walk_d(
     prov: @|arena|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, lim: u64, did: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, retry: @mutable PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5639,7 +5640,7 @@ machine run_retry(
     prov: @|arena|::ProviderTable, batch_excl_svc_mask: u64, excl_std_mask: u64, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, lim: u64, round: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, retry: @mutable PolBatchRetryState, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5669,7 +5670,7 @@ machine do_batch_machines(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5703,7 +5704,7 @@ machine run_batch_p234(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, win_len: u64, fid: u64, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5749,7 +5750,7 @@ machine refill_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, tail_s: u64, win_len: u64, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> PolStreamStep
@@ -5771,7 +5772,7 @@ machine push_item_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, item_s: u64, item_e: u64, win_len: u64, eof: bool, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> PolStreamStep
@@ -5807,7 +5808,7 @@ machine scan_item_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, item_s: u64, win_len: u64, eof: bool, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> PolStreamStep
@@ -5830,7 +5831,7 @@ machine item_loop_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, cur: u64, win_len: u64, eof: bool, fid: u64, has_items: bool, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5858,7 +5859,7 @@ machine start_batch_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, win_len: u64, eof: bool, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5875,7 +5876,7 @@ machine stream_file_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5894,7 +5895,7 @@ machine do_open_file(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     fidx: u64, pkg_id: u16, fhash: u32, file: |fs|::File, mode: u8, target: u8, disable_opt: bool,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5926,7 +5927,7 @@ machine open_file_p2(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList,
     fidx: u64, pkg_id: u16, fhash: u32, mode: u8, target: u8, flags: u8,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5945,7 +5946,7 @@ machine run_one_file(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     mode: u8, target: u8, disable_opt: bool, fidx: u64,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -5987,7 +5988,7 @@ machine run_one_file_or_done(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     mode: u8, target: u8, disable_opt: bool, rounds: u64, next_idx: u64,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -6003,7 +6004,7 @@ machine file_topo_loop(
     prov: @|arena|::ProviderTable, excl_std_mask: u64, excl_targets: @|cli|::ExclTargetList, excl_active: bool,
     mode: u8, target: u8, disable_opt: bool, rounds: u64, dm: PolDoneMask256,
     ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, ms: @mutable |cli|::CliMonoState,
-    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |emit|::OutputBuffer,
+    ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats, link: @mutable |loader|::StreamLinkView, ef: @mutable |cli|::ExclFacts,
     ledger: @mutable StreamExclLedger, fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32]
 ) -> bool
@@ -6032,7 +6033,7 @@ machine stream_project_passes_pol(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    out: @mutable |emit|::OutputBuffer,
+    out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |loader|::StreamPassStats,
     link: @mutable |loader|::StreamLinkView,
     fix_kind: @mutable [u8],
@@ -6271,7 +6272,7 @@ reaches |process_authority|::StandardOutput
     };
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     mutable st: |loader|::StreamPassStats;
     mutable link: |loader|::StreamLinkView;
     |loader|::stream_link_disabled(@mutable link);
@@ -6468,7 +6469,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
-    mutable out: |emit|::OutputBuffer;
+    mutable out: |obuf|::OutputBuffer;
     let need_unsafe_stream: bool = pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
     let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
     transition use_pol {
@@ -7799,7 +7800,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable ir: |fir|::FlatIR;
         mutable cs: |cst|::CheckState;
-        mutable out: |emit|::OutputBuffer;
+        mutable out: |obuf|::OutputBuffer;
         mutable st: |loader|::StreamPassStats;
         mutable link: |loader|::StreamLinkView;
         |loader|::stream_link_disabled(@mutable link);
