@@ -1,5 +1,5 @@
 use crate::register_model::*;
-use ::register_model::TargetRegisterEnvironmentConstraintKeys;
+use register_model::TargetRegisterEnvironmentConstraintKeys;
 use selected_instructions::SelectedConstraintKeys;
 use target::{Architecture, NativeTarget, ObjectFormat};
 
@@ -457,7 +457,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             materialize_i64: X86_64_MATERIALIZE_I64,
             materialize_boolean: crate::X86_64_MATERIALIZE_BOOLEAN,
             copy_i64: X86_64_COPY_I64,
-            copy_float64: None,
+            copy_float64: Some(crate::X86_64_COPY_FLOAT64),
             extend_integer_word: X86_64_EXTEND_INTEGER_WORD,
             float32_to_bits: Some(crate::X86_64_FLOAT32_TO_BITS),
             float64_to_bits: Some(crate::X86_64_FLOAT64_TO_BITS),

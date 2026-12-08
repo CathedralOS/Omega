@@ -21,12 +21,17 @@ use semantic_vocabulary::{
     BlockId, ClosedScalarType, IeeeFloatComparisonOperation as Rel, IeeeFloatFormat, ValueId,
 };
 
-const MAX_PURE_VEC_LIVE: usize = 12;
+const MAX_PURE_VEC_LIVE_AARCH64: usize = 12;
+const MAX_PURE_VEC_LIVE_X86_64: usize = 6;
 const MAX_ENTRY_VEC_PARAMS: usize = 4;
-const MAX_LIVE_GPR_SHADOWS: usize = 12;
-const MAX_FLOAT64_BLOCK_PARAMS: usize = 6;
-const MAX_FLOAT64_INTRA_BLOCK: usize = 6;
-const MAX_FLOAT64_ENTRY_PARAMS: usize = 4;
+const MAX_LIVE_GPR_SHADOWS_AARCH64: usize = 12;
+const MAX_LIVE_GPR_SHADOWS_X86_64: usize = 4;
+const MAX_FLOAT64_BLOCK_PARAMS_AARCH64: usize = 6;
+const MAX_FLOAT64_INTRA_BLOCK_AARCH64: usize = 6;
+const MAX_FLOAT64_ENTRY_PARAMS_AARCH64: usize = 4;
+const MAX_FLOAT64_BLOCK_PARAMS_X86_64: usize = 4;
+const MAX_FLOAT64_INTRA_BLOCK_X86_64: usize = 3;
+const MAX_FLOAT64_ENTRY_PARAMS_X86_64: usize = 2;
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeFloatRegKeys {
@@ -35,20 +40,47 @@ pub(crate) struct NativeFloatRegKeys {
     binary_key: RegisterConstraintKey,
     unary_key: RegisterConstraintKey,
     compare_key: RegisterConstraintKey,
+    from_gpr32_kind: SelectedInstructionKind,
+    from_gpr32_key: RegisterConstraintKey,
+    to_gpr32_kind: SelectedInstructionKind,
+    to_gpr32_key: RegisterConstraintKey,
     from_gpr64_kind: SelectedInstructionKind,
     from_gpr64_key: RegisterConstraintKey,
     to_gpr64_kind: SelectedInstructionKind,
     to_gpr64_key: RegisterConstraintKey,
-    pub(crate) float64_to_vec128_key: RegisterConstraintKey,
-    pub(crate) vec128_to_float64_key: RegisterConstraintKey,
+    float64_to_vec128_key: Option<RegisterConstraintKey>,
+    vec128_to_float64_key: Option<RegisterConstraintKey>,
     pub(crate) materialize_imm_key: Option<RegisterConstraintKey>,
     pub(crate) compare_flags_key: Option<RegisterConstraintKey>,
     pub(crate) copy_float64_key: Option<RegisterConstraintKey>,
+    pub(crate) max_live_gpr_shadows: usize,
 }
 
 impl NativeFloatRegKeys {
     pub(crate) fn uses_float64(self) -> bool {
         self.vec128_class == self.float64_class
+    }
+
+    fn gpr_to_vec_for(
+        self,
+        scalar_type: ClosedScalarType,
+    ) -> (SelectedInstructionKind, RegisterConstraintKey) {
+        if scalar_type == ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) {
+            (self.from_gpr32_kind, self.from_gpr32_key)
+        } else {
+            (self.from_gpr64_kind, self.from_gpr64_key)
+        }
+    }
+
+    fn vec_to_gpr_for(
+        self,
+        scalar_type: ClosedScalarType,
+    ) -> (SelectedInstructionKind, RegisterConstraintKey) {
+        if scalar_type == ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) {
+            (self.to_gpr32_kind, self.to_gpr32_key)
+        } else {
+            (self.to_gpr64_kind, self.to_gpr64_key)
+        }
     }
 
     pub(crate) fn float64_bridge_to_arith(
@@ -61,7 +93,8 @@ impl NativeFloatRegKeys {
         } else {
             (
                 SelectedInstructionKind::Float64ToVector128,
-                self.float64_to_vec128_key,
+                self.float64_to_vec128_key
+                    .expect("non-unified float64 path requires float64_to_vec128_key"),
             )
         }
     }
@@ -76,7 +109,8 @@ impl NativeFloatRegKeys {
         } else {
             (
                 SelectedInstructionKind::Vector128ToFloat64,
-                self.vec128_to_float64_key,
+                self.vec128_to_float64_key
+                    .expect("non-unified float64 path requires vec128_to_float64_key"),
             )
         }
     }
@@ -86,24 +120,19 @@ impl NativeFloatRegKeys {
         keys: &SelectedConstraintKeys,
         catalog: &register_model::PreparedRegisterConstraintCatalog,
     ) -> Option<Self> {
-        // Only enable direct `ScalarFloat*Reg` selection on AArch64 where
-        // `fadd`/`fsub`/`fmul`/`fdiv`/`fsqrt`/`fcvt`/`fcmp`+`cset` are baseline
-        // ARMv8-A instructions. On x86-64, `ScalarFloat*Reg` currently uses
-        // VEX/AVX encodings outside the baseline SSE2 target contract.
-        if architecture != target::Architecture::Aarch64 {
+        if !matches!(
+            architecture,
+            target::Architecture::Aarch64 | target::Architecture::X86_64
+        ) {
             return None;
         }
         let binary_key = keys.scalar_float_binary_reg?;
         let unary_key = keys.scalar_float_unary_reg?;
         let compare_key = keys.scalar_float_compare_reg?;
-        let float64_to_vec128_key = keys.float64_to_vector128?;
-        let vec128_to_float64_key = keys.vector128_to_float64?;
 
         let binary_row = catalog.constraint(binary_key)?;
         let unary_row = catalog.constraint(unary_key)?;
         let compare_row = catalog.constraint(compare_key)?;
-        let f2v_row = catalog.constraint(float64_to_vec128_key)?;
-        let v2f_row = catalog.constraint(vec128_to_float64_key)?;
         let materialize_imm_key = keys.materialize_scalar_float_immediate.filter(|&key| {
             catalog
                 .constraint(key)
@@ -111,23 +140,70 @@ impl NativeFloatRegKeys {
         });
 
         let vec128_class = binary_row.operands.first()?.class;
-        let float64_class = f2v_row.operands.first()?.class;
+        let (float64_class, float64_to_vec128_key, vec128_to_float64_key) =
+            if let (Some(f2v_key), Some(v2f_key)) =
+                (keys.float64_to_vector128, keys.vector128_to_float64)
+            {
+                let f2v_row = catalog.constraint(f2v_key)?;
+                let v2f_row = catalog.constraint(v2f_key)?;
+                let f64_class = f2v_row.operands.first()?.class;
+                if f64_class != vec128_class
+                    && (f2v_row.operands.len() != 2
+                        || f2v_row.operands[1].class != vec128_class
+                        || v2f_row.operands.len() != 2
+                        || v2f_row.operands[0].class != vec128_class
+                        || v2f_row.operands[1].class != f64_class)
+                {
+                    return None;
+                }
+                (f64_class, Some(f2v_key), Some(v2f_key))
+            } else {
+                // Unified register class targets (such as x86-64 XMM) carry scalar
+                // floats directly in `vec128_class` via `copy_float64`.
+                let copy_key = keys.copy_float64?;
+                let copy_row = catalog.constraint(copy_key)?;
+                if copy_row.operands.len() != 2 || copy_row.operands[0].class != vec128_class {
+                    return None;
+                }
+                (vec128_class, None, None)
+            };
         let uses_float64 = vec128_class == float64_class;
-        let (from_gpr64_kind, from_gpr64_key, to_gpr64_kind, to_gpr64_key) = if uses_float64 {
+        let (
+            from_gpr32_kind,
+            from_gpr32_key,
+            to_gpr32_kind,
+            to_gpr32_key,
+            from_gpr64_kind,
+            from_gpr64_key,
+            to_gpr64_kind,
+            to_gpr64_key,
+        ) = if uses_float64 {
             (
+                SelectedInstructionKind::BitsToFloat32,
+                keys.bits_to_float32?,
+                SelectedInstructionKind::Float32ToBits,
+                keys.float32_to_bits?,
                 SelectedInstructionKind::BitsToFloat64,
                 keys.bits_to_float64?,
                 SelectedInstructionKind::Float64ToBits,
                 keys.float64_to_bits?,
             )
         } else {
+            let from_key = keys.packed_from_gpr64_zero_extend?;
+            let to_key = keys.packed_to_gpr64?;
             (
                 SelectedInstructionKind::PackedFromGpr64ZeroExtend,
-                keys.packed_from_gpr64_zero_extend?,
+                from_key,
                 SelectedInstructionKind::PackedToGpr64,
-                keys.packed_to_gpr64?,
+                to_key,
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                from_key,
+                SelectedInstructionKind::PackedToGpr64,
+                to_key,
             )
         };
+        let from32_row = catalog.constraint(from_gpr32_key)?;
+        let to32_row = catalog.constraint(to_gpr32_key)?;
         let from_row = catalog.constraint(from_gpr64_key)?;
         let to_row = catalog.constraint(to_gpr64_key)?;
 
@@ -140,16 +216,14 @@ impl NativeFloatRegKeys {
             || compare_row.operands.len() != 3
             || compare_row.operands[0].class != vec128_class
             || compare_row.operands[1].class != vec128_class
+            || from32_row.operands.len() != 2
+            || from32_row.operands[1].class != vec128_class
+            || to32_row.operands.len() != 2
+            || to32_row.operands[0].class != vec128_class
             || from_row.operands.len() != 2
             || from_row.operands[1].class != vec128_class
             || to_row.operands.len() != 2
             || to_row.operands[0].class != vec128_class
-            || (!uses_float64
-                && (f2v_row.operands.len() != 2
-                    || f2v_row.operands[1].class != vec128_class
-                    || v2f_row.operands.len() != 2
-                    || v2f_row.operands[0].class != vec128_class
-                    || v2f_row.operands[1].class != float64_class))
         {
             return None;
         }
@@ -193,12 +267,20 @@ impl NativeFloatRegKeys {
         if uses_float64 && copy_float64_key.is_none() {
             return None;
         }
+        let max_live_gpr_shadows = match architecture {
+            target::Architecture::X86_64 => MAX_LIVE_GPR_SHADOWS_X86_64,
+            _ => MAX_LIVE_GPR_SHADOWS_AARCH64,
+        };
         Some(Self {
             vec128_class,
             float64_class,
             binary_key,
             unary_key,
             compare_key,
+            from_gpr32_kind,
+            from_gpr32_key,
+            to_gpr32_kind,
+            to_gpr32_key,
             from_gpr64_kind,
             from_gpr64_key,
             to_gpr64_kind,
@@ -208,6 +290,7 @@ impl NativeFloatRegKeys {
             materialize_imm_key,
             compare_flags_key,
             copy_float64_key,
+            max_live_gpr_shadows,
         })
     }
 }
@@ -474,8 +557,16 @@ impl ScalarFloatPlan {
             }
         }
 
+        // On System V x86-64, all XMM registers are caller-saved, so keeping
+        // cross-block floats in XMM across function calls would force stack
+        // spills around every call instead of keeping them in callee-saved GPRs.
+        let allow_float64_residency = reg_keys.copy_float64_key.is_some()
+            && !(target.architecture == target::Architecture::X86_64
+                && target.object_format != target::ObjectFormat::Coff
+                && function_clobbers_all_xmm(source));
+
         if candidates.is_empty() && entry_candidates.is_empty() {
-            let float64_values = if reg_keys.copy_float64_key.is_some() {
+            let float64_values = if allow_float64_residency {
                 analyze_float64_values(
                     source,
                     target,
@@ -657,8 +748,12 @@ impl ScalarFloatPlan {
 
         // 6. Enforce simultaneous live pure-FP cap per block (accounting for
         //    function-wide entry vector parameters) so register pressure stays
-        //    well within AArch64's allocatable `q` registers.
-        let intra_block_cap = MAX_PURE_VEC_LIVE.saturating_sub(entry_vec_only_values.len());
+        //    well within the target's allocatable vector/FP registers.
+        let max_pure_vec_live = match target.architecture {
+            target::Architecture::X86_64 => MAX_PURE_VEC_LIVE_X86_64,
+            _ => MAX_PURE_VEC_LIVE_AARCH64,
+        };
+        let intra_block_cap = max_pure_vec_live.saturating_sub(entry_vec_only_values.len());
         let mut by_block: Vec<Vec<usize>> = vec![Vec::new(); block_count];
         for (slot, candidate) in candidates.iter().enumerate() {
             if !candidate.escapes_to_gpr {
@@ -690,7 +785,7 @@ impl ScalarFloatPlan {
             }
         }
         vec_only_values.sort_unstable();
-        let float64_values = if reg_keys.copy_float64_key.is_some() {
+        let float64_values = if allow_float64_residency {
             analyze_float64_values(
                 source,
                 target,
@@ -726,6 +821,22 @@ impl ScalarFloatPlan {
     pub(crate) fn is_float64(&self, value: ValueId) -> bool {
         self.float64_values.binary_search(&value).is_ok()
     }
+}
+
+fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
+    source.blocks.iter().any(|block| {
+        block.instructions.iter().any(|instruction| {
+            matches!(
+                instruction.kind,
+                LegalizedScalarInstructionKind::Call(_)
+                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                    | LegalizedScalarInstructionKind::HostedReadByte { .. }
+                    | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                    | LegalizedScalarInstructionKind::RegisterAccess { .. }
+            )
+        })
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1000,6 +1111,18 @@ fn analyze_float64_values(
         }
     }
 
+    let (max_block_params, max_intra_block, max_entry_params) = match target.architecture {
+        target::Architecture::X86_64 => (
+            MAX_FLOAT64_BLOCK_PARAMS_X86_64,
+            MAX_FLOAT64_INTRA_BLOCK_X86_64,
+            MAX_FLOAT64_ENTRY_PARAMS_X86_64,
+        ),
+        _ => (
+            MAX_FLOAT64_BLOCK_PARAMS_AARCH64,
+            MAX_FLOAT64_INTRA_BLOCK_AARCH64,
+            MAX_FLOAT64_ENTRY_PARAMS_AARCH64,
+        ),
+    };
     let mut selected = Vec::new();
     let mut block_param_counts = vec![0usize; source.blocks.len()];
     let mut entry_count = 0usize;
@@ -1011,13 +1134,13 @@ fn analyze_float64_values(
         }
         match candidate.origin {
             Float64Origin::BlockParam { block_index } => {
-                if block_param_counts[block_index] < MAX_FLOAT64_BLOCK_PARAMS {
+                if block_param_counts[block_index] < max_block_params {
                     block_param_counts[block_index] += 1;
                     selected.push(candidate.value);
                 }
             }
             Float64Origin::EntryParam => {
-                if entry_count < MAX_FLOAT64_ENTRY_PARAMS {
+                if entry_count < max_entry_params {
                     entry_count += 1;
                     selected.push(candidate.value);
                 }
@@ -1049,7 +1172,7 @@ fn analyze_float64_values(
             if def_index <= end
                 && pressure[def_index..=end]
                     .iter()
-                    .all(|&count| count < MAX_FLOAT64_INTRA_BLOCK)
+                    .all(|&count| count < max_intra_block)
             {
                 for count in &mut pressure[def_index..=end] {
                     *count += 1;
@@ -1234,9 +1357,28 @@ impl LiveFloatRegisters {
         scalar_type: ClosedScalarType,
         vec_only: bool,
     ) {
+        self.insert_with_shadow_cap(
+            value,
+            register,
+            definition_site,
+            scalar_type,
+            vec_only,
+            MAX_LIVE_GPR_SHADOWS_AARCH64,
+        );
+    }
+
+    fn insert_with_shadow_cap(
+        &mut self,
+        value: ValueId,
+        register: VirtualRegisterId,
+        definition_site: ValueDefinitionSite,
+        scalar_type: ClosedScalarType,
+        vec_only: bool,
+        max_shadows: usize,
+    ) {
         if !vec_only {
             let shadow_count = self.entries.iter().filter(|entry| !entry.vec_only).count();
-            if shadow_count >= MAX_LIVE_GPR_SHADOWS
+            if shadow_count >= max_shadows
                 && let Some(evict) = self.entries.iter().position(|entry| !entry.vec_only)
             {
                 self.entries.remove(evict);
@@ -1303,21 +1445,32 @@ fn ensure_vec_operand(
             return Err(SelectedInstructionError::custody());
         }
         if keys.uses_float64() {
-            state
-                .live_float_registers
-                .insert(value, f64_reg, site, value_type, false);
+            state.live_float_registers.insert_with_shadow_cap(
+                value,
+                f64_reg,
+                site,
+                value_type,
+                false,
+                keys.max_live_gpr_shadows,
+            );
             return Ok(f64_reg);
         }
         let vec_reg = alloc_vec_scratch(state, keys.vec128_class, value_type, 1)?;
         state.emit(
             SelectedInstructionKind::Float64ToVector128,
-            keys.float64_to_vec128_key,
+            keys.float64_to_vec128_key
+                .expect("non-unified float64 path requires float64_to_vec128_key"),
             &[f64_reg, vec_reg],
             super::super::value_provenance(value),
         )?;
-        state
-            .live_float_registers
-            .insert(value, vec_reg, site, value_type, false);
+        state.live_float_registers.insert_with_shadow_cap(
+            value,
+            vec_reg,
+            site,
+            value_type,
+            false,
+            keys.max_live_gpr_shadows,
+        );
         return Ok(vec_reg);
     }
     let (_, gpr_reg, site, value_type) = state
@@ -1327,15 +1480,21 @@ fn ensure_vec_operand(
         return Err(SelectedInstructionError::custody());
     }
     let vec_reg = alloc_vec_scratch(state, keys.vec128_class, value_type, 1)?;
+    let (from_kind, from_key) = keys.gpr_to_vec_for(value_type);
     state.emit(
-        keys.from_gpr64_kind,
-        keys.from_gpr64_key,
+        from_kind,
+        from_key,
         &[gpr_reg, vec_reg],
         super::super::value_provenance(value),
     )?;
-    state
-        .live_float_registers
-        .insert(value, vec_reg, site, value_type, false);
+    state.live_float_registers.insert_with_shadow_cap(
+        value,
+        vec_reg,
+        site,
+        value_type,
+        false,
+        keys.max_live_gpr_shadows,
+    );
     Ok(vec_reg)
 }
 
@@ -1555,7 +1714,9 @@ pub(crate) fn emit(
                         state.emit(kind, key, &vec_operands, provenance)?;
                         state.emit(
                             SelectedInstructionKind::Vector128ToFloat64,
-                            reg_keys.vec128_to_float64_key,
+                            reg_keys
+                                .vec128_to_float64_key
+                                .expect("non-unified float64 path requires vec128_to_float64_key"),
                             &[dst_vec, f64_out],
                             super::super::value_provenance(result.value),
                         )?;
@@ -1567,12 +1728,13 @@ pub(crate) fn emit(
                         result.definition_site,
                         result.scalar_type,
                     ));
-                    state.live_float_registers.insert(
+                    state.live_float_registers.insert_with_shadow_cap(
                         result.value,
                         live_reg,
                         result.definition_site,
                         result.scalar_type,
                         false,
+                        reg_keys.max_live_gpr_shadows,
                     );
                     return Ok(None);
                 }
@@ -1586,18 +1748,20 @@ pub(crate) fn emit(
                 state.emit(kind, key, &vec_operands, provenance)?;
                 let output =
                     state.register(result.value, result.definition_site, result.scalar_type)?;
+                let (to_kind, to_key) = reg_keys.vec_to_gpr_for(result.scalar_type);
                 state.emit(
-                    reg_keys.to_gpr64_kind,
-                    reg_keys.to_gpr64_key,
+                    to_kind,
+                    to_key,
                     &[dst_vec, output],
                     super::super::value_provenance(result.value),
                 )?;
-                state.live_float_registers.insert(
+                state.live_float_registers.insert_with_shadow_cap(
                     result.value,
                     dst_vec,
                     result.definition_site,
                     result.scalar_type,
                     false,
+                    reg_keys.max_live_gpr_shadows,
                 );
                 return Ok(Some(output));
             }
@@ -1696,7 +1860,7 @@ mod tests {
     }
 
     #[test]
-    fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_only() {
+    fn scalar_float_plan_keeps_intra_segment_intermediates_vec_only_on_aarch64_and_x86_64() {
         let v_x = ValueId::new(1).unwrap();
         let v_y = ValueId::new(2).unwrap();
         let v_mul = ValueId::new(3).unwrap();
@@ -1772,7 +1936,8 @@ mod tests {
         assert!(!arm_plan.is_vec_only(v_add));
         assert!(!arm_plan.is_vec_only(v_cmp));
 
-        // Baseline x86-64 must not enable VEX/AVX ScalarFloat*Reg selection.
+        // Baseline x86-64 uses SSE2 ScalarFloat*Reg selection and keeps
+        // intra-segment intermediates in XMM registers.
         let x86_target = NativeTarget::linux_x64();
         let x86_env =
             register_environment::baseline_target_register_environment(x86_target).unwrap();
@@ -1786,8 +1951,11 @@ mod tests {
             &[],
             true,
         );
-        assert!(x86_plan.keys.is_none());
-        assert!(!x86_plan.is_vec_only(v_mul));
+        assert!(x86_plan.keys.is_some());
+        assert!(x86_plan.keys.unwrap().uses_float64());
+        assert!(x86_plan.is_vec_only(v_mul));
+        assert!(!x86_plan.is_vec_only(v_add));
+        assert!(!x86_plan.is_vec_only(v_cmp));
     }
 
     #[test]
@@ -2155,7 +2323,7 @@ mod tests {
     }
 
     #[test]
-    fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_on_aarch64_only() {
+    fn scalar_float_plan_promotes_loop_header_and_cross_call_floats_where_callee_saved() {
         let arm_target = NativeTarget::macos_arm64();
         let x64_target = NativeTarget::linux_x64();
         let f64_shape = calling_conventions::ValueShape::for_internal_scalar(f64_ty()).unwrap();
@@ -2325,7 +2493,9 @@ mod tests {
         );
         assert!(!pinned_plan.is_float64(v_loop));
 
-        // Negative: baseline x86-64 leaves `float64_values` empty.
+        // System V x86-64 has no callee-saved XMM registers, so functions with
+        // calls leave `float64_values` empty while keeping intra-segment math
+        // in XMM (`v_sum` stays vec-only).
         let x64_env =
             register_environment::baseline_target_register_environment(x64_target).unwrap();
         let x64_plan = ScalarFloatPlan::analyze(
@@ -2337,7 +2507,26 @@ mod tests {
             &[],
             true,
         );
+        assert!(x64_plan.is_vec_only(v_sum));
         assert!(!x64_plan.is_float64(v_loop));
         assert!(!x64_plan.is_float64(v_called));
+
+        // Microsoft x64 preserves xmm6..xmm15 across calls, so cross-call
+        // loop-carried floats stay in XMM on Windows x86-64.
+        let win_x64_target = NativeTarget::windows_x64();
+        let win_x64_env =
+            register_environment::baseline_target_register_environment(win_x64_target).unwrap();
+        let win_x64_plan = ScalarFloatPlan::analyze(
+            &func,
+            win_x64_target,
+            &win_x64_env.selected_keys(),
+            win_x64_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(win_x64_plan.is_float64(v_loop));
+        assert!(win_x64_plan.is_float64(v_called));
+        assert!(win_x64_plan.is_vec_only(v_sum));
     }
 }

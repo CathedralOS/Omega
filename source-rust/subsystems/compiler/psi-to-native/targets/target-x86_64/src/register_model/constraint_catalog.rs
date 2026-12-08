@@ -5,12 +5,12 @@ use crate::register_model::{
     X86_64_ATOMIC_COMPARE_EXCHANGE, X86_64_ATOMIC_LOAD, X86_64_ATOMIC_STORE, X86_64_ATOMIC_UPDATE,
     X86_64_BITS_TO_FLOAT32, X86_64_BITS_TO_FLOAT64, X86_64_BYTE_LITERAL_IMAGE_ADDRESS,
     X86_64_COMPARE_BYTE_SEQUENCES, X86_64_COMPARE_I64, X86_64_COMPARE_I64_IMMEDIATE,
-    X86_64_COMPARE_I64_ZERO, X86_64_CONDITIONAL_BRANCH, X86_64_COPY_BYTES, X86_64_COPY_I64,
-    X86_64_DIVIDE_I64, X86_64_DIVIDE_U64, X86_64_FLOAT32_TO_BITS, X86_64_FLOAT64_TO_BITS,
-    X86_64_FRAME_ADDRESS, X86_64_HOSTED_EXIT_PROCESS_I32, X86_64_HOSTED_READ_BYTE,
-    X86_64_HOSTED_WRITE_BYTE_I32, X86_64_INLINE_ASSEMBLY_DEFAULT, X86_64_JUMP,
-    X86_64_LINUX_SYSTEM_CALL, X86_64_LOAD_ENCODED_SCALAR, X86_64_LOAD8, X86_64_LOAD8_INDEXED,
-    X86_64_LOAD16, X86_64_LOAD32, X86_64_LOAD64, X86_64_MATERIALIZE_BOOLEAN,
+    X86_64_COMPARE_I64_ZERO, X86_64_CONDITIONAL_BRANCH, X86_64_COPY_BYTES, X86_64_COPY_FLOAT64,
+    X86_64_COPY_I64, X86_64_DIVIDE_I64, X86_64_DIVIDE_U64, X86_64_FLOAT32_TO_BITS,
+    X86_64_FLOAT64_TO_BITS, X86_64_FRAME_ADDRESS, X86_64_HOSTED_EXIT_PROCESS_I32,
+    X86_64_HOSTED_READ_BYTE, X86_64_HOSTED_WRITE_BYTE_I32, X86_64_INLINE_ASSEMBLY_DEFAULT,
+    X86_64_JUMP, X86_64_LINUX_SYSTEM_CALL, X86_64_LOAD_ENCODED_SCALAR, X86_64_LOAD8,
+    X86_64_LOAD8_INDEXED, X86_64_LOAD16, X86_64_LOAD32, X86_64_LOAD64, X86_64_MATERIALIZE_BOOLEAN,
     X86_64_MATERIALIZE_I64, X86_64_MICROSOFT_CALL, X86_64_MICROSOFT_RETURN,
     X86_64_MICROSOFT_RETURN_UNIT, X86_64_MULTIPLY_I64, X86_64_PACKED_ABS_DIFF_I16X8,
     X86_64_PACKED_ABS_DIFF_I16X8_REG, X86_64_PACKED_ABS_I8X16, X86_64_PACKED_ABS_I8X16_REG,
@@ -1162,18 +1162,16 @@ pub fn x86_64_register_constraint_catalog(
         (X86_64_FLOAT64_TO_BITS, VECTOR128, GPR64),
         (X86_64_BITS_TO_FLOAT32, GPR64, VECTOR128),
         (X86_64_BITS_TO_FLOAT64, GPR64, VECTOR128),
+        (X86_64_COPY_FLOAT64, VECTOR128, VECTOR128),
     ] {
-        constraints.push(RegisterInstructionConstraint {
-            id: RegisterConstraintId(0),
+        constraints.push(instruction_row(
+            RegisterConstraintId(0),
             key,
-            operands: vec![
+            vec![
                 allocatable(0, Access::Use, source_class),
                 allocatable(1, Access::Def, destination_class),
             ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
-        });
+        ));
     }
     for (key, inputs) in [
         (crate::X86_64_IEEE_FLOAT_ARITHMETIC, 2),
@@ -1233,41 +1231,32 @@ pub fn x86_64_register_constraint_catalog(
                 .copied(),
         ),
     });
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: crate::X86_64_SCALAR_FLOAT_BINARY_REG,
-        operands: vec![
-            allocatable(0, Access::Use, VECTOR128),
-            allocatable(1, Access::Use, VECTOR128),
-            allocatable(2, Access::Def, VECTOR128),
-        ],
-        implicit_uses: sorted_units(view("mxcsr").units.iter().copied()),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
-    });
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: crate::X86_64_SCALAR_FLOAT_UNARY_REG,
-        operands: vec![
-            allocatable(0, Access::Use, VECTOR128),
-            allocatable(1, Access::Def, VECTOR128),
-        ],
-        implicit_uses: sorted_units(view("mxcsr").units.iter().copied()),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
-    });
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: crate::X86_64_SCALAR_FLOAT_COMPARE_REG,
-        operands: vec![
-            allocatable(0, Access::Use, VECTOR128),
-            allocatable(1, Access::Use, VECTOR128),
-            allocatable(2, Access::Def, GPR64),
-        ],
-        implicit_uses: sorted_units(view("mxcsr").units.iter().copied()),
-        implicit_defs: Vec::new(),
-        clobbers: sorted_units(view("xmm4").units.iter().copied()),
-    });
+    let mxcsr = sorted_units(view("mxcsr").units.iter().copied());
+    for (key, inputs, dst_class, clobbers) in [
+        (
+            crate::X86_64_SCALAR_FLOAT_BINARY_REG,
+            2u16,
+            VECTOR128,
+            &["xmm4", "xmm5"][..],
+        ),
+        (crate::X86_64_SCALAR_FLOAT_UNARY_REG, 1, VECTOR128, &[][..]),
+        (
+            crate::X86_64_SCALAR_FLOAT_COMPARE_REG,
+            2,
+            GPR64,
+            &["condition_flags"][..],
+        ),
+    ] {
+        let mut operands: Vec<_> = (0..inputs)
+            .map(|i| allocatable(i, Access::Use, VECTOR128))
+            .collect();
+        operands.push(allocatable(inputs, Access::Def, dst_class));
+        constraints.push(RegisterInstructionConstraint {
+            implicit_uses: mxcsr.clone(),
+            clobbers: merged_units(Vec::new(), clobbers),
+            ..instruction_row(RegisterConstraintId(0), key, operands)
+        });
+    }
     for (key, inputs) in [
         (crate::X86_64_FLOAT_RESULT_TRAPPING, 1),
         (crate::X86_64_FLOAT_RESULT_SATURATING, 2),
