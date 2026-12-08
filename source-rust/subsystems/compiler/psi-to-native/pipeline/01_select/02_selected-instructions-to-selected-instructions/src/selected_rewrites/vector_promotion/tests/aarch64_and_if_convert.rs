@@ -5737,3 +5737,309 @@ fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
         1
     );
 }
+
+#[test]
+fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_shares_owner() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let cmp_imm_key = keys.compare_i64_immediate;
+        let cmp_imm_row = env.constraint(cmp_imm_key).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let frame_addr_key = keys.frame_address.unwrap();
+        let frame_addr_row = env.constraint(frame_addr_key).unwrap();
+        let call_key = keys.call_unit[0];
+        let call_row = env.constraint(call_key).unwrap();
+        let ret_row = env.constraint(keys.return_unit).unwrap();
+        let gpr_class = mat_row.operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let op7 = semantic_vocabulary::OperationId::new(7).unwrap();
+        let out_slot = selected_instructions::OutgoingArgumentSlotId {
+            invocation_site: semantic_vocabulary::InvocationSite::Operation(op7),
+            argument_index: 1,
+            role: selected_instructions::OutgoingArgumentSlotRole::ValueCopy,
+        };
+        let out_slot_desc = selected_instructions::SelectedOutgoingArgumentSlot {
+            id: out_slot,
+            byte_size: 48,
+            alignment: 8,
+            abi_stack_byte_offset: 0,
+        };
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: row
+                .operands
+                .iter()
+                .zip(ops)
+                .map(|(c, &v)| SelectedOperand {
+                    operand: c.operand,
+                    virtual_register: v,
+                    access: c.access,
+                    class: c.class,
+                    fixed_view: c.fixed_view,
+                    tied_to: c.tied_to,
+                    early_clobber: c.early_clobber,
+                })
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_contract = |inst_id: u32, callee: u64| selected_instructions::SelectedCallContract {
+            instruction: SelectedInstructionId(inst_id),
+            owner: target_vocabulary::CallSiteOwner::Operation(op7),
+            call: target_vocabulary::LegalizedScalarCall {
+                suspension_crossing: None,
+                descriptor_origins: Vec::new(),
+                access_bindings: Vec::new(),
+                source: target_vocabulary::NativeCallOrigin::Authored,
+                target: target_vocabulary::NativeCallTarget::Machine(
+                    MachineId::new(callee).unwrap(),
+                ),
+                call_plan: calling_conventions::CallPlan {
+                    policy: calling_conventions::CallingPolicy::MicrosoftX64,
+                    parameters: Vec::new(),
+                    result: None,
+                    callback_materializations: Vec::new(),
+                    ordinary_clobbers: Default::default(),
+                    stack_alignment: 16,
+                    shadow_bytes: 0,
+                    entry_control: calling_conventions::EntryControl::CallReturn,
+                },
+                arguments: Vec::new(),
+                result_placement: None,
+                structural_result: None,
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+            effect: operation_evidence::provenance::EffectLink {
+                input: 0,
+                output: 1,
+            },
+            ownership: Vec::new(),
+            inlined_from_callee: true,
+        };
+
+        let build_case = |frame_addr_in_entry: bool| {
+            let frame_addr_inst = mk_inst(
+                4,
+                SelectedInstructionKind::FrameAddress {
+                    slot: selected_instructions::FrameStorageSlotId::Outgoing(out_slot),
+                    byte_offset: 0,
+                },
+                frame_addr_key,
+                frame_addr_row,
+                &[VirtualRegisterId(1)],
+            );
+            let mut entry_insts = Vec::new();
+            let mut dead_insts = Vec::new();
+            if frame_addr_in_entry {
+                entry_insts.push(frame_addr_inst);
+            } else {
+                dead_insts.push(frame_addr_inst);
+            }
+            entry_insts.push(mk_inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                keys.materialize_i64,
+                mat_row,
+                &[VirtualRegisterId(0)],
+            ));
+            entry_insts.push(mk_inst(
+                1,
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(0),
+                },
+                cmp_imm_key,
+                cmp_imm_row,
+                &[VirtualRegisterId(0)],
+            ));
+            dead_insts.push(mk_inst(
+                5,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(4).unwrap(),
+                    ),
+                },
+                call_key,
+                call_row,
+                &[],
+            ));
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(2).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: vec![out_slot_desc.clone()],
+                    calls: vec![mk_contract(3, 3), mk_contract(5, 4)],
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(0),
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(4),
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: entry_insts,
+                        terminator: SelectedTerminator::ConditionalBranchZero {
+                            instruction: mk_inst(
+                                2,
+                                SelectedInstructionKind::ConditionalBranchZero,
+                                keys.conditional_branch,
+                                br_row,
+                                &[],
+                            ),
+                            when_zero: selected_instructions::SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(EdgeId::new(1).unwrap()),
+                                block: SelectedBlockId(1),
+                                source_target: BlockId::new(2).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: Vec::new(),
+                            },
+                            when_nonzero: selected_instructions::SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(EdgeId::new(2).unwrap()),
+                                block: SelectedBlockId(2),
+                                source_target: BlockId::new(3).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: Vec::new(),
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::TailCall {
+                            instruction: mk_inst(
+                                3,
+                                SelectedInstructionKind::TailCall {
+                                    target: selected_instructions::SelectedCallTarget::Machine(
+                                        MachineId::new(3).unwrap(),
+                                    ),
+                                },
+                                call_key,
+                                call_row,
+                                &[],
+                            ),
+                            psi_return_edge: EdgeId::new(3).unwrap(),
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: dead_insts,
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                6,
+                                SelectedInstructionKind::ReturnUnit,
+                                keys.return_unit,
+                                ret_row,
+                                &[],
+                            ),
+                            psi_return_edge: EdgeId::new(4).unwrap(),
+                        },
+                    },
+                ]),
+            }
+        };
+
+        // Positive: dead block holds both FrameAddress(Outgoing) and CallUnit; surviving TailCall
+        // shares the remapped Operation(7) owner. Folding must prune the dead block AND its
+        // orphaned outgoing_arguments slot so frame layout does not reject !contains_call.
+        let mut dead_in_branch = build_case(false);
+        assert!(
+            super::cleanup::fold_constant_branches(
+                &mut dead_in_branch,
+                &env,
+                &keys,
+                &HashSet::new(),
+                false,
+            ),
+            "{target:?}: constant branch must fold"
+        );
+        assert_eq!(
+            dead_in_branch.blocks.len(),
+            2,
+            "{target:?}: unreachable call block must be pruned"
+        );
+        assert_eq!(
+            dead_in_branch.calls.len(),
+            1,
+            "{target:?}: only surviving TailCall contract should remain"
+        );
+        assert!(
+            dead_in_branch.outgoing_arguments.is_empty(),
+            "{target:?}: orphaned outgoing_arguments from pruned call must be removed even when a surviving TailCall shares its Operation owner"
+        );
+
+        // Negative guard: if a surviving block still references Outgoing(slot) and pruning the
+        // dead block would leave zero non-tail calls, keep the dead block so frame layout stays valid.
+        let mut escaped_outgoing = build_case(true);
+        assert!(
+            super::cleanup::fold_constant_branches(
+                &mut escaped_outgoing,
+                &env,
+                &keys,
+                &HashSet::new(),
+                false,
+            ),
+            "{target:?}: branch still folds to jump"
+        );
+        assert_eq!(
+            escaped_outgoing.blocks.len(),
+            3,
+            "{target:?}: must not drop sole non-tail call while a surviving block still addresses an outgoing slot"
+        );
+        assert_eq!(
+            escaped_outgoing.outgoing_arguments.len(),
+            1,
+            "{target:?}: outgoing_arguments must remain intact when call block is retained"
+        );
+    }
+}
