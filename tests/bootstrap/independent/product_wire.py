@@ -34,10 +34,13 @@ def declarations(file, signatures):
 
 
 def byte_writer_input(encode):
-    emitter = ROOT / "source/subsystems/compiler/psi-to-native/emit.omg"
+    emitter = ROOT / "source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg"
     cases = ROOT / "tests/bootstrap/independent/fixtures/native/byte_writer.omg"
+    emit_src = emitter.read_bytes()
+    cap_start = emit_src.index(b"public const OUT_BUF_CAP:")
+    cap_line = emit_src[cap_start:emit_src.index(b"\n", cap_start) + 1]
     parts = declarations(emitter, ("public data Fixup ", "public data OutputBuffer ", "machine push_u8("))
-    source = b"\n\n".join([*parts, cases.read_bytes()])
+    source = b"\n\n".join([cap_line.rstrip(b"\n"), *parts, cases.read_bytes()])
     return encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])[0]
 
 
