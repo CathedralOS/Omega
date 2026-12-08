@@ -321,13 +321,15 @@ impl Program<'_> {
         storage: crate::source_state::layout_storage::LayoutStorageArguments,
         domain: DomainInstance,
     ) -> Checked<StructuralTypeId> {
-        let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
         let typed = self.typed;
 
         // 1. Locate the evaluated FixedLayout geometry for this LayoutStorage<Schema, Layout>.
-        let (_, plan_laid) = self
-            .layout_plan(storage.application)
-            .ok_or_else(|| unavailable("placed access view needs an evaluated FixedLayout plan"))?;
+        let (_, plan_laid) = self.layout_plan(storage.application).ok_or_else(|| {
+            refuse_at(
+                id,
+                Unserved::Type("placed access view needs an evaluated FixedLayout plan"),
+            )
+        })?;
         let geometry = plan_laid
             .geometry_for_target(typed, None)
             .or_else(|| {
@@ -340,7 +342,10 @@ impl Program<'_> {
                 }
             })
             .ok_or_else(|| {
-                unavailable("placed access view needs target-resolved FixedLayout geometry")
+                refuse_at(
+                    id,
+                    Unserved::Type("placed access view needs target-resolved FixedLayout geometry"),
+                )
             })?
             .clone();
         let selected_schemas: Vec<_> = match &plan_laid.realizations {
@@ -813,7 +818,6 @@ impl Program<'_> {
         observation: ObservationDemand,
         exposure: AccessExposure,
     ) -> Checked<FieldAccess> {
-        let unavailable = |detail| refuse_at(id, Unserved::Type(detail));
         let (leaf, dimensions) = self.unwrap_access_field_shape(id, schema_field_type)?;
         let scalar_bytes = match leaf {
             ValueType::Scalar(scalar, _) => {
@@ -880,8 +884,9 @@ impl Program<'_> {
                 (length, bytes, bytes)
             } else {
                 if !matches!(observation, ObservationDemand::Stable { .. }) {
-                    return Err(unavailable(
-                        "placed structural value requires stable storage",
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("placed structural value requires stable storage"),
                     ));
                 }
                 let (size, align) = field_geometry.ok_or_else(|| {
@@ -920,8 +925,9 @@ impl Program<'_> {
                     },
                 ),
                 ObservationDemand::Atomic(_) => {
-                    return Err(unavailable(
-                        "placed atomic region observation is not supported yet",
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("placed atomic region observation is not supported yet"),
                     ));
                 }
             };
@@ -1295,7 +1301,6 @@ impl Program<'_> {
         use crate::source_state::AccessorPrimitive;
         use crate::source_state::expression::ExpressionNode;
 
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let (expected_access, expected_argc) = match primitive {
             AccessorPrimitive::Read => (ReferenceAccess::Shared, 1),
             AccessorPrimitive::Take => (ReferenceAccess::Mutable, 1),
@@ -1309,8 +1314,11 @@ impl Program<'_> {
             ));
         }
         let ExpressionNode::Borrow(borrow) = self.node(id, arguments[0])? else {
-            return Err(unavailable(
-                "placed accessor primitive requires a direct borrow of a placed field",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "placed accessor primitive requires a direct borrow of a placed field",
+                ),
             ));
         };
         if borrow.access != expected_access {
@@ -1431,7 +1439,6 @@ impl Program<'_> {
         }
         Ok(())
     }
-
 }
 
 mod publication;
