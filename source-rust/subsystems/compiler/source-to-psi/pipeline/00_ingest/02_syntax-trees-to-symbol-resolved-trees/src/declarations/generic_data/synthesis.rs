@@ -264,6 +264,7 @@ pub(super) fn desugar_generic_data_instances_in(
             break;
         }
         if !instantiations.is_empty() {
+            syntax.share_pages();
             let snapshot = syntax.clone();
             for instance in &instantiations {
                 synthesize_instance(
