@@ -1129,6 +1129,192 @@ fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() 
 }
 
 #[test]
+fn packed_simd_explicit_writes_and_reg_ops_preserve_entry_descriptor_hoisting() {
+    let build_case = |packed_write_place: Option<PlaceId>| {
+        let descriptor_place = PlaceId::new(1).unwrap();
+        let entry_instructions = vec![inst(
+            0,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Def),
+            ],
+        )];
+        let loop_instructions = vec![
+            inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::PackedCmpEqU8x16,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                    op(2, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                4,
+                SelectedInstructionKind::PackedBitOrU8x16Reg,
+                vec![
+                    op(0, 3, RegisterOperandAccess::Def),
+                    op(1, 2, RegisterOperandAccess::Use),
+                    op(2, 2, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                5,
+                SelectedInstructionKind::PackedMovemaskU8x16,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+        ];
+        let mut vregs = vec![vreg(
+            0,
+            VirtualRegisterOrigin::StructuralParameter {
+                place: descriptor_place,
+                parameter_index: 0,
+            },
+        )];
+        for id in 1..4u32 {
+            vregs.push(vreg(
+                id,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(id),
+                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                },
+            ));
+        }
+        let mut accesses = vec![
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(2),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place: descriptor_place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(5),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(3).unwrap()),
+                place: PlaceId::new(8).unwrap(),
+                role: SelectedMemoryAccessRole::WritePlace,
+                byte_offset: 0,
+                byte_count: 2,
+            },
+        ];
+        if let Some(write_place) = packed_write_place {
+            accesses.push(SelectedMemoryAccess {
+                instruction: SelectedInstructionId(3),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+                place: write_place,
+                role: SelectedMemoryAccessRole::WritePlace,
+                byte_offset: 0,
+                byte_count: 16,
+            });
+        }
+        let mut function = make_view_function(entry_instructions, vregs, accesses, 2);
+        let loop_block = SelectedBlockId(1);
+        let exit_block = SelectedBlockId(2);
+        let ret_term = function.blocks[0].terminator.clone();
+        function.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
+            successor: selected_instructions::SelectedSuccessor {
+                role: selected_instructions::SelectedSuccessorRole::Semantic,
+                psi_edge: None,
+                block: loop_block,
+                source_target: BlockId::new(2).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        function.blocks.push(SelectedBlock {
+            id: loop_block,
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: loop_instructions,
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: inst(
+                    6,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    vec![op(0, 2, RegisterOperandAccess::Use)],
+                ),
+                when_nonzero: selected_instructions::SelectedSuccessor {
+                    role: selected_instructions::SelectedSuccessorRole::Semantic,
+                    psi_edge: None,
+                    block: loop_block,
+                    source_target: BlockId::new(2).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: selected_instructions::SelectedSuccessor {
+                    role: selected_instructions::SelectedSuccessorRole::Semantic,
+                    psi_edge: None,
+                    block: exit_block,
+                    source_target: BlockId::new(3).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        });
+        function.blocks.push(SelectedBlock {
+            id: exit_block,
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term,
+        });
+        cleanup(&mut function);
+        let entry_loads = function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count();
+        let loop_loads = function.blocks[1]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count();
+        (entry_loads, loop_loads)
+    };
+
+    // Positive: packed SIMD instructions writing distinct explicit places and
+    // register-only packed SIMD ops leave the entry view descriptor immutable.
+    assert_eq!(
+        build_case(Some(PlaceId::new(7).unwrap())),
+        (1, 0),
+        "distinct packed SIMD WritePlace must allow entry descriptor hoisting"
+    );
+
+    // Negative twin 1: missing explicit write access on PackedCmpEqU8x16 must
+    // remain opaque and block hoisting.
+    assert_eq!(
+        build_case(None),
+        (0, 1),
+        "packed SIMD instruction without explicit write access must block hoisting"
+    );
+
+    // Negative twin 2: PackedCmpEqU8x16 writing the descriptor's own place must
+    // block hoisting.
+    assert_eq!(
+        build_case(Some(PlaceId::new(1).unwrap())),
+        (0, 1),
+        "packed SIMD write targeting the descriptor place must block hoisting"
+    );
+}
+
+#[test]
 fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
     use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 
