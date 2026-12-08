@@ -776,6 +776,55 @@ impl TerminalExecution<'_> {
             return self.scalar_array_values.publish(result.place, snapshot);
         }
         if let OperationKind::PackedFloatUnary {
+            operation: op @ PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating,
+            source,
+        } = &operation.kind
+        {
+            let ScalarType::Integer(result_int) =
+                terminal_semantics::packed_float_unary_operand_type(
+                    self.structural_types().values(),
+                    result.structural_type,
+                    *op,
+                    PackedFloatRole::Result,
+                )
+                .ok_or(malformed())?
+            else {
+                return Err(malformed());
+            };
+            let s = self.packed_input_f32_vec(source, 4, |ty| {
+                terminal_semantics::packed_float_unary_operand_type(
+                    self.structural_types().values(),
+                    ty,
+                    *op,
+                    PackedFloatRole::FirstInput,
+                )
+            })?;
+            let elements = (0..4).map(|i| {
+                let v = s[i];
+                let lane: i32 = if v.is_nan() {
+                    0
+                } else if v >= 2_147_483_648.0_f32 {
+                    i32::MAX
+                } else if v <= -2_147_483_648.0_f32 {
+                    i32::MIN
+                } else {
+                    v as i32
+                };
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Signed(i128::from(lane)),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                4,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedFloatUnary {
             operation: op @ PackedFloatUnaryOperation::SqrtF64x2,
             source,
         } = &operation.kind
@@ -983,7 +1032,50 @@ impl TerminalExecution<'_> {
                         })?;
                         vec![a[0].sqrt(), a[1].sqrt(), a[2].sqrt(), a[3].sqrt()]
                     }
-                    PackedFloatUnaryOperation::SqrtF64x2 => unreachable!(),
+                    PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
+                        if source.access != StructuralAccess::SharedBorrow {
+                            return Err(malformed());
+                        }
+                        let root = self.live_structural_type(source.place)?;
+                        let source_type = crate::engine::custody::resolve_structural_path_type(
+                            &self.structural_types(),
+                            root,
+                            &source.path,
+                        )?;
+                        let Some(ScalarType::Integer(integer)) =
+                            terminal_semantics::packed_float_unary_operand_type(
+                                self.structural_types().values(),
+                                source_type,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        else {
+                            return Err(malformed());
+                        };
+                        let snapshot = self.scalar_array_snapshot(source, source_type)?;
+                        let actual = snapshot.elements();
+                        if actual.len() != 4 {
+                            return Err(malformed());
+                        }
+                        let mut out = Vec::with_capacity(4);
+                        for value in actual {
+                            let TerminalScalarValue::Integer {
+                                scalar_type,
+                                value: semantic_vocabulary::IntegerValue::Signed(raw),
+                            } = *value
+                            else {
+                                return Err(malformed());
+                            };
+                            if scalar_type != integer {
+                                return Err(malformed());
+                            }
+                            let lane = i32::try_from(raw).map_err(|_| malformed())?;
+                            out.push(lane as f32);
+                        }
+                        out
+                    }
+                    PackedFloatUnaryOperation::SqrtF64x2
+                    | PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => unreachable!(),
                 }
             }
             OperationKind::PackedFloatTernary {

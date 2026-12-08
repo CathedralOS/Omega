@@ -359,6 +359,10 @@ field!(
         semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => bytes.u8(1),
         semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4 => bytes.u8(2),
         semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => bytes.u8(3),
+        semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => bytes.u8(4),
+        semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => {
+            bytes.u8(5)
+        }
     }
 );
 field!(

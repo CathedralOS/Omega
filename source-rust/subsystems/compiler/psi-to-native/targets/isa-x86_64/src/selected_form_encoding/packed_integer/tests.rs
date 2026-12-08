@@ -1038,6 +1038,20 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf9, 0x51, 0xc1],
         ),
         (
+            Kind::PackedConvertI32x4ToF32x4,
+            Family::PackedConvertI32x4ToF32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf8, 0x5b, 0xc0, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedConvertI32x4ToF32x4Reg,
+            Family::PackedConvertI32x4ToF32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf8, 0x5b, 0xc1],
+        ),
+        (
             Kind::PackedShiftLeftI16x8 { count: 7 },
             Family::PackedShiftLeftI16x8,
             &["rdi", "rsi"],

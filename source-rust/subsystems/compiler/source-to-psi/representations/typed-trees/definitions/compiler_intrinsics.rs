@@ -986,6 +986,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MulF32x4
             | PackedIntegerPrimitive::DivF32x4
             | PackedIntegerPrimitive::SqrtF32x4
+            | PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating
             | PackedIntegerPrimitive::CmpEqF32x4
             | PackedIntegerPrimitive::CmpLtF32x4
             | PackedIntegerPrimitive::CmpLeF32x4
@@ -1015,6 +1016,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::ShiftRightI32x4
             | PackedIntegerPrimitive::RoundingShiftRightI32x4
             | PackedIntegerPrimitive::AbsI32x4
+            | PackedIntegerPrimitive::ConvertI32x4ToF32x4
             | PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i32_atom, 4),
             PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
             PackedIntegerPrimitive::WidenU8x4ToI16x8
@@ -1088,6 +1090,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MulF32x4
             | PackedIntegerPrimitive::DivF32x4
             | PackedIntegerPrimitive::SqrtF32x4
+            | PackedIntegerPrimitive::ConvertI32x4ToF32x4
             | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
             PackedIntegerPrimitive::AddF64x2
             | PackedIntegerPrimitive::SubF64x2
@@ -1113,7 +1116,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WidenI16x4ToI32x4
             | PackedIntegerPrimitive::WidenLowI16x8ToI32x4
             | PackedIntegerPrimitive::WidenHighI16x8ToI32x4
-            | PackedIntegerPrimitive::AbsI32x4 => (i32_atom, 4),
+            | PackedIntegerPrimitive::AbsI32x4
+            | PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating => (i32_atom, 4),
             PackedIntegerPrimitive::NarrowI16x8ToU8x8Saturating => (u8_atom, 8),
             PackedIntegerPrimitive::NarrowI16x8ToU8x4Saturating => (u8_atom, 4),
             PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i16_atom, 4),

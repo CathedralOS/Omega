@@ -137,6 +137,10 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_abs_i32x4: Some(crate::AARCH64_PACKED_ABS_I32X4),
             packed_sqrt_f32x4: Some(crate::AARCH64_PACKED_SQRT_F32X4),
             packed_sqrt_f64x2: Some(crate::AARCH64_PACKED_SQRT_F64X2),
+            packed_convert_i32x4_to_f32x4: Some(crate::AARCH64_PACKED_CONVERT_I32X4_TO_F32X4),
+            packed_convert_f32x4_to_i32x4_saturating: Some(
+                crate::AARCH64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING,
+            ),
             packed_shift_left_i16x8: Some(crate::AARCH64_PACKED_SHIFT_LEFT_I16X8),
             packed_shift_right_logical_i16x8: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8),
             packed_shift_left_u64x2: Some(crate::AARCH64_PACKED_SHIFT_LEFT_U64X2),
@@ -247,6 +251,12 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_abs_i32x4_reg: Some(crate::AARCH64_PACKED_ABS_I32X4_REG),
             packed_sqrt_f32x4_reg: Some(crate::AARCH64_PACKED_SQRT_F32X4_REG),
             packed_sqrt_f64x2_reg: Some(crate::AARCH64_PACKED_SQRT_F64X2_REG),
+            packed_convert_i32x4_to_f32x4_reg: Some(
+                crate::AARCH64_PACKED_CONVERT_I32X4_TO_F32X4_REG,
+            ),
+            packed_convert_f32x4_to_i32x4_saturating_reg: Some(
+                crate::AARCH64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG,
+            ),
             packed_shift_left_i16x8_reg: Some(crate::AARCH64_PACKED_SHIFT_LEFT_I16X8_REG),
             packed_shift_right_logical_i16x8_reg: Some(
                 crate::AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG,

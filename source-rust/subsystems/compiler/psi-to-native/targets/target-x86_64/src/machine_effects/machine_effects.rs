@@ -494,6 +494,7 @@ fn encoded_effects(
         | Semantic::PackedAbsI32x4Reg
         | Semantic::PackedSqrtF32x4Reg
         | Semantic::PackedSqrtF64x2Reg
+        | Semantic::PackedConvertI32x4ToF32x4Reg
         | Semantic::CopyI64
         | Semantic::ZeroExtendU8
         | Semantic::ZeroExtendU16
@@ -640,6 +641,11 @@ fn encoded_effects(
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
             let mut e = plain(vec![0], vec![1]);
             e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
+            e
+        }
+        Semantic::PackedConvertF32x4ToI32x4SaturatingReg => {
+            let mut e = plain(vec![0], vec![1]);
+            e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
             e
         }
         Semantic::ExactDivideU64 => {
@@ -873,7 +879,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg
         | Semantic::PackedSqrtF32x4Reg
-        | Semantic::PackedSqrtF64x2Reg => crate::encoder_resolved(4, Some(5)),
+        | Semantic::PackedSqrtF64x2Reg
+        | Semantic::PackedConvertI32x4ToF32x4Reg => crate::encoder_resolved(4, Some(5)),
+        Semantic::PackedConvertF32x4ToI32x4SaturatingReg => crate::encoder_resolved(50, Some(56)),
         Semantic::PackedCmpEqF32x4Reg
         | Semantic::PackedCmpLtF32x4Reg
         | Semantic::PackedCmpLeF32x4Reg

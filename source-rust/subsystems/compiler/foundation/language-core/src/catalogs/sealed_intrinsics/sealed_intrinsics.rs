@@ -311,10 +311,12 @@ pub enum PackedIntegerPrimitive {
     AbsI32x4,
     ShiftLeftBytesU8x16,
     ShiftRightBytesU8x16,
+    ConvertI32x4ToF32x4,
+    ConvertF32x4ToI32x4Saturating,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 127] = [
+    pub const ALL: [Self; 129] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -442,6 +444,8 @@ impl PackedIntegerPrimitive {
         Self::AbsI32x4,
         Self::ShiftLeftBytesU8x16,
         Self::ShiftRightBytesU8x16,
+        Self::ConvertI32x4ToF32x4,
+        Self::ConvertF32x4ToI32x4Saturating,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -578,6 +582,8 @@ impl PackedIntegerPrimitive {
             Self::AbsI32x4 => "vpabsd",
             Self::ShiftLeftBytesU8x16 => "vpslldq",
             Self::ShiftRightBytesU8x16 => "vpsrldq",
+            Self::ConvertI32x4ToF32x4 => "vcvtdq2ps",
+            Self::ConvertF32x4ToI32x4Saturating => "vcvttps2dq",
         }
     }
 
@@ -713,7 +719,9 @@ impl PackedIntegerPrimitive {
             | Self::ShiftLeftU64x2
             | Self::ShiftRightLogicalU64x2
             | Self::ShiftLeftBytesU8x16
-            | Self::ShiftRightBytesU8x16 => 1,
+            | Self::ShiftRightBytesU8x16
+            | Self::ConvertI32x4ToF32x4
+            | Self::ConvertF32x4ToI32x4Saturating => 1,
         }
     }
 
@@ -1896,6 +1904,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::ShiftRightBytesU8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcvtdq2ps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ConvertI32x4ToF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcvttps2dq",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating,
         )),
     ),
     row(

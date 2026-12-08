@@ -2485,7 +2485,10 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
-            SelectedInstructionKind::PackedSqrtF32x4 | SelectedInstructionKind::PackedSqrtF64x2 => {
+            SelectedInstructionKind::PackedSqrtF32x4
+            | SelectedInstructionKind::PackedSqrtF64x2
+            | SelectedInstructionKind::PackedConvertI32x4ToF32x4
+            | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedSqrtF32x4 => (
                         SelectedInstructionKind::PackedSqrtF32x4Reg,
@@ -2497,6 +2500,18 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedSqrtF64x2Reg,
                         self.packed_keys
                             .sqrt_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedConvertI32x4ToF32x4 => (
+                        SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg,
+                        self.packed_keys
+                            .convert_i32x4_to_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => (
+                        SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg,
+                        self.packed_keys
+                            .convert_f32x4_to_i32x4_saturating_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     _ => unreachable!(),

@@ -324,6 +324,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedAbsI32x4 => return self.rows.packed_abs_i32x4,
             MachineSemanticKind::PackedSqrtF32x4 => return self.rows.packed_sqrt_f32x4,
             MachineSemanticKind::PackedSqrtF64x2 => return self.rows.packed_sqrt_f64x2,
+            MachineSemanticKind::PackedConvertI32x4ToF32x4 => {
+                return self.rows.packed_convert_i32x4_to_f32x4;
+            }
+            MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating => {
+                return self.rows.packed_convert_f32x4_to_i32x4_saturating;
+            }
             MachineSemanticKind::PackedShiftLeftI16x8 => return self.rows.packed_shift_left_i16x8,
             MachineSemanticKind::PackedShiftRightLogicalI16x8 => {
                 return self.rows.packed_shift_right_logical_i16x8;
@@ -538,6 +544,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedAbsI32x4Reg => return self.rows.packed_abs_i32x4_reg,
             MachineSemanticKind::PackedSqrtF32x4Reg => return self.rows.packed_sqrt_f32x4_reg,
             MachineSemanticKind::PackedSqrtF64x2Reg => return self.rows.packed_sqrt_f64x2_reg,
+            MachineSemanticKind::PackedConvertI32x4ToF32x4Reg => {
+                return self.rows.packed_convert_i32x4_to_f32x4_reg;
+            }
+            MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg => {
+                return self.rows.packed_convert_f32x4_to_i32x4_saturating_reg;
+            }
             MachineSemanticKind::PackedShiftLeftI16x8Reg => {
                 return self.rows.packed_shift_left_i16x8_reg;
             }

@@ -1144,3 +1144,18 @@ public machine vmull_fold_p64(acc: @Uint8x16, k: @Uint8x16) -> Uint8x16 {
     asm { vclmul_step out, acc.lanes, k.lanes }
     Uint8x16 { lanes: out }
 }
+
+// Convert four signed 32-bit integers to binary32 floats (SCVTF Vd.4S, Vn.4S).
+public machine vcvtq_f32_s32(a: @Int32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vcvtdq2ps out, a.lanes }
+    Float32x4 { lanes: out }
+}
+
+// Convert four binary32 floats to signed 32-bit integers with truncation toward zero and saturation
+// (FCVTZS Vd.4S, Vn.4S: NaN -> 0, >= 2^31 -> i32::MAX, <= -2^31 -> i32::MIN).
+public machine vcvtq_s32_f32(a: @Float32x4) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vcvttps2dq out, a.lanes }
+    Int32x4 { lanes: out }
+}

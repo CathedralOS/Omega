@@ -221,6 +221,8 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         124 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1319155712u32, vd, vn)),      // vpabsd: abs.4s (0x4ea0b800)
         125 -> emit_pk_shb(true, aux, vd, vn, out),                                   // vpslldq: movi v31,#0 + ext.16b
         126 -> emit_pk_shb(false, aux, vd, vn, out),                                  // vpsrldq: movi v31,#0 + ext.16b
+        127 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1310840832u32, vd, vn)),      // vcvtdq2ps: scvtf.4s (0x4e21d800)
+        128 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1319221248u32, vd, vn)),      // vcvttps2dq: fcvtzs.4s (0x4ea1b800)
         _ -> false
     }
 }

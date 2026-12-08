@@ -5311,3 +5311,166 @@ public machine main() {}
         "store_le_bytes failed on import instead of buffer length contract:\n{report}"
     );
 }
+
+#[test]
+fn packed_vcvtdq2ps_and_saturating_vcvttps2dq_match_psi_and_native() {
+    let source = r#"
+use {system}/arch/aarch64.omg as aarch64;
+use {system}/arch/x86_64.omg as x86_64;
+use {system}/simd/f32x16.omg as f32x16;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    // 1. i32x4 -> f32x4 (including exact, rounding, i32::MAX, i32::MIN).
+    let i_a: |simd|::Lanes<i32, 4> = |i32x4|::load(@[0i32, -42i32, 16777217i32, 2147483647i32]);
+    let f_a: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@i_a);
+    let i_b: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-2147483648i32, 1i32, -1i32, 123456i32]);
+    let f_b: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@i_b);
+
+    let ok_i2f: bool =
+        f_a.values[0] == 0.0f32
+        && f_a.values[1] == -42.0f32
+        && f_a.values[2] == 16777216.0f32
+        && f_a.values[3] == 2147483648.0f32
+        && f_b.values[0] == -2147483648.0f32
+        && f_b.values[1] == 1.0f32
+        && f_b.values[2] == -1.0f32
+        && f_b.values[3] == 123456.0f32;
+
+    // 2. f32x4 -> i32x4 saturating truncation (in-range, boundaries, +/-inf, NaN).
+    let f_inrange: |simd|::Lanes<f32, 4> = |f32x4|::load(@[0.0f32, -0.0f32, 3.9f32, -3.9f32]);
+    let r_inrange: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@f_inrange);
+
+    let f_bounds: |simd|::Lanes<f32, 4> = |f32x4|::load(@[
+        2147483520.0f32, 2147483648.0f32, -2147483648.0f32, -1.0e20f32
+    ]);
+    let r_bounds: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@f_bounds);
+
+    let f_special_num: |simd|::Lanes<f32, 4> = |f32x4|::load(@[1.0f32, -1.0f32, 0.0f32, 1.0e20f32]);
+    let f_special_den: |simd|::Lanes<f32, 4> = |f32x4|::load(@[0.0f32, 0.0f32, 0.0f32, 1.0f32]);
+    let f_special: |simd|::Lanes<f32, 4> = |f32x4|::div(@f_special_num, @f_special_den);
+    let r_special: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@f_special);
+
+    // Also test sqrt(-1.0) -> NaN -> 0.
+    let f_neg_sqrt: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@|f32x4|::load(@[-1.0f32, 4.0f32, 9.0f32, -9.0f32]));
+    let r_neg_sqrt: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@f_neg_sqrt);
+
+    let ok_f2i: bool =
+        r_inrange.values[0] == 0i32
+        && r_inrange.values[1] == 0i32
+        && r_inrange.values[2] == 3i32
+        && r_inrange.values[3] == -3i32
+        && r_bounds.values[0] == 2147483520i32
+        && r_bounds.values[1] == 2147483647i32
+        && r_bounds.values[2] == -2147483648i32
+        && r_bounds.values[3] == -2147483648i32
+        && r_special.values[0] == 2147483647i32
+        && r_special.values[1] == -2147483648i32
+        && r_special.values[2] == 0i32
+        && r_special.values[3] == 2147483647i32
+        && r_neg_sqrt.values[0] == 0i32
+        && r_neg_sqrt.values[1] == 2i32
+        && r_neg_sqrt.values[2] == 3i32
+        && r_neg_sqrt.values[3] == 0i32;
+
+    // 3. Wider f32x8 and f32x16 conversions.
+    let i8_in: |simd|::Lanes<i32, 8> = |simd|::Lanes {
+        values: [-10i32, -1i32, 0i32, 7i32, 100i32, -500i32, 2147483647i32, -2147483648i32]
+    };
+    let f8_out: |simd|::Lanes<f32, 8> = |f32x8|::from_i32x8(@i8_in);
+    let i8_rt: |simd|::Lanes<i32, 8> = |f32x8|::to_i32x8_saturating(@f8_out);
+
+    let i16_in: |simd|::Lanes<i32, 16> = |simd|::Lanes {
+        values: [
+            1i32, -2i32, 3i32, -4i32, 5i32, -6i32, 7i32, -8i32,
+            9i32, -10i32, 11i32, -12i32, 13i32, -14i32, 2147483647i32, -2147483648i32
+        ]
+    };
+    let f16_out: |simd|::Lanes<f32, 16> = |f32x16|::from_i32x16(@i16_in);
+    let i16_rt: |simd|::Lanes<i32, 16> = |f32x16|::to_i32x16_saturating(@f16_out);
+
+    let ok_wide: bool =
+        f8_out.values[0] == -10.0f32
+        && i8_rt.values[0] == -10i32
+        && i8_rt.values[6] == 2147483647i32
+        && i8_rt.values[7] == -2147483648i32
+        && f16_out.values[13] == -14.0f32
+        && i16_rt.values[0] == 1i32
+        && i16_rt.values[14] == 2147483647i32
+        && i16_rt.values[15] == -2147483648i32;
+
+    // 4. Per-arch x86_64 and aarch64 intrinsic wrappers.
+    let x_i: |x86_64|::M128i = |x86_64|::mm_setr_epi32(-7i32, 0i32, 19i32, 2147483647i32);
+    let x_f: |x86_64|::M128 = |x86_64|::mm_cvtepi32_ps(@x_i);
+    let x_rt: |x86_64|::M128i = |x86_64|::mm_cvttps_epi32(@x_f);
+    let x_rt_f: |x86_64|::M128 = |x86_64|::mm_cvtepi32_ps(@x_rt);
+
+    let a_i: |aarch64|::Int32x4 = |aarch64|::Int32x4 {
+        lanes: [-7i32, 0i32, 19i32, 2147483647i32]
+    };
+    let a_f: |aarch64|::Float32x4 = |aarch64|::vcvtq_f32_s32(@a_i);
+    let a_rt: |aarch64|::Int32x4 = |aarch64|::vcvtq_s32_f32(@a_f);
+
+    let ok_arch: bool =
+        x_f.lanes[0] == -7.0f32
+        && x_f.lanes[2] == 19.0f32
+        && x_f.lanes[3] == 2147483648.0f32
+        && x_rt_f.lanes[0] == -7.0f32
+        && x_rt_f.lanes[3] == 2147483648.0f32
+        && a_f.lanes[0] == -7.0f32
+        && a_f.lanes[3] == 2147483648.0f32
+        && a_rt.lanes[0] == -7i32
+        && a_rt.lanes[2] == 19i32
+        && a_rt.lanes[3] == 2147483647i32;
+
+    transition ok_i2f && ok_f2i && ok_wide && ok_arch {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_vcvtdq2ps_rejects_unsigned_lane_type() {
+    let source = r#"
+public machine bad(src: @[u32; 4]) -> [f32; 4] {
+    mutable dst: [f32; 4];
+    asm { vcvtdq2ps dst, src }
+    dst
+}
+public machine main() {}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "vcvtdq2ps with [u32; 4] must be refused, but succeeded:\n{report}"
+    );
+}

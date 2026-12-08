@@ -643,3 +643,14 @@ public machine vpsrldq<'input, const Count: u64>(source: @'input [u8; 16]) -> [u
 reaches none
 requires Count < 16u64
 ;
+
+// Convert four signed 32-bit integer lanes to IEEE-754 binary32 lanes (round-to-nearest-even).
+public machine vcvtdq2ps<'input>(source: @'input [i32; 4]) -> [f32; 4]
+reaches none
+;
+
+// Convert four IEEE-754 binary32 lanes to signed 32-bit integers with truncation toward zero and saturation
+// (NaN -> 0, >= 2^31 -> i32::MAX, <= -2^31 -> i32::MIN).
+public machine vcvttps2dq<'input>(source: @'input [f32; 4]) -> [i32; 4]
+reaches none
+;

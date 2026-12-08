@@ -164,6 +164,8 @@ struct PackedRegKeys {
     abs_i32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f64x2_reg: Option<RegisterConstraintKey>,
+    convert_i32x4_to_f32x4_reg: Option<RegisterConstraintKey>,
+    convert_f32x4_to_i32x4_saturating_reg: Option<RegisterConstraintKey>,
     shift_left_i16x8_reg: Option<RegisterConstraintKey>,
     shift_right_logical_i16x8_reg: Option<RegisterConstraintKey>,
     shift_left_u64x2_reg: Option<RegisterConstraintKey>,
@@ -290,6 +292,9 @@ impl PackedRegKeys {
             abs_i32x4_reg: keys.packed_abs_i32x4_reg,
             sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
             sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
+            convert_i32x4_to_f32x4_reg: keys.packed_convert_i32x4_to_f32x4_reg,
+            convert_f32x4_to_i32x4_saturating_reg: keys
+                .packed_convert_f32x4_to_i32x4_saturating_reg,
             shift_left_i16x8_reg: keys.packed_shift_left_i16x8_reg,
             shift_right_logical_i16x8_reg: keys.packed_shift_right_logical_i16x8_reg,
             shift_left_u64x2_reg: keys.packed_shift_left_u64x2_reg,
@@ -588,7 +593,9 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedAbsI8x16
         | SelectedInstructionKind::PackedAbsI32x4
         | SelectedInstructionKind::PackedSqrtF32x4
-        | SelectedInstructionKind::PackedSqrtF64x2 => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedSqrtF64x2
+        | SelectedInstructionKind::PackedConvertI32x4ToF32x4
+        | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 16,

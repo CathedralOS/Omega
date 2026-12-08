@@ -226,6 +226,18 @@ public machine select(
     |mask|::select_f32x4(m, when_true, when_false)
 }
 
+public machine from_i32x4(source: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<f32, 4> {
+    mutable values: [f32; 4];
+    asm { vcvtdq2ps values, source.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine to_i32x4_saturating(source: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vcvttps2dq values, source.values }
+    |simd|::Lanes { values: values }
+}
+
 machine pick_f32_shl(values: @[f32; 4], lane: u64, count: u64) -> f32
 requires lane < 4u64 {
     transition count >= 4u64 {

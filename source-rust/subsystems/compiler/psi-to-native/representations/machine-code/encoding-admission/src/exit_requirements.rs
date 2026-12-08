@@ -1039,6 +1039,8 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedAbsI32x4
             | SelectedInstructionKind::PackedSqrtF32x4
             | SelectedInstructionKind::PackedSqrtF64x2
+            | SelectedInstructionKind::PackedConvertI32x4ToF32x4
+            | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
             | SelectedInstructionKind::PackedDeinterleave3U8x16
             | SelectedInstructionKind::PackedInterleave3U8x16
             | SelectedInstructionKind::PackedDeinterleave4U8x16
@@ -1624,6 +1626,8 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedAbsI32x4
                 | SelectedInstructionKind::PackedSqrtF32x4
                 | SelectedInstructionKind::PackedSqrtF64x2
+                | SelectedInstructionKind::PackedConvertI32x4ToF32x4
+                | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
         ),
         _ => false,
     };

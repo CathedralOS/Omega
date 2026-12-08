@@ -317,6 +317,15 @@ pub fn packed_float_unary_operand_type<'types>(
         (SqrtF64x2, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
             plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat)
         }
+        (ConvertI32x4ToF32x4, PackedFloatRole::FirstInput)
+        | (ConvertF32x4ToI32x4Saturating, PackedFloatRole::Result) => {
+            packed_array_lane_type(types, root, semantic_vocabulary::IntegerSign::Signed, 32, 4)
+                .map(ScalarType::Integer)
+        }
+        (ConvertI32x4ToF32x4, PackedFloatRole::Result)
+        | (ConvertF32x4ToI32x4Saturating, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
+        }
         (_, PackedFloatRole::SecondInput | PackedFloatRole::ThirdInput) => None,
     }
 }

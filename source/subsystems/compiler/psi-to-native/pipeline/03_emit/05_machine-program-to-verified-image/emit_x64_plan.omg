@@ -2581,8 +2581,27 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             124 -> |xops|::emit_ssse3_rr(out, 30, 192),                        // vpabsd: pabsd xmm0, xmm0 (66 0F 38 1E C0)
             125 -> |xops|::emit_sse2_sh_imm(out, 115, 248, (aux & 15) as u8),  // vpslldq: pslldq xmm0, imm8 (66 0F 73 F8 ib)
             126 -> |xops|::emit_sse2_sh_imm(out, 115, 216, (aux & 15) as u8),  // vpsrldq: psrldq xmm0, imm8 (66 0F 73 D8 ib)
+            127 -> |xops|::emit_sse_ps_rr(out, 91, 192),                       // vcvtdq2ps: cvtdq2ps xmm0, xmm0 (0F 5B C0)
+            128 -> emit_pk_x64_cvttps2dq(out),                                 // vcvttps2dq: saturating f32x4 -> i32x4
             _ -> false
         }
+    }
+    machine emit_pk_x64_cvttps2dq(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        // Branchless saturating f32x4 -> i32x4 (NaN -> 0, >= 2^31 -> i32::MAX, <= -2^31 -> i32::MIN).
+        |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 91) && |xops|::push_u8(out, 200) // cvttps2dq xmm1, xmm0
+            && |xops|::emit_sse_ps_rr(out, 40, 208)                            // movaps xmm2, xmm0
+            && |xops|::emit_sse_ps_rr(out, 194, 208) && |xops|::push_u8(out, 0) // cmpps xmm2, xmm0, 0 (x == x)
+            && |xops|::emit_sse2_rr(out, 219, 202)                             // pand xmm1, xmm2 (NaN -> 0)
+            && |xops|::emit_sse2_rr(out, 118, 210)                             // pcmpeqd xmm2, xmm2 (0xffffffff)
+            && |xops|::emit_sse2_rr(out, 111, 218)                             // movdqa xmm3, xmm2
+            && |xops|::emit_sse2_sh_imm(out, 114, 211, 30)                     // psrld xmm3, 30 (0x00000003)
+            && |xops|::emit_sse2_sh_imm(out, 114, 243, 28)                     // pslld xmm3, 28 (0x30000000)
+            && |xops|::emit_sse2_sh_imm(out, 114, 210, 25)                     // psrld xmm2, 25 (0x0000007f)
+            && |xops|::emit_sse2_sh_imm(out, 114, 242, 24)                     // pslld xmm2, 24 (0x7f000000)
+            && |xops|::emit_sse2_rr(out, 250, 211)                             // psubd xmm2, xmm3 (0x4f000000 = 2^31)
+            && |xops|::emit_sse_ps_rr(out, 194, 208) && |xops|::push_u8(out, 2) // cmpps xmm2, xmm0, 2 (2^31 <= x)
+            && |xops|::emit_sse2_rr(out, 239, 202)                             // pxor xmm1, xmm2 (0x80000000 -> i32::MAX)
+            && |xops|::emit_sse2_rr(out, 111, 193)                             // movdqa xmm0, xmm1
     }
     machine emit_pk_x64_udot(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
         // Pure SSE2 unsigned 4-way byte dot-product: lane j = sum_{k=0..4} a[4j+k] * b[4j+k].

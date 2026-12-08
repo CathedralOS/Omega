@@ -312,6 +312,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
     for op in [
         semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4,
         semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,
+        semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4,
+        semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating,
     ] {
         let kind = OperationKind::PackedFloatUnary {
             operation: op,
