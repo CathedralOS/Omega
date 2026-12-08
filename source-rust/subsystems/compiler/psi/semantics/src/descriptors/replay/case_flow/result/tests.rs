@@ -356,3 +356,151 @@ fn private_tags_require_typed_writes_through_the_entire_call_chain() {
     graph[2].calls.insert(position(0), None);
     assert!(!preserves(&graph));
 }
+
+#[test]
+fn established_case_handles_exact_single_successor_without_copy_classes() {
+    use semantic_vocabulary::EdgeId;
+
+    let make_sum = |id: u64, case_count: u64| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        id: StructuralTypeId::new(id).unwrap(),
+        identity: TerminalIdentityIndex(id as u32),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        shape: StructuralTypeShape::Sum {
+            cases: (1..=case_count)
+                .map(|case_id| StructuralCaseDeclaration {
+                    declaration_identity: Default::default(),
+                    id: StructuralCaseId::new(case_id).unwrap(),
+                    identity: TerminalIdentityIndex(case_id as u32),
+                    fields: Vec::new(),
+                })
+                .collect(),
+        },
+    };
+    let two_case = StructuralTypeId::new(1).unwrap();
+    let three_case = StructuralTypeId::new(2).unwrap();
+    let types = vec![make_sum(1, 2), make_sum(2, 3)];
+    let case_one = StructuralCaseId::new(1).unwrap();
+    let case_two = StructuralCaseId::new(2).unwrap();
+    let true_edge = EdgeId::new(1).unwrap();
+    let false_edge = EdgeId::new(2).unwrap();
+
+    let build_body = |predicate: DescriptorCasePredicate| {
+        let mut body = machine(1, 1, &[vec![1, 2], vec![], vec![]]);
+        body.places.push(DescriptorPlace {
+            producer: None,
+            place: place(2).root,
+            definition: DescriptorDefinition::Local,
+        });
+        body.place_types.insert(place(1).root, two_case);
+        body.place_types.insert(place(2).root, three_case);
+        let step = body.flow.get_mut(&position(0)).unwrap();
+        step.successors[0].edge = Some(true_edge);
+        step.successors[1].edge = Some(false_edge);
+        body.case_successors.insert(
+            position(0),
+            vec![(predicate.clone(), true), (predicate, false)],
+        );
+        body
+    };
+
+    let pred_two = DescriptorCasePredicate {
+        subject: DescriptorFlowSource::Location(place(1)),
+        case: case_one,
+    };
+    let graph = vec![build_body(pred_two)];
+    let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
+    let mut state = State::default();
+    assert!(state.cases.copies.is_empty());
+
+    // Two-case sum with empty copy classes: both the true and false successor edges
+    // narrow to a unique active case via `Selection::ExactSingle`.
+    assert_eq!(
+        established_case(
+            &replay,
+            &graph[0],
+            &state,
+            position(0),
+            Some((0, true_edge)),
+            &place(1),
+        ),
+        Some(case_one)
+    );
+    assert_eq!(
+        established_case(
+            &replay,
+            &graph[0],
+            &state,
+            position(0),
+            Some((1, false_edge)),
+            &place(1),
+        ),
+        Some(case_two)
+    );
+    // An unrelated place falls through to `state.cases.facts`.
+    assert_eq!(
+        established_case(
+            &replay,
+            &graph[0],
+            &state,
+            position(0),
+            Some((1, false_edge)),
+            &place(2),
+        ),
+        None
+    );
+    Arc::make_mut(&mut state.cases)
+        .facts
+        .insert(place(2), CaseSet::singleton(case_two));
+    assert_eq!(
+        established_case(
+            &replay,
+            &graph[0],
+            &state,
+            position(0),
+            Some((1, false_edge)),
+            &place(2),
+        ),
+        Some(case_two)
+    );
+
+    // Negative twin: on a 3-case sum, the false successor leaves two possible cases,
+    // so `established_case` must refuse to report a unique active case.
+    let pred_three = DescriptorCasePredicate {
+        subject: DescriptorFlowSource::Location(place(2)),
+        case: case_one,
+    };
+    let three_graph = vec![build_body(pred_three)];
+    let three_replay = Replay::with_slot_kind(&types, &three_graph, DescriptorSlotKind::References);
+    let empty_state = State::default();
+    assert_eq!(
+        established_case(
+            &three_replay,
+            &three_graph[0],
+            &empty_state,
+            position(0),
+            Some((0, true_edge)),
+            &place(2),
+        ),
+        Some(case_one)
+    );
+    assert_eq!(
+        established_case(
+            &three_replay,
+            &three_graph[0],
+            &empty_state,
+            position(0),
+            Some((1, false_edge)),
+            &place(2),
+        ),
+        None
+    );
+}
