@@ -149,6 +149,7 @@ impl FixedActivationLayout {
                     .model()
                     .view_named("x19")
             }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => None,
         }
         .ok_or("fixed activation has no execution owner register")?;
         for machine in frame
@@ -173,6 +174,7 @@ impl FixedActivationLayout {
             // AArch64 `bl` uses x30 rather than pushing return addresses; keep a 16B
             // cushion for the job adapter's saved link register if any.
             target::Architecture::Aarch64 => 2 * u64::from(WORD),
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0,
         };
         let entry_overhead = bridge_bytes
             .checked_add(u64::from(marshal.frame_bytes) + linkage_overhead)
@@ -264,6 +266,11 @@ impl FixedActivationLayout {
                             target::Architecture::Aarch64 => (outgoing_copy + 16)
                                 .checked_next_multiple_of(16)
                                 .ok_or("split switch stub frame overflows")?,
+                            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                                return Err(
+                                    "split switch stub overhead is not supported on WebAssembly",
+                                );
+                            }
                         };
                         let Some(calls) = program
                             .functions

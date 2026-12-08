@@ -189,6 +189,8 @@ pub enum PackagePolicyEntryControl {
 pub enum PackagePolicyMachineRegime {
     X86Long64,
     Aarch64A64 { exception_level: u8 },
+    Wasm32Linear,
+    Wasm64Linear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

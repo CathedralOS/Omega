@@ -1,0 +1,10 @@
+use calling.omg as abi;
+use targets/wasm32_wasi/calling.omg as wasm32_calling;
+
+// Core 32-bit WebAssembly linear ABI calling policy for `wasm32_freestanding`
+// explicit imports and exports.
+public Wasm32FreestandingCalling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |wasm32_calling|::wasm32_core_plan(signature)
+    }
+}

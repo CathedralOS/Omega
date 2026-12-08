@@ -9,9 +9,9 @@ pub use source_roster::LoweredRosterClosure;
 use crate::publication::identity as foreign;
 use crate::source_state::TypedTrees;
 use diagnostics::Diagnostic;
+use lowered_source_publication::issuer::LOWERING;
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 use lowered_source_publication::{Compilation, LoweredSourcePublication, PublicationSource};
-use lowered_source_publication::issuer::LOWERING;
 use prepared_source::PreparedTypedTrees;
 use symbols::SymbolHandle;
 use terminal_check_tables::RootPurpose;
@@ -404,6 +404,21 @@ pub(crate) fn prepare_closure<'source>(
     compilation: Compilation<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
+    prepare_closure_with_address_type(
+        owner,
+        compilation,
+        publication,
+        semantic_vocabulary::IntegerType::supported_address_representation(),
+    )
+}
+
+/// Lower the closure of `compilation` (`PreparedClosure`) with an explicit address representation.
+pub(crate) fn prepare_closure_with_address_type<'source>(
+    owner: &'source PreparedTypedTrees,
+    compilation: Compilation<'_>,
+    publication: terminal_codec::TerminalPublication,
+    address_type: semantic_vocabulary::IntegerType,
+) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
     let domain_schemas = owner.domain_schemas();
     let typed = owner.trees();
     let roots = (compilation.subjects.to_vec(), compilation.purpose);
@@ -472,12 +487,13 @@ pub(crate) fn prepare_closure<'source>(
             .collect::<Vec<_>>()
     };
     let elaborate_primary = || {
-        crate::elaborate_source_for(
+        crate::elaborate_source_with_address_type_for(
             typed,
             compilation,
             publication,
             captures.clone(),
             domain_schemas,
+            address_type,
         )
     };
     let (arrivals, elaborated_primary) =

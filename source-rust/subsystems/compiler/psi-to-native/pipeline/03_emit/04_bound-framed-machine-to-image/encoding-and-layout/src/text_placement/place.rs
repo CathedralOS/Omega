@@ -57,6 +57,9 @@ pub(crate) fn place_fixed_frame(
     let section_alignment = match fragments.target.architecture {
         Architecture::Aarch64 => 4,
         Architecture::X86_64 => 1,
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+        }
     };
     let mut offsets = BTreeMap::new();
     let mut next_offset = 0_u64;
@@ -559,6 +562,9 @@ pub(super) fn resolve_foreign(
                     Architecture::X86_64 => u32::MAX,
                     Architecture::Aarch64 if index == 0 => 0x60ff_ffe0,
                     Architecture::Aarch64 => 0x003f_fc00,
+                    Architecture::Wasm32 | Architecture::Wasm64 => {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    }
                 };
                 if value & mask != 0 {
                     return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);

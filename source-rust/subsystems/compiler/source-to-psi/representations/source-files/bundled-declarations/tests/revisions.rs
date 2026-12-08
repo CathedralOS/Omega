@@ -59,6 +59,11 @@ fn saved_program_owners_match_the_producers_canonical_revisions() {
             &["concurrency", "wait_wake.omg"],
             core_revision::WAIT_WAKE,
         ),
+        (
+            BundledFile::CoreWasmPrimitives,
+            &["wasm_primitives.omg"],
+            core_revision::WASM_PRIMITIVES,
+        ),
     ] {
         let relative: Vec<String> = components
             .iter()

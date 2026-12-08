@@ -354,5 +354,94 @@ impl DynamicElfPublicationReceipt {
     }
 }
 
+pub struct PreparedWasmPublication<'artifact> {
+    artifact: &'artifact crate::RetainedWasmArtifact,
+    container_digest: ExecutableContainerDigest,
+}
+
+impl<'artifact> PreparedWasmPublication<'artifact> {
+    pub fn new(artifact: &'artifact crate::RetainedWasmArtifact) -> Result<Self, String> {
+        artifact.validate().map_err(|err| err.to_owned())?;
+        if Path::new(artifact.file_name()).components().count() != 1 {
+            return Err("wasm artifact supplied a non-local output filename".to_owned());
+        }
+        Ok(Self {
+            artifact,
+            container_digest: executable_container_digest(artifact.wasm_bytes()),
+        })
+    }
+
+    pub const fn container_digest(&self) -> ExecutableContainerDigest {
+        self.container_digest
+    }
+
+    pub fn into_receipt(self, output_path: PathBuf) -> WasmPublicationReceipt {
+        let container_byte_count = self.artifact.wasm_bytes().len();
+        let wasm_artifact_identity = *self.artifact.identity().as_bytes();
+        let installation_evidence_digest = wasm_installation_evidence_digest(
+            &wasm_artifact_identity,
+            &output_path,
+            container_byte_count,
+            self.container_digest,
+        );
+        WasmPublicationReceipt {
+            output_path,
+            wasm_artifact_identity,
+            container_byte_count,
+            container_digest: self.container_digest,
+            installation_evidence_digest,
+        }
+    }
+}
+
+fn wasm_installation_evidence_digest(
+    wasm_artifact_identity: &[u8; 32],
+    output_path: &Path,
+    container_byte_count: usize,
+    container_digest: ExecutableContainerDigest,
+) -> [u8; 32] {
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
+        b"omega.installed-wasm-publication-evidence.blake3.v1\0",
+    );
+    digest.raw(wasm_artifact_identity);
+    let path = output_path.as_os_str().as_encoded_bytes();
+    digest.u64(path.len() as u64);
+    digest.raw(path);
+    digest.u64(container_byte_count as u64);
+    digest.raw(container_digest.as_bytes());
+    digest.finish()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmPublicationReceipt {
+    output_path: PathBuf,
+    wasm_artifact_identity: [u8; 32],
+    container_byte_count: usize,
+    container_digest: ExecutableContainerDigest,
+    installation_evidence_digest: [u8; 32],
+}
+
+impl WasmPublicationReceipt {
+    pub fn output_path(&self) -> &Path {
+        &self.output_path
+    }
+
+    pub const fn wasm_artifact_identity(&self) -> &[u8; 32] {
+        &self.wasm_artifact_identity
+    }
+
+    pub const fn container_byte_count(&self) -> usize {
+        self.container_byte_count
+    }
+
+    pub const fn container_digest(&self) -> ExecutableContainerDigest {
+        self.container_digest
+    }
+
+    pub const fn installation_evidence_digest(&self) -> &[u8; 32] {
+        &self.installation_evidence_digest
+    }
+}
+
 #[cfg(test)]
 mod tests;

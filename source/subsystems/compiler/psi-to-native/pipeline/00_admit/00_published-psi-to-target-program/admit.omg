@@ -50,10 +50,52 @@ public machine admit_target_program(
             || ir.val_count > |fir|::MAX_VALS
             || ir.block_count >= |fir|::MAX_BLOCKS;
         let bad_decl: bool = prog.decl_count > 0 && ir.decl_id > prog.decl_count;
-        transition empty || bad_decl {
-            true -> fail_hdr(|tp|::NATIVE_ERR_EMPTY_BODY, target),
+        transition {
+            empty || bad_decl -> fail_hdr(|tp|::NATIVE_ERR_EMPTY_BODY, target),
+            |tp|::target_is_wasm(target) -> check_wasm_body(target, prog, ir),
             _ -> resolve_target(target, ir)
         }
+    }
+
+    machine check_wasm_body(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
+        let disallowed: bool = ir.has_device_op != 0 || scan_wasm_insts(target, prog, ir, 1);
+        transition disallowed {
+            true -> fail_hdr(|tp|::NATIVE_ERR_WASM_UNSUPPORTED, target),
+            _ -> resolve_target(target, ir)
+        }
+    }
+
+    machine scan_wasm_insts(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64) -> bool terminates? {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+            true -> step_inst(target, prog, ir, idx),
+            _ -> false
+        }
+        machine step_inst(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64) -> bool
+        requires idx < |fir|::MAX_INSTS terminates? {
+            let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
+            let inst: |fir|::Inst = ir.insts[idx];
+            let bad: bool = !erased && inst_disallowed_for_wasm(target, prog, inst);
+            transition bad {
+                true -> true,
+                _ -> scan_wasm_insts(target, prog, ir, idx + 1)
+            }
+        }
+    }
+
+    machine inst_disallowed_for_wasm(target: u8, prog: @|pops|::ProgramArena, inst: |fir|::Inst) -> bool terminates? {
+        let op: u8 = inst.op;
+        let is_hw_or_asm: bool = (op >= |fir|::OP_ASM_BEGIN && op <= |fir|::OP_UEFI_IMAGE)
+            || op == |fir|::OP_EXT_ROOT_INSTALL
+            || op == |fir|::OP_AP_TRANSITION
+            || op == |fir|::OP_ASM_HALT
+            || op == |fir|::OP_DMA_LOAN
+            || op == |fir|::OP_DMA_BARRIER
+            || op == |fir|::OP_IRQ_LOCK_USE;
+        let freest_io: bool = |tp|::target_is_wasm_freestanding(target) && op == |fir|::OP_IO_CALL;
+        let bad_syscall: bool = op == |fir|::OP_FOREIGN_CALL
+            && inst.arg0 < 64
+            && prog.foreign_binds.kind[inst.arg0] == |arena|::FBIND_SYSCALL;
+        is_hw_or_asm || freest_io || bad_syscall
     }
 
     machine resolve_target(target: u8, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
@@ -97,6 +139,36 @@ public machine admit_target_program(
                 ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
                 arch: |tp|::ARCH_X86_64, abi: |tp|::ABI_SYSV64,
                 image_format: |tp|::IMG_FMT_MACHO64, regalloc_arch: RA_ARCH_X64_SYSV,
+                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
+            },
+            7 -> |tp|::TargetProgramHeader {
+                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
+                arch: |tp|::ARCH_WASM32, abi: |tp|::ABI_WASM32_CORE,
+                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
+                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
+            },
+            8 -> |tp|::TargetProgramHeader {
+                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
+                arch: |tp|::ARCH_WASM32, abi: |tp|::ABI_WASM32_CORE,
+                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
+                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
+            },
+            9 -> |tp|::TargetProgramHeader {
+                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
+                arch: |tp|::ARCH_WASM32, abi: |tp|::ABI_WASM_CANONICAL,
+                image_format: |tp|::IMG_FMT_WASM_COMPONENT, regalloc_arch: 0,
+                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
+            },
+            10 -> |tp|::TargetProgramHeader {
+                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
+                arch: |tp|::ARCH_WASM64, abi: |tp|::ABI_WASM64_CORE,
+                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
+                decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
+            },
+            11 -> |tp|::TargetProgramHeader {
+                ok: true, err_code: |tp|::NATIVE_OK, target_id: target,
+                arch: |tp|::ARCH_WASM64, abi: |tp|::ABI_WASM64_CORE,
+                image_format: |tp|::IMG_FMT_WASM_MODULE, regalloc_arch: 0,
                 decl_id: did32, place_count: pc32, val_count: vc32, block_count: bc32, inst_count: ic32
             },
             _ -> fail_hdr(|tp|::NATIVE_ERR_INVALID_TARGET, target)

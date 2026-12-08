@@ -86,6 +86,7 @@ impl NormalizedComponentLocator {
             crate::ObjectFormat::Elf => "so",
             crate::ObjectFormat::MachO => "dylib",
             crate::ObjectFormat::Coff => "dll",
+            crate::ObjectFormat::WasmModule | crate::ObjectFormat::WasmComponent => "wasm",
         };
         format!(
             "libomega-component-{}.{suffix}",

@@ -835,7 +835,7 @@ impl Program<'_> {
                     self.mathematical_predicate_definition(
                         entry,
                         definition_index,
-                        crate::read::logical::MathematicalAddressContext::Ordinary,
+                        self.mathematical_address_context(),
                         &[],
                     )?;
                 }
@@ -945,9 +945,7 @@ impl Program<'_> {
 }
 
 mod templates;
-pub(in crate::read) use templates::{
-    served_requirement_conformance_bounds, served_trait_header,
-};
 use templates::{judged_where_used, names_only, symbols_of};
+pub(in crate::read) use templates::{served_requirement_conformance_bounds, served_trait_header};
 #[cfg(test)]
 mod tests;

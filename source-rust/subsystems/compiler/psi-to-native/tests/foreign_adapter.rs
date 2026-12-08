@@ -52,6 +52,9 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         ObjectFormat::MachO => (directory.join("libomega_retention_fixture.dylib"), "dylib"),
         ObjectFormat::Elf => (directory.join("libomega_retention_fixture.so"), "so"),
         ObjectFormat::Coff => (directory.join("omega_retention_fixture.dll"), "dll"),
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
+        }
     };
     let mut compile = Command::new(&compiler);
     compile.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]);
@@ -69,6 +72,9 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
         }
         ObjectFormat::Coff => {
             compile.arg("-shared");
+        }
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+            unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
         }
     }
     successful(
@@ -127,6 +133,9 @@ fn emitted_adapters_load_and_share_the_real_provider_registration() {
                     .to_vec(),
                 export: function.as_bytes().to_vec(),
             },
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => {
+                unreachable!("foreign C shared-library adapter test targets ELF/Mach-O/COFF hosts")
+            }
         };
         let request = NativeForeignBridgeRequest {
             target,

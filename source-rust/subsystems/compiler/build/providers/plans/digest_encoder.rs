@@ -152,6 +152,11 @@ impl ProviderPlanDigestEncoder {
                         self.bytes(install_name);
                         self.bytes(symbol);
                     }
+                    target::ForeignLocatorCandidate::WasmImport { module, name } => {
+                        self.byte(4);
+                        self.bytes(module);
+                        self.bytes(name);
+                    }
                 }
                 self.bytes(&evaluated.receipt().identity_digest());
             }

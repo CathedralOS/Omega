@@ -42,6 +42,7 @@ use finish::{BodyScope, finish_reading_into};
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::Refusal;
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn elaborate_source_for<'source>(
     typed: &'source TypedTrees,
     compilation: Compilation<'_>,
@@ -49,8 +50,27 @@ pub(crate) fn elaborate_source_for<'source>(
     captures: SharedReading,
     domain_schemas: &[prepared_source::DomainSchema],
 ) -> Result<PreparedProgram<'source>, Vec<Refusal>> {
+    elaborate_source_with_address_type_for(
+        typed,
+        compilation,
+        publication,
+        captures,
+        domain_schemas,
+        semantic_vocabulary::IntegerType::supported_address_representation(),
+    )
+}
+
+pub(crate) fn elaborate_source_with_address_type_for<'source>(
+    typed: &'source TypedTrees,
+    compilation: Compilation<'_>,
+    publication: terminal_codec::TerminalPublication,
+    captures: SharedReading,
+    domain_schemas: &[prepared_source::DomainSchema],
+    address_type: semantic_vocabulary::IntegerType,
+) -> Result<PreparedProgram<'source>, Vec<Refusal>> {
     let shared_for_warm = captures.clone();
     let mut program = read::Program::with_captures(typed, false, compilation.purpose, captures);
+    program.address_type = address_type;
     program.local_summary_scope = Some(read::LocalSummaryScope::Compilation(
         compilation.subjects.to_vec(),
     ));
@@ -153,6 +173,7 @@ pub(crate) fn elaborate_source_for<'source>(
         &mut further,
         parallel_machines,
         BodyScope::All,
+        None,
     )
     .map_err(|first| {
         let mut refused = vec![first];

@@ -262,3 +262,36 @@ fn state_plan_identity_bytes_are_pinned_for_every_variant() {
         }
     }
 }
+
+#[test]
+fn wasm_state_plan_identity_and_address_value_shapes() {
+    let addr32 = ValueShape::for_closed_integer(
+        semantic_vocabulary::ClosedIntegerType::address(32).unwrap(),
+    )
+    .expect("32-bit address ValueShape");
+    assert_eq!((addr32.byte_size, addr32.alignment), (4, 4));
+    let addr64 = ValueShape::for_closed_integer(
+        semantic_vocabulary::ClosedIntegerType::address(64).unwrap(),
+    )
+    .expect("64-bit address ValueShape");
+    assert_eq!((addr64.byte_size, addr64.alignment), (8, 8));
+
+    for (regime, expected_tag) in [
+        (MachineRegime::Wasm32Linear, 3u8),
+        (MachineRegime::Wasm64Linear, 4u8),
+    ] {
+        let mut expected = vec![expected_tag];
+        expected.extend_from_slice(&PINNED_STATE_SETS);
+        expected.extend_from_slice(&[3, 1]);
+        let mut bytes = Vec::new();
+        encode_state_plan_identity(
+            &mut bytes,
+            &pinned_state_plan(
+                regime,
+                EntryStack::ProviderSelected,
+                Preemption::NotApplicable,
+            ),
+        );
+        assert_eq!(bytes, expected, "{regime:?}");
+    }
+}

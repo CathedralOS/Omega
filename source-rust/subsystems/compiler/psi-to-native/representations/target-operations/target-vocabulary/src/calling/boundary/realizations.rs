@@ -62,17 +62,31 @@ pub struct NearestIeeeFloatArithmeticRealization {
 
 impl NearestIeeeFloatArithmeticRealization {
     pub fn supports_target(&self, target: target::NativeTarget) -> bool {
-        use crate::IeeeFloatArithmeticOperation::{DirectedFusedMultiplyAdd, FusedMultiplyAdd};
+        use crate::IeeeFloatArithmeticOperation::{
+            DirectedBinary, DirectedFusedMultiplyAdd, DirectedSquareRoot, FusedMultiplyAdd,
+        };
         match (target.architecture, self.x86_scalar_fma) {
             (target::Architecture::Aarch64, None) => true,
             (target::Architecture::X86_64, None) => !matches!(
                 self.operation,
                 FusedMultiplyAdd | DirectedFusedMultiplyAdd { .. }
             ),
+            (target::Architecture::Wasm32 | target::Architecture::Wasm64, None) => !matches!(
+                self.operation,
+                FusedMultiplyAdd
+                    | DirectedFusedMultiplyAdd { .. }
+                    | DirectedBinary { .. }
+                    | DirectedSquareRoot { .. }
+            ),
             (target::Architecture::X86_64, Some(provider)) => {
                 self.operation == FusedMultiplyAdd && provider.profile().native_target() == target
             }
-            (target::Architecture::Aarch64, Some(_)) => false,
+            (
+                target::Architecture::Aarch64
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64,
+                Some(_),
+            ) => false,
         }
     }
 
@@ -427,23 +441,40 @@ impl NormalizedForeignCallBinding {
                 table_operand,
                 dispatch_only: true,
                 ..
-            } => {
-                let register = match target.native_target().architecture {
-                    target::Architecture::X86_64 => MachineRegister::X86R11,
-                    target::Architecture::Aarch64 => MachineRegister::Aarch64X(16),
-                };
-                Some((
+            } => match target.native_target().architecture {
+                target::Architecture::X86_64 => Some((
                     *table_operand as usize,
                     ValuePlacement {
                         shape: ValueShape::integer(8, 8),
                         locations: vec![ValueLocation::Register {
-                            register,
+                            register: MachineRegister::X86R11,
                             byte_size: 8,
                             value_byte_offset: 0,
                         }],
                     },
-                ))
-            }
+                )),
+                target::Architecture::Aarch64 => Some((
+                    *table_operand as usize,
+                    ValuePlacement {
+                        shape: ValueShape::integer(8, 8),
+                        locations: vec![ValueLocation::Register {
+                            register: MachineRegister::Aarch64X(16),
+                            byte_size: 8,
+                            value_byte_offset: 0,
+                        }],
+                    },
+                )),
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                    let ptr = target.native_target().pointer_size as u32;
+                    Some((
+                        *table_operand as usize,
+                        ValuePlacement {
+                            shape: ValueShape::integer(ptr, ptr as u16),
+                            locations: vec![ValueLocation::stack(0, 0, ptr, ptr as u16)],
+                        },
+                    ))
+                }
+            },
             _ => None,
         };
         ForeignCallOperands {
@@ -845,6 +876,7 @@ pub enum BoundaryRealization {
         boundary: semantic_vocabulary::BoundaryMachineId,
     },
     ProgramImageRetainedSuffixStart,
+    WasmIntrinsic,
     AccessorScalarAccess(AccessorScalarAccessRealization),
     MetadataOnlyPort(MetadataOnlyPortRealization),
     DirectPortReadU8(DirectPortReadU8Realization),

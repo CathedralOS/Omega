@@ -183,6 +183,13 @@ fn validate_locator(
                 && valid(install_name)
                 && valid(symbol)
         }
+        PackageReviewForeignLocator::WasmImport { module, name } => {
+            target.is_wasm()
+                && valid(module)
+                && valid(name)
+                && std::str::from_utf8(module).is_ok()
+                && std::str::from_utf8(name).is_ok()
+        }
     };
     if supported {
         Ok(())

@@ -43,6 +43,7 @@ pub fn encode_instructions(instructions: &AdapterInstructions) -> Result<(Vec<u8
     let model = match instructions.architecture {
         Architecture::X86_64 => isa_x86_64::validated_x86_64_physical_register_model(),
         Architecture::Aarch64 => isa_aarch64::validated_aarch64_physical_register_model(),
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
     };
     let mut bytes = Vec::new();
     let mut call_field = None;
@@ -119,6 +120,7 @@ pub(crate) fn encode_operation(
                     &[],
                 )
                 .map_err(|_| AdapterEncodingError)?,
+                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
             };
             if enter {
                 frame.prologue
@@ -148,6 +150,7 @@ pub(crate) fn encode_operation(
                     view(model, scratch, 8)?,
                 )
                 .map_err(|_| AdapterEncodingError)?,
+                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
             }
         }
         Op::PointerMemory {
@@ -167,6 +170,7 @@ pub(crate) fn encode_operation(
                     model, register, base, offset, size, load,
                 )
                 .map_err(|_| AdapterEncodingError)?,
+                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
             }
         }
         Op::FrameAddress { register, offset } => match architecture {
@@ -178,6 +182,7 @@ pub(crate) fn encode_operation(
                 isa_aarch64::encode_aarch64_frame_address(model, view(model, register, 8)?, offset)
                     .map_err(|_| AdapterEncodingError)?
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
         },
         Op::AlignedFrameAddress {
             register,
@@ -201,6 +206,7 @@ pub(crate) fn encode_operation(
                 member,
             )
             .map_err(|_| AdapterEncodingError)?,
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
         },
         Op::Constant { register, value } => match architecture {
             Architecture::X86_64 => {
@@ -213,6 +219,7 @@ pub(crate) fn encode_operation(
                 value,
             )
             .map_err(|_| AdapterEncodingError)?,
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
         },
         Op::SignExtend { register, bits } => {
             use selected_instructions::{
@@ -240,15 +247,18 @@ pub(crate) fn encode_operation(
                         .bytes()
                         .to_vec()
                 }
+                Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
             }
         }
         Op::Call => match architecture {
             Architecture::X86_64 => isa_x86_64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
             Architecture::Aarch64 => isa_aarch64::ORDINARY_DIRECT_CALL_BYTES.to_vec(),
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
         },
         Op::Return => match architecture {
             Architecture::X86_64 => isa_x86_64::ORDINARY_RETURN_BYTES.to_vec(),
             Architecture::Aarch64 => isa_aarch64::ORDINARY_RETURN_BYTES.to_vec(),
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(AdapterEncodingError),
         },
         _ if architecture != Architecture::X86_64 => return Err(AdapterEncodingError),
         Op::InterruptReturn => isa_x86_64::INTERRUPT_RETURN_BYTES.to_vec(),

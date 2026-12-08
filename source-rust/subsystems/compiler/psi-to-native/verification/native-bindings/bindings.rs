@@ -8,6 +8,7 @@
 pub mod layout;
 
 mod function_field;
+mod result_erasure;
 pub use function_field::{FunctionFieldDispatch, function_field_dispatch, resolve_function_field};
 
 use std::sync::Arc;
@@ -807,15 +808,11 @@ fn validate_native_geometry(
             owned(kind.structural_type, root)?;
         }
         (terminal_psi::BoundaryMachineResult::Structural(kind), None) => {
-            if !terminal_semantics::inhabitation::external_result_is_erased(
-                boundary.completion,
-                Some(kind.structural_type),
-                &module.types.structural_types,
-            )? {
-                return Err(
-                    "native calling result erased a type without external completion".into(),
-                );
-            }
+            result_erasure::validate_erased_structural_result(
+                boundary,
+                kind.structural_type,
+                module,
+            )?;
         }
         _ => return Err("native calling result differs from its canonical requirement".into()),
     }
@@ -929,7 +926,6 @@ fn validate_opaque_applications(
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 mod unit_tests;

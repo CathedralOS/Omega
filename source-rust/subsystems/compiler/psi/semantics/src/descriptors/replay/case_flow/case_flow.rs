@@ -1274,10 +1274,9 @@ pub(crate) fn transport<'locations>(
         return Some(base.cases.clone());
     }
     let survival = Survival::new(storage, writes.as_deref());
-    let keep_copy =
-        |subject: &DescriptorLocation| {
-            survival.keeps(storage, subject, DescriptorLocation::overlaps)
-        };
+    let keep_copy = |subject: &DescriptorLocation| {
+        survival.keeps(storage, subject, DescriptorLocation::overlaps)
+    };
     let mut cases = if base.cases.is_empty() {
         None
     } else {
@@ -1350,9 +1349,7 @@ pub(crate) fn transport<'locations>(
                         }
                         if copies_drop {
                             next.copies.retain(|subject| {
-                                disjoint_writes
-                                    .iter()
-                                    .all(|write| !write.overlaps(subject))
+                                disjoint_writes.iter().all(|write| !write.overlaps(subject))
                             });
                         }
                         Some(next)
@@ -1746,11 +1743,9 @@ pub(crate) fn retire_query(
                 apply_survival_to_zeroed(&mut cases.zeroed, storage, &survival);
             }
             if copies_drop {
-                cases.copies.retain(|subject| {
-                    disjoint_writes
-                        .iter()
-                        .all(|write| !write.overlaps(subject))
-                });
+                cases
+                    .copies
+                    .retain(|subject| disjoint_writes.iter().all(|write| !write.overlaps(subject)));
             }
         }
     }

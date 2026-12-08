@@ -141,6 +141,7 @@ pub(crate) fn mask_low_bits(
     let max_mask_width = match builder.environment.target().architecture {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 31,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0,
     };
     let unary_kind = match width {
         8 => Some(SelectedInstructionKind::ZeroExtendU8),

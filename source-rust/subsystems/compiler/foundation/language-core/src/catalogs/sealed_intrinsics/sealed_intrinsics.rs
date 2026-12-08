@@ -78,6 +78,10 @@ pub enum SealedIntrinsic {
     FixedImageRequirement(FixedImageOperation),
     /// Bundled `uefi_x86_64` implementation of a fixed-image requirement.
     FixedImageRealization(FixedImageOperation),
+    /// Wasm target primitive requirement in bundled core source.
+    WasmRequirement(WasmOperation),
+    /// Bundled Wasm target implementation of a Wasm primitive requirement.
+    WasmRealization(WasmOperation),
     /// Compiler-owned UEFI x86-64 OS handoff terminal edge in bundled core source.
     UefiHandoffTermination(UefiHandoffOperation),
 }
@@ -871,6 +875,37 @@ pub enum FixedImageOperation {
 impl FixedImageOperation {
     /// Target that provides the fixed-image entry and residency contract.
     pub const TARGET: &'static str = "uefi_x86_64";
+}
+
+/// WebAssembly linear-memory and threads operations implemented by the compiler for Wasm targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WasmOperation {
+    /// core `WasmMemory::grow_pages`.
+    MemoryGrow,
+    /// core `WasmThreads::wait32`.
+    AtomicWait32,
+    /// core `WasmThreads::wait64`.
+    AtomicWait64,
+    /// core `WasmThreads::notify`.
+    AtomicNotify,
+    /// core `WasmThreads::atomic_wait64`.
+    AtomicCellWait64,
+    /// core `WasmThreads::atomic_notify`.
+    AtomicCellNotify,
+}
+
+impl WasmOperation {
+    /// Returns true if `target` is a WebAssembly target profile.
+    pub fn is_wasm_target(target: &str) -> bool {
+        matches!(
+            target,
+            "wasm32_wasi"
+                | "wasm32_freestanding"
+                | "wasm32_wasi_p2"
+                | "wasm64_wasi"
+                | "wasm64_freestanding"
+        )
+    }
 }
 
 /// Compiler-owned terminal edges of a UEFI x86-64 OS handoff.
@@ -2612,6 +2647,78 @@ const ROWS: &[SealedIntrinsicRow] = &[
         SealedIntrinsic::FixedImageRealization(
             FixedImageOperation::ProgramImageRetainedSuffixStart,
         ),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmMemory::grow_pages",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRequirement(WasmOperation::MemoryGrow),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmMemoryNativeProvider::WasmMemory::grow_pages",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRealization(WasmOperation::MemoryGrow),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreads::wait32",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicWait32),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreadsNativeProvider::WasmThreads::wait32",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRealization(WasmOperation::AtomicWait32),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreads::wait64",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicWait64),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreadsNativeProvider::WasmThreads::wait64",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRealization(WasmOperation::AtomicWait64),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreads::notify",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicNotify),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreadsNativeProvider::WasmThreads::notify",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRealization(WasmOperation::AtomicNotify),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreads::atomic_wait64",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicCellWait64),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreadsNativeProvider::WasmThreads::atomic_wait64",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellWait64),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreads::atomic_notify",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRequirement(WasmOperation::AtomicCellNotify),
+    ),
+    row(
+        "wasm_primitives.omg",
+        "WasmThreadsNativeProvider::WasmThreads::atomic_notify",
+        BundledFile::CoreWasmPrimitives,
+        SealedIntrinsic::WasmRealization(WasmOperation::AtomicCellNotify),
     ),
     SealedIntrinsicRow {
         file: "hardware/static_interrupt.omg",

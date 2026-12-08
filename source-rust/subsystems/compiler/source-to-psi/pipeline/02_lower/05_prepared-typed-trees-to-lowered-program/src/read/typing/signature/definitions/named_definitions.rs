@@ -299,7 +299,7 @@ impl Converter<'_, '_> {
             return Ok(self.constant(entry));
         }
         if let Some(atom) = self.program.typed.symbols.builtin_type_atom(symbol) {
-            let scalar = crate::read::types::atom_type(atom, id)?;
+            let scalar = self.program.atom_type(atom, id)?;
             return self
                 .value_ty(id, ValueType::plain(scalar))
                 .map(|(ty, _)| ty);

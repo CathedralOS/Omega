@@ -23,11 +23,16 @@ pub enum ProductTarget {
     AlphaBootstrap,
     WindowsArm64,
     Interpreter,
+    Wasm32Wasi,
+    Wasm32Freestanding,
+    Wasm32WasiP2,
+    Wasm64Wasi,
+    Wasm64Freestanding,
 }
 
 impl ProductTarget {
     /// A target's code is its position here, so new targets append.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 16] = [
         Self::LinuxArm64,
         Self::LinuxX86_64,
         Self::MacosArm64,
@@ -39,6 +44,11 @@ impl ProductTarget {
         Self::AlphaBootstrap,
         Self::WindowsArm64,
         Self::Interpreter,
+        Self::Wasm32Wasi,
+        Self::Wasm32Freestanding,
+        Self::Wasm32WasiP2,
+        Self::Wasm64Wasi,
+        Self::Wasm64Freestanding,
     ];
 
     pub fn from_code(code: u64) -> Option<Self> {
@@ -74,6 +84,11 @@ impl ProductTarget {
             Self::AlphaBootstrap => "alpha_bootstrap",
             Self::WindowsArm64 => "windows_arm64",
             Self::Interpreter => "interpreter",
+            Self::Wasm32Wasi => "wasm32_wasi",
+            Self::Wasm32Freestanding => "wasm32_freestanding",
+            Self::Wasm32WasiP2 => "wasm32_wasi_p2",
+            Self::Wasm64Wasi => "wasm64_wasi",
+            Self::Wasm64Freestanding => "wasm64_freestanding",
         }
     }
 
@@ -90,6 +105,11 @@ impl ProductTarget {
             Self::AlphaBootstrap => "AlphaBootstrap",
             Self::WindowsArm64 => "WindowsArm64",
             Self::Interpreter => "Interpreter",
+            Self::Wasm32Wasi => "Wasm32Wasi",
+            Self::Wasm32Freestanding => "Wasm32Freestanding",
+            Self::Wasm32WasiP2 => "Wasm32WasiP2",
+            Self::Wasm64Wasi => "Wasm64Wasi",
+            Self::Wasm64Freestanding => "Wasm64Freestanding",
         }
     }
 }

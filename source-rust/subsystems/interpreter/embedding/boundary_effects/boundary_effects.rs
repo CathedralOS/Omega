@@ -73,6 +73,18 @@ pub enum TerminalAbandonedEffect {
     Outstanding { retained_bytes: u64 },
 }
 
+/// Byte-level view of guest linear addresses assigned to local storage via
+/// `address_of` and compiler-managed Wasm backing ranges.
+pub trait TerminalGuestMemory {
+    fn read_bytes(
+        &mut self,
+        address: u64,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>, TerminalEffectRejection>;
+
+    fn write_bytes(&mut self, address: u64, bytes: &[u8]) -> Result<bool, TerminalEffectRejection>;
+}
+
 pub trait TerminalEffectHandler {
     /// Requests cancellation of an operation whose guest was discarded.
     /// Returns `Settled` only once the provider confirms it can no longer
@@ -141,7 +153,21 @@ pub trait TerminalEffectHandler {
         ))
     }
 
+    /// Returns `true` when this boundary expects linear-memory reads/writes over
+    /// guest storage exposed via `address_of` (e.g. WebAssembly WASI imports).
+    fn uses_wasm_guest_memory(&self, _boundary: BoundaryMachineId) -> bool {
+        false
+    }
+
     fn handle_effect(&mut self, effect: &TerminalEffect) -> Result<(), TerminalEffectRejection>;
+
+    fn handle_effect_with_wasm_memory(
+        &mut self,
+        effect: &TerminalEffect,
+        _guest_memory: &mut dyn TerminalGuestMemory,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        self.handle_effect_result(effect)
+    }
 
     fn handle_effect_with_buffers(
         &mut self,

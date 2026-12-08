@@ -137,6 +137,12 @@ pub(crate) fn install_import_thunks(
                             locator.non_authoritative_compatibility_fingerprint(),
                         )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
                     }
+                    ForeignLocatorCandidate::WasmImport { .. } => {
+                        return Err(Diagnostic::error(format!(
+                            "WebAssembly foreign locator 0x{:016x} cannot be emitted in a PE import table",
+                            locator.non_authoritative_compatibility_fingerprint(),
+                        )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+                    }
                 }
             }
             FinalImageImportPlan::Normalized(target::NormalizedImportLocator::Component(

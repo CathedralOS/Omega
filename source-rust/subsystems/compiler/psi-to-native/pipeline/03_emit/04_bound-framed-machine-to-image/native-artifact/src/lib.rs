@@ -60,7 +60,8 @@ pub use native_artifact::{
     DynamicElfNativeArtifact, DynamicElfNativeArtifactIdentity, FinishedNativeImage,
     NativeArtifact, NativeArtifactIdentity, NativeArtifactValidationError, NativeImageProviders,
     NativePhysicalEvidenceDerivation, ProgramImageInput, RequestedNativeArtifact,
-    RetainedDynamicElfArtifact, RetainedNativeArtifact,
+    RetainedDynamicElfArtifact, RetainedNativeArtifact, RetainedWasmArtifact, WasmArtifactInput,
+    WasmNativeArtifact, WasmNativeArtifactIdentity,
 };
 pub(crate) use native_artifact::{
     NativePhysicalEvidenceScope, NativeProviderExecution, NativeSelectedProviderPlan,
@@ -88,8 +89,8 @@ pub use publication::{
     DynamicElfPublicationReceipt, ExecutableContainerDigest, ExecutableInstallationEvidenceDigest,
     ExecutablePublicationReceipt, NativePackageEvidenceDigest, NativePublicationEvidenceDigest,
     NativePublicationInputsDigest, PackageComponentDigest, PreparedDynamicElfPublication,
-    PreparedExecutablePublication, executable_container_digest,
-    executable_installation_evidence_digest,
+    PreparedExecutablePublication, PreparedWasmPublication, WasmPublicationReceipt,
+    executable_container_digest, executable_installation_evidence_digest,
 };
 
 pub(crate) fn native_artifact_error(

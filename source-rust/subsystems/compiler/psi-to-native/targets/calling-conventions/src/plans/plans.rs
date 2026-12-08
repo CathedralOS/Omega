@@ -394,6 +394,8 @@ fn evaluate_ordinary_boundary_entry_plan_from_call(
     let initial_regime = match call.policy.architecture() {
         Architecture::X86_64 => MachineRegime::X86Long64,
         Architecture::Aarch64 => MachineRegime::Aarch64A64 { exception_level: 0 },
+        Architecture::Wasm32 => MachineRegime::Wasm32Linear,
+        Architecture::Wasm64 => MachineRegime::Wasm64Linear,
     };
     validate_boundary_entry_plan(
         BoundaryEntryPlan {

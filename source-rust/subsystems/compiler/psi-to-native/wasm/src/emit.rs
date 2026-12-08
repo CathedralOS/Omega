@@ -1,0 +1,762 @@
+//! Top-level `.wasm` emission orchestrator combining layout, imports/exports,
+//! CFG structuring, operation lowering, binary serialization, and mandatory
+//! in-process structural validation.
+
+use std::collections::BTreeSet;
+
+use abstract_operations::{AbstractOperation, AbstractOperationPlan};
+use diagnostics::Diagnostic;
+use provider_admission::AdmittedNativeProviders;
+use semantic_vocabulary::{MachineId, ScalarType, StructuralTypeId};
+use target::{ExecutableImageEmissionRequest, NativeTarget, TargetProfile};
+use terminal_psi::{TargetMachineCallable, TerminalModule};
+
+use crate::wasm::codec::{
+    BlockType, ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Instruction,
+    Limits, MemArg, RefType, TableType, ValType, WasmModule,
+};
+use crate::wasm::lower::{
+    WasmImportPlan, collect_foreign_exports, intern_type_vec, lower_plan_functions,
+};
+use crate::wasm::memory::{
+    GLOBAL_STACK_POINTER, MemoryArena, MemoryLayout, NULL_GUARD_END, WasmLayouts,
+    WasmTypeLayoutKind, align_up,
+};
+use crate::wasm::validate::{ExpectedWasmImport, ValidationContract, validate_wasm_binary};
+
+pub struct WasmEmitRequest<'a> {
+    pub plan: &'a AbstractOperationPlan,
+    pub module: &'a TerminalModule,
+    pub target_profile: TargetProfile,
+    pub native_target: NativeTarget,
+    pub providers: &'a AdmittedNativeProviders<'a>,
+    pub entry_machine: Option<MachineId>,
+    pub image_request: &'a ExecutableImageEmissionRequest,
+    pub emit_name_section: bool,
+    pub product_name: Option<&'a str>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WasmEmittedOutput {
+    pub wasm_bytes: Vec<u8>,
+    pub wit_text: Option<String>,
+    pub is_component: bool,
+    pub expected_imports: Vec<ExpectedWasmImport>,
+    pub exported_symbols: Vec<String>,
+    pub memory_layout: MemoryLayout,
+    pub is_memory64: bool,
+}
+
+/// Emits and structurally validates a complete `.wasm` module for `wasm32` / `wasm64` targets.
+pub fn emit_wasm_module(
+    request: WasmEmitRequest<'_>,
+) -> Result<WasmEmittedOutput, Vec<Diagnostic>> {
+    let target = &request.native_target;
+    let is_memory64 = target.pointer_size == 8;
+    let is_shared = plan_uses_shared_memory(request.plan, request.providers);
+
+    let layouts = WasmLayouts::build(&request.plan.structural_types, target);
+    let mut arena = MemoryArena::new(is_memory64, is_shared, None);
+    let mut types: Vec<FuncType> = Vec::new();
+
+    // 1. Collect explicitly admitted Wasm imports (zero ambient imports).
+    let import_plan = WasmImportPlan::build(request.providers, request.module, target, &mut types)?;
+
+    // Pre-intern all byte sequence literals upfront so `stack_limit` is exact before function lowering.
+    pre_intern_static_constants(request.plan, &mut arena);
+    let layout = arena.finalize_layout();
+
+    // 2. Lower all AbstractFunctions.
+    let (mut functions, fn_metas, table_entries) = lower_plan_functions(
+        request.plan,
+        request.module,
+        request.providers,
+        &import_plan,
+        &layouts,
+        &mut arena,
+        layout.stack_limit,
+        &mut types,
+    )?;
+
+    let imported_count = import_plan.imports.len() as u32;
+    let mut exports = Vec::new();
+    let mut exported_names = BTreeSet::new();
+    let mut exported_symbols = Vec::new();
+
+    exports.push(Export {
+        name: "memory".to_string(),
+        kind: ExportKind::Memory,
+        index: 0,
+    });
+    exported_names.insert("memory".to_string());
+
+    // 3. Emit foreign exports (`ForeignExport::WasmExport` / `SharedLibrary` exports).
+    let foreign_exports = collect_foreign_exports(request.image_request);
+    let is_component_target = request.target_profile == TargetProfile::Wasm32WasiP2;
+    for spec in &foreign_exports {
+        if let Some(meta) = fn_metas.get(&spec.machine_id)
+            && exported_names.insert(spec.export_name.clone())
+        {
+            exports.push(Export {
+                name: spec.export_name.clone(),
+                kind: ExportKind::Func,
+                index: meta.wasm_func_idx,
+            });
+            exported_symbols.push(spec.export_name.clone());
+        }
+    }
+
+    // 4. Synthesize Wasm entry wrapper (`wasi:cli/run@0.2.0#run` for component model,
+    // or `_start` for core WASI / standalone Wasm) when ProgramEntry is present.
+    let is_foreign_shared_library = matches!(
+        request.image_request,
+        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
+    );
+    let entry_machine = if is_foreign_shared_library {
+        None
+    } else {
+        request.entry_machine.or(match request.module.entry {
+            Some(TargetMachineCallable::Machine(mid)) => Some(mid),
+            _ => None,
+        })
+    };
+
+    let mut has_run_export = false;
+    if let Some(entry_mid) = entry_machine
+        && let Some(entry_meta) = fn_metas.get(&entry_mid)
+    {
+        let entry_fn = request
+            .plan
+            .functions
+            .iter()
+            .find(|func| func.machine == entry_mid);
+        if is_component_target {
+            let run_type_idx = intern_type_vec(
+                &mut types,
+                FuncType {
+                    params: Vec::new(),
+                    results: vec![ValType::I32],
+                },
+            );
+            let mut locals = Vec::new();
+            let mut body = Vec::new();
+            emit_entry_call_with_materialized_args(
+                entry_fn,
+                entry_meta,
+                &layouts,
+                is_memory64,
+                &mut locals,
+                &mut body,
+            );
+            if let Some(ret_vt) = entry_meta.sig.results.first() {
+                match ret_vt {
+                    ValType::I32 => {
+                        body.push(Instruction::I32Const(0));
+                        body.push(Instruction::I32Ne);
+                    }
+                    ValType::I64 => {
+                        body.push(Instruction::I64Const(0));
+                        body.push(Instruction::I64Ne);
+                    }
+                    _ => {
+                        body.push(Instruction::Drop);
+                        body.push(Instruction::I32Const(0));
+                    }
+                }
+            } else {
+                body.push(Instruction::I32Const(0));
+            }
+
+            let run_func_idx = imported_count + functions.len() as u32;
+            functions.push(DefinedFunction {
+                type_idx: run_type_idx,
+                name: Some("wasi:cli/run@0.2.0#run".to_string()),
+                locals,
+                body,
+            });
+            if exported_names.insert("wasi:cli/run@0.2.0#run".to_string()) {
+                exports.push(Export {
+                    name: "wasi:cli/run@0.2.0#run".to_string(),
+                    kind: ExportKind::Func,
+                    index: run_func_idx,
+                });
+                exported_symbols.push("wasi:cli/run@0.2.0#run".to_string());
+                has_run_export = true;
+            }
+        } else {
+            let start_type_idx = intern_type_vec(
+                &mut types,
+                FuncType {
+                    params: Vec::new(),
+                    results: Vec::new(),
+                },
+            );
+            let mut locals = Vec::new();
+            let mut body = Vec::new();
+            emit_entry_call_with_materialized_args(
+                entry_fn,
+                entry_meta,
+                &layouts,
+                is_memory64,
+                &mut locals,
+                &mut body,
+            );
+            if let Some(ret_vt) = entry_meta.sig.results.first() {
+                if let Some(proc_exit_idx) = import_plan.proc_exit_func() {
+                    if *ret_vt == ValType::I64 {
+                        body.push(Instruction::I32WrapI64);
+                    }
+                    body.push(Instruction::Call(proc_exit_idx));
+                } else {
+                    match ret_vt {
+                        ValType::I32 => {
+                            body.push(Instruction::If(BlockType::Empty));
+                            body.push(Instruction::Unreachable);
+                            body.push(Instruction::End);
+                        }
+                        ValType::I64 => {
+                            body.push(Instruction::I64Const(0));
+                            body.push(Instruction::I64Ne);
+                            body.push(Instruction::If(BlockType::Empty));
+                            body.push(Instruction::Unreachable);
+                            body.push(Instruction::End);
+                        }
+                        _ => body.push(Instruction::Drop),
+                    }
+                }
+            }
+            let start_func_idx = imported_count + functions.len() as u32;
+            functions.push(DefinedFunction {
+                type_idx: start_type_idx,
+                name: Some("_start".to_string()),
+                locals,
+                body,
+            });
+            if exported_names.insert("_start".to_string()) {
+                exports.push(Export {
+                    name: "_start".to_string(),
+                    kind: ExportKind::Func,
+                    index: start_func_idx,
+                });
+                exported_symbols.push("_start".to_string());
+            }
+        }
+    }
+
+    // 4b. For Wasm32WasiP2 Component Model: synthesize `cabi_realloc` and Canonical ABI WIT adapters.
+    let wit_exports = if is_component_target {
+        let cabi_type_idx = intern_type_vec(
+            &mut types,
+            crate::wasm::component::cabi_realloc::cabi_realloc_func_type(),
+        );
+        let cabi_fn =
+            crate::wasm::component::cabi_realloc::build_cabi_realloc_function(cabi_type_idx);
+        let cabi_func_idx = imported_count + functions.len() as u32;
+        functions.push(cabi_fn);
+        if exported_names.insert("cabi_realloc".to_string()) {
+            exports.push(Export {
+                name: "cabi_realloc".to_string(),
+                kind: ExportKind::Func,
+                index: cabi_func_idx,
+            });
+            exported_symbols.push("cabi_realloc".to_string());
+        }
+        crate::wasm::component::wit::prepare_wit_exports(
+            &foreign_exports,
+            request.plan,
+            request.module,
+            &layouts,
+            &fn_metas,
+            imported_count,
+            cabi_func_idx,
+            layout.stack_limit,
+            is_memory64,
+            &mut types,
+            &mut functions,
+            &mut exports,
+            &mut exported_names,
+        )
+    } else {
+        Vec::new()
+    };
+
+    // 5. Build indirect call table 0 (slot 0 reserved null, 1..=table_entries.len() populated).
+    let mut tables = Vec::new();
+    let mut elements = Vec::new();
+    if !table_entries.is_empty() {
+        let len = (table_entries.len() + 1) as u64;
+        tables.push(TableType {
+            elem_type: RefType::FuncRef,
+            limits: Limits {
+                min: len,
+                max: Some(len),
+                is_memory64: false,
+                is_shared: false,
+            },
+        });
+        elements.push(ElemSegment {
+            table_idx: 0,
+            offset: ConstExpr::i32(1),
+            func_indices: table_entries,
+        });
+    }
+
+    let final_layout = arena.finalize_layout();
+    let start_func_idx = if is_shared {
+        let init_type_idx = intern_type_vec(
+            &mut types,
+            FuncType {
+                params: Vec::new(),
+                results: Vec::new(),
+            },
+        );
+        let flag_addr = arena.shared_init_flag_addr(&final_layout);
+        let passive_targets = arena.passive_segment_targets();
+        let init_body = crate::wasm::atomics::build_shared_memory_init_body(
+            flag_addr,
+            &passive_targets,
+            is_memory64,
+            0,
+        );
+        let func_idx = (import_plan.imports.len() + functions.len()) as u32;
+        functions.push(crate::wasm::codec::module::DefinedFunction {
+            type_idx: init_type_idx,
+            name: Some("__wasm_init_memory".to_owned()),
+            locals: vec![ValType::I32],
+            body: init_body,
+        });
+        Some(func_idx)
+    } else {
+        None
+    };
+
+    let wasm_module = WasmModule {
+        types,
+        imports: import_plan.imports,
+        functions,
+        tables,
+        memories: vec![arena.memory_type(&final_layout)],
+        globals: arena.globals(&final_layout),
+        exports,
+        start: start_func_idx,
+        elements,
+        data: arena.data_segments(),
+        emit_name_section: request.emit_name_section,
+        custom_sections: Vec::new(),
+    };
+
+    let wasm_bytes = wasm_module.encode();
+
+    // 6. Run mandatory in-process structural binary validator before returning!
+    let contract = ValidationContract {
+        expect_memory64: is_memory64,
+        expected_imports: import_plan.expected_imports.clone(),
+    };
+    validate_wasm_binary(&wasm_bytes, &contract).map_err(|err| {
+        vec![Diagnostic::error(format!(
+            "internal wasm validator rejected emitted module: {err}"
+        ))]
+    })?;
+
+    if is_component_target {
+        let package_name = request.product_name.unwrap_or("omega-component");
+        let component_out = crate::wasm::component::emit_component_and_wit(
+            &wasm_bytes,
+            &wasm_module.imports,
+            &wasm_module.types,
+            package_name,
+            has_run_export,
+            &wit_exports,
+            true,
+        )
+        .map_err(|err| {
+            vec![Diagnostic::error(format!(
+                "wasm component emission failed: {err}"
+            ))]
+        })?;
+
+        let mut allowed_component_imports: BTreeSet<String> =
+            crate::wasm::component::wasi_p2::collect_required_interfaces(&wasm_module.imports)
+                .into_iter()
+                .map(|iface| iface.interface_name().to_owned())
+                .collect();
+        for imp in &wasm_module.imports {
+            if imp.module != crate::wasm::component::OMEGA_CABI_MEM_MODULE
+                && crate::wasm::component::wasi_p2::WasiP2Interface::from_module_name(&imp.module)
+                    .is_none()
+            {
+                allowed_component_imports.insert(crate::wasm::component::wit::to_kebab_ident(
+                    &imp.module,
+                    "custom",
+                ));
+            }
+        }
+        let comp_contract = crate::wasm::validate::ComponentValidationContract {
+            expect_memory64: is_memory64,
+            expected_core_imports: import_plan.expected_imports.clone(),
+            allowed_component_imports,
+            require_exact_component_imports: true,
+        };
+        crate::wasm::validate::validate_wasm_component_binary(
+            &component_out.component_bytes,
+            &comp_contract,
+        )
+        .map_err(|err| {
+            vec![Diagnostic::error(format!(
+                "internal wasm component validator rejected emitted component: {err}"
+            ))]
+        })?;
+
+        return Ok(WasmEmittedOutput {
+            wasm_bytes: component_out.component_bytes,
+            wit_text: Some(component_out.wit_text),
+            is_component: true,
+            expected_imports: import_plan.expected_imports,
+            exported_symbols,
+            memory_layout: final_layout,
+            is_memory64,
+        });
+    }
+
+    Ok(WasmEmittedOutput {
+        wasm_bytes,
+        wit_text: None,
+        is_component: false,
+        expected_imports: import_plan.expected_imports,
+        exported_symbols,
+        memory_layout: final_layout,
+        is_memory64,
+    })
+}
+
+fn plan_uses_shared_memory(
+    plan: &AbstractOperationPlan,
+    providers: &AdmittedNativeProviders<'_>,
+) -> bool {
+    let uses_atomic_builtin = providers.settlements.iter().any(|settlement| {
+        matches!(
+            settlement.execution,
+            provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin)
+                if matches!(
+                    builtin.execution(),
+                    target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32
+                        | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64
+                        | target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify
+                )
+        )
+    });
+    if uses_atomic_builtin {
+        return true;
+    }
+    plan.functions.iter().any(|func| {
+        func.blocks.iter().any(|blk| {
+            blk.operations
+                .iter()
+                .any(|op| matches!(op, AbstractOperation::AtomicEvent { .. }))
+        })
+    })
+}
+
+fn pre_intern_static_constants(plan: &AbstractOperationPlan, arena: &mut MemoryArena) {
+    for func in &plan.functions {
+        for blk in &func.blocks {
+            for op in &blk.operations {
+                if let AbstractOperation::EstablishByteSequenceLiteral { bytes, .. } = op {
+                    arena.intern_static(bytes, 1);
+                }
+            }
+        }
+    }
+}
+
+fn emit_entry_call_with_materialized_args(
+    entry_fn: Option<&abstract_operations::AbstractFunction>,
+    entry_meta: &crate::wasm::lower::CompiledFunctionMeta,
+    layouts: &WasmLayouts,
+    is_memory64: bool,
+    locals: &mut Vec<ValType>,
+    body: &mut Vec<Instruction>,
+) {
+    let scalar_count = entry_fn.map_or(0, |f| f.parameters.len());
+    let struct_types: Vec<StructuralTypeId> = entry_fn
+        .map(|f| {
+            f.structural_parameters
+                .iter()
+                .map(|sp| sp.structural_type)
+                .collect()
+        })
+        .unwrap_or_default();
+    emit_entry_call_with_materialized_params(
+        scalar_count,
+        &struct_types,
+        entry_meta,
+        layouts,
+        is_memory64,
+        locals,
+        body,
+    );
+}
+
+fn emit_entry_call_with_materialized_params(
+    scalar_count: usize,
+    struct_types: &[StructuralTypeId],
+    entry_meta: &crate::wasm::lower::CompiledFunctionMeta,
+    layouts: &WasmLayouts,
+    is_memory64: bool,
+    locals: &mut Vec<ValType>,
+    body: &mut Vec<Instruction>,
+) {
+    let addr_ty = if is_memory64 {
+        ValType::I64
+    } else {
+        ValType::I32
+    };
+
+    struct MaterializedSlot {
+        offset: u64,
+        size: u64,
+        init_extent_base: bool,
+    }
+
+    let mut slots: Vec<MaterializedSlot> = Vec::new();
+    let mut cursor = 0u64;
+    for &structural_type in struct_types {
+        let layout = layouts.get(structural_type);
+        let align = layout.map_or(8, |l| l.align).max(8);
+        let size = align_up(layout.map_or(16, |l| l.size).max(8), 8);
+        cursor = align_up(cursor, align);
+        let init_extent_base = layout.is_some_and(|l| match &l.kind {
+            WasmTypeLayoutKind::Record { fields } => {
+                let first_is_addr = fields.first().is_some_and(|f| match &f.field_type {
+                    terminal_psi::StructuralFieldType::Scalar(ScalarType::Integer(it)) => {
+                        it.is_address()
+                    }
+                    terminal_psi::StructuralFieldType::RefinedScalar(r) => {
+                        matches!(r.carrier(), ScalarType::Integer(it) if it.is_address())
+                    }
+                    _ => false,
+                });
+                fields.len() == 2
+                    && fields[0].offset == 0
+                    && first_is_addr
+                    && fields[1].offset == 8
+                    && fields[1].size == 8
+            }
+            _ => false,
+        });
+        slots.push(MaterializedSlot {
+            offset: cursor,
+            size,
+            init_extent_base,
+        });
+        cursor += size;
+    }
+
+    // Reserve any trailing non-scalar ABI parameters (e.g. `sret` output buffer).
+    let covered_params = scalar_count + struct_types.len();
+    for param_ty in entry_meta.sig.params.iter().skip(covered_params) {
+        if *param_ty == addr_ty {
+            cursor = align_up(cursor, 8);
+            let size = align_up(entry_meta.sret_size.unwrap_or(16).max(8), 8);
+            slots.push(MaterializedSlot {
+                offset: cursor,
+                size,
+                init_extent_base: false,
+            });
+            cursor += size;
+        }
+    }
+
+    let frame_bytes = align_up(cursor, 16);
+    let frame_local = if frame_bytes > 0 {
+        let idx = locals.len() as u32;
+        locals.push(addr_ty);
+        body.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
+        if is_memory64 {
+            body.push(Instruction::I64Const(frame_bytes as i64));
+            body.push(Instruction::I64Sub);
+        } else {
+            body.push(Instruction::I32Const(frame_bytes as i32));
+            body.push(Instruction::I32Sub);
+        }
+        body.push(Instruction::LocalTee(idx));
+        body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
+
+        for slot in &slots {
+            let mut off = 0u64;
+            while off < slot.size {
+                body.push(Instruction::LocalGet(idx));
+                body.push(Instruction::I64Const(0));
+                body.push(Instruction::I64Store(MemArg::new(8, slot.offset + off)));
+                off += 8;
+            }
+            if slot.init_extent_base {
+                body.push(Instruction::LocalGet(idx));
+                if is_memory64 {
+                    body.push(Instruction::I64Const(NULL_GUARD_END as i64));
+                    body.push(Instruction::I64Store(MemArg::new(8, slot.offset)));
+                } else {
+                    body.push(Instruction::I32Const(NULL_GUARD_END as i32));
+                    body.push(Instruction::I32Store(MemArg::new(4, slot.offset)));
+                }
+            }
+        }
+        Some(idx)
+    } else {
+        None
+    };
+
+    for (param_idx, param_ty) in entry_meta.sig.params.iter().enumerate() {
+        if param_idx < scalar_count {
+            match param_ty {
+                ValType::I32 => body.push(Instruction::I32Const(0)),
+                ValType::I64 => body.push(Instruction::I64Const(0)),
+                ValType::F32 => body.push(Instruction::F32Const(0)),
+                ValType::F64 => body.push(Instruction::F64Const(0)),
+                _ => body.push(Instruction::I32Const(0)),
+            }
+        } else if let Some(frame_idx) = frame_local
+            && let Some(slot) = slots.get(param_idx - scalar_count)
+        {
+            body.push(Instruction::LocalGet(frame_idx));
+            if slot.offset > 0 {
+                if is_memory64 {
+                    body.push(Instruction::I64Const(slot.offset as i64));
+                    body.push(Instruction::I64Add);
+                } else {
+                    body.push(Instruction::I32Const(slot.offset as i32));
+                    body.push(Instruction::I32Add);
+                }
+            }
+        } else {
+            match param_ty {
+                ValType::I32 => body.push(Instruction::I32Const(0)),
+                ValType::I64 => body.push(Instruction::I64Const(0)),
+                ValType::F32 => body.push(Instruction::F32Const(0)),
+                ValType::F64 => body.push(Instruction::F64Const(0)),
+                _ => body.push(Instruction::I32Const(0)),
+            }
+        }
+    }
+
+    body.push(Instruction::Call(entry_meta.wasm_func_idx));
+
+    if let Some(frame_idx) = frame_local {
+        body.push(Instruction::LocalGet(frame_idx));
+        if is_memory64 {
+            body.push(Instruction::I64Const(frame_bytes as i64));
+            body.push(Instruction::I64Add);
+        } else {
+            body.push(Instruction::I32Const(frame_bytes as i32));
+            body.push(Instruction::I32Add);
+        }
+        body.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::lower::CompiledFunctionMeta;
+    use crate::wasm::memory::{WasmFieldLayout, WasmTypeLayout};
+    use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
+    use target::NativeTarget;
+    use terminal_psi::StructuralFieldType;
+
+    #[test]
+    fn entry_wrapper_materializes_non_null_extents_for_wasm32_and_wasm64() {
+        let extent_ty = StructuralTypeId::new(1).expect("valid id");
+        let f0 = StructuralFieldId::new(1).expect("valid field");
+        let f1 = StructuralFieldId::new(2).expect("valid field");
+        let addr_int = IntegerType::address(64).expect("address int");
+        let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 int");
+
+        for (target, is_mem64) in [
+            (NativeTarget::wasm32_wasi(), false),
+            (NativeTarget::wasm64_wasi(), true),
+        ] {
+            let mut layouts = WasmLayouts::build(&[], &target);
+            layouts.insert_test_layout(WasmTypeLayout {
+                id: extent_ty,
+                size: 16,
+                align: 8,
+                kind: WasmTypeLayoutKind::Record {
+                    fields: vec![
+                        WasmFieldLayout {
+                            id: f0,
+                            offset: 0,
+                            size: layouts.pointer_size,
+                            align: layouts.pointer_align,
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(addr_int)),
+                        },
+                        WasmFieldLayout {
+                            id: f1,
+                            offset: 8,
+                            size: 8,
+                            align: 8,
+                            field_type: StructuralFieldType::Scalar(ScalarType::Integer(u64_int)),
+                        },
+                    ],
+                },
+            });
+            let addr_ty = if is_mem64 { ValType::I64 } else { ValType::I32 };
+            let entry_meta = CompiledFunctionMeta {
+                machine_id: MachineId::new(10).expect("valid machine id"),
+                wasm_func_idx: 0,
+                type_idx: 0,
+                sig: FuncType {
+                    params: vec![addr_ty, addr_ty],
+                    results: Vec::new(),
+                },
+                sret_size: None,
+                result_scalar: None,
+            };
+            let mut locals = Vec::new();
+            let mut body = Vec::new();
+            emit_entry_call_with_materialized_params(
+                0,
+                &[extent_ty, extent_ty],
+                &entry_meta,
+                &layouts,
+                is_mem64,
+                &mut locals,
+                &mut body,
+            );
+            assert_eq!(locals, vec![addr_ty]);
+            assert!(
+                body.contains(&if is_mem64 {
+                    Instruction::I64Const(NULL_GUARD_END as i64)
+                } else {
+                    Instruction::I32Const(NULL_GUARD_END as i32)
+                }),
+                "Extent.base must be initialized to NULL_GUARD_END (0x0400)"
+            );
+            let call_pos = body
+                .iter()
+                .position(|i| matches!(i, Instruction::Call(0)))
+                .expect("entry call present");
+            let expected_add = if is_mem64 {
+                Instruction::I64Add
+            } else {
+                Instruction::I32Add
+            };
+            assert_eq!(body[call_pos - 1], expected_add);
+            assert_eq!(body[call_pos - 4], Instruction::LocalGet(0));
+            assert!(
+                !body[..call_pos].iter().any(|ins| matches!(
+                    ins,
+                    Instruction::I32Const(0) | Instruction::I64Const(0)
+                ) && matches!(
+                    body[call_pos - 1],
+                    Instruction::I32Const(0) | Instruction::I64Const(0)
+                )),
+                "Extent pointers passed to entry must never be 0"
+            );
+            assert_eq!(
+                body.last(),
+                Some(&Instruction::GlobalSet(GLOBAL_STACK_POINTER)),
+                "wrapper must restore $__stack_pointer after calling entry"
+            );
+        }
+    }
+}

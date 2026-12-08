@@ -145,6 +145,10 @@ pub(in crate::encoding::recovery) fn locator(
             install_name: reader.bytes()?,
             symbol: reader.bytes()?,
         },
+        4 => PackageReviewForeignLocator::WasmImport {
+            module: reader.bytes()?,
+            name: reader.bytes()?,
+        },
     }))
 }
 

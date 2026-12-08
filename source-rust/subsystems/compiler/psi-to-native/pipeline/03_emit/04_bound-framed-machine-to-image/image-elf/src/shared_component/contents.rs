@@ -413,6 +413,9 @@ fn emit_shared_entries(
     let relative_kind = match image.target.architecture {
         Architecture::X86_64 => 8u64,
         Architecture::Aarch64 => 1027u64,
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(invalid("ELF shared component cannot target WebAssembly"));
+        }
     };
     for (index, reloc) in data_relatives.iter().enumerate() {
         let entry_offset = rela_dyn_offset + index * 24;
@@ -449,6 +452,9 @@ fn emit_shared_entries(
         let kind = match image.target.architecture {
             Architecture::X86_64 => 7,
             Architecture::Aarch64 => 1026,
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                return Err(invalid("ELF shared component cannot target WebAssembly"));
+            }
         };
         put64(
             &mut output,
@@ -701,6 +707,9 @@ fn emit_procedure(
             {
                 put32(bytes, index * 4, instruction);
             }
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(invalid("ELF shared component cannot target WebAssembly"));
         }
     }
     Ok(())

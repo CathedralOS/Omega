@@ -15,11 +15,13 @@ dependency requests were joined by the coordinator (`source_join`), settles
 filesystem observations and build logs, and assembles `ComputedBuildConfig`.
 */
 
-use crate::build_execution::{AdmittedBuildProgram, BuildConfig, ComputedBuildConfig, ReturnedBuild};
-use package_compilation::build_declarations::BuildRequest;
+use crate::build_execution::{
+    AdmittedBuildProgram, BuildConfig, ComputedBuildConfig, ReturnedBuild,
+};
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use diagnostics::Diagnostic;
+use package_compilation::build_declarations::BuildRequest;
 use std::sync::Arc;
 
 pub struct PreparedBuildExecution {
@@ -29,7 +31,8 @@ pub struct PreparedBuildExecution {
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<source_compiler::publication::ProducedTerminalProgram>,
     accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-    providers: Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
+    providers:
+        Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: build_model::accounting::EvaluationInvocationAccount,
     machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
@@ -101,7 +104,9 @@ impl PreparedBuildExecution {
         })
     }
 
-    pub fn host(&mut self) -> Result<Arc<crate::build_execution::TerminalBuildHost>, Vec<Diagnostic>> {
+    pub fn host(
+        &mut self,
+    ) -> Result<Arc<crate::build_execution::TerminalBuildHost>, Vec<Diagnostic>> {
         if self.host_issued {
             return Err(self.refuse("Build invocation already issued its execution host"));
         }
@@ -287,7 +292,9 @@ impl PreparedBuildExecution {
 /// made, described for its refusal. Provider selections and `Build::bind_native`
 /// choose implementations for the executable product, which
 /// artifact-only mode never builds.
-fn executable_selection_in_artifact_only(completed: &crate::build_execution::ReturnedBuild) -> Option<&'static str> {
+fn executable_selection_in_artifact_only(
+    completed: &crate::build_execution::ReturnedBuild,
+) -> Option<&'static str> {
     use source_compiler::representations::declaration_selection::BuildOperation;
     if !completed.root_bindings.is_empty() {
         return Some("artifact-only Build cannot bind executable entries");
@@ -350,6 +357,13 @@ fn validate_native_exports(
             ) | (
                 ForeignExportCandidate::MachOSymbol { .. },
                 ProductTarget::MacosArm64 | ProductTarget::MacosX86_64,
+            ) | (
+                ForeignExportCandidate::WasmExport { .. },
+                ProductTarget::Wasm32Wasi
+                    | ProductTarget::Wasm32Freestanding
+                    | ProductTarget::Wasm32WasiP2
+                    | ProductTarget::Wasm64Wasi
+                    | ProductTarget::Wasm64Freestanding,
             )
         );
         if !target_ok {
@@ -367,6 +381,12 @@ fn validate_native_exports(
             ForeignExportCandidate::PeByOrdinal { .. } => None,
             ForeignExportCandidate::ElfVersioned { symbol, .. }
             | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
+            ForeignExportCandidate::WasmExport { name } => {
+                if std::str::from_utf8(name).is_err() {
+                    return Err("Build::export_native WasmExport name must be valid UTF-8".into());
+                }
+                Some(name.as_slice())
+            }
         };
         let current_ordinal = match &export.locator {
             ForeignExportCandidate::PeByOrdinal { ordinal, .. } => Some(*ordinal),
@@ -384,6 +404,7 @@ fn validate_native_exports(
                 ForeignExportCandidate::PeByOrdinal { .. } => None,
                 ForeignExportCandidate::ElfVersioned { symbol, .. }
                 | ForeignExportCandidate::MachOSymbol { symbol, .. } => Some(symbol.as_slice()),
+                ForeignExportCandidate::WasmExport { name } => Some(name.as_slice()),
             };
             if current_name.is_some() && current_name == prior_name {
                 return Err(format!(

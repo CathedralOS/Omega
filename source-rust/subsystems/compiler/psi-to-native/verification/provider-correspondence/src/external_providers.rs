@@ -205,7 +205,7 @@ fn sealed_native_execution(
     target: &str,
 ) -> Result<CompilerIntrinsicExecutionIdentity, String> {
     use CompilerIntrinsicExecutionIdentity as Execution;
-    use language_core::sealed_intrinsics::{FixedImageOperation, HostedOperation};
+    use language_core::sealed_intrinsics::{FixedImageOperation, HostedOperation, WasmOperation};
     use terminal_psi::TerminalSealedNativeIntrinsic;
     Ok(match meaning {
         TerminalSealedNativeIntrinsic::Hosted(operation) => {
@@ -231,6 +231,21 @@ fn sealed_native_execution(
                 FixedImageOperation::ProgramStorageEntry => Execution::ProgramStorageEntry,
                 FixedImageOperation::ProgramImageRetainedSuffixStart => {
                     Execution::ProgramImageRetainedSuffixStart
+                }
+            }
+        }
+        TerminalSealedNativeIntrinsic::Wasm(operation) => {
+            if !WasmOperation::is_wasm_target(target) {
+                return Err("Wasm intrinsic belongs to WebAssembly targets".into());
+            }
+            match operation {
+                WasmOperation::MemoryGrow => Execution::WasmMemoryGrow,
+                WasmOperation::AtomicWait32 => Execution::WasmAtomicWait32,
+                WasmOperation::AtomicWait64 | WasmOperation::AtomicCellWait64 => {
+                    Execution::WasmAtomicWait64
+                }
+                WasmOperation::AtomicNotify | WasmOperation::AtomicCellNotify => {
+                    Execution::WasmAtomicNotify
                 }
             }
         }
@@ -298,7 +313,7 @@ pub fn selected_sealed_native_provider<'a>(
 #[cfg(test)]
 mod sealed_execution_tests {
     use super::{reconcile_sealed_execution, sealed_native_execution};
-    use language_core::sealed_intrinsics::{FixedImageOperation, HostedOperation};
+    use language_core::sealed_intrinsics::{FixedImageOperation, HostedOperation, WasmOperation};
     use native_intrinsics::CompilerIntrinsicExecutionIdentity as Execution;
     use terminal_psi::TerminalSealedNativeIntrinsic as Meaning;
 
@@ -354,6 +369,25 @@ mod sealed_execution_tests {
                     "{hosted}"
                 );
             }
+        }
+        for (operation, execution) in [
+            (WasmOperation::MemoryGrow, Execution::WasmMemoryGrow),
+            (WasmOperation::AtomicWait32, Execution::WasmAtomicWait32),
+            (WasmOperation::AtomicWait64, Execution::WasmAtomicWait64),
+            (WasmOperation::AtomicNotify, Execution::WasmAtomicNotify),
+            (WasmOperation::AtomicCellWait64, Execution::WasmAtomicWait64),
+            (WasmOperation::AtomicCellNotify, Execution::WasmAtomicNotify),
+        ] {
+            let meaning = Meaning::Wasm(operation);
+            assert_eq!(
+                sealed_native_execution(meaning, "wasm32_wasi").unwrap(),
+                execution
+            );
+            assert_eq!(
+                sealed_native_execution(meaning, "wasm64_freestanding").unwrap(),
+                execution
+            );
+            assert!(sealed_native_execution(meaning, "linux_x86_64").is_err());
         }
     }
 }

@@ -22,6 +22,7 @@ fn decoded_home(target: NativeTarget, bytes: &[u8]) -> Option<u32> {
         Architecture::Aarch64 => {
             target_aarch64::inspection::decode_aarch64_selected_hosted_read_byte(target, bytes)
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 

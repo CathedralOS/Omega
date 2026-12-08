@@ -44,14 +44,18 @@ impl ProgramEntryPhysicalContractPlan {
                 "physical {physical_requirement} entry contract requires a target declaration with the package's authored physical calling convention"
             ));
         }
-        let (expected_policy, parameter_count) = (arrival.policy(), arrival.parameter_count());
+        let (expected_policy, parameter_count, expects_result) = (
+            arrival.policy(),
+            arrival.parameter_count(),
+            arrival.expects_result(),
+        );
         let guaranteed_entry_stack = arrival.guaranteed_entry_stack(target_slot.owner)?;
         if requirement_identity.is_empty()
             || parameter_type_identities.len() != parameter_count
             || parameter_type_identities
                 .iter()
                 .any(|identity| identity.is_empty())
-            || result_type_identity.is_empty()
+            || result_type_identity.is_empty() == expects_result
             || calling_plan_report_fingerprint == 0
         {
             return Err(format!(
@@ -60,10 +64,11 @@ impl ProgramEntryPhysicalContractPlan {
         }
         if boundary_entry_plan.call.policy != expected_policy
             || boundary_entry_plan.call.parameters.len() != parameter_count
-            || boundary_entry_plan.call.result.is_none()
+            || boundary_entry_plan.call.result.is_some() != expects_result
         {
             return Err(format!(
-                "physical {physical_requirement} entry contract does not realize {parameter_count} {expected_policy:?} inputs and one result"
+                "physical {physical_requirement} entry contract does not realize {parameter_count} {expected_policy:?} inputs and {} result",
+                if expects_result { "one" } else { "no" },
             ));
         }
         let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();

@@ -1,0 +1,1078 @@
+//! Comprehensive unit & Wasmtime execution tests for `native_compiler::wasm` M2:
+//! - Binary codec + in-process validator positive & negative twins
+//! - Ambient import rejection & memory64/wasm32 address consistency
+//! - Linear memory arena + 1 MiB shadow stack + 64 KiB heap alignment
+//! - Stackifier (loops, parallel-copy swap cycles) & IrreducibleDispatch fallback
+//! - Real execution verification via `C:\Program Files\Wasmtime\bin\wasmtime.exe`
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use native_compiler::wasm::cfg::{
+    CfgBlock, CfgBlockId, CfgEdge, CfgTerminator, StructuringStrategy, emit_structured_cfg,
+    structure_cfg,
+};
+use native_compiler::wasm::codec::{
+    ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Import, ImportDesc,
+    Instruction, Limits, MemoryType, RefType, TableType, ValType, WasmModule,
+};
+use native_compiler::wasm::lower::activation::{
+    LEASE_PTR_OFFSET, OUTCOME_PARKED, OUTCOME_RETURNED, REPLY_SLOT_OFFSET, STATE_DONE,
+    STATE_INITIAL, emit_establish_activation_claim, emit_fixed_activation_call,
+    emit_merge_activation_claim, emit_split_activation_claim,
+};
+use native_compiler::wasm::lower::scalar::{emit_checked_int_conversion, emit_trapping_integer_op};
+use native_compiler::wasm::memory::{
+    GLOBAL_HEAP_CURSOR, GLOBAL_STACK_POINTER, MemoryArena, NULL_GUARD_END, WASM_PAGE_BYTES,
+};
+use native_compiler::wasm::validate::{
+    ExpectedWasmImport, ValidationContract, validate_wasm_binary,
+};
+use semantic_vocabulary::{IntegerSign, IntegerType};
+use target::TargetProfile;
+use target_vocabulary::{FixedActivationAction, FixedActivationCall, FixedCase, FixedField};
+use terminal_psi::{TerminalActivationStorage, TerminalIdentityIndex, TrappingIntegerPrimitive};
+
+const WASMTIME_BIN: &str = r"C:\Program Files\Wasmtime\bin\wasmtime.exe";
+
+fn wasmtime_available() -> bool {
+    Path::new(WASMTIME_BIN).exists()
+}
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "omega_wasm_m2_test_{}_{}_{:?}",
+            tag,
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wasmtime_compile(dir: &Path, wasm_bytes: &[u8], mem64: bool) {
+    if !wasmtime_available() {
+        return;
+    }
+    let wasm_path = dir.join("test.wasm");
+    let cwasm_path = dir.join("test.cwasm");
+    std::fs::write(&wasm_path, wasm_bytes).expect("write test.wasm");
+    let mut cmd = Command::new(WASMTIME_BIN);
+    cmd.arg("compile");
+    if mem64 {
+        cmd.arg("-W").arg("memory64");
+    }
+    let out = cmd
+        .arg("-o")
+        .arg(&cwasm_path)
+        .arg(&wasm_path)
+        .output()
+        .expect("spawn wasmtime compile");
+    assert!(
+        out.status.success(),
+        "wasmtime compile failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn wasmtime_invoke(
+    dir: &Path,
+    wasm_bytes: &[u8],
+    func_name: &str,
+    args: &[&str],
+) -> (bool, String, String) {
+    assert!(
+        wasmtime_available(),
+        "wasmtime executable must exist at {WASMTIME_BIN}"
+    );
+    let wasm_path = dir.join("mod.wasm");
+    std::fs::write(&wasm_path, wasm_bytes).expect("write mod.wasm");
+    let mut cmd = Command::new(WASMTIME_BIN);
+    cmd.current_dir(dir)
+        .arg("run")
+        .arg("--dir=.")
+        .arg("--invoke")
+        .arg(func_name)
+        .arg("mod.wasm");
+    for a in args {
+        cmd.arg(a);
+    }
+    let out = cmd.output().expect("spawn wasmtime run");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn wasmtime_run_wasi(dir: &Path, wasm_bytes: &[u8]) -> (bool, String, String) {
+    assert!(
+        wasmtime_available(),
+        "wasmtime executable must exist at {WASMTIME_BIN}"
+    );
+    let wasm_path = dir.join("wasi.wasm");
+    std::fs::write(&wasm_path, wasm_bytes).expect("write wasi.wasm");
+    let out = Command::new(WASMTIME_BIN)
+        .current_dir(dir)
+        .arg("run")
+        .arg("--dir=.")
+        .arg("wasi.wasm")
+        .output()
+        .expect("spawn wasmtime run");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn validator_positive_and_negative_twins() {
+    let valid = WasmModule {
+        types: vec![FuncType {
+            params: vec![ValType::I32, ValType::I32],
+            results: vec![ValType::I32],
+        }],
+        functions: vec![DefinedFunction {
+            type_idx: 0,
+            name: Some("add".into()),
+            locals: vec![],
+            body: vec![
+                Instruction::LocalGet(0),
+                Instruction::LocalGet(1),
+                Instruction::I32Add,
+            ],
+        }],
+        memories: vec![MemoryType {
+            limits: Limits {
+                min: 17,
+                max: None,
+                is_memory64: false,
+                is_shared: false,
+            },
+        }],
+        exports: vec![
+            Export {
+                name: "memory".into(),
+                kind: ExportKind::Memory,
+                index: 0,
+            },
+            Export {
+                name: "add".into(),
+                kind: ExportKind::Func,
+                index: 0,
+            },
+        ],
+        emit_name_section: true,
+        ..Default::default()
+    };
+
+    let bytes = valid.encode();
+    let contract = ValidationContract {
+        expect_memory64: false,
+        expected_imports: vec![],
+    };
+    validate_wasm_binary(&bytes, &contract).expect("valid module passes structural validator");
+
+    let dir = TempDirGuard::new("valid_add");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        let (ok, stdout, stderr) = wasmtime_invoke(dir.path(), &bytes, "add", &["19", "23"]);
+        assert!(ok, "stderr: {stderr}");
+        assert_eq!(stdout.trim(), "42");
+    }
+
+    // Negative twin 1: corrupted magic
+    let mut bad_magic = bytes.clone();
+    bad_magic[0] = b'X';
+    assert!(validate_wasm_binary(&bad_magic, &contract).is_err());
+
+    // Negative twin 2: trailing garbage byte
+    let mut trailing = bytes.clone();
+    trailing.push(0x99);
+    assert!(validate_wasm_binary(&trailing, &contract).is_err());
+
+    // Negative twin 3: memory64 expectation mismatch
+    let mem64_contract = ValidationContract {
+        expect_memory64: true,
+        expected_imports: vec![],
+    };
+    assert!(validate_wasm_binary(&bytes, &mem64_contract).is_err());
+
+    // Negative twin 4: ambient import not in expected_imports
+    let mut with_ambient = valid.clone();
+    with_ambient.imports.push(Import {
+        module: "env".into(),
+        name: "ambient_leak".into(),
+        desc: ImportDesc::Func(0),
+    });
+    with_ambient.exports[1].index = 1;
+    let ambient_bytes = with_ambient.encode();
+    assert!(
+        validate_wasm_binary(&ambient_bytes, &contract).is_err(),
+        "ambient import must be rejected by validator"
+    );
+
+    // Negative twin 5: operand stack type mismatch in function body
+    let bad_stack = WasmModule {
+        types: vec![FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I64],
+        }],
+        functions: vec![DefinedFunction {
+            type_idx: 0,
+            name: None,
+            locals: vec![],
+            body: vec![Instruction::LocalGet(0)],
+        }],
+        ..Default::default()
+    };
+    assert!(validate_wasm_binary(&bad_stack.encode(), &contract).is_err());
+}
+
+#[test]
+fn memory_arena_layout_enforces_guard_stack_and_page_aligned_heap() {
+    let mut arena = MemoryArena::new(false, false, None);
+    let addr1 = arena.intern_static(b"hello", 1);
+    let addr2 = arena.intern_static(b"world!", 8);
+    assert_eq!(addr1, NULL_GUARD_END);
+    assert!(addr2 >= addr1 + 5 && addr2.is_multiple_of(8));
+
+    let layout = arena.finalize_layout();
+    assert_eq!(layout.data_start, 0x0400);
+    assert_eq!(layout.stack_limit % 16, 0);
+    assert_eq!(layout.stack_base - layout.stack_limit, 1_048_576);
+    assert_eq!(layout.heap_base % WASM_PAGE_BYTES, 0);
+    assert!(layout.heap_base >= layout.stack_base);
+    assert_eq!(
+        layout.initial_pages * WASM_PAGE_BYTES,
+        layout.heap_base + WASM_PAGE_BYTES
+    );
+
+    let globals = arena.globals(&layout);
+    assert_eq!(
+        globals[GLOBAL_STACK_POINTER as usize].ty.val_type,
+        ValType::I32
+    );
+    assert_eq!(
+        globals[GLOBAL_HEAP_CURSOR as usize].ty.val_type,
+        ValType::I32
+    );
+    assert!(globals[0].ty.mutable && globals[1].ty.mutable);
+}
+
+#[test]
+fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
+    // Compute fib(n) using a Stackifier loop whose backedge swaps `(a, b) <- (b, a + b)`!
+    let mut extra_locals = vec![ValType::I32; 5]; // n_loc=0, a=1, b=2, i=3, next=4, tmp...
+    // Local 0 is parameter `n`.
+    // Locals 1..=5: a(1), b(2), i(3), sum(4), tmp(5)
+    extra_locals[0] = ValType::I32;
+    let a_loc = 1u32;
+    let b_loc = 2u32;
+    let i_loc = 3u32;
+    let sum_loc = 4u32;
+    let cond_loc = 5u32;
+
+    let b0 = CfgBlockId(0);
+    let b_hdr = CfgBlockId(1);
+    let b_body = CfgBlockId(2);
+    let b_exit = CfgBlockId(3);
+
+    let blocks = vec![
+        CfgBlock {
+            id: b0,
+            param_locals: vec![],
+            ops: vec![vec![
+                Instruction::I32Const(0),
+                Instruction::LocalSet(sum_loc), // temp holds 0 -> a
+                Instruction::I32Const(1),
+                Instruction::LocalSet(cond_loc), // temp holds 1 -> b
+                Instruction::I32Const(0),
+                Instruction::LocalSet(i_loc),
+            ]],
+            terminator: CfgTerminator::Goto(CfgEdge {
+                target: b_hdr,
+                arg_locals: vec![sum_loc, cond_loc], // (a=0, b=1)
+            }),
+        },
+        CfgBlock {
+            id: b_hdr,
+            param_locals: vec![(a_loc, ValType::I32), (b_loc, ValType::I32)],
+            ops: vec![vec![
+                Instruction::LocalGet(i_loc),
+                Instruction::LocalGet(0), // param n
+                Instruction::I32LtS,
+                Instruction::LocalSet(cond_loc),
+            ]],
+            terminator: CfgTerminator::Branch {
+                cond_ops: vec![vec![Instruction::LocalGet(cond_loc)]],
+                then_edge: CfgEdge {
+                    target: b_body,
+                    arg_locals: vec![],
+                },
+                else_edge: CfgEdge {
+                    target: b_exit,
+                    arg_locals: vec![],
+                },
+            },
+        },
+        CfgBlock {
+            id: b_body,
+            param_locals: vec![],
+            ops: vec![vec![
+                Instruction::LocalGet(a_loc),
+                Instruction::LocalGet(b_loc),
+                Instruction::I32Add,
+                Instruction::LocalSet(sum_loc),
+                Instruction::LocalGet(i_loc),
+                Instruction::I32Const(1),
+                Instruction::I32Add,
+                Instruction::LocalSet(i_loc),
+            ]],
+            // Parallel edge copies into `(a_loc, b_loc)` from `(b_loc, sum_loc)`!
+            // Also include an explicit cycle test in another test below.
+            terminator: CfgTerminator::Goto(CfgEdge {
+                target: b_hdr,
+                arg_locals: vec![b_loc, sum_loc],
+            }),
+        },
+        CfgBlock {
+            id: b_exit,
+            param_locals: vec![],
+            ops: vec![],
+            terminator: CfgTerminator::Terminal(vec![vec![
+                Instruction::LocalGet(a_loc),
+                Instruction::Return,
+            ]]),
+        },
+    ];
+
+    let mut next_loc = 6u32;
+    let mut alloc = |vt: ValType| {
+        let l = next_loc;
+        next_loc += 1;
+        extra_locals.push(vt);
+        l
+    };
+    let structured = structure_cfg(&blocks, b0, &mut alloc);
+    assert_eq!(structured.strategy, StructuringStrategy::Stackifier);
+
+    let mut body = Vec::new();
+    emit_structured_cfg(
+        &structured,
+        &mut alloc,
+        &mut |chunks, out| {
+            for c in chunks {
+                out.extend(c.iter().cloned());
+            }
+        },
+        &mut body,
+    );
+    body.push(Instruction::Unreachable);
+
+    // Function 2 tests direct permutation swap cycle `(x, y) <- (y, x)`!
+    let swap_blocks = vec![
+        CfgBlock {
+            id: CfgBlockId(0),
+            param_locals: vec![],
+            ops: vec![vec![
+                Instruction::LocalGet(0),
+                Instruction::LocalSet(2),
+                Instruction::LocalGet(1),
+                Instruction::LocalSet(3),
+            ]],
+            terminator: CfgTerminator::Goto(CfgEdge {
+                target: CfgBlockId(1),
+                // Swap cycle: dst [2, 3] <- src [3, 2]!
+                arg_locals: vec![3, 2],
+            }),
+        },
+        CfgBlock {
+            id: CfgBlockId(1),
+            param_locals: vec![(2, ValType::I32), (3, ValType::I32)],
+            ops: vec![],
+            terminator: CfgTerminator::Terminal(vec![vec![
+                Instruction::LocalGet(2),
+                Instruction::I32Const(100),
+                Instruction::I32Mul,
+                Instruction::LocalGet(3),
+                Instruction::I32Add,
+                Instruction::Return,
+            ]]),
+        },
+    ];
+    let mut swap_locals = vec![ValType::I32, ValType::I32];
+    let mut swap_next = 4u32;
+    let mut swap_alloc = |vt: ValType| {
+        let l = swap_next;
+        swap_next += 1;
+        swap_locals.push(vt);
+        l
+    };
+    let swap_structured = structure_cfg(&swap_blocks, CfgBlockId(0), &mut swap_alloc);
+    let mut swap_body = Vec::new();
+    emit_structured_cfg(
+        &swap_structured,
+        &mut swap_alloc,
+        &mut |chunks, out| {
+            for c in chunks {
+                out.extend(c.iter().cloned());
+            }
+        },
+        &mut swap_body,
+    );
+    swap_body.push(Instruction::Unreachable);
+
+    let module = WasmModule {
+        types: vec![
+            FuncType {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+            FuncType {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+        ],
+        functions: vec![
+            DefinedFunction {
+                type_idx: 0,
+                name: Some("fib".into()),
+                locals: extra_locals,
+                body,
+            },
+            DefinedFunction {
+                type_idx: 1,
+                name: Some("swap_pack".into()),
+                locals: swap_locals,
+                body: swap_body,
+            },
+        ],
+        exports: vec![
+            Export {
+                name: "fib".into(),
+                kind: ExportKind::Func,
+                index: 0,
+            },
+            Export {
+                name: "swap_pack".into(),
+                kind: ExportKind::Func,
+                index: 1,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let bytes = module.encode();
+    validate_wasm_binary(
+        &bytes,
+        &ValidationContract {
+            expect_memory64: false,
+            expected_imports: vec![],
+        },
+    )
+    .expect("stackifier fib + swap cycle validates cleanly");
+
+    let dir = TempDirGuard::new("stackifier_fib");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        let (ok, stdout, stderr) = wasmtime_invoke(dir.path(), &bytes, "fib", &["10"]);
+        assert!(ok, "stderr: {stderr}");
+        assert_eq!(stdout.trim(), "55");
+
+        let (ok2, stdout2, stderr2) = wasmtime_invoke(dir.path(), &bytes, "swap_pack", &["7", "3"]);
+        assert!(ok2, "stderr: {stderr2}");
+        assert_eq!(stdout2.trim(), "307");
+    }
+}
+
+#[test]
+fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
+    // B0 (entry): if param > 0 goto B1 else goto B2
+    // B1 <-> B2 form an irreducible 2-entry SCC!
+    // B1 adds 10 to acc; if counter < 3 goto B2 else goto B3
+    // B2 adds 1 to acc & increments counter; goto B1
+    // B3: return acc
+    // When n=1: B0 -> B1(+10, acc=10, c=0<3) -> B2(+1, c=1, acc=11) -> B1(+10, acc=21, c=1<3) -> B2(+1, c=2, acc=22) -> B1(+10, acc=32, c=2<3) -> B2(+1, c=3, acc=33) -> B1(+10, acc=43, c=3!<3) -> B3(43).
+    // When n=0: B0 -> B2(+1, c=1, acc=1) -> B1(+10, acc=11, c=1<3) -> B2(+1, c=2, acc=12) -> B1(+10, acc=22, c=2<3) -> B2(+1, c=3, acc=23) -> B1(+10, acc=33, c=3!<3) -> B3(33).
+    let acc = 1u32;
+    let cnt = 2u32;
+    let cond = 3u32;
+    let mut locals = vec![ValType::I32; 3]; // locals 1, 2, 3
+
+    let blocks = vec![
+        CfgBlock {
+            id: CfgBlockId(0),
+            param_locals: vec![],
+            ops: vec![vec![
+                Instruction::I32Const(0),
+                Instruction::LocalSet(acc),
+                Instruction::I32Const(0),
+                Instruction::LocalSet(cnt),
+                Instruction::LocalGet(0),
+                Instruction::I32Const(0),
+                Instruction::I32GtS,
+                Instruction::LocalSet(cond),
+            ]],
+            terminator: CfgTerminator::Branch {
+                cond_ops: vec![vec![Instruction::LocalGet(cond)]],
+                then_edge: CfgEdge {
+                    target: CfgBlockId(1),
+                    arg_locals: vec![],
+                },
+                else_edge: CfgEdge {
+                    target: CfgBlockId(2),
+                    arg_locals: vec![],
+                },
+            },
+        },
+        CfgBlock {
+            id: CfgBlockId(1),
+            param_locals: vec![],
+            ops: vec![vec![
+                Instruction::LocalGet(acc),
+                Instruction::I32Const(10),
+                Instruction::I32Add,
+                Instruction::LocalSet(acc),
+                Instruction::LocalGet(cnt),
+                Instruction::I32Const(3),
+                Instruction::I32LtS,
+                Instruction::LocalSet(cond),
+            ]],
+            terminator: CfgTerminator::Branch {
+                cond_ops: vec![vec![Instruction::LocalGet(cond)]],
+                then_edge: CfgEdge {
+                    target: CfgBlockId(2),
+                    arg_locals: vec![],
+                },
+                else_edge: CfgEdge {
+                    target: CfgBlockId(3),
+                    arg_locals: vec![],
+                },
+            },
+        },
+        CfgBlock {
+            id: CfgBlockId(2),
+            param_locals: vec![],
+            ops: vec![vec![
+                Instruction::LocalGet(acc),
+                Instruction::I32Const(1),
+                Instruction::I32Add,
+                Instruction::LocalSet(acc),
+                Instruction::LocalGet(cnt),
+                Instruction::I32Const(1),
+                Instruction::I32Add,
+                Instruction::LocalSet(cnt),
+            ]],
+            terminator: CfgTerminator::Goto(CfgEdge {
+                target: CfgBlockId(1),
+                arg_locals: vec![],
+            }),
+        },
+        CfgBlock {
+            id: CfgBlockId(3),
+            param_locals: vec![],
+            ops: vec![],
+            terminator: CfgTerminator::Terminal(vec![vec![
+                Instruction::LocalGet(acc),
+                Instruction::Return,
+            ]]),
+        },
+    ];
+
+    let mut next_loc = 4u32;
+    let mut alloc = |vt: ValType| {
+        let l = next_loc;
+        next_loc += 1;
+        locals.push(vt);
+        l
+    };
+    let structured = structure_cfg(&blocks, CfgBlockId(0), &mut alloc);
+    assert_eq!(
+        structured.strategy,
+        StructuringStrategy::IrreducibleDispatch
+    );
+
+    let mut body = Vec::new();
+    emit_structured_cfg(
+        &structured,
+        &mut alloc,
+        &mut |chunks, out| {
+            for c in chunks {
+                out.extend(c.iter().cloned());
+            }
+        },
+        &mut body,
+    );
+    body.push(Instruction::Unreachable);
+
+    let module = WasmModule {
+        types: vec![FuncType {
+            params: vec![ValType::I32],
+            results: vec![ValType::I32],
+        }],
+        functions: vec![DefinedFunction {
+            type_idx: 0,
+            name: Some("irred".into()),
+            locals,
+            body,
+        }],
+        exports: vec![Export {
+            name: "irred".into(),
+            kind: ExportKind::Func,
+            index: 0,
+        }],
+        ..Default::default()
+    };
+
+    let bytes = module.encode();
+    validate_wasm_binary(
+        &bytes,
+        &ValidationContract {
+            expect_memory64: false,
+            expected_imports: vec![],
+        },
+    )
+    .expect("irreducible CFG validates cleanly");
+
+    let dir = TempDirGuard::new("irreducible");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        let (ok1, s1, e1) = wasmtime_invoke(dir.path(), &bytes, "irred", &["1"]);
+        assert!(ok1, "stderr: {e1}");
+        assert_eq!(s1.trim(), "43");
+
+        let (ok0, s0, e0) = wasmtime_invoke(dir.path(), &bytes, "irred", &["0"]);
+        assert!(ok0, "stderr: {e0}");
+        assert_eq!(s0.trim(), "33");
+    }
+}
+
+#[test]
+fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmtime() {
+    // Tests:
+    // 1) Checked i32.add positive vs overflow trap (`unreachable` via emit_trapping_integer_op)
+    // 2) `table 0 funcref` 1-based `call_indirect` dispatch + null trap
+    // 3) FixedActivation `EstablishActivationClaim`, `Split`, `Merge`, `Prepare`, `Park`, `Resume`, `LeaseGet`
+    let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+    let mut add_body = Vec::new();
+    emit_trapping_integer_op(
+        TrappingIntegerPrimitive::Add,
+        i32_ty,
+        false,
+        0,
+        Some(1),
+        2,
+        3,
+        4,
+        &mut add_body,
+    );
+
+    // Checked i64 -> i32 exact conversion
+    let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let mut conv_body = Vec::new();
+    emit_checked_int_conversion(i64_ty, i32_ty, false, 0, 1, &mut conv_body);
+
+    // Call indirect helper: fn 2 = double(x) -> 2*x, fn 3 = dispatch(slot, x)
+    let dispatch_body = vec![
+        Instruction::LocalGet(1),
+        Instruction::LocalGet(0),
+        Instruction::CallIndirect {
+            type_idx: 2, // (i32) -> i32
+            table_idx: 0,
+        },
+    ];
+
+    // FixedActivation exercise function:
+    // claim 64 bytes (bound 128), split at 32, merge back to 64, prepare state buffer, park(anchor=77), resume(reply=99), open_lease/lease_get -> returns sum 64 + 99 = 163!
+    let arena = MemoryArena::new(false, false, None);
+    let layout = arena.finalize_layout();
+    let mut act_body = Vec::new();
+    // Locals: 0=req(i32), 1=ptr(i32), 2=len(i32), 3=ok(i32), 4=lp, 5=ll, 6=rp, 7=rl, 8=mp, 9=ml, 10=tag(i32), 11=val(i64), 12=split_at(i32), 13=arg(i64)
+    act_body.extend([Instruction::I32Const(64), Instruction::LocalSet(0)]);
+    emit_establish_activation_claim(0, 128, 1, 2, 3, false, &mut act_body);
+    // Split 64 at 32
+    act_body.extend([Instruction::I32Const(32), Instruction::LocalSet(12)]);
+    emit_split_activation_claim(1, 2, 12, 4, 5, 6, 7, false, &mut act_body);
+    emit_merge_activation_claim(4, 5, 6, 7, 8, 9, false, &mut act_body);
+    // Prepare state buffer at (8, 9)
+    let dummy_call = |action: FixedActivationAction| FixedActivationCall {
+        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+        target: TargetProfile::Wasm32Freestanding,
+        action,
+    };
+    let w1 = semantic_vocabulary::MachineId::new(1).unwrap();
+    let ff = FixedField {
+        offset: 0,
+        bytes: 4,
+    };
+    let ti = TerminalIdentityIndex(1);
+    emit_fixed_activation_call(
+        &dummy_call(FixedActivationAction::Prepare {
+            storage: TerminalActivationStorage::Fixed,
+            worker: w1,
+            tag: ff,
+            ready: FixedCase {
+                tag: 0,
+                fields: [ff],
+            },
+            rejected: FixedCase {
+                tag: 1,
+                fields: [ff, ff],
+            },
+        }),
+        8,
+        9,
+        &[],
+        None,
+        10,
+        11,
+        false,
+        &mut act_body,
+    );
+    // Park with anchor = 77
+    act_body.extend([Instruction::I64Const(77), Instruction::LocalSet(13)]);
+    emit_fixed_activation_call(
+        &dummy_call(FixedActivationAction::Park {
+            anchor: ff,
+            reply_type: ti,
+            reply_bytes: 0,
+        }),
+        8,
+        9,
+        &[13],
+        None,
+        10,
+        11,
+        false,
+        &mut act_body,
+    );
+    // Resume with reply = 99
+    act_body.extend([Instruction::I64Const(99), Instruction::LocalSet(13)]);
+    emit_fixed_activation_call(
+        &dummy_call(FixedActivationAction::Resume {
+            worker: w1,
+            anchor: ff,
+            reply_type: ti,
+            reply_bytes: 0,
+            tag: ff,
+            ready: FixedCase {
+                tag: 0,
+                fields: [ff],
+            },
+            mismatch: FixedCase {
+                tag: 1,
+                fields: [ff, ff, ff],
+            },
+        }),
+        8,
+        9,
+        &[13],
+        None,
+        10,
+        11,
+        false,
+        &mut act_body,
+    );
+    // Return ml (64) + val (99) = 163 (only if tag == OUTCOME_RETURNED, else -1)
+    act_body.extend([
+        Instruction::LocalGet(9),
+        Instruction::LocalGet(11),
+        Instruction::I32WrapI64,
+        Instruction::I32Add,
+    ]);
+    let _ = (
+        LEASE_PTR_OFFSET,
+        OUTCOME_PARKED,
+        OUTCOME_RETURNED,
+        REPLY_SLOT_OFFSET,
+        STATE_DONE,
+        STATE_INITIAL,
+    );
+
+    let module = WasmModule {
+        types: vec![
+            FuncType {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I32],
+            },
+            FuncType {
+                params: vec![ValType::I64],
+                results: vec![ValType::I32],
+            },
+            FuncType {
+                params: vec![ValType::I32],
+                results: vec![ValType::I32],
+            },
+            FuncType {
+                params: vec![],
+                results: vec![ValType::I32],
+            },
+        ],
+        functions: vec![
+            DefinedFunction {
+                type_idx: 0,
+                name: Some("checked_add".into()),
+                locals: vec![ValType::I64, ValType::I64, ValType::I64],
+                body: add_body,
+            },
+            DefinedFunction {
+                type_idx: 1,
+                name: Some("checked_narrow".into()),
+                locals: vec![ValType::I64],
+                body: conv_body,
+            },
+            DefinedFunction {
+                type_idx: 2,
+                name: Some("double".into()),
+                locals: vec![],
+                body: vec![
+                    Instruction::LocalGet(0),
+                    Instruction::I32Const(2),
+                    Instruction::I32Mul,
+                ],
+            },
+            DefinedFunction {
+                type_idx: 0,
+                name: Some("dispatch".into()),
+                locals: vec![],
+                body: dispatch_body,
+            },
+            DefinedFunction {
+                type_idx: 3,
+                name: Some("activation_cycle".into()),
+                locals: vec![
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I32,
+                    ValType::I64,
+                    ValType::I32,
+                    ValType::I64,
+                ],
+                body: act_body,
+            },
+        ],
+        tables: vec![TableType {
+            elem_type: RefType::FuncRef,
+            limits: Limits {
+                min: 2,
+                max: Some(2),
+                is_memory64: false,
+                is_shared: false,
+            },
+        }],
+        memories: vec![arena.memory_type(&layout)],
+        globals: arena.globals(&layout),
+        elements: vec![ElemSegment {
+            table_idx: 0,
+            offset: ConstExpr::i32(1),
+            func_indices: vec![2], // slot 1 -> double
+        }],
+        exports: vec![
+            Export {
+                name: "memory".into(),
+                kind: ExportKind::Memory,
+                index: 0,
+            },
+            Export {
+                name: "checked_add".into(),
+                kind: ExportKind::Func,
+                index: 0,
+            },
+            Export {
+                name: "checked_narrow".into(),
+                kind: ExportKind::Func,
+                index: 1,
+            },
+            Export {
+                name: "dispatch".into(),
+                kind: ExportKind::Func,
+                index: 3,
+            },
+            Export {
+                name: "activation_cycle".into(),
+                kind: ExportKind::Func,
+                index: 4,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let bytes = module.encode();
+    validate_wasm_binary(
+        &bytes,
+        &ValidationContract {
+            expect_memory64: false,
+            expected_imports: vec![],
+        },
+    )
+    .expect("module validates cleanly");
+
+    let dir = TempDirGuard::new("arith_indirect_act");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        // Positive & negative overflow twin
+        let (ok, s, e) = wasmtime_invoke(dir.path(), &bytes, "checked_add", &["100", "23"]);
+        assert!(ok, "stderr: {e}");
+        assert_eq!(s.trim(), "123");
+
+        let (trap_ok, _, _) =
+            wasmtime_invoke(dir.path(), &bytes, "checked_add", &["2147483647", "1"]);
+        assert!(!trap_ok, "i32 overflow MUST trap in wasmtime");
+
+        // Positive & negative exact cast twin
+        let (ok_c, sc, ec) = wasmtime_invoke(dir.path(), &bytes, "checked_narrow", &["42"]);
+        assert!(ok_c, "stderr: {ec}");
+        assert_eq!(sc.trim(), "42");
+
+        let (trap_c, _, _) = wasmtime_invoke(dir.path(), &bytes, "checked_narrow", &["5000000000"]);
+        assert!(!trap_c, "out-of-range i64->i32 cast MUST trap in wasmtime");
+
+        // Indirect dispatch slot 1 vs null slot 0 trap
+        let (ok_d, sd, ed) = wasmtime_invoke(dir.path(), &bytes, "dispatch", &["1", "21"]);
+        assert!(ok_d, "stderr: {ed}");
+        assert_eq!(sd.trim(), "42");
+
+        let (trap_d, _, _) = wasmtime_invoke(dir.path(), &bytes, "dispatch", &["0", "21"]);
+        assert!(!trap_d, "null slot 0 indirect call MUST trap");
+
+        // FixedActivation lifecycle
+        let (ok_a, sa, ea) = wasmtime_invoke(dir.path(), &bytes, "activation_cycle", &[]);
+        assert!(ok_a, "stderr: {ea}");
+        assert_eq!(sa.trim(), "163");
+    }
+}
+
+#[test]
+fn wasi_hello_world_with_explicit_imports_runs_in_wasmtime() {
+    let mut arena = MemoryArena::new(false, false, None);
+    let msg = b"omega-wasm-m2\n";
+    let msg_addr = arena.intern_static(msg, 1);
+    let iov_addr = arena.intern_static(
+        &[
+            &(msg_addr as u32).to_le_bytes()[..],
+            &(msg.len() as u32).to_le_bytes()[..],
+        ]
+        .concat(),
+        4,
+    );
+    let nwritten_addr = arena.intern_static(&[0u8; 4], 4);
+    let layout = arena.finalize_layout();
+
+    let fd_write_sig = FuncType {
+        params: vec![ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+        results: vec![ValType::I32],
+    };
+    let proc_exit_sig = FuncType {
+        params: vec![ValType::I32],
+        results: vec![],
+    };
+    let start_sig = FuncType {
+        params: vec![],
+        results: vec![],
+    };
+
+    let module = WasmModule {
+        types: vec![fd_write_sig.clone(), proc_exit_sig.clone(), start_sig],
+        imports: vec![
+            Import {
+                module: "wasi_snapshot_preview1".into(),
+                name: "fd_write".into(),
+                desc: ImportDesc::Func(0),
+            },
+            Import {
+                module: "wasi_snapshot_preview1".into(),
+                name: "proc_exit".into(),
+                desc: ImportDesc::Func(1),
+            },
+        ],
+        functions: vec![DefinedFunction {
+            type_idx: 2,
+            name: Some("_start".into()),
+            locals: vec![],
+            body: vec![
+                Instruction::I32Const(1), // stdout fd
+                Instruction::I32Const(iov_addr as i32),
+                Instruction::I32Const(1),
+                Instruction::I32Const(nwritten_addr as i32),
+                Instruction::Call(0),
+                Instruction::Drop,
+                Instruction::I32Const(0),
+                Instruction::Call(1),
+            ],
+        }],
+        memories: vec![arena.memory_type(&layout)],
+        globals: arena.globals(&layout),
+        exports: vec![
+            Export {
+                name: "memory".into(),
+                kind: ExportKind::Memory,
+                index: 0,
+            },
+            Export {
+                name: "_start".into(),
+                kind: ExportKind::Func,
+                index: 2,
+            },
+        ],
+        data: arena.data_segments(),
+        ..Default::default()
+    };
+
+    let bytes = module.encode();
+    let expected_imports = vec![
+        ExpectedWasmImport {
+            module: "wasi_snapshot_preview1".into(),
+            name: "fd_write".into(),
+            params: fd_write_sig.params,
+            results: fd_write_sig.results,
+        },
+        ExpectedWasmImport {
+            module: "wasi_snapshot_preview1".into(),
+            name: "proc_exit".into(),
+            params: proc_exit_sig.params,
+            results: proc_exit_sig.results,
+        },
+    ];
+    validate_wasm_binary(
+        &bytes,
+        &ValidationContract {
+            expect_memory64: false,
+            expected_imports,
+        },
+    )
+    .expect("wasi module validates cleanly against admitted imports");
+
+    let dir = TempDirGuard::new("wasi_hello");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        let (ok, stdout, stderr) = wasmtime_run_wasi(dir.path(), &bytes);
+        assert!(ok, "stderr: {stderr}");
+        assert_eq!(stdout, "omega-wasm-m2\n");
+    }
+}

@@ -30,6 +30,7 @@ impl Program<'_> {
                 .iter()
                 .any(|(_, selection)| selection.machine == id)
             || self.calling_policy_bodies.contains(&id)
+            || self.prepared_activation_bodies.contains(&id)
             || self.static_contracts.conformances.iter().any(|question| {
                 matches!(question.implementation, SourceImplementation::Machine(body) if body == id)
             })

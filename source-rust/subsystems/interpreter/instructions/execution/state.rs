@@ -76,6 +76,7 @@ pub struct TerminalExecution<'artifact> {
         crate::storage::storage_addresses::ScalarStorageAddressKey,
         crate::storage::storage_addresses::ScalarStorageAddress,
     >,
+    pub(crate) guest_address_table: crate::storage_primitives::guest_memory::GuestAddressTable,
     pub(crate) next_host_atom_collection_size: usize,
     pub(crate) scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings,
     pub(crate) byte_sequence_values: RuntimeRows<PlaceId, ByteSequenceBinding>,

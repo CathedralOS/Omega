@@ -1,0 +1,71 @@
+use concurrency/wait_wake.omg as core_wait;
+
+// Target-sealed WebAssembly linear memory and threads primitives.
+// Admitted only on WebAssembly deployment profiles (`wasm32_*`, `wasm64_*`).
+public boundary trait WasmMemory {
+    machine grow_pages(delta_pages: u64) -> i64
+    reaches none
+    crashes? Trap crashes? Abort;
+}
+
+public WasmMemoryNativeProvider satisfies WasmMemory {
+    boundary machine grow_pages(delta_pages: u64) -> i64
+    satisfies WasmMemory::grow_pages
+    reaches none
+    crashes? Trap crashes? Abort;
+}
+
+public boundary trait WasmThreads {
+    machine wait32(word: @u32, expected: u32, timeout_ns: i64) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine wait64(word: @u64, expected: u64, timeout_ns: i64) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine notify(word: @u64, count: u32) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    machine atomic_wait64(word: @AtomicU64, expected: u64, timeout_ns: i64) -> i32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    machine atomic_notify(word: @AtomicU64, count: u32) -> i32
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}
+
+public WasmThreadsNativeProvider satisfies WasmThreads {
+    boundary machine wait32(word: @u32, expected: u32, timeout_ns: i64) -> i32
+    satisfies WasmThreads::wait32
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    boundary machine wait64(word: @u64, expected: u64, timeout_ns: i64) -> i32
+    satisfies WasmThreads::wait64
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    boundary machine notify(word: @u64, count: u32) -> i32
+    satisfies WasmThreads::notify
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+
+    boundary machine atomic_wait64(word: @AtomicU64, expected: u64, timeout_ns: i64) -> i32
+    satisfies WasmThreads::atomic_wait64
+    reaches |core_wait|::WaitWake
+    blocks?
+    crashes? Trap crashes? Abort;
+
+    boundary machine atomic_notify(word: @AtomicU64, count: u32) -> i32
+    satisfies WasmThreads::atomic_notify
+    reaches |core_wait|::WaitWake
+    crashes? Trap crashes? Abort;
+}

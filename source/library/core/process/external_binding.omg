@@ -25,6 +25,10 @@ public data DllImport<
         install_name: [u8; ObjectLength],
         symbol: [u8; SymbolLength]
     );
+    case WasmImport(
+        module: [u8; ObjectLength],
+        name: [u8; SymbolLength]
+    );
 }
 
 // The selected target interprets the syscall number or import coordinates.
@@ -64,6 +68,9 @@ public data ForeignExport<
     case MachOSymbol(
         symbol: [u8; SymbolLength],
         section: [u8; SectionLength]
+    );
+    case WasmExport(
+        name: [u8; SymbolLength]
     );
 }
 

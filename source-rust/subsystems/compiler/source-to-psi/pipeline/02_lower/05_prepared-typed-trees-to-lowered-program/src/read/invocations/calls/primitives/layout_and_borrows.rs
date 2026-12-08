@@ -146,9 +146,7 @@ impl<'t> Program<'t> {
             _ => None,
         };
         let result = match query {
-            StorageLocationQuery::Address => {
-                semantic_vocabulary::IntegerType::supported_address_representation()
-            }
+            StorageLocationQuery::Address => self.address_type,
             StorageLocationQuery::Alignment => semantic_vocabulary::IntegerType::new(
                 semantic_vocabulary::IntegerSign::Unsigned,
                 64,
@@ -350,7 +348,7 @@ impl<'t> Program<'t> {
             call_context: None,
             kind: ExpressionKind::MachineAddress { machine },
             result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Integer(
-                semantic_vocabulary::IntegerType::supported_address_representation(),
+                self.address_type,
             ))),
             source,
         })

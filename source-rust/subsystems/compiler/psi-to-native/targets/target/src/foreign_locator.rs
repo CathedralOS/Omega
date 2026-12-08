@@ -79,6 +79,10 @@ pub enum ForeignLocatorValidationError {
         coordinate: &'static str,
         offset: usize,
     },
+    InvalidUtf8 {
+        locator_case: &'static str,
+        coordinate: &'static str,
+    },
     ZeroPeOrdinal,
 }
 
@@ -107,6 +111,13 @@ impl fmt::Display for ForeignLocatorValidationError {
             } => write!(
                 formatter,
                 "foreign locator {locator_case} {coordinate} coordinate contains a forbidden NUL byte at offset {offset}",
+            ),
+            Self::InvalidUtf8 {
+                locator_case,
+                coordinate,
+            } => write!(
+                formatter,
+                "foreign locator {locator_case} {coordinate} coordinate is not valid UTF-8",
             ),
             Self::ZeroPeOrdinal => write!(
                 formatter,
@@ -149,6 +160,7 @@ fn validate_target(
         ForeignLocatorCandidate::MachODylibSymbol { .. } => {
             matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64)
         }
+        ForeignLocatorCandidate::WasmImport { .. } => target.is_wasm(),
     };
     if !applicable {
         return Err(ForeignLocatorValidationError::UnsupportedTarget {
@@ -190,7 +202,26 @@ fn validate_coordinates(
             validate_coordinate(locator.case_name(), "install_name", install_name)?;
             validate_coordinate(locator.case_name(), "symbol", symbol)
         }
+        ForeignLocatorCandidate::WasmImport { module, name } => {
+            validate_utf8_coordinate(locator.case_name(), "module", module)?;
+            validate_utf8_coordinate(locator.case_name(), "name", name)
+        }
     }
+}
+
+fn validate_utf8_coordinate(
+    locator_case: &'static str,
+    coordinate: &'static str,
+    bytes: &[u8],
+) -> Result<(), ForeignLocatorValidationError> {
+    validate_coordinate(locator_case, coordinate, bytes)?;
+    if std::str::from_utf8(bytes).is_err() {
+        return Err(ForeignLocatorValidationError::InvalidUtf8 {
+            locator_case,
+            coordinate,
+        });
+    }
+    Ok(())
 }
 
 fn validate_coordinate(
@@ -250,6 +281,11 @@ fn non_authoritative_compatibility_fingerprint(
             hash.bytes(install_name);
             hash.bytes(symbol);
         }
+        ForeignLocatorCandidate::WasmImport { module, name } => {
+            hash.byte(5);
+            hash.bytes(module);
+            hash.bytes(name);
+        }
     }
     hash.finish()
 }
@@ -289,6 +325,11 @@ fn identity_digest(
             digest.byte(4);
             digest.bytes(install_name);
             digest.bytes(symbol);
+        }
+        ForeignLocatorCandidate::WasmImport { module, name } => {
+            digest.byte(5);
+            digest.bytes(module);
+            digest.bytes(name);
         }
     }
     ForeignLocatorIdentityDigest(digest.finish())
@@ -783,5 +824,57 @@ mod tests {
         let normalized = normalize_foreign_locator(expected.clone(), TargetProfile::MacosArm64)
             .expect("non-UTF-8 bytes are valid structural locator coordinates");
         assert_eq!(normalized.locator(), &expected);
+    }
+
+    #[test]
+    fn wasm_locator_validates_utf8_and_restricts_target_applicability() {
+        let valid = ForeignLocatorCandidate::WasmImport {
+            module: b"wasi_snapshot_preview1".to_vec(),
+            name: b"fd_write".to_vec(),
+        };
+        for wasm in [
+            TargetProfile::Wasm32Wasi,
+            TargetProfile::Wasm32Freestanding,
+            TargetProfile::Wasm32WasiP2,
+            TargetProfile::Wasm64Wasi,
+            TargetProfile::Wasm64Freestanding,
+        ] {
+            assert!(normalize_foreign_locator(valid.clone(), wasm).is_ok());
+            assert!(matches!(
+                normalize_foreign_locator(
+                    ForeignLocatorCandidate::ElfVersioned {
+                        object: b"libc.so.6".to_vec(),
+                        symbol: b"write".to_vec(),
+                        version: b"GLIBC_2.2.5".to_vec(),
+                    },
+                    wasm,
+                ),
+                Err(ForeignLocatorValidationError::UnsupportedTarget { .. })
+            ));
+        }
+        assert!(matches!(
+            normalize_foreign_locator(valid, TargetProfile::LinuxX64),
+            Err(ForeignLocatorValidationError::UnsupportedTarget { .. })
+        ));
+        assert!(matches!(
+            normalize_foreign_locator(
+                ForeignLocatorCandidate::WasmImport {
+                    module: vec![0xff],
+                    name: b"fd_write".to_vec(),
+                },
+                TargetProfile::Wasm32Wasi,
+            ),
+            Err(ForeignLocatorValidationError::InvalidUtf8 { .. })
+        ));
+        assert!(matches!(
+            normalize_foreign_locator(
+                ForeignLocatorCandidate::WasmImport {
+                    module: b"env".to_vec(),
+                    name: b"a\0b".to_vec(),
+                },
+                TargetProfile::Wasm32Wasi,
+            ),
+            Err(ForeignLocatorValidationError::ForbiddenNul { .. })
+        ));
     }
 }

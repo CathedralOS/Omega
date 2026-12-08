@@ -100,6 +100,19 @@ fn integer(carrier: FixedInteger, machine: MachineId) -> Checked<ScalarType> {
 
 /// The scalar type of a builtin atom, by its compiler-installed slot.
 pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> Checked<ScalarType> {
+    atom_type_with_address(
+        atom,
+        machine,
+        IntegerType::supported_address_representation(),
+    )
+}
+
+/// The scalar type of a builtin atom with an explicit `address` carrier width.
+pub(in crate::read) fn atom_type_with_address(
+    atom: BuiltinTypeAtom,
+    machine: MachineId,
+    address_type: IntegerType,
+) -> Checked<ScalarType> {
     match atom {
         BuiltinTypeAtom::Bool => Ok(ScalarType::Boolean),
         BuiltinTypeAtom::Integer(carrier) => integer(carrier, machine),
@@ -108,9 +121,7 @@ pub(in crate::read) fn atom_type(atom: BuiltinTypeAtom, machine: MachineId) -> C
         }
         // Address data has a scalar representation, but grants no storage or
         // access authority. Its operations retain their separate admission.
-        BuiltinTypeAtom::Address => Ok(ScalarType::Integer(
-            IntegerType::supported_address_representation(),
-        )),
+        BuiltinTypeAtom::Address => Ok(ScalarType::Integer(address_type)),
         BuiltinTypeAtom::F32 => Ok(ScalarType::IeeeFloat(
             semantic_vocabulary::IeeeFloatFormat::Binary32,
         )),

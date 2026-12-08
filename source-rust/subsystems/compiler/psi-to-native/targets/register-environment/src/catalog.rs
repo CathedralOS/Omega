@@ -31,10 +31,11 @@ use target_x86_64::{
 
 pub(super) fn target_validated_physical_register_model(
     target: NativeTarget,
-) -> &'static ValidatedPhysicalRegisterModel {
+) -> Option<&'static ValidatedPhysicalRegisterModel> {
     match target.architecture {
-        Architecture::X86_64 => validated_x86_64_physical_register_model(),
-        Architecture::Aarch64 => validated_aarch64_physical_register_model(),
+        Architecture::X86_64 => Some(validated_x86_64_physical_register_model()),
+        Architecture::Aarch64 => Some(validated_aarch64_physical_register_model()),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 
@@ -47,6 +48,9 @@ pub(super) fn prepared_target_constraint_catalog(
             .map_err(super::TargetRegisterEnvironmentValidationError::X86_64),
         Architecture::Aarch64 => prepare_aarch64_register_constraint_catalog(physical)
             .map_err(super::TargetRegisterEnvironmentValidationError::Aarch64),
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(super::TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi)
+        }
     }
 }
 
@@ -76,6 +80,7 @@ pub(super) fn selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
     match target.architecture {
         Architecture::X86_64 => target_x86_64::x86_64_selected_constraint_keys(target),
         Architecture::Aarch64 => target_aarch64::aarch64_selected_constraint_keys(target),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 

@@ -87,8 +87,9 @@ impl ValueShape {
     /// Geometry reads an already closed width. A symbolic checking carrier
     /// must pass the fallible metadata boundary above before reaching it.
     pub fn for_closed_integer(integer: ClosedIntegerType) -> Option<Self> {
-        if integer.is_address() && integer.bits() == 64 {
-            return Some(Self::integer(8, 8));
+        if integer.is_address() && matches!(integer.bits(), 32 | 64) {
+            let bytes = integer.bits() / 8;
+            return Some(Self::integer(u32::from(bytes), bytes));
         }
         if integer.carrier() != semantic_vocabulary::IntegerCarrier::Fixed
             || !matches!(integer.bits(), 8 | 16 | 32 | 64)
@@ -437,6 +438,9 @@ pub enum CallingPolicy {
     /// alignment with no eight-byte minimum slot, so
     /// `f(x0..x7, b: u32, c: u32)` reads `c` at sp+4.
     DarwinAapcs64,
+    Wasm32Core,
+    Wasm64Core,
+    WasmCanonicalAbi,
 }
 
 impl CallingPolicy {
@@ -445,10 +449,20 @@ impl CallingPolicy {
         matches!(self, Self::Aapcs64 | Self::DarwinAapcs64)
     }
 
+    pub const fn is_wasm(self) -> bool {
+        matches!(
+            self,
+            Self::Wasm32Core | Self::Wasm64Core | Self::WasmCanonicalAbi
+        )
+    }
+
     pub const fn callback_field_scratch(self) -> MachineRegister {
         match self.architecture() {
             Architecture::X86_64 => MachineRegister::X86R11,
             Architecture::Aarch64 => MachineRegister::Aarch64X(16),
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                panic!("WebAssembly targets do not use hardware callback scratch registers")
+            }
         }
     }
 
@@ -464,6 +478,7 @@ impl CallingPolicy {
                 MachineRegister::Aarch64X(15),
                 MachineRegister::Aarch64X(17),
             ],
+            Architecture::Wasm32 | Architecture::Wasm64 => &[],
         }
     }
 
@@ -475,6 +490,8 @@ impl CallingPolicy {
             Self::Aapcs64 | Self::DarwinAapcs64 | Self::LinuxSyscallAarch64 => {
                 Architecture::Aarch64
             }
+            Self::Wasm32Core | Self::WasmCanonicalAbi => Architecture::Wasm32,
+            Self::Wasm64Core => Architecture::Wasm64,
         }
     }
 
@@ -485,6 +502,8 @@ impl CallingPolicy {
             target::ProgramEntryCallingConvention::MicrosoftX64 => Self::MicrosoftX64,
             target::ProgramEntryCallingConvention::Aapcs64 => Self::Aapcs64,
             target::ProgramEntryCallingConvention::SystemVAMD64 => Self::SystemVAMD64,
+            target::ProgramEntryCallingConvention::WasmCore => Self::Wasm32Core,
+            target::ProgramEntryCallingConvention::WasmCanonicalAbi => Self::WasmCanonicalAbi,
         }
     }
 
@@ -500,6 +519,12 @@ impl CallingPolicy {
             target::ProgramEntryCallingConvention::SystemVAMD64 => {
                 matches!(self, Self::SystemVAMD64)
             }
+            target::ProgramEntryCallingConvention::WasmCore => {
+                matches!(self, Self::Wasm32Core | Self::Wasm64Core)
+            }
+            target::ProgramEntryCallingConvention::WasmCanonicalAbi => {
+                matches!(self, Self::WasmCanonicalAbi)
+            }
         }
     }
 
@@ -510,6 +535,11 @@ impl CallingPolicy {
             Native::SystemVAMD64 => Self::SystemVAMD64,
             Native::Aapcs64 => Self::Aapcs64,
             Native::DarwinAapcs64 => Self::DarwinAapcs64,
+            Native::WasmCore => match target.architecture {
+                Architecture::Wasm64 => Self::Wasm64Core,
+                _ => Self::Wasm32Core,
+            },
+            Native::WasmCanonicalAbi => Self::WasmCanonicalAbi,
         }
     }
 
@@ -517,10 +547,7 @@ impl CallingPolicy {
         match (target.architecture, target.object_format) {
             (Architecture::X86_64, target::ObjectFormat::Elf) => Some(Self::LinuxSyscallX86_64),
             (Architecture::Aarch64, target::ObjectFormat::Elf) => Some(Self::LinuxSyscallAarch64),
-            (Architecture::X86_64, target::ObjectFormat::Coff)
-            | (Architecture::X86_64, target::ObjectFormat::MachO)
-            | (Architecture::Aarch64, target::ObjectFormat::MachO)
-            | (Architecture::Aarch64, target::ObjectFormat::Coff) => None,
+            _ => None,
         }
     }
 
@@ -570,6 +597,7 @@ impl CallingPolicy {
                     .map(MachineRegister::Aarch64X)
                     .chain([MachineRegister::Aarch64X(8)]),
             ),
+            Self::Wasm32Core | Self::Wasm64Core | Self::WasmCanonicalAbi => RegisterSet::default(),
         }
     }
 }
@@ -651,6 +679,8 @@ impl MachineStateSet {
 pub enum MachineRegime {
     X86Long64,
     Aarch64A64 { exception_level: u8 },
+    Wasm32Linear,
+    Wasm64Linear,
 }
 
 impl MachineRegime {
@@ -658,6 +688,8 @@ impl MachineRegime {
         match self {
             Self::X86Long64 => Architecture::X86_64,
             Self::Aarch64A64 { .. } => Architecture::Aarch64,
+            Self::Wasm32Linear => Architecture::Wasm32,
+            Self::Wasm64Linear => Architecture::Wasm64,
         }
     }
 }
@@ -695,6 +727,8 @@ pub fn encode_state_plan_identity(bytes: &mut Vec<u8>, state: &StatePlan) {
             bytes.push(2);
             bytes.push(exception_level);
         }
+        MachineRegime::Wasm32Linear => bytes.push(3),
+        MachineRegime::Wasm64Linear => bytes.push(4),
     }
     for set in [
         state.interrupted_state,
@@ -831,7 +865,11 @@ mod integer_shape_tests {
             let address = ClosedIntegerType::address(bits).unwrap();
             assert_eq!(
                 ValueShape::for_closed_integer(address),
-                (bits == 64).then(|| ValueShape::integer(8, 8))
+                match bits {
+                    32 => Some(ValueShape::integer(4, 4)),
+                    64 => Some(ValueShape::integer(8, 8)),
+                    _ => None,
+                }
             );
         }
         for (scalar, expected) in [

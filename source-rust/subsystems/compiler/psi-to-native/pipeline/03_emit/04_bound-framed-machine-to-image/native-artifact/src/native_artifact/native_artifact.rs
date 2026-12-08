@@ -29,6 +29,7 @@ mod mixed_structural_scalar;
 pub(crate) mod provider_execution;
 #[cfg(test)]
 mod tests;
+mod wasm;
 
 pub use crate::physical::NativePhysicalEvidenceDerivation;
 use crate::physical::{
@@ -40,6 +41,9 @@ pub use dynamic_elf::{
 };
 use identity::{
     NativeArtifactIdentityFields, derive_native_artifact_identity, foreign_call_custody_digest,
+};
+pub use wasm::{
+    RetainedWasmArtifact, WasmArtifactInput, WasmNativeArtifact, WasmNativeArtifactIdentity,
 };
 
 const CUSTODY_IDENTITY_DOMAIN: &[u8] = b"omega.native-artifact.d29-custody.blake3.v3\0";
@@ -162,6 +166,7 @@ pub(crate) fn boundary_application_coverage_identity(
 pub enum RequestedNativeArtifact {
     Direct(NativeArtifact),
     DynamicElf(DynamicElfNativeArtifact),
+    Wasm(WasmNativeArtifact),
 }
 
 /// The emitted image paired with runtime provisions for the same program and components.
@@ -171,6 +176,16 @@ pub struct FinishedNativeImage {
 }
 
 impl FinishedNativeImage {
+    pub fn from_wasm(
+        artifact: WasmNativeArtifact,
+        runtime: Option<crate::TerminalRuntimeProvisions>,
+    ) -> Self {
+        Self {
+            artifact: RequestedNativeArtifact::Wasm(artifact),
+            runtime,
+        }
+    }
+
     pub fn parts(
         &self,
     ) -> (
@@ -188,6 +203,7 @@ impl FinishedNativeImage {
             RequestedNativeArtifact::DynamicElf(artifact) => {
                 artifact.image().output().bytes.len() as u64
             }
+            RequestedNativeArtifact::Wasm(artifact) => artifact.wasm_bytes().len() as u64,
         }
     }
 

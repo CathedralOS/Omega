@@ -2,9 +2,12 @@
 
 use crate::{
     DynamicElfPublicationReceipt, ExecutablePublicationReceipt, NativePackagePublicationReceipt,
-    RetainedDynamicElfArtifact, RetainedNativeArtifact, TerminalRuntimeProvisions,
+    RetainedDynamicElfArtifact, RetainedNativeArtifact, RetainedWasmArtifact,
+    TerminalRuntimeProvisions, WasmPublicationReceipt,
 };
-use native_artifact::{DynamicElfNativeArtifactIdentity, NativeArtifactIdentity};
+use native_artifact::{
+    DynamicElfNativeArtifactIdentity, NativeArtifactIdentity, WasmNativeArtifactIdentity,
+};
 use std::path::Path;
 use target::NativeApplicationMetadata;
 use target_bound_proposal::RetainedTerminalArtifact;
@@ -14,6 +17,7 @@ use terminal_codec::CanonicalTerminalArtifact;
 pub enum RetainedNativeProgramIdentity {
     Direct(NativeArtifactIdentity),
     DynamicElf(DynamicElfNativeArtifactIdentity),
+    Wasm(WasmNativeArtifactIdentity),
 }
 
 impl std::fmt::Display for RetainedNativeProgramIdentity {
@@ -21,6 +25,7 @@ impl std::fmt::Display for RetainedNativeProgramIdentity {
         match self {
             Self::Direct(identity) => std::fmt::Display::fmt(identity, formatter),
             Self::DynamicElf(identity) => std::fmt::Display::fmt(identity, formatter),
+            Self::Wasm(identity) => std::fmt::Display::fmt(identity, formatter),
         }
     }
 }
@@ -94,6 +99,8 @@ enum CompileProduct {
     NativeExecutable(Box<PublishedNativeProduct<ExecutablePublicationReceipt>>),
     RetainedDynamicElfArtifact(Box<NativeProduct<RetainedDynamicElfArtifact>>),
     DynamicElfExecutable(Box<PublishedNativeProduct<DynamicElfPublicationReceipt, ()>>),
+    RetainedWasmArtifact(Box<NativeProduct<RetainedWasmArtifact>>),
+    WasmExecutable(Box<PublishedNativeProduct<WasmPublicationReceipt, ()>>),
 }
 
 impl CompileProduct {
@@ -102,10 +109,10 @@ impl CompileProduct {
             Self::TerminalArtifact(_) | Self::PublishedPsi(_) => {
                 CompileOutputKind::TerminalArtifact
             }
-            Self::RetainedNativeArtifact(_) | Self::RetainedDynamicElfArtifact(_) => {
-                CompileOutputKind::RetainedNativeArtifact
-            }
-            Self::NativeExecutable(_) | Self::DynamicElfExecutable(_) => {
+            Self::RetainedNativeArtifact(_)
+            | Self::RetainedDynamicElfArtifact(_)
+            | Self::RetainedWasmArtifact(_) => CompileOutputKind::RetainedNativeArtifact,
+            Self::NativeExecutable(_) | Self::DynamicElfExecutable(_) | Self::WasmExecutable(_) => {
                 CompileOutputKind::NativeExecutable
             }
         }
@@ -117,6 +124,8 @@ impl CompileProduct {
             Self::NativeExecutable(product) => Some(&product.application),
             Self::RetainedDynamicElfArtifact(product) => Some(&product.application),
             Self::DynamicElfExecutable(product) => Some(&product.application),
+            Self::RetainedWasmArtifact(product) => Some(&product.application),
+            Self::WasmExecutable(product) => Some(&product.application),
             _ => None,
         }
     }
@@ -162,6 +171,13 @@ impl CompletedProduct {
             }
             native_artifact::RequestedNativeArtifact::DynamicElf(artifact) => {
                 CompileProduct::RetainedDynamicElfArtifact(Box::new(NativeProduct {
+                    artifact: artifact.into_retained(),
+                    runtime_provisions,
+                    application,
+                }))
+            }
+            native_artifact::RequestedNativeArtifact::Wasm(artifact) => {
+                CompileProduct::RetainedWasmArtifact(Box::new(NativeProduct {
                     artifact: artifact.into_retained(),
                     runtime_provisions,
                     application,
@@ -217,6 +233,10 @@ impl CompletedProduct {
                 artifact: product.artifact.psi_artifact(),
                 identity: RetainedNativeProgramIdentity::DynamicElf(product.artifact.identity()),
             }),
+            CompileProduct::RetainedWasmArtifact(product) => Some(RetainedNativeProgram {
+                artifact: product.artifact.psi_artifact(),
+                identity: RetainedNativeProgramIdentity::Wasm(product.artifact.identity()),
+            }),
             _ => None,
         }
     }
@@ -224,6 +244,13 @@ impl CompletedProduct {
     pub const fn retained_dynamic_elf_artifact(&self) -> Option<&RetainedDynamicElfArtifact> {
         match &self.product {
             CompileProduct::RetainedDynamicElfArtifact(product) => Some(&product.artifact),
+            _ => None,
+        }
+    }
+
+    pub const fn retained_wasm_artifact(&self) -> Option<&RetainedWasmArtifact> {
+        match &self.product {
+            CompileProduct::RetainedWasmArtifact(product) => Some(&product.artifact),
             _ => None,
         }
     }
@@ -236,6 +263,7 @@ impl CompletedProduct {
             CompileProduct::RetainedDynamicElfArtifact(product) => {
                 product.runtime_provisions.as_mut()
             }
+            CompileProduct::RetainedWasmArtifact(product) => product.runtime_provisions.as_mut(),
             CompileProduct::RetainedNativeArtifact(product)
                 if matches!(
                     product.artifact.target().object_format,
@@ -246,7 +274,7 @@ impl CompletedProduct {
             }
             _ => {
                 return Err(
-                    "component files require an ELF, Mach-O, or Windows PE executable output"
+                    "component files require an ELF, Mach-O, Windows PE, or Wasm executable output"
                         .into(),
                 );
             }
@@ -305,8 +333,10 @@ impl CompletedProduct {
             CompileProduct::RetainedDynamicElfArtifact(product) => {
                 product.runtime_provisions.as_ref()
             }
+            CompileProduct::RetainedWasmArtifact(product) => product.runtime_provisions.as_ref(),
             CompileProduct::NativeExecutable(product) => product.runtime_provisions.as_ref(),
             CompileProduct::DynamicElfExecutable(product) => product.runtime_provisions.as_ref(),
+            CompileProduct::WasmExecutable(product) => product.runtime_provisions.as_ref(),
             CompileProduct::TerminalArtifact(product) => Some(&product.runtime_provisions),
             _ => None,
         }
@@ -385,6 +415,7 @@ impl CompletedProduct {
                 Some(product.executable.output_path())
             }
             CompileProduct::DynamicElfExecutable(product) => Some(product.executable.output_path()),
+            CompileProduct::WasmExecutable(product) => Some(product.executable.output_path()),
             _ => None,
         }
     }
@@ -436,6 +467,19 @@ impl CompletedProduct {
             return Err(REFUSAL.into());
         }
         self.product = CompileProduct::DynamicElfExecutable(product.published(receipt, ()));
+        self.wrote_output = true;
+        Ok(self)
+    }
+
+    fn record_wasm_publication(mut self, receipt: WasmPublicationReceipt) -> Result<Self, String> {
+        const REFUSAL: &str = "wasm publication requires exactly one retained wasm artifact";
+        let CompileProduct::RetainedWasmArtifact(product) = self.product else {
+            return Err(REFUSAL.into());
+        };
+        if self.wrote_output {
+            return Err(REFUSAL.into());
+        }
+        self.product = CompileProduct::WasmExecutable(product.published(receipt, ()));
         self.wrote_output = true;
         Ok(self)
     }
@@ -535,6 +579,13 @@ impl CompletedProduct {
             .runtime_provisions()
             .map(|runtime| runtime.component_products())
             .unwrap_or_default();
+        if let Some(artifact) = self.retained_wasm_artifact() {
+            let (receipt, companions) = crate::publish_wasm(artifact, components, build_dir)?;
+            if !companions.is_empty() {
+                self.record_component_publications(companions)?;
+            }
+            return self.record_wasm_publication(receipt);
+        }
         if let Some(artifact) = self.retained_dynamic_elf_artifact() {
             let (receipt, companions) =
                 crate::publish_dynamic_elf(artifact, components, build_dir)?;

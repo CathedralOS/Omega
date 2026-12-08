@@ -569,6 +569,9 @@ fn resolve_branch(
                     .ok_or(Error::OffsetOverflow)?,
             )?,
             Architecture::Aarch64 => byte_displacement(target_offset, instruction_offset)?,
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                return Err(Error::UnexpectedEncodingState(instruction.id));
+            }
         };
         let bytes = encoded
             .patch(byte_displacement(target_offset, instruction_offset)?)
@@ -630,6 +633,9 @@ fn resolve_branch(
     let displacement = match architecture {
         Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
         Architecture::Aarch64 => byte_displacement(taken_offset, instruction_offset)?,
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(Error::UnexpectedEncodingState(instruction.id));
+        }
     };
 
     if encoded.alternative != machine.alternative.key {

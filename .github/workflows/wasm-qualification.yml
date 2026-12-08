@@ -1,0 +1,74 @@
+name: Wasm qualification
+
+# Heavy Wasm / Wasmtime differential checks run on the self-hosted LAN VM
+# runners (`AGENTS.md#heavy-checks-run-on-the-lan-vms`), never GitHub-hosted
+# admission runners.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Wasm target profile to qualify
+        type: choice
+        default: wasm32_wasi
+        options:
+          - wasm32_wasi
+          - wasm32_freestanding
+          - wasm32_wasi_p2
+          - wasm64_wasi
+          - wasm64_freestanding
+  pull_request:
+    paths:
+      - "source-rust/subsystems/compiler/psi-to-native/wasm/**"
+      - "source-rust/subsystems/compiler/build/planning/registered_tests/**"
+      - "source-rust/subsystems/interpreter/**"
+      - "source-rust/application/tests/wasm_compare_tests.rs"
+      - "source/library/system/targets/wasm*/**"
+      - "tools/xtask/src/**"
+      - ".github/workflows/wasm-qualification.yml"
+
+concurrency:
+  group: wasm-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm_differential:
+    name: Wasm / Psi agreement (${{ github.event.inputs.target || 'wasm32_wasi' }})
+    runs-on: [self-hosted]
+    steps:
+      - uses: actions/checkout@11d5960a326750d85e538078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify Wasmtime availability
+        shell: bash
+        run: |
+          if [ -n "${OMEGA_WASMTIME_BIN:-}" ]; then
+            "$OMEGA_WASMTIME_BIN" --version
+          elif command -v wasmtime >/dev/null 2>&1; then
+            wasmtime --version
+          elif [ -x /usr/local/bin/wasmtime ]; then
+            /usr/local/bin/wasmtime --version
+          else
+            echo "wasmtime not installed on runner" >&2
+            exit 1
+          fi
+      - name: Run Wasm differential acceptance suite
+        shell: bash
+        run: mbx test -p omega --test wasm_compare_tests
+      - name: Qualify portable samples against Psi on Wasm
+        shell: bash
+        run: |
+          TARGET="${{ github.event.inputs.target || 'wasm32_wasi' }}"
+          OUT_DIR="${RUNNER_TEMP:-/tmp}/wasm-qual-$TARGET"
+          rm -rf "$OUT_DIR"
+          if [ "$TARGET" = "wasm32_wasi" ]; then
+            SAMPLES="samples/programs/algorithms/record_range_search,samples/programs/arithmetic/invalid_fixed_limb_bignum,samples/programs/arithmetic/wrapping_collatz_max,samples/programs/basics/standalone,samples/programs/collections/segmented_packet_checksum,samples/programs/scientific/w100/nf02_numeric_accuracy_policy/error_budget,samples/programs/scientific/w100/nf09_dot_scaled_norm_axpy/ordinary,samples/programs/systems/round_robin_jobs,samples/programs/text/byte_pattern_search"
+          else
+            SAMPLES="samples/programs/arithmetic/invalid_fixed_limb_bignum"
+          fi
+          mbx xtask qualify --target "$TARGET" --samples "$SAMPLES" --output "$OUT_DIR"
+      - name: Verify rules and layer boundaries
+        shell: bash
+        run: |
+          mbx xtask check-boundary
+          mbx xtask check-rules

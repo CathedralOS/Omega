@@ -14,6 +14,11 @@ pub enum PackageReviewRepresentationTargetProfile {
     LocalUnchecked,
     MacosX64,
     WindowsArm64,
+    Wasm32Wasi,
+    Wasm32Freestanding,
+    Wasm32WasiP2,
+    Wasm64Wasi,
+    Wasm64Freestanding,
 }
 
 impl PackageReviewRepresentationTargetProfile {
@@ -28,6 +33,11 @@ impl PackageReviewRepresentationTargetProfile {
             Self::UefiX64 => target::TargetProfile::UefiX64,
             Self::CrossPlatformCli => target::TargetProfile::CrossPlatformCli,
             Self::LocalUnchecked => target::TargetProfile::LocalUnchecked,
+            Self::Wasm32Wasi => target::TargetProfile::Wasm32Wasi,
+            Self::Wasm32Freestanding => target::TargetProfile::Wasm32Freestanding,
+            Self::Wasm32WasiP2 => target::TargetProfile::Wasm32WasiP2,
+            Self::Wasm64Wasi => target::TargetProfile::Wasm64Wasi,
+            Self::Wasm64Freestanding => target::TargetProfile::Wasm64Freestanding,
         }
     }
 }
@@ -36,6 +46,8 @@ impl PackageReviewRepresentationTargetProfile {
 pub enum PackageReviewRepresentationArchitecture {
     Aarch64,
     X86_64,
+    Wasm32,
+    Wasm64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,6 +55,8 @@ pub enum PackageReviewRepresentationObjectFormat {
     Elf,
     MachO,
     Coff,
+    WasmModule,
+    WasmComponent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

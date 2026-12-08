@@ -577,7 +577,7 @@ impl<'t> Program<'t> {
                                     self.typed,
                                     id,
                                     argument.type_reference,
-                                    MathematicalAddressContext::of(scope),
+                                    self.scope_address_context(scope),
                                 )
                             {
                                 actual_inputs
@@ -594,7 +594,7 @@ impl<'t> Program<'t> {
                             {
                                 let scalar = if atom == symbols::BuiltinTypeAtom::Address {
                                     semantic_vocabulary::ScalarType::Integer(
-                                        MathematicalAddressContext::of(scope)
+                                        self.scope_address_context(scope)
                                             .carrier(id)?
                                             .as_checking(),
                                     )
@@ -720,7 +720,7 @@ impl<'t> Program<'t> {
                     self.typed,
                     id,
                     *reference,
-                    MathematicalAddressContext::of(scope),
+                    self.scope_address_context(scope),
                 )?)
             };
             match carrier {
@@ -785,7 +785,7 @@ impl<'t> Program<'t> {
                 }
             }
         }
-        let address = MathematicalAddressContext::of(scope);
+        let address = self.scope_address_context(scope);
         let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
         let body =
             self.mathematical_predicate_definition(id, definition_index, address, expanding)?;
@@ -1057,7 +1057,7 @@ impl<'t> Program<'t> {
                         }
                     }
                 }
-                let address = MathematicalAddressContext::of(scope);
+                let address = self.scope_address_context(scope);
                 let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
                 let body = self.mathematical_predicate_definition(
                     id,

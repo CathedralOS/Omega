@@ -10,13 +10,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (name, components) in [
         ("ACTIVATION", &["concurrency", "activation.omg"][..]),
         ("EXTENT", &["memory", "extent.omg"]),
-        ("FILESYSTEM_AUTHORITY", &["authority", "filesystem_authority.omg"]),
+        (
+            "FILESYSTEM_AUTHORITY",
+            &["authority", "filesystem_authority.omg"],
+        ),
         ("FLOAT_OPERATIONS", &["float", "float_operations.omg"]),
         ("LAYOUT", &["memory", "layout.omg"]),
         ("NUMERIC_POLICY", &["numeric", "numeric_policy.omg"]),
         ("PROCESS_AUTHORITY", &["authority", "process_authority.omg"]),
         ("PROCESS_EXIT", &["process", "process_exit.omg"]),
-        ("PROCESS_EXIT_NATIVE", &["process", "process_exit_native.omg"]),
+        (
+            "PROCESS_EXIT_NATIVE",
+            &["process", "process_exit_native.omg"],
+        ),
         ("PROGRAM_IMAGE", &["process", "program_image.omg"]),
         ("PROGRAM_LAUNCH", &["process", "program_launch.omg"]),
         ("REPLY", &["concurrency", "reply.omg"]),
@@ -26,6 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         ("UNSAFE", &["memory", "unsafe.omg"]),
         ("WAIT_WAKE", &["concurrency", "wait_wake.omg"]),
+        ("WASM_PRIMITIVES", &["wasm_primitives.omg"]),
     ] {
         let mut path = core.to_path_buf();
         for component in components {

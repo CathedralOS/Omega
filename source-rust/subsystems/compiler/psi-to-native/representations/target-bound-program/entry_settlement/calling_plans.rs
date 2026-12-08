@@ -116,7 +116,10 @@ pub(crate) fn validate_paired_calling_plans(
                     .iter()
                     .all(|identity| identity == &semantic_method.parameter_type_identities[0])
                 && semantic_shapes == [expected_extent_shape; 2]
-                && has_internal_storage_signature(&semantic.signature)
+                && has_internal_storage_signature(
+                    &semantic.signature,
+                    slot.owner.native_target().pointer_size,
+                )
                 && !semantic_method.has_result
                 && !semantic_method.result_type_identity.is_valid()
                 && semantic_plan.plan().call.result.is_none()
@@ -147,7 +150,7 @@ pub(crate) fn validate_paired_calling_plans(
             })
         || contract.parameter_type_identities().len()
             != physical_method.parameter_type_identities.len()
-        || !physical_method.has_result
+        || physical_method.has_result != contract.boundary_entry_plan().call.result.is_some()
         || Some(
             storage
                 .schema()
@@ -166,7 +169,13 @@ pub(crate) fn validate_paired_calling_plans(
     })
 }
 
-fn has_internal_storage_signature(signature: &BoundarySignatureGeometry) -> bool {
+fn has_internal_storage_signature(
+    signature: &BoundarySignatureGeometry,
+    pointer_size: usize,
+) -> bool {
+    let Ok(pointer_bytes) = u16::try_from(pointer_size) else {
+        return false;
+    };
     signature.parameters.len() == 2
         && signature.result.is_none()
         && signature.parameters.iter().all(|root| {
@@ -190,17 +199,20 @@ fn has_internal_storage_signature(signature: &BoundarySignatureGeometry) -> bool
             else {
                 return false;
             };
-            fields.iter().zip([0, 8]).all(|(field, offset)| {
-                field.byte_offset() == offset
-                    && signature
-                        .shapes
-                        .get(usize::from(field.shape()))
-                        .is_some_and(|word| {
-                            word.class() == BoundaryValueClass::Integer
-                                && word.byte_size() == 8
-                                && word.alignment() == 8
-                        })
-            })
+            fields
+                .iter()
+                .zip([(0u16, pointer_bytes, pointer_bytes), (8u16, 8u16, 8u16)])
+                .all(|(field, (offset, byte_size, alignment))| {
+                    field.byte_offset() == offset
+                        && signature
+                            .shapes
+                            .get(usize::from(field.shape()))
+                            .is_some_and(|word| {
+                                word.class() == BoundaryValueClass::Integer
+                                    && word.byte_size() == byte_size
+                                    && word.alignment() == alignment
+                            })
+                })
         })
 }
 

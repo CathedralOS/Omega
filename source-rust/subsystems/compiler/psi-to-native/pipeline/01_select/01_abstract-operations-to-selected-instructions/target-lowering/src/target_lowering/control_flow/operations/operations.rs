@@ -1204,7 +1204,8 @@ pub(crate) fn lower_operation(
                     BoundaryRealization::AccessorScalarAccess(_),
                 ) => super::accessor_scalar_access::lower(operation, site, settlements),
                 BoundarySettlementRealization::Builtin(
-                    BoundaryRealization::ProgramImageRetainedSuffixStart,
+                    BoundaryRealization::ProgramImageRetainedSuffixStart
+                    | BoundaryRealization::WasmIntrinsic,
                 ) => super::program_image::lower(
                     operation,
                     profile,

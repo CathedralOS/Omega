@@ -22,10 +22,11 @@ pub enum SlotThunkIsa {
 }
 
 impl SlotThunkIsa {
-    pub const fn of(architecture: Architecture) -> Self {
+    pub const fn try_of(architecture: Architecture) -> Option<Self> {
         match architecture {
-            Architecture::X86_64 => Self::X86_64,
-            Architecture::Aarch64 => Self::Aarch64,
+            Architecture::X86_64 => Some(Self::X86_64),
+            Architecture::Aarch64 => Some(Self::Aarch64),
+            Architecture::Wasm32 | Architecture::Wasm64 => None,
         }
     }
 
@@ -102,7 +103,8 @@ impl FinalImage {
         symbol: &str,
         text_offset: usize,
     ) -> Result<std::ops::Range<usize>, Diagnostic> {
-        let isa = SlotThunkIsa::of(self.target.architecture);
+        let isa = SlotThunkIsa::try_of(self.target.architecture)
+            .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
         if !text_offset.is_multiple_of(isa.alignment()) {
             return Err(thunk_error(
                 format,
@@ -126,10 +128,12 @@ impl FinalImage {
         format: &str,
         symbol_handle: FinalImageSymbolHandle,
     ) -> Result<usize, Diagnostic> {
-        let isa = SlotThunkIsa::of(self.target.architecture);
+        let symbol_name = self.symbol_table.symbols.get(symbol_handle).name.as_str();
+        let isa = SlotThunkIsa::try_of(self.target.architecture).ok_or_else(|| {
+            thunk_error(format, symbol_name, "does not support native slot thunks")
+        })?;
         let text_offset = self.memory.text.len();
         if !text_offset.is_multiple_of(isa.alignment()) {
-            let symbol_name = self.symbol_table.symbols.get(symbol_handle).name.as_str();
             return Err(thunk_error(
                 format,
                 symbol_name,
@@ -173,7 +177,8 @@ impl FinalImage {
         thunk_address: u64,
         slot_address: u64,
     ) -> Result<(), Diagnostic> {
-        let isa = SlotThunkIsa::of(self.target.architecture);
+        let isa = SlotThunkIsa::try_of(self.target.architecture)
+            .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
         let range = self.slot_thunk_range(format, symbol, text_offset)?;
         isa.patch(&mut self.memory.text[range], thunk_address, slot_address)
             .map_err(|reason| thunk_error(format, symbol, reason))
@@ -187,7 +192,8 @@ impl FinalImage {
         symbol: &str,
         text_offset: usize,
     ) -> Result<(), Diagnostic> {
-        let isa = SlotThunkIsa::of(self.target.architecture);
+        let isa = SlotThunkIsa::try_of(self.target.architecture)
+            .ok_or_else(|| thunk_error(format, symbol, "does not support native slot thunks"))?;
         let range = self.slot_thunk_range(format, symbol, text_offset)?;
         if !isa.is_canonical(&self.memory.text[range]) {
             return Err(thunk_error(

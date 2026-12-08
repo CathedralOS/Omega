@@ -6,6 +6,7 @@ use target_x86_64::X86_64MachineEffectCatalogValidationError;
 pub enum MachineEffectStageError {
     X86_64Catalog(X86_64MachineEffectCatalogValidationError),
     Aarch64Catalog(Aarch64MachineEffectCatalogValidationError),
+    UnsupportedTargetArchitecture(target::Architecture),
     Analysis(MachineEffectError),
 }
 

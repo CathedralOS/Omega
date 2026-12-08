@@ -17,6 +17,10 @@ pub enum ForeignLocatorCandidate {
         install_name: Vec<u8>,
         symbol: Vec<u8>,
     },
+    WasmImport {
+        module: Vec<u8>,
+        name: Vec<u8>,
+    },
 }
 
 impl ForeignLocatorCandidate {
@@ -26,6 +30,7 @@ impl ForeignLocatorCandidate {
             Self::PeByOrdinal { .. } => "PeByOrdinal",
             Self::ElfVersioned { .. } => "ElfVersioned",
             Self::MachODylibSymbol { .. } => "MachODylibSymbol",
+            Self::WasmImport { .. } => "WasmImport",
         }
     }
 }
@@ -57,6 +62,9 @@ pub enum ForeignExportCandidate {
         symbol: Vec<u8>,
         section: Vec<u8>,
     },
+    WasmExport {
+        name: Vec<u8>,
+    },
 }
 
 impl ForeignExportCandidate {
@@ -66,6 +74,7 @@ impl ForeignExportCandidate {
             Self::PeByOrdinal { .. } => "PeByOrdinal",
             Self::ElfVersioned { .. } => "ElfVersioned",
             Self::MachOSymbol { .. } => "MachOSymbol",
+            Self::WasmExport { .. } => "WasmExport",
         }
     }
 }

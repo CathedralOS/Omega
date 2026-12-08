@@ -468,6 +468,9 @@ pub(crate) fn encode_physical(
             PackageReviewBoundaryCallingPolicy::LinuxSyscallX86_64 => "linux_syscall_x86_64",
             PackageReviewBoundaryCallingPolicy::LinuxSyscallAarch64 => "linux_syscall_aarch64",
             PackageReviewBoundaryCallingPolicy::DarwinAapcs64 => "darwin_aapcs64",
+            PackageReviewBoundaryCallingPolicy::Wasm32Core => "wasm32_core",
+            PackageReviewBoundaryCallingPolicy::Wasm64Core => "wasm64_core",
+            PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi => "wasm_canonical_abi",
         };
         encoder.tag(name, calling_policy_tag(physical.policy()));
         Ok(())
@@ -511,6 +514,8 @@ pub(in crate::encoding::encode::values) fn encode_state(
                 encoder.tag("aarch64_a64", 1);
                 encoder.byte_field("exception_level", exception_level)?;
             }
+            PackagePolicyMachineRegime::Wasm32Linear => encoder.tag("wasm32_linear", 2),
+            PackagePolicyMachineRegime::Wasm64Linear => encoder.tag("wasm64_linear", 3),
         };
         Ok(())
     })?;

@@ -1,0 +1,4 @@
+// The `wasm64_wasi` system target definition (WASI Preview 1 with 64-bit
+// `memory64` linear memory; checked implementations live under
+// `system/targets/wasm64_wasi/`). Target filtering keeps non-selected
+// implementations inert.

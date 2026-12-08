@@ -90,7 +90,8 @@ fn build_baseline_target_register_environment(
 ) -> Result<ValidatedTargetRegisterEnvironment, TargetRegisterEnvironmentValidationError> {
     // The ISA crate validates its canonical model once per process; the
     // environment borrows that instance instead of copying and re-validating it.
-    let validated = target_validated_physical_register_model(target);
+    let validated = target_validated_physical_register_model(target)
+        .ok_or(TargetRegisterEnvironmentValidationError::UnsupportedSelectedInstructionAbi)?;
     let constraints = prepared_target_constraint_catalog(target, validated)?;
     let reservations = conservative_baseline_reservation_profile(target, validated.model());
     assemble_target_register_environment(target, validated, constraints, reservations)
@@ -198,6 +199,7 @@ impl ValidatedTargetRegisterEnvironment {
             Architecture::Aarch64 => {
                 byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => false,
         }
     }
 
@@ -211,6 +213,7 @@ impl ValidatedTargetRegisterEnvironment {
                 (byte_offset.is_multiple_of(byte_size) && byte_offset / byte_size <= 4095)
                     || byte_offset <= 255
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => false,
         }
     }
 
@@ -218,6 +221,7 @@ impl ValidatedTargetRegisterEnvironment {
         match self.parts.target.architecture {
             Architecture::X86_64 => immediate <= i32::MAX as u64,
             Architecture::Aarch64 => immediate <= 4095,
+            Architecture::Wasm32 | Architecture::Wasm64 => false,
         }
     }
 
@@ -286,6 +290,7 @@ pub fn fixed_register_view(
     match physical.model().architecture {
         Architecture::X86_64 => x86_64_fixed_register_view(physical, register),
         Architecture::Aarch64 => aarch64_fixed_register_view(physical, register),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 
@@ -328,6 +333,10 @@ pub fn selected_abi_preservation(
                 target,
             ),
         ),
+        (Architecture::Wasm32 | Architecture::Wasm64, _)
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => {
+            return Err(AbiPreservationSelectionError::UnsupportedTargetConvention);
+        }
     };
     convention
         .map(|convention| SelectedAbiPreservation { kind, convention })
@@ -414,6 +423,9 @@ pub fn selected_preservation_storage_catalog(
             environment.target(),
         )
         .map_err(|_| AbiPreservationSelectionError::UnsupportedTargetConvention),
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            Err(AbiPreservationSelectionError::UnsupportedTargetConvention)
+        }
     }
 }
 

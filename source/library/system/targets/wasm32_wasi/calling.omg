@@ -1,0 +1,147 @@
+use calling.omg as abi;
+
+// Core 32-bit WebAssembly linear ABI calling policy for `wasm32_wasi` foreign
+// imports and exports.
+public Wasm32WasiCalling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        wasm32_core_plan(signature)
+    }
+}
+
+public machine wasm32_core_plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    mutable plan: |abi|::BoundaryEntryPlan;
+    plan.call.stack_alignment = 16;
+    plan.call.entry_control = |abi|::EntryControl::CallReturn;
+    plan.state.initial_regime = |abi|::MachineRegime::Wasm32Linear;
+    plan.state.permitted_transitive_use.flags = true;
+    plan.state.permitted_transitive_use.instruction_pointer = true;
+    plan.state.permitted_transitive_use.stack_pointer = true;
+    plan.state.permitted_transitive_use.control_state = true;
+    plan.state.stack = |abi|::EntryStack::ProviderSelected;
+    plan.state.preemption = |abi|::Preemption::NotApplicable;
+    let accepted: bool = place_wasm_parameters(@signature, @mutable plan);
+    transition accepted {
+        true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
+        _ -> |abi|::BoundaryPlanResult::Rejected {
+            reason: |abi|::CallingPolicyRejection {
+                reason: "signature is outside the supported Wasm32 core calling policy" as + |abi|::Utf8,
+            },
+        },
+    }
+}
+
+machine place_wasm_parameters(
+    signature: @|abi|::BoundarySignature,
+    plan: @mutable |abi|::BoundaryEntryPlan
+) -> bool {
+    transition signature.parameter_count <= 32 && !signature.has_result {
+        true -> step(signature, plan, 0, 0),
+        _ -> place_with_result(signature, plan),
+    }
+
+    machine place_with_result(
+        signature: @|abi|::BoundarySignature,
+        plan: @mutable |abi|::BoundaryEntryPlan
+    ) -> bool {
+        transition signature.parameter_count <= 32
+            && signature.result < signature.shape_count
+            && signature.result < 256
+        {
+            true -> result_shape(signature, plan, @signature.shapes[signature.result]),
+            _ -> reject(),
+        }
+    }
+
+    machine result_shape(
+        signature: @|abi|::BoundarySignature,
+        plan: @mutable |abi|::BoundaryEntryPlan,
+        shape: @|abi|::ValueShape
+    ) -> bool {
+        transition shape.byte_size >= 1 && shape.byte_size <= 65536
+            && shape.alignment >= 1 && shape.alignment <= 1024
+        {
+            true -> set_result(signature, plan, shape),
+            _ -> reject(),
+        }
+    }
+
+    machine set_result(
+        signature: @|abi|::BoundarySignature,
+        plan: @mutable |abi|::BoundaryEntryPlan,
+        shape: @|abi|::ValueShape
+    ) -> bool {
+        plan.call.has_result = true;
+        plan.call.result = stack_placement(shape, 0);
+        step(signature, plan, 0, 0)
+    }
+
+    machine align_up(value: u64, align: u64) -> u64
+    requires value <= 1000000, align >= 1, align <= 1024
+    ensures result <= 1001024 {
+        let rem: u64 = value % align;
+        transition rem == 0 {
+            true -> value,
+            _ -> (value + (align - rem))
+        }
+    }
+
+    machine step(
+        signature: @|abi|::BoundarySignature,
+        plan: @mutable |abi|::BoundaryEntryPlan,
+        index: u64,
+        offset: u64
+    ) -> bool
+    requires index <= signature.parameter_count, signature.parameter_count <= 32
+    terminates by signature.parameter_count - index {
+        transition index < signature.parameter_count {
+            true -> {
+                transition index < 32
+                    && signature.parameters[index] < signature.shape_count
+                    && signature.parameters[index] < 256
+                {
+                    true -> {
+                        let shape: @|abi|::ValueShape = @signature.shapes[signature.parameters[index]];
+                        let size: u64 = shape.byte_size;
+                        let align: u64 = shape.alignment;
+                        transition offset <= 1000000
+                            && size >= 1 && size <= 65536
+                            && align >= 1 && align <= 1024
+                        {
+                            true -> {
+                                let aligned: u64 = align_up(offset, align);
+                                plan.call.parameters[index] = stack_placement(shape, aligned);
+                                step(signature, plan, index + 1, aligned + size)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> finish(plan, index)
+        }
+    }
+
+    machine stack_placement(shape: @|abi|::ValueShape, offset: u64) -> |abi|::ValuePlacement {
+        mutable placed: |abi|::ValuePlacement;
+        placed.shape.class = |abi|::AbiValueClass::Integer;
+        placed.shape.byte_size = shape.byte_size;
+        placed.shape.alignment = shape.alignment;
+        placed.location_count = 1;
+        placed.locations[0] = |abi|::ValueLocation::Stack {
+            stack_byte_offset: offset,
+            value_byte_offset: 0,
+            byte_size: shape.byte_size,
+            alignment: shape.alignment,
+        };
+        placed
+    }
+
+    machine finish(plan: @mutable |abi|::BoundaryEntryPlan, count: u64) -> bool
+    requires count <= 32 {
+        plan.call.parameter_count = count;
+        true
+    }
+
+    machine reject() -> bool { false }
+}

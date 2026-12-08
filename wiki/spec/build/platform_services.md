@@ -208,5 +208,19 @@ clamping or reporting no-op success. Windows therefore returns `Unsupported` for
 the 1601 epoch (where zero FILETIME means "leave unchanged"), earlier times, and
 values exceeding whole-second FILETIME. The host filesystem may still refuse an
 update or round stored precision; conversion success promises neither host
-acceptance nor exact subsequent metadata. Invalid handles and host errors keep
-their ordinary error meanings.
+acceptance nor exact subsequent metadata. Invalid handles and host errors keep their ordinary error meanings.
+
+## WebAssembly and WASI services
+
+WebAssembly targets follow the same three-layer service model—portable traits, target-family raw interfaces, and Build-selected target implementations under `source/library/system/targets/<target>/`—with zero ambient imports:
+
+- **WASI Preview 1 (`wasm32_wasi`, `wasm64_wasi`):** Target implementations adapt `ProcessExit`, `Console`, `Args`, `Clock`, and `Filesystem` to `wasi_snapshot_preview1` imports (`proc_exit`, `fd_write`, `args_sizes_get`, `args_get`, `clock_time_get`, `path_open`, `fd_read`, `fd_close`, `fd_seek`, `fd_prestat_get`, `fd_prestat_dir_name`, `fd_readdir`). Only imports reachable in the selected provider closure appear in the emitted `.wasm` import section.
+- **Checked `i32` narrowing on `wasm64_wasi`:** Standard `wasi_snapshot_preview1` represents guest pointers and byte counts as 32-bit `i32` values. On `wasm64_wasi`, adapters between 64-bit linear memory (`Address(64)`) and `wasi_snapshot_preview1` imports check that every address and length fits in `u32` before narrowing, returning an explicit error instead of silently truncating out-of-range offsets.
+- **WASI Preview 2 (`wasm32_wasi_p2`):** Target implementations adapt portable services to Component Model interfaces (`wasi:cli/*`, `wasi:io/*`, `wasi:filesystem/*`, `wasi:clocks/*`) under `WasmCanonicalAbi`, passing typed resource handles (`input-stream`, `output-stream`, `descriptor`, `pollable`) across explicit component imports.
+- **Freestanding zero-ambient-import policy (`wasm32_freestanding`, `wasm64_freestanding`):** Freestanding profiles supply no WASI environment and emit no ambient imports. Every external call must bind explicitly through `Build::bind_native` (`DllImport::WasmImport`) or a checked Omega provider; a freestanding module with no external imports emits an empty import section.
+- **Linear-memory allocation (`memory.grow`):** Allocator backing on WebAssembly targets grows linear memory in 64 KiB pages via `memory.grow` inside explicit `allocation` and extent contracts, treating a `-1` result as explicit allocation failure without minting ambient heap authority.
+
+Target admission on WebAssembly profiles admits portable concurrency and vector operations while refusing raw machine hardware:
+
+- **Admitted portable features:** `WaitWake` / `AtomicWaitWake` (`memory.atomic.wait32`, `memory.atomic.wait64`, `memory.atomic.notify` when shared linear memory is enabled, or an explicit unsupported refusal when disabled) and portable `v128` SIMD (`source/library/system/simd`) lower through the WebAssembly backend without raw inline assembly.
+- **Refused machine authority:** Wrong-target `asm` (such as x86-64 or AArch64 inline assembly) and all privileged hardware/interrupt services (`InterruptControl`, `InterruptEntry`, `PortIo`, `RootMemoryAccess`, `MachineControl`) reject at target admission on every WebAssembly profile.

@@ -747,3 +747,99 @@ fn target_context_does_not_select_source_bodies() {
         scope(module, "windows_x86_64").unwrap().emitted.machines()
     );
 }
+
+#[test]
+fn wasm_target_admits_portable_operations_and_rejects_asm_and_hardware_privileges() {
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        assert!(scope(graph(), target).is_ok(), "portable graph on {target}");
+    }
+
+    // Inline assembly return / exit is rejected on Wasm targets.
+    let mut with_asm_exit = TerminalModule::for_entry(machine_id(1));
+    let mut asm_body = machine(
+        1,
+        OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(42),
+        },
+    );
+    let OperationResult::Scalar(result) = &mut asm_body.blocks[0].operations[0].result else {
+        unreachable!()
+    };
+    result.scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let view = terminal_psi::AsmRegisterView::from_scratch_slot(0).unwrap();
+    asm_body.contract.result = TerminalMachineResult::Scalar(*result);
+    asm_body.assembly_target_requirement = view.target();
+    asm_body.blocks[0].assembly_exit =
+        Some(terminal_psi::AssemblyExitConstraint::ScalarReturn(view));
+    with_asm_exit.machines.push(asm_body);
+    let err = scope(with_asm_exit, "wasm32_wasi")
+        .err()
+        .expect("asm exit must be rejected on wasm32_wasi")
+        .to_string();
+    assert!(!err.is_empty());
+
+    // Hardware / privileged operations (port write, register access) pass on x86-64
+    // and are rejected on WebAssembly targets.
+    let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+    let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+    let machine_control = identities.intern("MachineControl");
+    let identities = identities.build();
+    for (op_result, kind) in [
+        (
+            OperationResult::Unit,
+            OperationKind::PortWrite {
+                service,
+                port: 0x3f8,
+                value: 0x41,
+            },
+        ),
+        (
+            OperationResult::Scalar(ValueDeclaration {
+                id: ValueId::new(2).unwrap(),
+                scalar_type: scalar_type(),
+                qualifications: Default::default(),
+            }),
+            OperationKind::RegisterAccess {
+                service: Some(service),
+                event: terminal_psi::RegisterAccessEvent::ModelSpecificRead {
+                    index: ValueId::new(1).unwrap(),
+                },
+            },
+        ),
+    ] {
+        let mut module = TerminalModule::for_entry(machine_id(1));
+        module.identities = identities.clone();
+        module.interfaces.services = vec![terminal_psi::ServiceDeclaration {
+            id: service,
+            identity: machine_control,
+            parents: Vec::new(),
+        }];
+        let mut body = machine(
+            1,
+            OperationKind::IntegerConstant {
+                value: IntegerValue::Unsigned(0x10),
+            },
+        );
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let OperationResult::Scalar(first) = &mut body.blocks[0].operations[0].result else {
+            unreachable!()
+        };
+        first.scalar_type = u32_ty;
+        body.contract.result = TerminalMachineResult::Scalar(*first);
+        body.blocks[0].operations.push(Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            op_result,
+            kind,
+        ));
+        module.machines.push(body);
+        assert!(
+            scope(module.clone(), "linux_x86_64").is_ok(),
+            "hardware op should be admitted on linux_x86_64"
+        );
+        let err = scope(module, "wasm32_wasi")
+            .err()
+            .expect("hardware operation must be rejected on Wasm")
+            .to_string();
+        assert!(err.contains("WebAssembly"), "{err}");
+    }
+}

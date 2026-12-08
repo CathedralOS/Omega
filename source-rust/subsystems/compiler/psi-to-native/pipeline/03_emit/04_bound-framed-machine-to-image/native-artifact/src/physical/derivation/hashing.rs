@@ -236,6 +236,10 @@ const fn compiler_builtin_execution_tag(execution: CompilerBuiltinExecution) -> 
         CompilerBuiltinExecution::HostedExitProcessI32 => 1,
         CompilerBuiltinExecution::HostedReadByte => 2,
         CompilerBuiltinExecution::HostedWriteByteI32 => 3,
+        CompilerBuiltinExecution::WasmMemoryGrow => 241,
+        CompilerBuiltinExecution::WasmAtomicWait32 => 242,
+        CompilerBuiltinExecution::WasmAtomicWait64 => 243,
+        CompilerBuiltinExecution::WasmAtomicNotify => 244,
         CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format } => {
             4 + 2 * float_arithmetic_tag(operation) + float_format_tag(format)
         }
@@ -289,6 +293,7 @@ fn hash_boundary_realization(
             digest.raw(&element.get().to_le_bytes());
         }
         BoundaryRealization::ProgramImageRetainedSuffixStart => digest.byte(10),
+        BoundaryRealization::WasmIntrinsic => digest.byte(17),
         BoundaryRealization::AccessorScalarAccess(access) => {
             digest.byte(9);
             digest.raw(&access.contract);

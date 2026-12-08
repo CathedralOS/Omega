@@ -37,6 +37,9 @@ pub fn encode_call_plan(bytes: &mut Vec<u8>, plan: &CallPlan) {
         CallingPolicy::LinuxSyscallX86_64 => 4,
         CallingPolicy::LinuxSyscallAarch64 => 5,
         CallingPolicy::DarwinAapcs64 => 6,
+        CallingPolicy::Wasm32Core => 7,
+        CallingPolicy::Wasm64Core => 8,
+        CallingPolicy::WasmCanonicalAbi => 9,
     });
     encode_len(bytes, plan.parameters.len());
     for placement in &plan.parameters {
@@ -402,6 +405,18 @@ pub fn encode_boundary_execution_identity(
         BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::HostedWriteByteI32) => {
             bytes.push(3)
         }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::WasmMemoryGrow) => {
+            bytes.push(13)
+        }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::WasmAtomicWait32) => {
+            bytes.push(14)
+        }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::WasmAtomicWait64) => {
+            bytes.push(15)
+        }
+        BoundaryExecutionBinding::CompilerBuiltin(CompilerBuiltinExecution::WasmAtomicNotify) => {
+            bytes.push(16)
+        }
         BoundaryExecutionBinding::CompilerBuiltin(
             CompilerBuiltinExecution::NearestIeeeFloatArithmetic { operation, format },
         ) => {
@@ -461,6 +476,7 @@ pub fn encode_binding(bytes: &mut Vec<u8>, binding: &BoundarySettlementBinding) 
                 bytes.extend_from_slice(&boundary.get().to_le_bytes());
             }
             BoundaryRealization::ProgramImageRetainedSuffixStart => bytes.push(10),
+            BoundaryRealization::WasmIntrinsic => bytes.push(17),
             BoundaryRealization::AccessorScalarAccess(access) => {
                 bytes.push(9);
                 bytes.extend_from_slice(&access.contract);

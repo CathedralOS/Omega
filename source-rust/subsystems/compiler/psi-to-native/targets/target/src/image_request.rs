@@ -49,6 +49,8 @@ pub enum ExecutableImageEmissionRequest {
         interpreter: NormalizedElfInterpreterPlan,
     },
     ForeignSharedLibrary(ForeignSharedLibraryRequest),
+    WasmModule,
+    WasmComponent,
 }
 
 impl ExecutableImageEmissionRequest {
@@ -63,13 +65,24 @@ impl ExecutableImageEmissionRequest {
         Self::ForeignSharedLibrary(request)
     }
 
+    pub const fn wasm_module() -> Self {
+        Self::WasmModule
+    }
+
+    pub const fn wasm_component() -> Self {
+        Self::WasmComponent
+    }
+
     pub fn code_signature_identifier(&self) -> Option<&str> {
         match self {
             Self::Direct {
                 code_signature_identifier,
                 ..
             } => code_signature_identifier.as_deref(),
-            Self::DynamicElf { .. } | Self::ForeignSharedLibrary(_) => None,
+            Self::DynamicElf { .. }
+            | Self::ForeignSharedLibrary(_)
+            | Self::WasmModule
+            | Self::WasmComponent => None,
         }
     }
 

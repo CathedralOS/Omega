@@ -184,6 +184,7 @@ impl Observation {
                 number(signal)?;
                 (None, native_trap(&fields)?)
             }
+            ("native", ["wasm", "trap", _]) => (None, native_trap(&fields)?),
             ("native", ["terminated", _]) => (None, native_trap(&fields)?),
             ("psi", ["exit", code]) => (Some(number(code)?), None),
             ("psi", ["return"]) => (Some(0), None),
@@ -299,6 +300,7 @@ fn run_artifact(
     cli: SampleCompiler<'_>,
     project: &SampleProject,
     entry: &Path,
+    target: &str,
     scratch: &Path,
     directory: &Path,
     evidence: &Path,
@@ -308,6 +310,7 @@ fn run_artifact(
     let report = evidence.join("native-build.txt");
     let mut compiler = cli.command();
     compiler
+        .args(["--target", target])
         .arg("--build-dir")
         .arg(&build)
         .arg("--report-file")
@@ -341,13 +344,23 @@ fn run_artifact(
         return Err(format!("unknown process-exit admission {admission}"));
     }
     let expected_trap = report_value(&report, "trap-presentation: ")?;
-    let (output, explicit_exit) =
-        process_exit::run(&artifact, scratch, stdin, evidence, &report, cli.fixture)?;
+    let (output, explicit_exit, wasm_trapped) = if super::wasm::is_wasm_target(target) {
+        let (output, trapped) = super::wasm::run(&artifact, scratch, stdin, evidence, target)?;
+        (output, None, trapped)
+    } else {
+        let (output, explicit) =
+            process_exit::run(&artifact, scratch, stdin, evidence, &report, cli.fixture)?;
+        (output, explicit, false)
+    };
     let status = bounded_process::BoundedProcessExitStatus::from(output.status);
-    let termination = match (status.code(), status.unix_signal()) {
-        (Some(code), _) => format!("exit {code}"),
-        (_, Some(signal)) => format!("signal {signal}"),
-        _ => "terminated".into(),
+    let termination = if wasm_trapped {
+        "wasm trap".to_owned()
+    } else {
+        match (status.code(), status.unix_signal()) {
+            (Some(code), _) => format!("exit {code}"),
+            (_, Some(signal)) => format!("signal {signal}"),
+            _ => "terminated".into(),
+        }
     };
     let trap = if expected_trap == "unknown" {
         "unknown"
@@ -395,9 +408,10 @@ pub(super) fn compare(
     input: Option<&Path>,
     oracle: &Oracle,
 ) -> Result<String, String> {
-    if target != host_target() || target == "unsupported" {
+    if (target != host_target() && !super::wasm::is_wasm_target(target)) || target == "unsupported"
+    {
         return Err(format!(
-            "native/Psi execution requires host target {}, requested {target}",
+            "native/Psi execution requires host target {} or a supported Wasm target, requested {target}",
             host_target()
         ));
     }
@@ -417,7 +431,9 @@ pub(super) fn compare(
             None => Stdio::null(),
         };
         if source == "native" {
-            run_artifact(cli, project, entry, &scratch, &directory, evidence, stdin)?;
+            run_artifact(
+                cli, project, entry, target, &scratch, &directory, evidence, stdin,
+            )?;
         } else {
             let mut cmd = if let Some(fixture) = cli.fixture {
                 let mut cmd = Command::new(&fixture.host);
@@ -443,7 +459,8 @@ pub(super) fn compare(
                 cmd
             } else {
                 let mut cmd = cli.command();
-                cmd.args(["run", "--outputs"]).arg(&directory);
+                cmd.args(["run", "--target", target, "--outputs"])
+                    .arg(&directory);
                 if let Some(budget) = project.psi_work_budget {
                     cmd.arg("--psi-work-budget").arg(budget.to_string());
                 }

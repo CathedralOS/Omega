@@ -18,14 +18,20 @@ fn invalid_operands() -> TerminalEffectRejection {
 // native import's bare scalar argument or result; the codecs below never
 // admit it, so it cannot reach interpreter storage or a record layout.
 pub(in crate::execution::host_imports) fn is_host_address_carrier(scalar: ScalarType) -> bool {
-    matches!(scalar, ScalarType::Integer(integer) if integer.is_address() && integer.bits() == Some(64))
+    matches!(scalar, ScalarType::Integer(integer) if integer.is_address() && matches!(integer.bits(), Some(32 | 64)))
 }
 
 pub(in crate::execution::host_imports) fn boundary_scalar_extent(
     scalar: ScalarType,
 ) -> Result<usize, TerminalEffectRejection> {
-    if is_host_address_carrier(scalar) {
-        return Ok(8);
+    if let ScalarType::Integer(integer) = scalar
+        && integer.is_address()
+    {
+        return match integer.bits() {
+            Some(32) => Ok(4),
+            Some(64) => Ok(8),
+            _ => Err(invalid_operands()),
+        };
     }
     scalar_extent(scalar)
 }

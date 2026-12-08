@@ -30,6 +30,7 @@ pub enum ProcessExitObservation {
     Exited(i32),
     Signaled(i32), // Unix signal death without a numeric process exit status.
     Terminated,    // Neither a numeric exit status nor a Unix signal was reported.
+    WasmTrap,      // Wasmtime trapped while executing a WebAssembly module or component.
 }
 
 impl From<bounded_process::BoundedProcessExitStatus> for ProcessExitObservation {
@@ -50,7 +51,7 @@ impl ProcessExitObservation {
     pub const fn code(self) -> Option<i32> {
         match self {
             Self::Exited(code) => Some(code),
-            Self::Signaled(_) | Self::Terminated => None,
+            Self::Signaled(_) | Self::Terminated | Self::WasmTrap => None,
         }
     }
 
@@ -73,7 +74,26 @@ impl ProcessExitObservation {
         if cause != CrashCause::Trap {
             return None;
         }
+        if self == Self::WasmTrap {
+            return Some(true);
+        }
         let expected = trap_presentation(TargetProfile::host_if_supported()?)?;
+        Some(self == expected)
+    }
+
+    pub fn matches_crash_presentation_for_target(
+        self,
+        target: TargetProfile,
+        cause: CrashCause,
+    ) -> Option<bool> {
+        if cause != CrashCause::Trap {
+            return None;
+        }
+        let expected = if target.is_wasm() {
+            trap_presentation(target)?
+        } else {
+            trap_presentation(TargetProfile::host_if_supported()?)?
+        };
         Some(self == expected)
     }
 
@@ -82,6 +102,7 @@ impl ProcessExitObservation {
             Self::Exited(code) => format!("exit {code}"),
             Self::Signaled(signal) => format!("signal {signal}"),
             Self::Terminated => "terminated without an exit code".to_owned(),
+            Self::WasmTrap => "wasm trap".to_owned(),
         }
     }
 }
@@ -101,6 +122,11 @@ pub fn trap_presentation(profile: TargetProfile) -> Option<ProcessExitObservatio
         // BRK raises a breakpoint exception that ends the process with
         // STATUS_BREAKPOINT. Not yet observed on a Windows ARM64 host.
         TargetProfile::WindowsArm64 => Some(ProcessExitObservation::Exited(-2147483645)),
+        TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding => Some(ProcessExitObservation::WasmTrap),
         TargetProfile::UefiX64
         | TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked
@@ -171,6 +197,28 @@ mod tests {
         assert_eq!(
             ProcessExitObservation::Exited(-44).matches_host_presentation(-44),
             if cfg!(unix) { Some(false) } else { Some(true) }
+        );
+    }
+
+    #[test]
+    fn wasm_trap_matches_crash_trap_and_rejects_exit_codes() {
+        assert_eq!(
+            trap_presentation(TargetProfile::Wasm32Wasi),
+            Some(ProcessExitObservation::WasmTrap)
+        );
+        assert_eq!(
+            ProcessExitObservation::WasmTrap
+                .matches_crash_presentation_for_target(TargetProfile::Wasm32Wasi, CrashCause::Trap),
+            Some(true)
+        );
+        assert_eq!(
+            ProcessExitObservation::Exited(0)
+                .matches_crash_presentation_for_target(TargetProfile::Wasm32Wasi, CrashCause::Trap),
+            Some(false)
+        );
+        assert_eq!(
+            ProcessExitObservation::WasmTrap.matches_host_presentation(0),
+            Some(false)
         );
     }
 }

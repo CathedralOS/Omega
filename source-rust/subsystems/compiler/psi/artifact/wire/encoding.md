@@ -1774,12 +1774,15 @@ permission remain separate admission inputs.
 
 External provider rows now retain an optional sealed native meaning immediately
 after their optional numeric intrinsic. Its `u8` outer tag is `1` for hosted
-operations and `2` for fixed-image operations. Hosted `u8` tags are `2` for console byte write and `4` for core process exit.
+operations, `2` for fixed-image operations, and `3` for Wasm operations. Hosted
+`u8` tags are `2` for console byte write and `4` for core process exit.
 Tag `3` designated a byte reader that trapped on input failure and must be
 rejected. Standard input now uses the [checked reader](../../../../../../wiki/spec/resources/bounded_input.md)
 with a recoverable error result. Tag `1`, formerly console process exit, also
 rejects. Fixed-image tags are `1`
-program-storage entry and `2` retained-suffix start.
+program-storage entry and `2` retained-suffix start. Wasm tags are `1`
+memory grow, `2` atomic wait32, `3` atomic wait64, `4` atomic notify, `5`
+atomic-cell wait64, and `6` atomic-cell notify.
 These meanings require an intrinsic binding and cannot coexist with a numeric
 meaning. The source classifier establishes them; native realization consumes
 the retained meaning rather than recognizing a declaration's name.

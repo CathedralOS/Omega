@@ -427,6 +427,8 @@ fn decode_machine_regime(value: &BuildTimeValue) -> Result<MachineRegime, String
                 "exception_level",
             )?,
         }),
+        "Wasm32Linear" => Ok(MachineRegime::Wasm32Linear),
+        "Wasm64Linear" => Ok(MachineRegime::Wasm64Linear),
         other => Err(format!(
             "MachineRegime case `{other}` is outside the compiler-owned vocabulary"
         )),

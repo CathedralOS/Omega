@@ -5567,3 +5567,34 @@ fn spec_ruled_family_and_float_meaning_refusals_reject_as_violations() {
         "indexed data with a field outside a case",
     );
 }
+
+#[test]
+fn address_type_parameterizes_atom_type_and_mathematical_context() {
+    let (typed, _) = unit_machines();
+    let program64 = Program::new(&typed, false);
+    assert_eq!(
+        program64.atom_type(symbols::BuiltinTypeAtom::Address, machine()),
+        Ok(ScalarType::Integer(IntegerType::address(64).unwrap()))
+    );
+    assert_eq!(
+        program64
+            .mathematical_address_context()
+            .carrier(machine())
+            .unwrap(),
+        semantic_vocabulary::ClosedIntegerType::address(64).unwrap()
+    );
+
+    let mut program32 = Program::new(&typed, false);
+    program32.address_type = IntegerType::address(32).unwrap();
+    assert_eq!(
+        program32.atom_type(symbols::BuiltinTypeAtom::Address, machine()),
+        Ok(ScalarType::Integer(IntegerType::address(32).unwrap()))
+    );
+    assert_eq!(
+        program32
+            .mathematical_address_context()
+            .carrier(machine())
+            .unwrap(),
+        semantic_vocabulary::ClosedIntegerType::address(32).unwrap()
+    );
+}

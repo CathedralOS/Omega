@@ -290,6 +290,11 @@ pub fn encode_locator(bytes: &mut Vec<u8>, locator: &target::NormalizedForeignLo
             encode_bytes(bytes, install_name);
             encode_bytes(bytes, symbol);
         }
+        ForeignLocatorCandidate::WasmImport { module, name } => {
+            bytes.push(5);
+            encode_bytes(bytes, module);
+            encode_bytes(bytes, name);
+        }
     }
 }
 

@@ -178,13 +178,22 @@ impl TargetProfile {
             self,
             Self::LinuxArm64 | Self::MacosArm64 | Self::WindowsArm64
         );
-        Some(if !(x86 || arm) {
+        let wasm = self.is_wasm();
+        Some(if !(x86 || arm || wasm) {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the target declares no floating-point realization table",
             }
         } else if x86 && fused && directed {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the x86-64 scalar FMA provider admits nearest rounding only",
+            }
+        } else if wasm && directed {
+            CanonicalFloatRealization::Unsupported {
+                constraint: "the WebAssembly scalar float provider admits nearest rounding only",
+            }
+        } else if wasm && fused {
+            CanonicalFloatRealization::Unsupported {
+                constraint: "the WebAssembly scalar float provider does not admit fused multiply-add",
             }
         } else if operation == "F32::multiply_then_add" {
             CanonicalFloatRealization::CheckedMachine {
@@ -230,6 +239,11 @@ mod tests {
             TargetProfile::MacosX64,
             TargetProfile::WindowsX64,
             TargetProfile::WindowsArm64,
+            TargetProfile::Wasm32Wasi,
+            TargetProfile::Wasm32Freestanding,
+            TargetProfile::Wasm32WasiP2,
+            TargetProfile::Wasm64Wasi,
+            TargetProfile::Wasm64Freestanding,
         ] {
             for operation in CANONICAL_FLOAT_OPERATIONS {
                 assert!(profile.canonical_float_realization(operation).is_some());
@@ -268,6 +282,10 @@ mod tests {
             TargetProfile::LinuxArm64,
             TargetProfile::MacosArm64,
             TargetProfile::WindowsArm64,
+            TargetProfile::Wasm32Wasi,
+            TargetProfile::Wasm64Wasi,
+            TargetProfile::Wasm32Freestanding,
+            TargetProfile::Wasm64Freestanding,
         ] {
             let f32_entry = profile
                 .canonical_float_realization("F32::multiply_then_add")
@@ -301,10 +319,28 @@ mod tests {
                     controls: FloatControlObligation::CanonicalControls,
                 }
             );
-            assert!(matches!(
-                profile.canonical_float_realization("F32::fused_multiply_add"),
-                Some(CanonicalFloatRealization::CatalogIntrinsic { .. })
-            ));
+            if profile.is_wasm() {
+                assert!(matches!(
+                    profile.canonical_float_realization("F32::fused_multiply_add"),
+                    Some(CanonicalFloatRealization::Unsupported { .. })
+                ));
+                assert!(matches!(
+                    profile.canonical_float_realization("F64::divide_toward_zero"),
+                    Some(CanonicalFloatRealization::Unsupported { .. })
+                ));
+                assert_eq!(
+                    profile.canonical_float_realization("Float::add"),
+                    Some(CanonicalFloatRealization::CatalogIntrinsic {
+                        isa: FloatIsaAdmission::Baseline,
+                        controls: FloatControlObligation::CanonicalControls,
+                    })
+                );
+            } else {
+                assert!(matches!(
+                    profile.canonical_float_realization("F32::fused_multiply_add"),
+                    Some(CanonicalFloatRealization::CatalogIntrinsic { .. })
+                ));
+            }
             let capabilities = profile.numeric_source_capabilities();
             assert_eq!(
                 capabilities.support_for("F32::multiply_then_add"),

@@ -215,6 +215,8 @@ public data CallPlan requires parameter_count <= 32, callback_materialization_co
 public data MachineRegime {
     case X86Long64;
     case Aarch64A64(exception_level: u64);
+    case Wasm32Linear;
+    case Wasm64Linear;
 }
 
 public data MachineStateSet {

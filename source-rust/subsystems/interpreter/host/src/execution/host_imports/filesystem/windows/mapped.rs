@@ -468,7 +468,8 @@ impl WindowsFilesystemImport {
         }
         #[cfg(windows)]
         {
-            if !context.mapped || !matching_windows_host(binding, TargetProfile::host_if_supported())
+            if !context.mapped
+                || !matching_windows_host(binding, TargetProfile::host_if_supported())
             {
                 return Ok(None);
             }
@@ -558,7 +559,9 @@ impl WindowsFilesystemImport {
         wrapped: IntegerValue,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let Some(ScalarType::Integer(carrier)) = self.signature.result.scalar() else {
-            return Err(rejection("Windows filesystem result lost its scalar carrier"));
+            return Err(rejection(
+                "Windows filesystem result lost its scalar carrier",
+            ));
         };
         if carrier.sign() != sign || !carrier.admits(wrapped) {
             return Err(rejection(
@@ -708,11 +711,10 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 storage.stage(&mut buffers[slot..=slot], encoded.len())
             };
 
-            let stage_scalar = |buffers: &mut [TerminalBoundaryStorageBuffer],
-                                argument: usize,
-                                encoded: &[u8]| {
-                stage_buffer(buffers, argument, None, encoded)
-            };
+            let stage_scalar =
+                |buffers: &mut [TerminalBoundaryStorageBuffer], argument: usize, encoded: &[u8]| {
+                    stage_buffer(buffers, argument, None, encoded)
+                };
 
             let stage_record = |buffers: &mut [TerminalBoundaryStorageBuffer],
                                 argument: usize,

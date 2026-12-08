@@ -212,6 +212,7 @@ pub(super) fn call_memory_stack_effects_match(
                 Architecture::Aarch64 => {
                     footprint.encoded.stack == MachineEncodedStackEffect::UnchangedV1
                 }
+                Architecture::Wasm32 | Architecture::Wasm64 => false,
             }
         };
     let memory_matches = match footprint.encoded.control {
@@ -253,6 +254,7 @@ pub(super) fn call_memory_stack_effects_match(
                     }
             }
             Architecture::Aarch64 => footprint.encoded.memory == MachineEncodedMemoryEffect::NoneV1,
+            Architecture::Wasm32 | Architecture::Wasm64 => false,
         },
         _ => false,
     };
@@ -620,6 +622,9 @@ pub(super) fn validate_return(
                 stack_pointer,
                 link_register,
             }
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(ReturnEffectsMismatch(selected.id));
         }
     };
     if effects.trap != MachineEncodedTrapBehavior::MayArchitecturalFaultV1 {

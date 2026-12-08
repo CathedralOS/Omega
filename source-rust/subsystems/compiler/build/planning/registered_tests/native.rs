@@ -14,9 +14,9 @@ use std::process::Command;
 use target::TargetProfile;
 
 #[derive(Debug)]
-struct NativeCapture {
-    output: BoundedProcessOutput,
-    files: Vec<Option<Vec<u8>>>,
+pub(super) struct NativeCapture {
+    pub(super) output: BoundedProcessOutput,
+    pub(super) files: Vec<Option<Vec<u8>>>,
 }
 
 pub(super) fn execute(
@@ -25,6 +25,9 @@ pub(super) fn execute(
     expected: &TestExpectations,
     target: TargetProfile,
 ) -> EngineRun {
+    if target.is_wasm() {
+        return super::wasm::execute(report, inputs, expected, target);
+    }
     let program = report.retained_native_program().ok_or_else(|| {
         EngineError::Failed("the scheduled native test lost its retained Psi program".into())
     })?;
@@ -75,6 +78,7 @@ pub(super) fn execute(
         .collect();
     Ok(TestObservation {
         termination: TestTermination::Native(NativeTermination {
+            target,
             status: output.status.into(),
             can_exit,
         }),
@@ -84,7 +88,7 @@ pub(super) fn execute(
     })
 }
 
-fn capture(
+pub(super) fn capture(
     command: Command,
     limits: NativeEntryLimits,
     private_root: Option<(&std::path::Path, bounded_process::PrivateFilesystemFiles)>,

@@ -177,6 +177,7 @@ fn validate_foreign_export_shape(
         ("PeByOrdinal", &["ordinal", "export", "section"][..]),
         ("ElfVersioned", &["symbol", "version", "section"][..]),
         ("MachOSymbol", &["symbol", "section"][..]),
+        ("WasmExport", &["name"][..]),
     ];
     if members.len() != expected.len() {
         return Err(locator_error(
@@ -227,6 +228,9 @@ fn validate_foreign_export_shape(
             3 => {
                 require_fixed_bytes(typed, fields[0].type_reference, widths[0])?;
                 require_fixed_bytes(typed, fields[1].type_reference, widths[2])?;
+            }
+            4 => {
+                require_fixed_bytes(typed, fields[0].type_reference, widths[0])?;
             }
             _ => unreachable!(),
         }
@@ -327,6 +331,7 @@ fn validate_dll_import_shape(
         ("PeByOrdinal", &["library", "ordinal"][..]),
         ("ElfVersioned", &["object", "symbol", "version"][..]),
         ("MachODylibSymbol", &["install_name", "symbol"][..]),
+        ("WasmImport", &["module", "name"][..]),
     ];
     if members.len() != expected.len() {
         return Err(locator_error("compiler-owned DllImport case set drifted"));
@@ -371,7 +376,7 @@ fn validate_dll_import_shape(
                 require_fixed_bytes(typed, fields[1].type_reference, widths[1])?;
                 require_fixed_bytes(typed, fields[2].type_reference, widths[2])?;
             }
-            3 => {
+            3 | 4 => {
                 require_fixed_bytes(typed, fields[0].type_reference, widths[0])?;
                 require_fixed_bytes(typed, fields[1].type_reference, widths[1])?;
             }

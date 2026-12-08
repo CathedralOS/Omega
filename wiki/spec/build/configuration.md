@@ -56,6 +56,20 @@ The interpreter path states only what the executable asks the runtime environmen
 
 A Linux ELF executable must load under every page size its target kernels support, not just the build host's page size. `linux_arm64` kernels use 4 KiB, 16 KiB, or 64 KiB pages, and the x86-64 psABI allows up to 64 KiB pages. Every `PT_LOAD` segment in a static or dynamic executable must therefore set `p_align` to 64 KiB, start at a file offset and virtual address that are multiples of 64 KiB, and never share a 64 KiB page with another load segment—otherwise the kernel rejects or overwrites the mapping.
 
+## WebAssembly targets
+
+Omega defines five concrete WebAssembly target profiles, each requiring its exact canonical name:
+
+| Target profile | Address width | Environment | Emitted artifact |
+| --- | --- | --- | --- |
+| `wasm32_wasi` | `Address(32)` (4-byte pointers, align 4) | WASI Preview 1 (`wasi_snapshot_preview1`) | `.wasm` core module |
+| `wasm32_freestanding` | `Address(32)` (4-byte pointers, align 4) | Freestanding (zero ambient imports) | `.wasm` core module |
+| `wasm32_wasi_p2` | `Address(32)` (4-byte pointers, align 4) | WASI Preview 2 / Component Model | `.wasm` component + companion `.wit` |
+| `wasm64_wasi` | `Address(64)` (8-byte pointers, align 8, `memory64`) | WASI Preview 1 (`wasi_snapshot_preview1`) | `.wasm` core module |
+| `wasm64_freestanding` | `Address(64)` (8-byte pointers, align 8, `memory64`) | Freestanding (zero ambient imports) | `.wasm` core module |
+
+The compiler rejects bare `"wasm32"` or `"wasm64"` because address width alone leaves the entry contract, ABI policy, and host-service surface unspecified. All five profiles use little-endian byte order and 64 KiB linear-memory pages.
+
 ## Test groups
 
 [Requirement-based tests](testing.md) register product machine requirements via `builder.tests.group::<Requirement>()`. Each enabled group collects package-local concrete satisfiers and runs them on Psi before publication succeeds. Groups configure providers without adding authority: root grants can only narrow, and selecting a real provider cannot escape virtual backing. Both group and global `disabled` flags default to false. Registering no groups means running no automatic tests—never an implicit core/system dependency or hidden group. Group selection belongs to evaluated build configuration and never alters target-independent dependency requests or the final join.
@@ -70,7 +84,7 @@ The root can require the selected product to exclude specific crash causes, abst
 
 Omitting target selection realizes every deployable target profile in the toolchain closure. An explicit selection takes one profile or a nonempty set, deduplicated into canonical order; it narrows realization only, never checking. The compiler rejects `all`, `*`, empty explicit sets, and inference from source or dependencies. Abstract/local catalog modes and inactive bindings never imply deployment intent and realize only when explicitly requested. Authored target-policy or activation declarations are not valid source syntax and never define a support matrix.
 
-A CLI Host shorthand resolves to concrete targets before semantic evaluation; Host is not part of artifact identity. A Build never observes a single selected target: target-dependent settings live in target-keyed rows, and dependency requests cannot branch on target. Target schemas and observation vocabularies are closed and toolchain-owned; concrete profiles come from validated target packages in the toolchain closure rather than authored reinterpretation or a fixed compiler enum. Always use exact canonical spellings, not aliases like `windows_x64` for `windows_x86_64`.
+A CLI Host shorthand resolves to concrete targets before semantic evaluation; Host is not part of artifact identity. A Build never observes a single selected target: target-dependent settings live in target-keyed rows, and dependency requests cannot branch on target. Target schemas and observation vocabularies are closed and toolchain-owned; concrete profiles come from validated target packages in the toolchain closure rather than authored reinterpretation or a fixed compiler enum. Always use exact canonical spellings, not aliases like `windows_x64` for `windows_x86_64`, or bare `"wasm32"` / `"wasm64"` for the five concrete WebAssembly profiles (`wasm32_wasi`, `wasm32_freestanding`, `wasm32_wasi_p2`, `wasm64_wasi`, `wasm64_freestanding`).
 
 Admissibility follows product role and output mode: an executable application needs its selected ProgramEntry, whereas an artifact-only application needs completed artifacts and rejects executable root or provider selections. A component closes its declared slots, and a library or target-neutral artifact never acquires a native entry just to pass checking. Artifact-only mode still binds an explicit target rather than implying target-neutral identity. Target semantics, ABI/layout, resources, and reach must all validate—mechanical closure rather than a substitute for human testing, with every target assumption checked as a fact.
 
@@ -82,7 +96,9 @@ For example, a native compiler recognizes inactive `alpha_bootstrap` bindings wh
 
 ## Multi-target compilation
 
-One compilation serves all supplied targets. Psi runs once—source loading, parsing, resolution, typing, checking, proofs, and Terminal Psi emission never observe which target is being realized. The compiler resolves, types, checks, and publishes every supplied named implementation under its declaration identity, even when not selected for realization, so a Windows build never hides a source error in a macOS implementation. Targets are Build and toolchain data, not source modifiers.
+One compilation serves all supplied targets, running Psi once per address width (`Address(32)` vs `Address(64)`): source loading, parsing, resolution, typing, checking, proofs, and Terminal Psi emission never observe which target within that width is being realized. When every selected target shares one pointer width, Psi runs once for the entire `Product`; when a `Product` spans both 32-bit and 64-bit targets, Psi checks each address-width partition separately. The compiler still resolves, types, checks, and publishes every supplied named implementation under its declaration identity, even when not selected for realization, so a Windows build never hides a source error in a macOS implementation. Targets are Build and toolchain data, not source modifiers.
+
+Because target-neutral source semantics partition cleanly by address width, a single multi-target compilation can select both 32-bit (`Address(32)`) WebAssembly targets and 64-bit (`Address(64)` WebAssembly or native) targets simultaneously. Target-dependent pointer sizes, fat-descriptor layouts, address-representation checks, and ABI rules run independently per selected Build row without leaking one target's pointer width into portable semantics or another target's realization.
 
 Universal source checking does not force layout generation for unused targets. [Demand-driven layout formation](../layouts/plans.md#layout-demand-and-validation) computes concrete geometry only for actual consumers, entries, and selected Build-row closures. A row for a target outside the realization set still demands its applicable layouts, whereas a body reached by no row or entry does not materialize layouts for every target simply because it was source-checked. Later consumers must validate exact applications before use.
 

@@ -118,5 +118,10 @@ fn describe_import(locator: &semantic_vocabulary::ForeignLocatorCandidate) -> St
             install_name.escape_ascii(),
             symbol.escape_ascii()
         ),
+        WasmImport { module, name } => format!(
+            "import wasm {}::{}",
+            module.escape_ascii(),
+            name.escape_ascii()
+        ),
     }
 }

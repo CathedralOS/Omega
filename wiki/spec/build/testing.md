@@ -279,6 +279,14 @@ observations, report the reason and leave validation incomplete. Building an
 artifact earns no comparison credit. Build reports a passing comparison only
 when every required pair agrees and every run passes its test.
 
+### WebAssembly differential testing with wasmtime
+
+`omega build --compare-tests <root.omg>` supports WebAssembly targets by running the emitted `.wasm` module or component under `wasmtime` as the target execution engine and comparing its results against the Psi interpreter run of the same test closure:
+
+- **WASI and freestanding execution:** `wasmtime` runs `wasm32_wasi`, `wasm32_wasi_p2`, and `wasm64_wasi` test products with the configured WASI bindings, and runs `wasm32_freestanding` and `wasm64_freestanding` test harnesses against their admitted host bindings.
+- **Private filesystem sandboxing:** When `group.inputs.private_filesystem = true`, the runner gives `wasmtime` an empty preopened private directory per test invocation (exposing no ambient host filesystem paths) and gives Psi an independent empty private root seeded with identical `TestGroup::seed_file` inputs, keeping stdout, stderr, and declared output files isolated between engines and across tests.
+- **Psi/Wasm agreement:** The runner checks termination (normal return, exact exit status, or Wasm `unreachable` trap matching Psi `Trap`), byte-for-byte stdout and stderr, and declared output files (`observe_file`, `expect_file`, `expect_missing`). A comparison passes only when both `wasmtime` and Psi execute, satisfy test expectations, and agree on every compared observation.
+
 ## Scheduling, execution, and outcomes
 
 An interpreted test reaching either native address-to-borrow op is refused,

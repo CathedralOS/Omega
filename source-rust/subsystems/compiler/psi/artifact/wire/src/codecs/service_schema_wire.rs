@@ -8,7 +8,7 @@ use crate::wire_fields::{
     BoundaryPackage, Custody, Digest, Field, Flag, Id, Index, List, Optional, Text, wire_enum,
     wire_record,
 };
-use language_core::sealed_intrinsics::{FixedImageOperation, HostedOperation};
+use language_core::sealed_intrinsics::{FixedImageOperation, HostedOperation, WasmOperation};
 use language_core::{
     CarryAddress, CarryCpu, CarryHostThread, CarryPolicy, CarrySuspension, DomainPredicatePresence,
 };
@@ -102,6 +102,7 @@ wire_enum! {
     SealedIntrinsic: TerminalSealedNativeIntrinsic, "TerminalSealedNativeIntrinsic" {
         1 => Hosted(operation: Hosted),
         2 => FixedImage(operation: FixedImage),
+        3 => Wasm(operation: Wasm),
     }
     Hosted: HostedOperation, "HostedOperation" {
         2 => ConsoleWriteByte,
@@ -112,6 +113,14 @@ wire_enum! {
     FixedImage: FixedImageOperation, "FixedImageOperation" {
         1 => ProgramStorageEntry,
         2 => ProgramImageRetainedSuffixStart,
+    }
+    Wasm: WasmOperation, "WasmOperation" {
+        1 => MemoryGrow,
+        2 => AtomicWait32,
+        3 => AtomicWait64,
+        4 => AtomicNotify,
+        5 => AtomicCellWait64,
+        6 => AtomicCellNotify,
     }
     PredicatePresence: DomainPredicatePresence, "DomainPredicatePresence" {
         1 => Absent,

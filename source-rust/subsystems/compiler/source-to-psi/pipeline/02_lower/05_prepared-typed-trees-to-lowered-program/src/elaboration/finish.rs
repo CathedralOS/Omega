@@ -71,6 +71,7 @@ pub(crate) fn finish_reading<'source>(
         &mut Vec::new(),
         parallel_machines,
         BodyScope::All,
+        None,
     )
 }
 
@@ -87,6 +88,7 @@ pub(super) fn finish_reading_into<'source>(
     further: &mut Vec<Refusal>,
     parallel_machines: bool,
     body_scope: BodyScope<'_>,
+    retry_without_stubs: Option<&mut bool>,
 ) -> Checked<PreparedProgram<'source>> {
     // Refusals need a coordinate even for an empty declaration module. This
     // diagnostic anchor is never installed as an entry or an input boundary.
@@ -141,7 +143,15 @@ pub(super) fn finish_reading_into<'source>(
                     });
                     true
                 } else {
-                    bodies.push(program.body(next)?);
+                    let body = if program.prepared_activation_bodies.contains(&next) {
+                        program.reading_prepared_activation_body = true;
+                        let result = program.body(next);
+                        program.reading_prepared_activation_body = false;
+                        result?
+                    } else {
+                        program.body(next)?
+                    };
+                    bodies.push(body);
                     false
                 }
             } else {
@@ -152,6 +162,15 @@ pub(super) fn finish_reading_into<'source>(
             } else {
                 program.application_binders(next)?
             });
+        }
+        if program.prepared_activation_stubbed_dependency
+            && let Some(retry) = retry_without_stubs
+        {
+            *retry = true;
+            return Err(foreign(
+                diagnostic,
+                "prepared activation callee was replaced by a summary",
+            ));
         }
         let components = program.prepare_call_components(&bodies, entry)?;
         program.finish_operational_envelopes(&bodies, &components)?;

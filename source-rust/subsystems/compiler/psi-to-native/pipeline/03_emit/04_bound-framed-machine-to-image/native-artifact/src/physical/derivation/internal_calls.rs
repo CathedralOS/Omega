@@ -295,6 +295,7 @@ pub(super) fn derive_boundary_internal_call_child(
     let opcode = match target.architecture {
         Architecture::X86_64 => call_field_offset.checked_sub(1),
         Architecture::Aarch64 => Some(call_field_offset),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
     .ok_or("selected boundary internal call opcode offset underflow")?;
     let end = call_field_offset

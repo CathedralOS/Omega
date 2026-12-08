@@ -581,8 +581,7 @@ impl Program<'_> {
                 ExpressionNode::Name(_) | ExpressionNode::Member(_)
                     if self.address_bound(expression) =>
                 {
-                    let address =
-                        crate::read::logical::MathematicalAddressContext::of(scope).carrier(id)?;
+                    let address = self.scope_address_context(scope).carrier(id)?;
                     let bound = 1_u128
                         .checked_shl(u32::from(address.bits()))
                         .ok_or_else(|| {
@@ -1126,7 +1125,9 @@ impl Program<'_> {
                                 ));
                             };
                             if matches!(scalar_type, ScalarType::Callable(_)) {
-                                return Err(violation("callable field cannot be used as a scalar clause term"));
+                                return Err(violation(
+                                    "callable field cannot be used as a scalar clause term",
+                                ));
                             }
                             break 'read (
                                 ScalarTerm::StructuralRead {
@@ -1158,7 +1159,9 @@ impl Program<'_> {
                                 ScalarTerm::ieee_float_field_path(root, path, format)
                             }
                             ValueType::Scalar(ScalarType::Callable(_), _) => {
-                                return Err(violation("callable field cannot be used as a scalar clause term"));
+                                return Err(violation(
+                                    "callable field cannot be used as a scalar clause term",
+                                ));
                             }
                             ValueType::Record(_, _, _) => {
                                 return Ok(ClauseTerm::Place(
@@ -1208,8 +1211,14 @@ impl Program<'_> {
                             .scalar(id)?;
                         let format = match (source, target) {
                             (
-                                ValueType::Scalar(ScalarType::IeeeFloat(format), Qualification::NONE),
-                                ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE),
+                                ValueType::Scalar(
+                                    ScalarType::IeeeFloat(format),
+                                    Qualification::NONE,
+                                ),
+                                ValueType::Scalar(
+                                    ScalarType::Integer(integer),
+                                    Qualification::NONE,
+                                ),
                             ) if integer == format.bits_type() => format,
                             _ => {
                                 return Err(unavailable(
@@ -1281,7 +1290,9 @@ impl Program<'_> {
                                 ScalarTerm::ieee_float_field_path(root, Vec::new(), format)
                             }
                             ScalarType::Callable(_) => {
-                                return Err(violation("callable field cannot be used as a scalar clause term"));
+                                return Err(violation(
+                                    "callable field cannot be used as a scalar clause term",
+                                ));
                             }
                         };
                         (term, ValueType::Scalar(scalar_type, qualification))
@@ -1319,7 +1330,9 @@ impl Program<'_> {
                             ));
                         }
                         if matches!(scalar_type, ScalarType::Callable(_)) {
-                            return Err(violation("callable value cannot be used as a scalar clause term"));
+                            return Err(violation(
+                                "callable value cannot be used as a scalar clause term",
+                            ));
                         }
                         // Contracts name the supplied scalar value in every
                         // clause. Lowering initializes the body's working
@@ -2516,7 +2529,7 @@ impl Program<'_> {
     }
 }
 
-mod helpers;
-mod operands;
 #[cfg(test)]
 mod classification_tests;
+mod helpers;
+mod operands;

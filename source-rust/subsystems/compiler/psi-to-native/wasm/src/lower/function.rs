@@ -1,0 +1,1494 @@
+//! Function-level lowering from `AbstractFunction` to structured Wasm instructions.
+
+use crate::wasm::id_table::FlatIdMap;
+
+use abstract_operations::{
+    AbstractBlock, AbstractFunction, AbstractFunctionResult, AbstractOperation,
+    AbstractOperationPlan,
+};
+use diagnostics::Diagnostic;
+use provider_admission::AdmittedNativeProviders;
+use semantic_vocabulary::{
+    BlockId, BoundaryMachineId, CanonicalStructuralPathSegment, IntegerSign, InvocationSite,
+    MachineId, PlaceId, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId, ValueId,
+};
+use target_vocabulary::{BoundarySettlementRealization, NormalizedForeignCallMechanism};
+use terminal_psi::{StructuralPathSegment, TerminalAffineCleanupAction, TerminalModule};
+
+use crate::wasm::cfg::{
+    CfgBlock, CfgBlockId, CfgEdge, CfgTerminator, emit_structured_cfg, structure_cfg,
+};
+use crate::wasm::codec::{DefinedFunction, FuncType, Instruction, MemArg, ValType};
+use crate::wasm::lower::activation::{
+    OUTCOME_RETURNED, OUTCOME_TAG_OFFSET, STATE_DONE, STATE_TAG_OFFSET, WorkerCoroutineLayout,
+};
+use crate::wasm::lower::imports_exports::{WasmImportPlan, intern_type_vec};
+use crate::wasm::lower::scalar::scalar_to_val_type;
+use crate::wasm::lower::storage::{
+    FrameAllocator, emit_addr_add, emit_addr_const, emit_addr_load, emit_memory_copy_const_len,
+    emit_read_sum_tag_i32, emit_scalar_load, emit_scalar_store, emit_shadow_stack_epilogue,
+    emit_shadow_stack_prologue, resolve_field_in_layout,
+};
+use crate::wasm::memory::{MemoryArena, WasmLayouts};
+
+#[derive(Debug, Clone)]
+pub struct CompiledFunctionMeta {
+    pub machine_id: MachineId,
+    pub wasm_func_idx: u32,
+    pub type_idx: u32,
+    pub sig: FuncType,
+    pub sret_size: Option<u64>,
+    pub result_scalar: Option<ScalarType>,
+}
+
+/// Lowers all functions in `AbstractOperationPlan` into Wasm `DefinedFunction`s plus
+/// indirect-dispatch table slot assignments.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_plan_functions(
+    plan: &AbstractOperationPlan,
+    module: &TerminalModule,
+    providers: &AdmittedNativeProviders<'_>,
+    import_plan: &WasmImportPlan,
+    layouts: &WasmLayouts,
+    arena: &mut MemoryArena,
+    stack_limit: u64,
+    types: &mut Vec<FuncType>,
+) -> Result<
+    (
+        Vec<DefinedFunction>,
+        FlatIdMap<MachineId, CompiledFunctionMeta>,
+        Vec<u32>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let is_memory64 = layouts.is_memory64;
+    let addr_ty = arena.addr_val_type();
+    let imported_count = import_plan.imports.len() as u32;
+
+    let contracts =
+        terminal_semantics::inhabitation::TerminalContracts::new(&module.types.structural_types);
+    let inhabitation = terminal_semantics::inhabitation::Inhabitation::prepare(&contracts).ok();
+    let mut fn_metas = FlatIdMap::new();
+    for (idx, func) in plan.functions.iter().enumerate() {
+        let meta = compute_function_meta(
+            func,
+            layouts,
+            inhabitation.as_ref(),
+            imported_count + idx as u32,
+            types,
+        );
+        fn_metas.insert(func.machine, meta);
+    }
+
+    // Collect indirect-call candidates (`SelectMachine`) into 1-based table 0 (slot 0 = null sentinel).
+    let mut table_entries: Vec<u32> = Vec::new();
+    let mut table_slot_by_machine: FlatIdMap<MachineId, u32> = FlatIdMap::new();
+    for func in &plan.functions {
+        for blk in &func.blocks {
+            for op in &blk.operations {
+                if let AbstractOperation::SelectMachine { descriptor, .. } = op {
+                    if let Some(mid) = machine_for_descriptor(module, *descriptor)
+                        && !table_slot_by_machine.contains_key(&mid)
+                        && let Some(meta) = fn_metas.get(&mid)
+                    {
+                        let slot = (table_entries.len() + 1) as u32;
+                        table_entries.push(meta.wasm_func_idx);
+                        table_slot_by_machine.insert(mid, slot);
+                    }
+                } else if let AbstractOperation::MachineAddress { machine, .. } = op
+                    && !table_slot_by_machine.contains_key(machine)
+                    && let Some(meta) = fn_metas.get(machine)
+                {
+                    let slot = (table_entries.len() + 1) as u32;
+                    table_entries.push(meta.wasm_func_idx);
+                    table_slot_by_machine.insert(*machine, slot);
+                }
+            }
+        }
+    }
+
+    let mut fixed_activations = FlatIdMap::new();
+    let mut compiler_builtins = FlatIdMap::new();
+    let mut settlement_debug = FlatIdMap::new();
+    for s in &providers.settlements {
+        settlement_debug.insert(
+            s.boundary,
+            format!("exec={:?} real={:?}", s.execution, s.realization),
+        );
+        if let BoundarySettlementRealization::NormalizedForeignCall(b) = &s.realization
+            && let NormalizedForeignCallMechanism::FixedActivation(call) = &b.mechanism
+        {
+            fixed_activations.insert(s.boundary, *call);
+        }
+        if let provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin) =
+            &s.execution
+        {
+            compiler_builtins.insert(s.boundary, builtin.execution());
+        }
+    }
+    let mut installed_calls: FlatIdMap<
+        MachineId,
+        Vec<(InvocationSite, BoundaryMachineId, MachineId)>,
+    > = FlatIdMap::new();
+    if let Some(installation) = &providers.installation {
+        for call in installation.installed_provider_calls() {
+            let mut entries = installed_calls
+                .get(&call.caller)
+                .cloned()
+                .unwrap_or_default();
+            if let Some(existing) = entries
+                .iter_mut()
+                .find(|(s, b, _)| *s == call.invocation_site && *b == call.boundary)
+            {
+                existing.2 = call.provider.candidate;
+            } else {
+                entries.push((call.invocation_site, call.boundary, call.provider.candidate));
+            }
+            installed_calls.insert(call.caller, entries);
+        }
+    }
+
+    // Collect & topologically sort `suspends?` / `FixedActivation` worker coroutines so inner
+    // workers are lowered before callers, producing exact `WorkerCoroutineLayout` sizes.
+    let worker_order =
+        super::ops_ext::collect_sorted_worker_machines(plan, &fixed_activations, &installed_calls);
+    let step_type_idx = if worker_order.is_empty() {
+        0
+    } else {
+        intern_type_vec(
+            types,
+            FuncType {
+                params: vec![addr_ty],
+                results: vec![ValType::I32],
+            },
+        )
+    };
+    let mut worker_step_fn_indices: FlatIdMap<MachineId, u32> = FlatIdMap::new();
+    let mut worker_step_idx_list: Vec<(MachineId, u32)> = Vec::with_capacity(worker_order.len());
+    for (k, &mid) in worker_order.iter().enumerate() {
+        let step_idx = imported_count + plan.functions.len() as u32 + k as u32;
+        worker_step_fn_indices.insert(mid, step_idx);
+        worker_step_idx_list.push((mid, step_idx));
+    }
+
+    let func_by_machine: FlatIdMap<MachineId, &AbstractFunction> =
+        plan.functions.iter().map(|f| (f.machine, f)).collect();
+    let mut worker_layouts: FlatIdMap<MachineId, WorkerCoroutineLayout> = FlatIdMap::new();
+    let mut worker_step_defs: Vec<DefinedFunction> = Vec::with_capacity(worker_order.len());
+    for (mid, step_idx) in worker_step_idx_list {
+        let func = func_by_machine[&mid];
+        let meta = fn_metas[&mid].clone();
+        let (step_def, layout) = super::coroutine::lower_worker_coroutine(
+            func,
+            &meta,
+            step_idx,
+            step_type_idx,
+            module,
+            import_plan,
+            &fixed_activations,
+            &compiler_builtins,
+            &installed_calls,
+            &settlement_debug,
+            &fn_metas,
+            &table_slot_by_machine,
+            &worker_layouts,
+            layouts,
+            arena,
+            stack_limit,
+            is_memory64,
+            addr_ty,
+            types,
+        )?;
+        worker_layouts.insert(mid, layout);
+        worker_step_defs.push(step_def);
+    }
+
+    let mut defined_funcs = Vec::with_capacity(plan.functions.len() + worker_step_defs.len());
+    for func in &plan.functions {
+        let meta = fn_metas[&func.machine].clone();
+        if worker_step_fn_indices.contains_key(&func.machine) {
+            // `suspends?` worker functions are stepped solely via `worker_step_fn(ctrl_ptr)`.
+            defined_funcs.push(DefinedFunction {
+                type_idx: meta.type_idx,
+                name: Some(format!("fn_{}", func.machine.get())),
+                locals: Vec::new(),
+                body: vec![Instruction::Unreachable],
+            });
+            continue;
+        }
+        let def = lower_single_function(
+            func,
+            &meta,
+            module,
+            import_plan,
+            &fixed_activations,
+            &compiler_builtins,
+            &installed_calls,
+            &settlement_debug,
+            &fn_metas,
+            &table_slot_by_machine,
+            &worker_layouts,
+            layouts,
+            arena,
+            stack_limit,
+            is_memory64,
+            addr_ty,
+            types,
+        )?;
+        defined_funcs.push(def);
+    }
+    defined_funcs.extend(worker_step_defs);
+
+    Ok((defined_funcs, fn_metas, table_entries))
+}
+
+pub(super) fn machine_for_descriptor(
+    module: &TerminalModule,
+    descriptor: semantic_vocabulary::MachineDescriptorId,
+) -> Option<MachineId> {
+    module
+        .execution
+        .callables
+        .descriptors
+        .iter()
+        .find(|d| d.id == descriptor)
+        .map(|d| d.machine)
+}
+
+pub(super) fn compute_function_meta(
+    func: &AbstractFunction,
+    layouts: &WasmLayouts,
+    inhabitation: Option<&terminal_semantics::inhabitation::Inhabitation>,
+    wasm_func_idx: u32,
+    types: &mut Vec<FuncType>,
+) -> CompiledFunctionMeta {
+    let is_memory64 = layouts.is_memory64;
+    let addr_ty = if is_memory64 {
+        ValType::I64
+    } else {
+        ValType::I32
+    };
+
+    let mut params = Vec::new();
+    for p in &func.parameters {
+        params.push(scalar_to_val_type(p.scalar_type, is_memory64));
+    }
+    for _ in &func.structural_parameters {
+        params.push(addr_ty);
+    }
+
+    let (results, result_scalar, sret_size) = match &func.result {
+        AbstractFunctionResult::Unit => (Vec::new(), None, None),
+        AbstractFunctionResult::Scalar(r) => (
+            vec![scalar_to_val_type(r.scalar_type, is_memory64)],
+            Some(r.scalar_type),
+            None,
+        ),
+        AbstractFunctionResult::Structural(s) => {
+            let uninhabited = inhabitation.is_some_and(|inh| {
+                inh.status(s.structural_type)
+                    == terminal_semantics::inhabitation::Status::ProvedEmpty
+            });
+            if uninhabited {
+                (Vec::new(), None, None)
+            } else {
+                let sz = layouts
+                    .get(s.structural_type)
+                    .map_or(layouts.pointer_size, |l| l.size.max(1));
+                params.push(addr_ty);
+                (Vec::new(), None, Some(sz))
+            }
+        }
+    };
+
+    let sig = FuncType { params, results };
+    let type_idx = intern_type_vec(types, sig.clone());
+
+    CompiledFunctionMeta {
+        machine_id: func.machine,
+        wasm_func_idx,
+        type_idx,
+        sig,
+        sret_size,
+        result_scalar,
+    }
+}
+
+pub(super) struct FnLowerCtx<'a> {
+    pub(super) meta: &'a CompiledFunctionMeta,
+    pub(super) module: &'a TerminalModule,
+    pub(super) import_plan: &'a WasmImportPlan,
+    pub(super) fixed_activations:
+        &'a FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
+    pub(super) compiler_builtins:
+        &'a FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
+    pub(super) installed_calls:
+        &'a FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
+    pub(super) settlement_debug: &'a FlatIdMap<BoundaryMachineId, String>,
+    pub(super) fn_metas: &'a FlatIdMap<MachineId, CompiledFunctionMeta>,
+    pub(super) table_slots: &'a FlatIdMap<MachineId, u32>,
+    pub(super) worker_layouts: &'a FlatIdMap<MachineId, WorkerCoroutineLayout>,
+    pub(super) coro: Option<CoroCtx>,
+    pub(super) layouts: &'a WasmLayouts,
+    pub(super) arena: &'a mut MemoryArena,
+    pub(super) types: &'a mut Vec<FuncType>,
+    pub(super) is_memory64: bool,
+    pub(super) addr_ty: ValType,
+    pub(super) stack_limit: u64,
+
+    pub(super) param_count: u32,
+    pub(super) extra_locals: Vec<ValType>,
+    pub(super) value_locals: FlatIdMap<ValueId, (u32, ValType)>,
+    pub(super) value_scalars: FlatIdMap<ValueId, ScalarType>,
+    pub(super) place_types: FlatIdMap<PlaceId, StructuralTypeId>,
+    pub(super) place_scalars: FlatIdMap<PlaceId, ScalarType>,
+    pub(super) place_ptr_locals: FlatIdMap<PlaceId, u32>,
+    pub(super) frame: FrameAllocator,
+    pub(super) frame_ptr_local: u32,
+    pub(super) sret_param_local: Option<u32>,
+
+    pub(super) tmp_i32_a: u32,
+    pub(super) tmp_i32_b: u32,
+    pub(super) tmp_i64_a: u32,
+    pub(super) tmp_i64_b: u32,
+    pub(super) tmp_i64_res: u32,
+    pub(super) tmp_addr_a: u32,
+    pub(super) tmp_addr_b: u32,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct CoroCtx {
+    pub(super) ctrl_ptr_local: u32,
+    pub(super) res_offset: u64,
+    pub(super) max_reply_bytes: u64,
+    pub(super) next_park_id: i32,
+    pub(super) resume_blocks: Vec<(i32, CfgBlockId)>,
+    pub(super) spill_sites: Vec<CfgBlockId>,
+}
+
+impl crate::wasm::simd::SimdScratchAlloc for FnLowerCtx<'_> {
+    fn alloc_local(&mut self, ty: ValType) -> u32 {
+        FnLowerCtx::alloc_local(self, ty)
+    }
+
+    fn is_memory64(&self) -> bool {
+        self.is_memory64
+    }
+}
+
+impl<'a> FnLowerCtx<'a> {
+    pub(super) fn alloc_local(&mut self, vt: ValType) -> u32 {
+        let idx = self.param_count + self.extra_locals.len() as u32;
+        self.extra_locals.push(vt);
+        idx
+    }
+
+    pub(super) fn value_val_type(&self, vid: ValueId, fallback: ValType) -> ValType {
+        self.value_locals
+            .get(&vid)
+            .map(|&(_, vt)| vt)
+            .unwrap_or(fallback)
+    }
+
+    pub(super) fn push_value_as_i64(&mut self, vid: ValueId, out: &mut Vec<Instruction>) {
+        let vt = self.value_val_type(vid, ValType::I64);
+        let loc = self.get_value_local(vid, vt);
+        out.push(Instruction::LocalGet(loc));
+        if vt == ValType::I32 {
+            let signed = self.value_scalars.get(&vid).is_some_and(
+                |s| matches!(s, ScalarType::Integer(it) if it.sign() == IntegerSign::Signed),
+            );
+            out.push(if signed {
+                Instruction::I64ExtendI32S
+            } else {
+                Instruction::I64ExtendI32U
+            });
+        }
+    }
+
+    pub(super) fn push_value_as_addr(&mut self, vid: ValueId, out: &mut Vec<Instruction>) {
+        let vt = self.value_val_type(vid, self.addr_ty);
+        let loc = self.get_value_local(vid, vt);
+        out.push(Instruction::LocalGet(loc));
+        match (vt, self.is_memory64) {
+            (ValType::I64, false) => {
+                crate::wasm::memory64::emit_checked_u64_to_addr(false, self.tmp_i64_b, out);
+            }
+            (ValType::I32, true) => {
+                out.push(Instruction::I64ExtendI32U);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn push_arg_as_type(
+        &mut self,
+        vid: ValueId,
+        target_vt: ValType,
+        out: &mut Vec<Instruction>,
+    ) {
+        let vt = self.value_val_type(vid, target_vt);
+        let loc = self.get_value_local(vid, vt);
+        out.push(Instruction::LocalGet(loc));
+        match (vt, target_vt) {
+            (ValType::I32, ValType::I64) => {
+                let signed = self.value_scalars.get(&vid).is_some_and(
+                    |s| matches!(s, ScalarType::Integer(it) if it.sign() == IntegerSign::Signed),
+                );
+                out.push(if signed {
+                    Instruction::I64ExtendI32S
+                } else {
+                    Instruction::I64ExtendI32U
+                });
+            }
+            (ValType::I64, ValType::I32) => {
+                crate::wasm::memory64::emit_checked_u64_to_i32(self.tmp_i64_b, out);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn ensure_value_as_type(
+        &mut self,
+        vid: ValueId,
+        target_vt: ValType,
+        out: &mut Vec<Instruction>,
+    ) -> u32 {
+        if let Some(&(loc, actual_vt)) = self.value_locals.get(&vid) {
+            if actual_vt == target_vt {
+                return loc;
+            }
+            let cast_loc = self.alloc_local(target_vt);
+            out.push(Instruction::LocalGet(loc));
+            match (actual_vt, target_vt) {
+                (ValType::I32, ValType::I64) => {
+                    let signed = self.value_scalars.get(&vid).is_some_and(|s| {
+                        matches!(s, ScalarType::Integer(it) if it.sign() == IntegerSign::Signed)
+                    });
+                    out.push(if signed {
+                        Instruction::I64ExtendI32S
+                    } else {
+                        Instruction::I64ExtendI32U
+                    });
+                }
+                (ValType::I64, ValType::I32) => {
+                    crate::wasm::memory64::emit_checked_u64_to_i32(self.tmp_i64_b, out);
+                }
+                _ => {}
+            }
+            out.push(Instruction::LocalSet(cast_loc));
+            return cast_loc;
+        }
+        self.get_value_local(vid, target_vt)
+    }
+
+    pub(super) fn resolve_structural_arg_ptr(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        out: &mut Vec<Instruction>,
+    ) -> u32 {
+        let (off, _, _) = self.resolve_projection_addr(place, path, out);
+        if off > 0 {
+            emit_addr_const(off, self.is_memory64, out);
+            emit_addr_add(self.is_memory64, out);
+        }
+        let ptr_loc = self.alloc_local(self.addr_ty);
+        out.push(Instruction::LocalSet(ptr_loc));
+        ptr_loc
+    }
+
+    pub(super) fn resolve_atomic_scalar(
+        &self,
+        tid: Option<StructuralTypeId>,
+        scalar_opt: Option<ScalarType>,
+    ) -> Option<ScalarType> {
+        if let Some(tid) = tid
+            && let Some(decl) = self
+                .module
+                .types
+                .structural_types
+                .iter()
+                .find(|t| t.id == tid)
+            && let terminal_psi::StructuralTypeShape::AtomicCell(cell) = &decl.shape
+        {
+            return Some(cell.scalar_type());
+        }
+        scalar_opt
+    }
+
+    pub(super) fn bind_value(&mut self, vid: ValueId, vt: ValType) -> u32 {
+        if let Some(&(loc, existing_vt)) = self.value_locals.get(&vid)
+            && existing_vt == vt
+        {
+            return loc;
+        }
+        let loc = self.alloc_local(vt);
+        self.value_locals.insert(vid, (loc, vt));
+        loc
+    }
+
+    pub(super) fn get_value_local(&mut self, vid: ValueId, fallback_ty: ValType) -> u32 {
+        if let Some(&(loc, _)) = self.value_locals.get(&vid) {
+            loc
+        } else {
+            self.bind_value(vid, fallback_ty)
+        }
+    }
+
+    pub(super) fn record_place_ptr(&mut self, place: PlaceId, out: &mut Vec<Instruction>) {
+        if let Some(&param_ptr_loc) = self.place_ptr_locals.get(&place) {
+            out.push(Instruction::LocalGet(param_ptr_loc));
+            return;
+        }
+        let slot = if let Some(&s) = self.frame.slots.get(&place) {
+            s
+        } else {
+            let (size, align, st, sc) = if let Some(&tid) = self.place_types.get(&place) {
+                let l = self.layouts.get(tid);
+                (
+                    l.map_or(self.layouts.pointer_size, |x| x.size.max(1)),
+                    l.map_or(self.layouts.pointer_align, |x| x.align.max(1)),
+                    Some(tid),
+                    None,
+                )
+            } else if let Some(&sc) = self.place_scalars.get(&place) {
+                let (sz, al) = self.layouts.scalar_size_align(sc);
+                (sz, al, None, Some(sc))
+            } else {
+                (
+                    self.layouts.pointer_size * 2,
+                    self.layouts.pointer_align,
+                    None,
+                    None,
+                )
+            };
+            self.frame.alloc_place(place, size, align, st, sc)
+        };
+        out.push(Instruction::LocalGet(self.frame_ptr_local));
+        if slot.offset > 0 {
+            emit_addr_const(slot.offset, self.is_memory64, out);
+            emit_addr_add(self.is_memory64, out);
+        }
+    }
+
+    pub(super) fn resolve_projection_addr(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        out: &mut Vec<Instruction>,
+    ) -> (u64, Option<StructuralTypeId>, Option<ScalarType>) {
+        self.record_place_ptr(place, out);
+        let cur_ty = self.place_types.get(&place).copied();
+        let cur_scalar = self.place_scalars.get(&place).copied();
+        self.resolve_path_from(cur_ty, cur_scalar, path, out)
+    }
+
+    pub(super) fn resolve_path_from(
+        &mut self,
+        mut cur_ty: Option<StructuralTypeId>,
+        mut cur_scalar: Option<ScalarType>,
+        path: &[StructuralPathSegment],
+        out: &mut Vec<Instruction>,
+    ) -> (u64, Option<StructuralTypeId>, Option<ScalarType>) {
+        let mut cur_case: Option<StructuralCaseId> = None;
+        let mut offset_acc = 0u64;
+
+        for seg in path {
+            match seg {
+                StructuralPathSegment::Case(case_id) => {
+                    cur_case = Some(*case_id);
+                }
+                StructuralPathSegment::Field(ident_idx) => {
+                    if let Some(tid) = cur_ty
+                        && let Some(decl) = self
+                            .module
+                            .types
+                            .structural_types
+                            .iter()
+                            .find(|t| t.id == tid)
+                        && let Some((_c, fdecl)) = decl.shape.fields_with_case().find(|(c, f)| {
+                            f.identity == *ident_idx
+                                && (cur_case.is_none()
+                                    || c.map(|cd| cd.id) == cur_case
+                                    || c.is_none())
+                        })
+                        && let Some((foff, _fsz, fty)) =
+                            resolve_field_in_layout(self.layouts, tid, cur_case, fdecl.id)
+                    {
+                        offset_acc += foff;
+                        cur_ty = fty.as_structural();
+                        cur_scalar = fty.scalar_type();
+                        cur_case = None;
+                    }
+                }
+                StructuralPathSegment::FixedIndex(idx) => {
+                    if let Some((
+                        stride,
+                        elem_ty,
+                        elem_scalar,
+                        is_indirect_view,
+                        inline_data_offset,
+                    )) = self.resolve_element_indexing(cur_ty)
+                    {
+                        if is_indirect_view {
+                            if offset_acc > 0 {
+                                emit_addr_const(offset_acc, self.is_memory64, out);
+                                emit_addr_add(self.is_memory64, out);
+                                offset_acc = 0;
+                            }
+                            emit_addr_load(0, self.is_memory64, out);
+                        } else {
+                            offset_acc += inline_data_offset;
+                        }
+                        offset_acc += idx.saturating_mul(stride);
+                        cur_ty = elem_ty;
+                        cur_scalar = elem_scalar;
+                        cur_case = None;
+                    }
+                }
+                StructuralPathSegment::RuntimeIndex { index, .. } => {
+                    if let Some((
+                        stride,
+                        elem_ty,
+                        elem_scalar,
+                        is_indirect_view,
+                        inline_data_offset,
+                    )) = self.resolve_element_indexing(cur_ty)
+                    {
+                        if is_indirect_view {
+                            if offset_acc > 0 {
+                                emit_addr_const(offset_acc, self.is_memory64, out);
+                                emit_addr_add(self.is_memory64, out);
+                                offset_acc = 0;
+                            }
+                            emit_addr_load(0, self.is_memory64, out);
+                        } else {
+                            offset_acc += inline_data_offset;
+                        }
+                        if offset_acc > 0 {
+                            emit_addr_const(offset_acc, self.is_memory64, out);
+                            emit_addr_add(self.is_memory64, out);
+                            offset_acc = 0;
+                        }
+                        self.push_value_as_addr(*index, out);
+                        if stride != 1 {
+                            emit_addr_const(stride, self.is_memory64, out);
+                            out.push(if self.is_memory64 {
+                                Instruction::I64Mul
+                            } else {
+                                Instruction::I32Mul
+                            });
+                        }
+                        emit_addr_add(self.is_memory64, out);
+                        cur_ty = elem_ty;
+                        cur_scalar = elem_scalar;
+                        cur_case = None;
+                    }
+                }
+                StructuralPathSegment::Referent => {
+                    if offset_acc > 0 {
+                        emit_addr_const(offset_acc, self.is_memory64, out);
+                        emit_addr_add(self.is_memory64, out);
+                        offset_acc = 0;
+                    }
+                    emit_addr_load(
+                        u64::from(self.layouts.reference_layout.address_byte_offset),
+                        self.is_memory64,
+                        out,
+                    );
+                    let (rty, rsc) = self.resolve_referent_type(cur_ty);
+                    cur_ty = rty;
+                    cur_scalar = rsc;
+                    cur_case = None;
+                }
+                _ => {}
+            }
+        }
+        (offset_acc, cur_ty, cur_scalar)
+    }
+
+    pub(super) fn resolve_referent_type(
+        &self,
+        cur_ty: Option<StructuralTypeId>,
+    ) -> (Option<StructuralTypeId>, Option<ScalarType>) {
+        let Some(tid) = cur_ty else {
+            return (None, None);
+        };
+        let Some(decl) = self
+            .module
+            .types
+            .structural_types
+            .iter()
+            .find(|t| t.id == tid)
+        else {
+            return (None, None);
+        };
+        if let terminal_psi::StructuralTypeShape::Reference { referent, .. } = &decl.shape {
+            let scalar = self.layouts.get(*referent).and_then(|l| match l.kind {
+                crate::wasm::memory::WasmTypeLayoutKind::Scalar(sc) => Some(sc),
+                _ => None,
+            });
+            (Some(*referent), scalar)
+        } else {
+            (None, None)
+        }
+    }
+
+    pub(super) fn resolve_element_indexing(
+        &self,
+        cur_ty: Option<StructuralTypeId>,
+    ) -> Option<(u64, Option<StructuralTypeId>, Option<ScalarType>, bool, u64)> {
+        // Returns `(stride, elem_ty, elem_scalar, is_indirect_view, inline_data_offset)`
+        let tid = cur_ty?;
+        let decl = self
+            .module
+            .types
+            .structural_types
+            .iter()
+            .find(|t| t.id == tid)?;
+        match &decl.shape {
+            terminal_psi::StructuralTypeShape::FixedArray { element, .. } => {
+                let (stride, elem_scalar) = self.layouts.get(*element).map_or((1, None), |l| {
+                    let s = crate::wasm::memory::align_up(l.size.max(1), l.align.max(1));
+                    let sc = match l.kind {
+                        crate::wasm::memory::WasmTypeLayoutKind::Scalar(sc) => Some(sc),
+                        _ => None,
+                    };
+                    (s, sc)
+                });
+                Some((stride, Some(*element), elem_scalar, false, 0))
+            }
+            terminal_psi::StructuralTypeShape::ElementView { element, .. } => {
+                let (stride, elem_scalar) = self.layouts.get(*element).map_or((1, None), |l| {
+                    let s = crate::wasm::memory::align_up(l.size.max(1), l.align.max(1));
+                    let sc = match l.kind {
+                        crate::wasm::memory::WasmTypeLayoutKind::Scalar(sc) => Some(sc),
+                        _ => None,
+                    };
+                    (s, sc)
+                });
+                Some((stride, Some(*element), elem_scalar, true, 0))
+            }
+            terminal_psi::StructuralTypeShape::ByteSequence(carrier) => match carrier {
+                terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => {
+                    Some((1, None, None, false, self.layouts.pointer_size))
+                }
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                | terminal_psi::ByteSequenceCarrier::BoundedView { .. } => {
+                    Some((1, None, None, true, 0))
+                }
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn resolve_canonical_projection_addr(
+        &mut self,
+        place: PlaceId,
+        path: &[CanonicalStructuralPathSegment],
+        out: &mut Vec<Instruction>,
+    ) -> (u64, Option<StructuralTypeId>) {
+        self.record_place_ptr(place, out);
+        let mut cur_ty = self.place_types.get(&place).copied();
+        let mut cur_case: Option<StructuralCaseId> = None;
+        let mut offset_acc = 0u64;
+        for seg in path {
+            match seg {
+                CanonicalStructuralPathSegment::Case(case_id) => {
+                    cur_case = Some(*case_id);
+                }
+                CanonicalStructuralPathSegment::Field(fid) => {
+                    if let Some(tid) = cur_ty
+                        && let Some((foff, _, fty)) =
+                            resolve_field_in_layout(self.layouts, tid, cur_case, *fid)
+                    {
+                        offset_acc += foff;
+                        cur_ty = fty.as_structural();
+                        cur_case = None;
+                    }
+                }
+                CanonicalStructuralPathSegment::FixedIndex(idx) => {
+                    if let Some((stride, elem_ty, _, is_indirect_view, inline_data_offset)) =
+                        self.resolve_element_indexing(cur_ty)
+                    {
+                        if is_indirect_view {
+                            if offset_acc > 0 {
+                                emit_addr_const(offset_acc, self.is_memory64, out);
+                                emit_addr_add(self.is_memory64, out);
+                                offset_acc = 0;
+                            }
+                            emit_addr_load(0, self.is_memory64, out);
+                        } else {
+                            offset_acc += inline_data_offset;
+                        }
+                        offset_acc += idx.saturating_mul(stride);
+                        cur_ty = elem_ty;
+                        cur_case = None;
+                    }
+                }
+                CanonicalStructuralPathSegment::Referent => {
+                    if offset_acc > 0 {
+                        emit_addr_const(offset_acc, self.is_memory64, out);
+                        emit_addr_add(self.is_memory64, out);
+                        offset_acc = 0;
+                    }
+                    emit_addr_load(
+                        u64::from(self.layouts.reference_layout.address_byte_offset),
+                        self.is_memory64,
+                        out,
+                    );
+                    let (rty, _) = self.resolve_referent_type(cur_ty);
+                    cur_ty = rty;
+                    cur_case = None;
+                }
+            }
+        }
+        (offset_acc, cur_ty)
+    }
+
+    pub(super) fn field_offset_for_case(
+        &self,
+        tid: StructuralTypeId,
+        case_hint: StructuralCaseId,
+        field_id: StructuralFieldId,
+    ) -> Option<(u64, u64)> {
+        resolve_field_in_layout(self.layouts, tid, Some(case_hint), field_id)
+            .map(|(off, sz, _)| (off, sz))
+    }
+
+    pub(super) fn emit_cleanup_actions(
+        &mut self,
+        actions: &[TerminalAffineCleanupAction],
+        out: &mut Vec<Instruction>,
+    ) {
+        for act in actions {
+            if let TerminalAffineCleanupAction::InvokeOwned(inv) = act
+                && let Some(callee_meta) = self.fn_metas.get(&inv.cleanup_machine).cloned()
+            {
+                if !callee_meta.sig.params.is_empty() {
+                    self.record_place_ptr(inv.subject.place, out);
+                }
+                out.push(Instruction::Call(callee_meta.wasm_func_idx));
+                for _ in 0..callee_meta.sig.results.len() {
+                    out.push(Instruction::Drop);
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_single_function(
+    func: &AbstractFunction,
+    meta: &CompiledFunctionMeta,
+    module: &TerminalModule,
+    import_plan: &WasmImportPlan,
+    fixed_activations: &FlatIdMap<BoundaryMachineId, target_vocabulary::FixedActivationCall>,
+    compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
+    installed_calls: &FlatIdMap<MachineId, Vec<(InvocationSite, BoundaryMachineId, MachineId)>>,
+    settlement_debug: &FlatIdMap<BoundaryMachineId, String>,
+    fn_metas: &FlatIdMap<MachineId, CompiledFunctionMeta>,
+    table_slots: &FlatIdMap<MachineId, u32>,
+    worker_layouts: &FlatIdMap<MachineId, WorkerCoroutineLayout>,
+    layouts: &WasmLayouts,
+    arena: &mut MemoryArena,
+    stack_limit: u64,
+    is_memory64: bool,
+    addr_ty: ValType,
+    types: &mut Vec<FuncType>,
+) -> Result<DefinedFunction, Vec<Diagnostic>> {
+    let param_count = meta.sig.params.len() as u32;
+    let mut ctx = FnLowerCtx {
+        meta,
+        module,
+        import_plan,
+        fixed_activations,
+        compiler_builtins,
+        installed_calls,
+        settlement_debug,
+        fn_metas,
+        table_slots,
+        worker_layouts,
+        coro: None,
+        layouts,
+        arena,
+        types,
+        is_memory64,
+        addr_ty,
+        stack_limit,
+        param_count,
+        extra_locals: Vec::new(),
+        value_locals: FlatIdMap::new(),
+        value_scalars: FlatIdMap::new(),
+        place_types: FlatIdMap::new(),
+        place_scalars: FlatIdMap::new(),
+        place_ptr_locals: FlatIdMap::new(),
+        frame: FrameAllocator::default(),
+        frame_ptr_local: 0,
+        sret_param_local: None,
+        tmp_i32_a: 0,
+        tmp_i32_b: 0,
+        tmp_i64_a: 0,
+        tmp_i64_b: 0,
+        tmp_i64_res: 0,
+        tmp_addr_a: 0,
+        tmp_addr_b: 0,
+    };
+
+    ctx.frame_ptr_local = ctx.alloc_local(addr_ty);
+    ctx.tmp_i32_a = ctx.alloc_local(ValType::I32);
+    ctx.tmp_i32_b = ctx.alloc_local(ValType::I32);
+    ctx.tmp_i64_a = ctx.alloc_local(ValType::I64);
+    ctx.tmp_i64_b = ctx.alloc_local(ValType::I64);
+    ctx.tmp_i64_res = ctx.alloc_local(ValType::I64);
+    ctx.tmp_addr_a = ctx.alloc_local(addr_ty);
+    ctx.tmp_addr_b = ctx.alloc_local(addr_ty);
+
+    let mut param_cursor = 0u32;
+    for p in &func.parameters {
+        let vt = scalar_to_val_type(p.scalar_type, is_memory64);
+        ctx.value_locals.insert(p.value, (param_cursor, vt));
+        ctx.value_scalars.insert(p.value, p.scalar_type);
+        param_cursor += 1;
+    }
+    for sp in &func.structural_parameters {
+        ctx.place_ptr_locals.insert(sp.place, param_cursor);
+        ctx.place_types.insert(sp.place, sp.structural_type);
+        param_cursor += 1;
+    }
+    if meta.sret_size.is_some() {
+        ctx.sret_param_local = Some(param_cursor);
+    }
+
+    let block_idx_map: FlatIdMap<BlockId, CfgBlockId> = func
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.block, CfgBlockId(i)))
+        .collect();
+
+    let mut cfg_blocks: Vec<CfgBlock<Vec<Instruction>>> = Vec::with_capacity(func.blocks.len());
+    let mut extra_cfg_blocks: Vec<CfgBlock<Vec<Instruction>>> = Vec::new();
+    let mut next_cfg_id = func.blocks.len();
+    let mut block_param_locals_vec: Vec<Vec<(u32, ValType)>> =
+        Vec::with_capacity(func.blocks.len());
+    let mut block_borrowed_places: FlatIdMap<BlockId, Vec<PlaceId>> = FlatIdMap::new();
+    for blk in &func.blocks {
+        let mut p_locals =
+            Vec::with_capacity(blk.parameters.len() + blk.structural_parameters.len());
+        for bp in &blk.parameters {
+            let vt = scalar_to_val_type(bp.scalar_type, is_memory64);
+            let loc = ctx.bind_value(bp.value, vt);
+            ctx.value_scalars.insert(bp.value, bp.scalar_type);
+            p_locals.push((loc, vt));
+        }
+        let mut borrowed_places = Vec::new();
+        for sp in &blk.structural_parameters {
+            ctx.place_types.or_insert(sp.place, sp.structural_type);
+            if sp.access != terminal_psi::StructuralAccess::Owned {
+                let ptr_loc = ctx.alloc_local(addr_ty);
+                ctx.place_ptr_locals.insert(sp.place, ptr_loc);
+                p_locals.push((ptr_loc, addr_ty));
+                borrowed_places.push(sp.place);
+            }
+        }
+        block_param_locals_vec.push(p_locals);
+        block_borrowed_places.insert(blk.block, borrowed_places);
+    }
+
+    for (blk, p_locals) in func.blocks.iter().zip(block_param_locals_vec) {
+        let mut blk_insns = Vec::new();
+        let mut term_opt = None;
+        for op in &blk.operations {
+            if let Some(term) = try_lower_terminator_op(
+                op,
+                blk,
+                &block_idx_map,
+                &block_borrowed_places,
+                &mut extra_cfg_blocks,
+                &mut next_cfg_id,
+                &mut ctx,
+                &mut blk_insns,
+            )? {
+                term_opt = Some(term);
+            } else {
+                super::ops::lower_operation(op, &mut ctx, &mut blk_insns)?;
+            }
+        }
+        let terminator = term_opt
+            .unwrap_or_else(|| CfgTerminator::Terminal(vec![vec![Instruction::Unreachable]]));
+        cfg_blocks.push(CfgBlock {
+            id: block_idx_map[&blk.block],
+            param_locals: p_locals,
+            ops: vec![blk_insns],
+            terminator,
+        });
+    }
+    cfg_blocks.extend(extra_cfg_blocks);
+
+    let entry_cfg_id = block_idx_map
+        .get(&func.entry)
+        .copied()
+        .unwrap_or(CfgBlockId(0));
+
+    let structured = structure_cfg(&cfg_blocks, entry_cfg_id, &mut |vt| {
+        let loc = ctx.param_count + ctx.extra_locals.len() as u32;
+        ctx.extra_locals.push(vt);
+        loc
+    });
+
+    let frame_size = ctx.frame.total_frame_size();
+    let mut final_body = Vec::new();
+    emit_shadow_stack_prologue(
+        frame_size,
+        ctx.stack_limit,
+        is_memory64,
+        ctx.frame_ptr_local,
+        &mut final_body,
+    );
+
+    let mut body_ops = Vec::new();
+    emit_structured_cfg(
+        &structured,
+        &mut |vt| {
+            let loc = ctx.param_count + ctx.extra_locals.len() as u32;
+            ctx.extra_locals.push(vt);
+            loc
+        },
+        &mut |chunks, out| {
+            for chunk in chunks {
+                out.extend(chunk.iter().cloned());
+            }
+        },
+        &mut body_ops,
+    );
+
+    if frame_size > 0 {
+        for insn in body_ops {
+            if matches!(insn, Instruction::Return) {
+                emit_shadow_stack_epilogue(frame_size, is_memory64, &mut final_body);
+                final_body.push(Instruction::Return);
+            } else {
+                final_body.push(insn);
+            }
+        }
+    } else {
+        final_body.extend(body_ops);
+    }
+
+    if !meta.sig.results.is_empty()
+        && !matches!(
+            final_body.last(),
+            Some(Instruction::Return | Instruction::Unreachable)
+        )
+    {
+        final_body.push(Instruction::Unreachable);
+    }
+
+    Ok(DefinedFunction {
+        type_idx: meta.type_idx,
+        name: Some(format!("fn_{}", func.machine.get())),
+        locals: ctx.extra_locals,
+        body: final_body,
+    })
+}
+
+pub(super) fn copy_structural_bindings(
+    target_borrowed_places: &[PlaceId],
+    bindings: &[abstract_operations::AbstractStructuralBinding],
+    ctx: &mut FnLowerCtx<'_>,
+    out: &mut Vec<Instruction>,
+) -> Vec<u32> {
+    let mut bound_ptrs: FlatIdMap<PlaceId, u32> = FlatIdMap::new();
+    for sb in bindings {
+        if target_borrowed_places.contains(&sb.parameter) {
+            let ptr_loc = ctx.resolve_structural_arg_ptr(sb.argument.place, &sb.argument.path, out);
+            bound_ptrs.insert(sb.parameter, ptr_loc);
+        } else {
+            let (arg_off, arg_tid, _) =
+                ctx.resolve_projection_addr(sb.argument.place, &sb.argument.path, out);
+            if arg_off > 0 {
+                emit_addr_const(arg_off, ctx.is_memory64, out);
+                emit_addr_add(ctx.is_memory64, out);
+            }
+            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+            if let Some(tid) = arg_tid {
+                ctx.place_types.or_insert(sb.parameter, tid);
+            }
+            ctx.record_place_ptr(sb.parameter, out);
+            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
+            let sz = ctx
+                .place_types
+                .get(&sb.parameter)
+                .and_then(|tid| ctx.layouts.get(*tid))
+                .map_or(ctx.layouts.pointer_size, |l| l.size);
+            emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+        }
+    }
+    target_borrowed_places
+        .iter()
+        .map(|p| {
+            bound_ptrs.get(p).copied().unwrap_or_else(|| {
+                let z = ctx.alloc_local(ctx.addr_ty);
+                emit_addr_const(0, ctx.is_memory64, out);
+                out.push(Instruction::LocalSet(z));
+                z
+            })
+        })
+        .collect()
+}
+
+pub(super) fn try_lower_terminator_op(
+    op: &AbstractOperation,
+    blk: &AbstractBlock,
+    block_idx_map: &FlatIdMap<BlockId, CfgBlockId>,
+    block_borrowed_places: &FlatIdMap<BlockId, Vec<PlaceId>>,
+    extra_cfg_blocks: &mut Vec<CfgBlock<Vec<Instruction>>>,
+    next_cfg_id: &mut usize,
+    ctx: &mut FnLowerCtx<'_>,
+    blk_insns: &mut Vec<Instruction>,
+) -> Result<Option<CfgTerminator<Vec<Instruction>>>, Vec<Diagnostic>> {
+    match op {
+        AbstractOperation::Jump {
+            target,
+            structural_bindings,
+            bindings,
+            cleanup_actions,
+            ..
+        } => {
+            let target_borrowed = block_borrowed_places
+                .get(target)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let extra_ptr_locs =
+                copy_structural_bindings(target_borrowed, structural_bindings, ctx, blk_insns);
+            ctx.emit_cleanup_actions(cleanup_actions, blk_insns);
+            let mut arg_locs: Vec<u32> = bindings
+                .iter()
+                .map(|b| {
+                    let vt = scalar_to_val_type(b.scalar_type, ctx.is_memory64);
+                    ctx.get_value_local(b.argument, vt)
+                })
+                .collect();
+            arg_locs.extend(extra_ptr_locs);
+            Ok(Some(CfgTerminator::Goto(CfgEdge {
+                target: block_idx_map[target],
+                arg_locals: arg_locs,
+            })))
+        }
+        AbstractOperation::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } => {
+            let cond_loc = ctx.get_value_local(*condition, ValType::I32);
+            let mut build_succ_edge = |succ: &abstract_operations::AbstractSuccessor| -> CfgEdge {
+                let mut locs: Vec<u32> = succ
+                    .bindings
+                    .iter()
+                    .map(|b| {
+                        let vt = scalar_to_val_type(b.scalar_type, ctx.is_memory64);
+                        ctx.get_value_local(b.argument, vt)
+                    })
+                    .collect();
+                let target_id = block_idx_map[&succ.target];
+                let target_borrowed = block_borrowed_places
+                    .get(&succ.target)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if succ.structural_bindings.is_empty()
+                    && succ.cleanup_actions.is_empty()
+                    && target_borrowed.is_empty()
+                {
+                    CfgEdge {
+                        target: target_id,
+                        arg_locals: locs,
+                    }
+                } else {
+                    let tramp_id = CfgBlockId(*next_cfg_id);
+                    *next_cfg_id += 1;
+                    let mut tramp_ops = Vec::new();
+                    let extra_ptr_locs = copy_structural_bindings(
+                        target_borrowed,
+                        &succ.structural_bindings,
+                        ctx,
+                        &mut tramp_ops,
+                    );
+                    ctx.emit_cleanup_actions(&succ.cleanup_actions, &mut tramp_ops);
+                    locs.extend(extra_ptr_locs);
+                    extra_cfg_blocks.push(CfgBlock {
+                        id: tramp_id,
+                        param_locals: Vec::new(),
+                        ops: vec![tramp_ops],
+                        terminator: CfgTerminator::Goto(CfgEdge {
+                            target: target_id,
+                            arg_locals: locs,
+                        }),
+                    });
+                    CfgEdge {
+                        target: tramp_id,
+                        arg_locals: Vec::new(),
+                    }
+                }
+            };
+            let then_edge = build_succ_edge(when_true);
+            let else_edge = build_succ_edge(when_false);
+            Ok(Some(CfgTerminator::Branch {
+                cond_ops: vec![vec![Instruction::LocalGet(cond_loc)]],
+                then_edge,
+                else_edge,
+            }))
+        }
+        AbstractOperation::StructuralCase {
+            source,
+            path,
+            cases,
+            ..
+        } => {
+            let mut tag_ops = Vec::new();
+            let (src_off, tid_opt, _) = ctx.resolve_projection_addr(*source, path, &mut tag_ops);
+            if src_off > 0 {
+                emit_addr_const(src_off, ctx.is_memory64, &mut tag_ops);
+                emit_addr_add(ctx.is_memory64, &mut tag_ops);
+            }
+            let src_ptr_loc = ctx.alloc_local(ctx.addr_ty);
+            tag_ops.push(Instruction::LocalSet(src_ptr_loc));
+            let tag_cases = tid_opt
+                .and_then(|tid| emit_read_sum_tag_i32(ctx.layouts, tid, src_ptr_loc, &mut tag_ops))
+                .unwrap_or_default();
+
+            let mut switch_cases = Vec::with_capacity(cases.len());
+            for edge in cases {
+                let tag_val = tag_cases
+                    .iter()
+                    .find(|(cid, _)| *cid == edge.case)
+                    .map(|(_, tv)| *tv)
+                    .unwrap_or(0);
+                let target_id = block_idx_map[&edge.target];
+                let target_borrowed = block_borrowed_places
+                    .get(&edge.target)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if edge.payloads.is_empty()
+                    && edge.structural_bindings.is_empty()
+                    && edge.cleanup_actions.is_empty()
+                    && target_borrowed.is_empty()
+                {
+                    switch_cases.push((
+                        tag_val,
+                        CfgEdge {
+                            target: target_id,
+                            arg_locals: Vec::new(),
+                        },
+                    ));
+                } else {
+                    let tramp_id = CfgBlockId(*next_cfg_id);
+                    *next_cfg_id += 1;
+                    let mut tramp_ops = Vec::new();
+                    let mut arg_locs =
+                        Vec::with_capacity(edge.payloads.len() + target_borrowed.len());
+                    for p in &edge.payloads {
+                        let vt = scalar_to_val_type(p.scalar_type, ctx.is_memory64);
+                        let dst = ctx.alloc_local(vt);
+                        if let Some(tid) = tid_opt
+                            && let Some((off, _)) =
+                                ctx.field_offset_for_case(tid, edge.case, p.field)
+                        {
+                            tramp_ops.push(Instruction::LocalGet(src_ptr_loc));
+                            emit_scalar_load(p.scalar_type, off, ctx.is_memory64, &mut tramp_ops);
+                            tramp_ops.push(Instruction::LocalSet(dst));
+                        }
+                        arg_locs.push(dst);
+                    }
+                    let extra_ptr_locs = copy_structural_bindings(
+                        target_borrowed,
+                        &edge.structural_bindings,
+                        ctx,
+                        &mut tramp_ops,
+                    );
+                    ctx.emit_cleanup_actions(&edge.cleanup_actions, &mut tramp_ops);
+                    arg_locs.extend(extra_ptr_locs);
+                    extra_cfg_blocks.push(CfgBlock {
+                        id: tramp_id,
+                        param_locals: Vec::new(),
+                        ops: vec![tramp_ops],
+                        terminator: CfgTerminator::Goto(CfgEdge {
+                            target: target_id,
+                            arg_locals: arg_locs,
+                        }),
+                    });
+                    switch_cases.push((
+                        tag_val,
+                        CfgEdge {
+                            target: tramp_id,
+                            arg_locals: Vec::new(),
+                        },
+                    ));
+                }
+            }
+            let default_edge = switch_cases
+                .pop()
+                .map(|(_, e)| e)
+                .unwrap_or_else(|| CfgEdge {
+                    target: block_idx_map[&blk.block],
+                    arg_locals: Vec::new(),
+                });
+            Ok(Some(CfgTerminator::Switch {
+                scrutinee_ops: vec![tag_ops],
+                cases: switch_cases,
+                default_edge,
+            }))
+        }
+        AbstractOperation::Return {
+            value,
+            scalar_type,
+            cleanup_actions,
+            ..
+        } => {
+            let mut term_ops = Vec::new();
+            ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
+            let res_vt = scalar_to_val_type(*scalar_type, ctx.is_memory64);
+            let vloc = ctx.get_value_local(*value, res_vt);
+            if let Some(coro) = ctx.coro.as_ref() {
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::LocalGet(vloc));
+                emit_scalar_store(
+                    *scalar_type,
+                    coro.res_offset,
+                    ctx.is_memory64,
+                    &mut term_ops,
+                );
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::I32Const(STATE_DONE));
+                term_ops.push(Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: STATE_TAG_OFFSET,
+                }));
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+                term_ops.push(Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: OUTCOME_TAG_OFFSET,
+                }));
+                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+            } else {
+                term_ops.push(Instruction::LocalGet(vloc));
+            }
+            term_ops.push(Instruction::Return);
+            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+        }
+        AbstractOperation::ReturnUnit {
+            cleanup_actions, ..
+        } => {
+            let mut term_ops = Vec::new();
+            ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
+            if let Some(coro) = ctx.coro.as_ref() {
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::I32Const(STATE_DONE));
+                term_ops.push(Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: STATE_TAG_OFFSET,
+                }));
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+                term_ops.push(Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: OUTCOME_TAG_OFFSET,
+                }));
+                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+            }
+            term_ops.push(Instruction::Return);
+            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+        }
+        AbstractOperation::ReturnStructural {
+            source,
+            cleanup_actions,
+            ..
+        } => {
+            let mut term_ops = Vec::new();
+            if let (Some(sret_loc), Some(sret_sz)) = (ctx.sret_param_local, ctx.meta.sret_size) {
+                term_ops.push(Instruction::LocalGet(sret_loc));
+                ctx.record_place_ptr(*source, &mut term_ops);
+                emit_memory_copy_const_len(sret_sz, ctx.is_memory64, &mut term_ops);
+            }
+            ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
+            if let Some(coro) = ctx.coro.as_ref() {
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::I32Const(STATE_DONE));
+                term_ops.push(Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: STATE_TAG_OFFSET,
+                }));
+                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
+                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+                term_ops.push(Instruction::I32Store(MemArg {
+                    align: 0,
+                    offset: OUTCOME_TAG_OFFSET,
+                }));
+                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+            }
+            term_ops.push(Instruction::Return);
+            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+        }
+        AbstractOperation::Crash { .. }
+        | AbstractOperation::EliminateEmpty { .. }
+        | AbstractOperation::PrivilegeExit { .. } => Ok(Some(CfgTerminator::Terminal(vec![vec![
+            Instruction::Unreachable,
+        ]]))),
+        AbstractOperation::InvokeNoNormal {
+            callee,
+            arguments,
+            structural_arguments,
+            ..
+        } => {
+            let mut term_ops = Vec::new();
+            if let Some(callee_meta) = ctx.fn_metas.get(callee).cloned() {
+                for (i, &arg_v) in arguments.iter().enumerate() {
+                    let vt = callee_meta
+                        .sig
+                        .params
+                        .get(i)
+                        .copied()
+                        .unwrap_or(ValType::I32);
+                    ctx.push_arg_as_type(arg_v, vt, &mut term_ops);
+                }
+                for sa in structural_arguments {
+                    let (off, _, _) =
+                        ctx.resolve_projection_addr(sa.place, &sa.path, &mut term_ops);
+                    if off > 0 {
+                        emit_addr_const(off, ctx.is_memory64, &mut term_ops);
+                        emit_addr_add(ctx.is_memory64, &mut term_ops);
+                    }
+                }
+                term_ops.push(Instruction::Call(callee_meta.wasm_func_idx));
+                for _ in 0..callee_meta.sig.results.len() {
+                    term_ops.push(Instruction::Drop);
+                }
+            }
+            term_ops.push(Instruction::Unreachable);
+            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+        }
+        AbstractOperation::ExternalCompletion {
+            psi_edge,
+            boundary,
+            arguments,
+            structural_arguments,
+            ..
+        } => {
+            let mut term_ops = Vec::new();
+            super::ops_ext::lower_boundary_call_inner(
+                *boundary,
+                Some(InvocationSite::ExternalCompletion(*psi_edge)),
+                arguments,
+                structural_arguments,
+                None,
+                ctx,
+                &mut term_ops,
+            )?;
+            term_ops.push(Instruction::Unreachable);
+            Ok(Some(CfgTerminator::Terminal(vec![term_ops])))
+        }
+        _ => Ok(None),
+    }
+}

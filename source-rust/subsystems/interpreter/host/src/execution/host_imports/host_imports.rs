@@ -59,6 +59,7 @@ mod numerics;
 mod process;
 pub(super) mod program_launch;
 mod storage;
+mod wasm;
 mod windows_gui;
 
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
@@ -317,6 +318,7 @@ pub struct HostContext<'host> {
     addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>,
     native: native_provider::NativeContext,
     filesystem: filesystem::FilesystemContext,
+    host_directory: Option<std::path::PathBuf>,
     mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>,
     program_launch: program_launch::TerminalProgramLaunchDelegation,
     guest_arguments: Vec<String>,
@@ -384,6 +386,10 @@ impl<'host> HostContext<'host> {
             }
             command
         });
+        let host_directory = match &filesystem {
+            super::TerminalFilesystemDelegation::HostDirectory(root) => Some(root.clone()),
+            _ => None,
+        };
         let mapped_directories = match &filesystem {
             super::TerminalFilesystemDelegation::Mapped(mappings) => Some(mappings.clone()),
             _ => None,
@@ -398,6 +404,7 @@ impl<'host> HostContext<'host> {
                 std::sync::Arc::clone(&allocations),
             ),
             filesystem: filesystem::FilesystemContext::new(filesystem)?,
+            host_directory,
             mapped_directories,
             program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
             guest_arguments: Vec::new(),
@@ -514,6 +521,33 @@ pub(super) fn bind<'host>(
     let clock = &context.clock;
     let addresses = &context.addresses;
     let allocations = &context.allocations;
+    let wasm_is_32bit = provisions.is_some_and(|p| {
+        p.host().iter().any(|item| {
+            matches!(
+                &item.realization,
+                BoundarySettlementRealization::NormalizedForeignCall(b)
+                    if b.foreign_import_locator()
+                        .is_some_and(|loc| loc.target().is_wasm() && !matches!(loc.target(), TargetProfile::Wasm64Wasi | TargetProfile::Wasm64Freestanding))
+            )
+        })
+    }) || program.module().types.structural_types.iter().any(|decl| {
+        matches!(
+            decl.shape,
+            terminal_psi::StructuralTypeShape::PrimitiveScalar(
+                semantic_vocabulary::ScalarType::Integer(int)
+            ) if int.is_address() && int.bits() == Some(32)
+        )
+    });
+    let wasm_state = std::rc::Rc::new(std::cell::RefCell::new(wasm::WasmHostState::new(
+        output.clone(),
+        input.clone(),
+        clock.clone(),
+        &context.filesystem,
+        context.host_directory.clone(),
+        context.mapped_directories.clone(),
+        context.guest_arguments.clone(),
+        std::sync::Arc::clone(allocations),
+    )));
     instance.bind_storage_resolver(std::rc::Rc::new(allocation::AllocationStorage {
         values: std::sync::Arc::clone(allocations),
     }))?;
@@ -570,6 +604,22 @@ pub(super) fn bind<'host>(
                 BoundaryRealization::NearestIeeeFloatArithmetic(realization),
             ) => {
                 bind_numeric_import(program, instance, *slot, realization)?;
+                continue;
+            }
+            BoundarySettlementRealization::Builtin(BoundaryRealization::WasmIntrinsic) => {
+                let declaration =
+                    instance
+                        .import(*slot)
+                        .ok_or(TerminalRuntimeError::InvalidProvision(
+                            "wasm intrinsic provision names no demanded import",
+                        ))?;
+                let adapter = wasm::WasmIntrinsicImport::admit(
+                    program,
+                    declaration,
+                    wasm_is_32bit,
+                    std::rc::Rc::clone(&wasm_state),
+                )?;
+                instance.bind_import(*slot, adapter)?;
                 continue;
             }
             BoundarySettlementRealization::NormalizedForeignCall(ref binding) => {
@@ -780,6 +830,11 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                     &context.guest_arguments,
+                ));
+                bind_admitted!(wasm::WasmImportAdapter::admit(
+                    declaration,
+                    binding,
+                    std::rc::Rc::clone(&wasm_state),
                 ));
                 bind_admitted!(native_provider::NativeImport::admit(
                     program,

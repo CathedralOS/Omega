@@ -791,6 +791,11 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|pops|::Progr
 }
 
 public machine scalar_byte_size(ty: u16) -> u64 terminates? {
+    scalar_byte_size_for(ty, 8)
+}
+
+public machine scalar_byte_size_for(ty: u16, addr_bytes: u64) -> u64 terminates? {
+    let ab: u64 = match addr_bytes == 4 { true -> 4, _ -> 8 };
     transition ty {
         2  -> 1,
         3  -> 1,
@@ -803,11 +808,11 @@ public machine scalar_byte_size(ty: u16) -> u64 terminates? {
         5  -> 8,
         12 -> 8,
         16 -> 8,
-        7  -> 8,
-        8  -> 8,
-        10 -> 8,
-        18 -> 8,
-        24 -> 8,
+        7  -> ab,
+        8  -> ab,
+        10 -> ab,
+        18 -> ab,
+        24 -> ab,
         25 -> 4,
         26 -> 8,
         27 -> 8,
@@ -815,12 +820,13 @@ public machine scalar_byte_size(ty: u16) -> u64 terminates? {
         29 -> 8,
         30 -> 8,
         31 -> 8,
-        _  -> byte_size_other(ty)
+        _  -> byte_size_other(ty, ab)
     }
-    machine byte_size_other(ty: u16) -> u64 terminates? {
+    machine byte_size_other(ty: u16, ab: u64) -> u64 terminates? {
         let w: u64 = int_bit_width(ty);
         transition {
-            is_callable_type(ty) || is_ptr_type(ty) || is_accessor_type(ty) -> 8,
+            is_callable_type(ty) -> match ab == 4 { true -> 4, _ -> 8 },
+            is_ptr_type(ty) || is_accessor_type(ty) -> ab,
             w > 0 -> |arena|::width_to_bytes(w),
             _ -> 1
         }
@@ -828,7 +834,11 @@ public machine scalar_byte_size(ty: u16) -> u64 terminates? {
 }
 
 public machine scalar_align(ty: u16) -> u64 terminates? {
-    scalar_byte_size(ty)
+    scalar_byte_size_for(ty, 8)
+}
+
+public machine scalar_align_for(ty: u16, addr_bytes: u64) -> u64 terminates? {
+    scalar_byte_size_for(ty, addr_bytes)
 }
 
 public machine align_up(offset: u64, align: u64) -> u64 terminates? {
@@ -1638,11 +1648,25 @@ public data FlatIR {
     // Flat 1D SoA M11 proof proposition arena (O(1) reset per machine):
     proof: ProofArena;
 
+    // Target address width override (0 or 8 = 64-bit default; 4 = 32-bit wasm32).
+    addr_bytes: u8;
+
     // Status & diagnostics:
     err_pos: u64; // Source byte offset of first lowering error when ok == false.
     err_kind: u8; // Optional CHK_* code for Pass 2 semantic refusals (e.g. CHK_ACK_MISSING).
     err_diag: u8; // First-failure lowering diagnostic sub-code (101..160; 0 = generic).
     ok: bool;     // True only if the entire machine lowered cleanly.
+}
+
+public machine set_flat_ir_addr_bytes(ir: @mutable FlatIR, addr_bytes: u8) terminates? {
+    ir.addr_bytes = addr_bytes;
+}
+
+public machine flat_ir_addr_bytes(ir: @FlatIR) -> u64 terminates? {
+    transition ir.addr_bytes == 4 {
+        true -> 4,
+        _ -> 8
+    }
 }
 
 machine spans_equal_ir(src: @[u8], a_s: u64, a_l: u64, b_s: u64, b_l: u64) -> bool terminates? {
@@ -2285,15 +2309,19 @@ public machine push_place(ir: @mutable FlatIR, p: Place, err_pos: u64) -> u64 te
 }
 
 public machine push_place_for_carrier(ir: @mutable FlatIR, p: Place, carrier: u16, err_pos: u64) -> u64 terminates? {
+    let ab: u64 = flat_ir_addr_bytes(ir);
     let fc: u64 = match p.field_count == 0 { true -> 1, _ -> p.field_count };
-    let es: u64 = scalar_byte_size(p.elem_type);
+    let es: u64 = scalar_byte_size_for(p.elem_type, ab);
+    let slice_sz: u64 = match ab == 4 {
+        true -> 8,
+        _ -> match p.kind == PLACE_PARAM { true -> 24, _ -> 16 }
+    };
     transition {
-        carrier == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align(p.elem_type), err_pos),
-        carrier == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align(p.elem_type), err_pos),
+        carrier == TY_ARRAY && es <= 1 && fc <= 16777216 -> push_place_sized(ir, p, fc, scalar_align_for(p.elem_type, ab), err_pos),
+        carrier == TY_ARRAY && fc <= 2097152 && es <= 8  -> push_place_sized(ir, p, es * fc, scalar_align_for(p.elem_type, ab), err_pos),
         is_simd_type(carrier)                         -> push_place_sized(ir, p, 16, 16, err_pos),
-        carrier == TY_SLICE && p.kind == PLACE_PARAM  -> push_place_sized(ir, p, 24, 8, err_pos),
-        carrier == TY_SLICE                           -> push_place_sized(ir, p, 16, 8, err_pos),
-        _                                               -> push_place_sized(ir, p, scalar_byte_size(carrier), scalar_align(carrier), err_pos)
+        carrier == TY_SLICE                           -> push_place_sized(ir, p, slice_sz, ab, err_pos),
+        _                                             -> push_place_sized(ir, p, scalar_byte_size_for(carrier, ab), scalar_align_for(carrier, ab), err_pos)
     }
 }
 

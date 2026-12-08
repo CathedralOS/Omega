@@ -204,6 +204,9 @@ pub(crate) fn encode(
                 }
             }
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            return Err(Error::ArtifactMismatch);
+        }
     };
     if std::iter::once(&result.baseline)
         .chain(result.widened.iter())

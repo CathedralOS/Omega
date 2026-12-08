@@ -1,0 +1,1860 @@
+use calling.omg as abi;
+use filesystem.omg;
+use filesystem_host.omg as paths;
+use targets/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
+
+// WASI Preview 2 (`wasm32_wasi_p2`) filesystem adapter built on
+// `wasi:filesystem/preopens@0.2.0` + `wasi:filesystem/types@0.2.0`.
+public boundary trait Wasm32WasiP2FsIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
+    machine get_directories(retptr: u32)
+    reaches none;
+
+    machine drop_descriptor(desc: u32)
+    reaches none;
+
+    machine drop_dir_stream(stream: u32)
+    reaches none;
+
+    machine open_at(
+        dir_desc: u32,
+        path_flags: i32,
+        path_ptr: u32,
+        path_len: u32,
+        open_flags: i32,
+        desc_flags: i32,
+        retptr: u32
+    )
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine open_at_query(
+        dir_desc: u32,
+        path_flags: i32,
+        path_ptr: u32,
+        path_len: u32,
+        open_flags: i32,
+        desc_flags: i32,
+        retptr: u32
+    )
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?;
+
+    machine read_desc(desc: u32, len: u64, offset: u64, retptr: u32)
+    reaches |authority|::FilesystemContentRead
+    blocks?;
+
+    machine write_desc(desc: u32, buf_ptr: u32, buf_len: u32, offset: u64, retptr: u32)
+    reaches |authority|::FilesystemContentWrite
+    blocks?;
+
+    machine sync_desc(desc: u32, retptr: u32)
+    reaches none
+    blocks?;
+
+    machine sync_data_desc(desc: u32, retptr: u32)
+    reaches none
+    blocks?;
+
+    machine set_size_desc(desc: u32, size: u64, retptr: u32)
+    reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    blocks?;
+
+    machine stat_desc(desc: u32, retptr: u32)
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?;
+
+    machine stat_desc_for_write(desc: u32, retptr: u32)
+    reaches |authority|::FilesystemContentWrite
+    blocks?;
+
+    machine stat_at(dir_desc: u32, path_flags: i32, path_ptr: u32, path_len: u32, retptr: u32)
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?;
+
+    machine create_directory_at(dir_desc: u32, path_ptr: u32, path_len: u32, retptr: u32)
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine unlink_file_at(dir_desc: u32, path_ptr: u32, path_len: u32, retptr: u32)
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine remove_directory_at(dir_desc: u32, path_ptr: u32, path_len: u32, retptr: u32)
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine rename_at(
+        old_dir: u32,
+        old_ptr: u32,
+        old_len: u32,
+        new_dir: u32,
+        new_ptr: u32,
+        new_len: u32,
+        retptr: u32
+    )
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine symlink_at(
+        dir_desc: u32,
+        old_ptr: u32,
+        old_len: u32,
+        new_ptr: u32,
+        new_len: u32,
+        retptr: u32
+    )
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine link_at(
+        old_dir: u32,
+        old_flags: i32,
+        old_ptr: u32,
+        old_len: u32,
+        new_dir: u32,
+        new_ptr: u32,
+        new_len: u32,
+        retptr: u32
+    )
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks?;
+
+    machine readlink_at(dir_desc: u32, path_ptr: u32, path_len: u32, retptr: u32)
+    reaches |authority|::FilesystemMetadataQuery
+    blocks?;
+
+    machine set_times_desc(
+        desc: u32,
+        acc_tag: i32,
+        acc_sec: u64,
+        acc_nsec: i32,
+        mod_tag: i32,
+        mod_sec: u64,
+        mod_nsec: i32,
+        retptr: u32
+    )
+    reaches |authority|::FilesystemMetadataMutation
+    blocks?;
+
+    machine read_directory(desc: u32, retptr: u32)
+    reaches |authority|::DirectoryEnumeration
+    blocks?;
+
+    machine read_directory_entry(stream: u32, retptr: u32)
+    reaches |authority|::DirectoryEnumeration
+    blocks?;
+
+    machine read_u32(addr: u32) -> u32
+    reaches none;
+
+    machine copy_bytes(dst: u32, src: u32, len: u32)
+    reaches none;
+}
+
+public data WasiP2FsPtr32 {
+    case Valid(value: u32);
+    case OutOfRange;
+}
+
+public machine wasi_p2_fs_check_ptr_u32(addr: address) -> WasiP2FsPtr32 {
+    let raw: u64 = addr as u64;
+    transition raw != 0u64 && raw <= 4294967295u64 {
+        true -> WasiP2FsPtr32::Valid { value: raw as u32 },
+        false -> WasiP2FsPtr32::OutOfRange
+    }
+}
+
+machine wasi_p2_error_kind(code: u32) -> |filesystem|::ErrorKind {
+    match code {
+        0u32 -> |filesystem|::ErrorKind::PermissionDenied,
+        1u32 -> |filesystem|::ErrorKind::WouldBlock,
+        2u32 -> |filesystem|::ErrorKind::AlreadyExists,
+        3u32 -> |filesystem|::ErrorKind::BadDescriptor,
+        7u32 -> |filesystem|::ErrorKind::AlreadyExists,
+        11u32 -> |filesystem|::ErrorKind::Interrupted,
+        12u32 -> |filesystem|::ErrorKind::InvalidInput,
+        14u32 -> |filesystem|::ErrorKind::IsADirectory,
+        20u32 -> |filesystem|::ErrorKind::NotFound,
+        27u32 -> |filesystem|::ErrorKind::Unsupported,
+        31u32 -> |filesystem|::ErrorKind::PermissionDenied,
+        32u32 -> |filesystem|::ErrorKind::BrokenPipe,
+        _ -> |filesystem|::ErrorKind::Other,
+    }
+}
+
+machine wasi_p2_strip_prefix(raw_path: @[u8]) -> @[u8] {
+    transition raw_path.length >= 2u64 && raw_path[0u64] == 46u8 && raw_path[1u64] == 47u8 {
+        true -> raw_path[2..raw_path.length],
+        false -> strip_leading_slash(raw_path),
+    }
+    machine strip_leading_slash(raw_path: @[u8]) -> @[u8] {
+        transition raw_path.length >= 1u64 && raw_path[0u64] == 47u8 {
+            true -> raw_path[1..raw_path.length],
+            false -> raw_path,
+        }
+    }
+}
+
+machine wasi_p2_copy_path(buf: @mutable [u8; 512], path: @[u8] in |paths|::Path) -> u32
+ensures result <= 512u32 {
+    let raw_path: @[u8] = path as - |paths|::Path;
+    let trimmed: @[u8] = wasi_p2_strip_prefix(raw_path);
+    let len: u64 = match trimmed.length == 0u64 {
+        true -> write_dot(buf),
+        false -> copy_trimmed(buf, trimmed),
+    };
+    len as u32
+
+    machine write_dot(buf: @mutable [u8; 512]) -> u64
+    ensures result <= 512u64 {
+        buf[0u64] = 46u8;
+        1u64
+    }
+
+    machine copy_trimmed(buf: @mutable [u8; 512], src: @[u8]) -> u64
+    ensures result <= 512u64 {
+        let cap: u64 = match src.length > 512u64 {
+            true -> 512u64,
+            false -> src.length,
+        };
+        step(buf, src, 0u64, cap);
+        cap
+    }
+
+    machine step(buf: @mutable [u8; 512], src: @[u8], i: u64, cap: u64)
+    requires i <= cap, cap <= 512u64, cap <= src.length
+    terminates by cap - i {
+        transition i < cap {
+            true -> write_byte(buf, src, i, cap),
+            false -> {},
+        }
+        machine write_byte(buf: @mutable [u8; 512], src: @[u8], i: u64, cap: u64)
+        requires i < cap, cap <= 512u64, cap <= src.length
+        terminates by cap - i {
+            buf[i] = src[i];
+            step(buf, src, i + 1u64, cap);
+        }
+    }
+}
+
+machine wasi_p2_first_preopen() -> u32 {
+    mutable ret: [u32; 2];
+    let ret_raw: u64 = address_of(@mutable ret) as u64;
+    transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+        false -> 0u32,
+        true -> {
+            Wasm32WasiP2FsIo::get_directories(ret_raw as u32);
+            let list_ptr: u32 = ret[0u64];
+            let count: u64 = ret[1u64] as u64;
+            transition count == 0u64 {
+                true -> 0u32,
+                false -> take_first_and_drop_rest(list_ptr, count),
+            }
+        }
+    }
+
+    machine take_first_and_drop_rest(list_ptr: u32, count: u64) -> u32
+    requires count > 0u64 {
+        let first_desc: u32 = Wasm32WasiP2FsIo::read_u32(list_ptr);
+        drop_rest(list_ptr, 1u64, count);
+        transition first_desc < 4294967295u32 {
+            true -> (first_desc + 1u32),
+            false -> 0u32,
+        }
+    }
+
+    machine drop_rest(list_ptr: u32, idx: u64, count: u64)
+    requires idx <= count
+    terminates by count - idx {
+        let off_u64: u64 = (idx % 357913941u64) * 12u64;
+        let entry_u64: u64 = (list_ptr as u64) + off_u64;
+        transition idx < count && entry_u64 <= 4294967295u64 {
+            true -> {
+                let d: u32 = Wasm32WasiP2FsIo::read_u32(entry_u64 as u32);
+                Wasm32WasiP2FsIo::drop_descriptor(d);
+                drop_rest(list_ptr, idx + 1u64, count)
+            },
+            false -> {},
+        }
+    }
+}
+
+machine wasi_p2_encode_file_handle(desc: u32, is_append: bool) -> u64 {
+    let base: u64 = (desc as u64) + 1u64;
+    match is_append {
+        true -> base + 4294967296u64,
+        false -> base,
+    }
+}
+
+machine wasi_p2_decode_desc(file: |filesystem|::File) -> u32 {
+    let low: u64 = file.handle % 4294967296u64;
+    match low == 0u64 {
+        true -> 0u32,
+        false -> (low - 1u64) as u32,
+    }
+}
+
+machine wasi_p2_decode_stat(words: @[u64; 14]) -> |filesystem|::Metadata {
+    let ft: u64 = words[1u64] & 255u64;
+    let kind: |filesystem|::FileKind = match ft {
+        1u64 -> |filesystem|::FileKind::BlockDevice,
+        2u64 -> |filesystem|::FileKind::CharacterDevice,
+        3u64 -> |filesystem|::FileKind::Directory,
+        5u64 -> |filesystem|::FileKind::Symlink,
+        6u64 -> |filesystem|::FileKind::File,
+        7u64 -> |filesystem|::FileKind::Socket,
+        _ -> |filesystem|::FileKind::Other,
+    };
+    let sz: i64 = match words[3u64] <= 9223372036854775807u64 {
+        true -> words[3u64] as i64,
+        false -> 9223372036854775807i64,
+    };
+    let acc_s: i64 = match (words[4u64] & 255u64) == 1u64 {
+        true -> |numeric|::narrow_u64_to_i64_saturating(words[5u64]),
+        false -> 0i64,
+    };
+    let mod_s: i64 = match (words[7u64] & 255u64) == 1u64 {
+        true -> |numeric|::narrow_u64_to_i64_saturating(words[8u64]),
+        false -> 0i64,
+    };
+    let chg_s: i64 = match (words[10u64] & 255u64) == 1u64 {
+        true -> |numeric|::narrow_u64_to_i64_saturating(words[11u64]),
+        false -> 0i64,
+    };
+    let posix: |filesystem|::PosixMetadata = |filesystem|::PosixMetadata {
+        mode: 0u32,
+        ino: 0u64,
+        dev: 0u64,
+        uid: 0u32,
+        gid: 0u32,
+        rdev: 0u64,
+        ..
+    };
+    |filesystem|::Metadata {
+        length: sz,
+        kind: kind,
+        permissions: |filesystem|::Permissions::Default,
+        nlink: words[2u64],
+        posix: |filesystem|::PosixMetadataResult::Ok { details: posix },
+        modified_secs: mod_s,
+        accessed_secs: acc_s,
+        creation_time: |filesystem|::TimestampResult::Ok { seconds: chg_s },
+        changed_secs: chg_s,
+    }
+}
+
+machine wasi_p2_open_impl(
+    path: @[u8] in |paths|::Path,
+    open_flags: i32,
+    desc_flags: i32,
+    is_append: bool
+) -> |filesystem|::OpenResult
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+blocks? {
+    let dir_plus1: u32 = wasi_p2_first_preopen();
+    transition dir_plus1 == 0u32 {
+        true -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+        false -> blocks? do_open(dir_plus1 - 1u32, path, open_flags, desc_flags, is_append),
+    }
+
+    machine do_open(
+        dir_desc: u32,
+        path: @[u8] in |paths|::Path,
+        open_flags: i32,
+        desc_flags: i32,
+        is_append: bool
+    ) -> |filesystem|::OpenResult
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks? {
+        mutable pbuf: [u8; 512];
+        let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+        mutable ret: [u32; 2];
+        let pbuf_raw: u64 = address_of(@pbuf) as u64;
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> {
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::open_at(
+                    dir_desc,
+                    1i32,
+                    pbuf_raw as u32,
+                    plen,
+                    open_flags,
+                    desc_flags,
+                    ret_raw as u32
+                );
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                let tag: u32 = ret[0u64] & 255u32;
+                match tag == 0u32 {
+                    true -> |filesystem|::OpenResult::Ok {
+                        file: |filesystem|::File { handle: wasi_p2_encode_file_handle(ret[1u64], is_append) },
+                    },
+            false -> |filesystem|::OpenResult::Error { kind: wasi_p2_error_kind(ret[1u64] & 255u32) },
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_close_impl(file: |filesystem|::File) -> |filesystem|::UnitResult
+reaches none
+blocks? {
+    transition file.handle == 0u64 {
+        true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+        false -> drop_it(wasi_p2_decode_desc(file)),
+    }
+    machine drop_it(desc: u32) -> |filesystem|::UnitResult {
+        Wasm32WasiP2FsIo::drop_descriptor(desc);
+        |filesystem|::UnitResult::Ok
+    }
+}
+
+machine wasi_p2_read_at_impl(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult
+blocks?
+reaches |authority|::FilesystemContentRead {
+    transition file.handle == 0u64 || offset < 0i64 {
+        true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        false -> blocks? do_pread(wasi_p2_decode_desc(file), buffer, count, offset as u64),
+    }
+    machine do_pread(desc: u32, buffer: @mutable [u8], count: u64, off: u64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentRead {
+        let cap: u64 = match count <= buffer.length { true -> count, false -> buffer.length };
+        let want: u64 = match cap > 4096u64 { true -> 4096u64, false -> cap };
+        transition want == 0u64 {
+            true -> |filesystem|::IoResult::Ok { count: 0u64 },
+            false -> blocks? pread_chunk(desc, buffer, want, off),
+        }
+    }
+    machine pread_chunk(desc: u32, buffer: @mutable [u8], want: u64, off: u64) -> |filesystem|::IoResult
+    requires want > 0u64, want <= 4096u64, want <= buffer.length
+    blocks?
+    reaches |authority|::FilesystemContentRead {
+        mutable ret: [u32; 4];
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::read_desc(
+                    desc,
+                    want,
+                    off,
+                    ret_raw as u32
+                );
+                let tag: u32 = ret[0u64] & 255u32;
+                match tag == 0u32 {
+                    true -> copy_back(buffer, ret[1u64], ret[2u64] as u64, want),
+                    false -> |filesystem|::IoResult::Error { kind: wasi_p2_error_kind(ret[1u64] & 255u32) },
+                }
+            }
+        }
+    }
+    machine copy_back(buffer: @mutable [u8], src_ptr: u32, got: u64, want: u64) -> |filesystem|::IoResult
+    requires want <= 4096u64, want <= buffer.length {
+        let n: u64 = match got > want { true -> want, false -> got };
+        mutable tmp: [u8; 4096];
+        let tmp_raw: u64 = address_of(@mutable tmp) as u64;
+        transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 {
+            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+            true -> {
+                match n > 0u64 {
+                    true -> Wasm32WasiP2FsIo::copy_bytes(
+                        tmp_raw as u32,
+                        src_ptr,
+                        n as u32
+                    ),
+                    false -> {},
+                };
+                copy_loop(buffer, @tmp, 0u64, n);
+                |filesystem|::IoResult::Ok { count: n }
+            }
+        }
+    }
+    machine copy_loop(dst: @mutable [u8], src: @[u8; 4096], i: u64, count: u64)
+    requires i <= count, count <= 4096u64, count <= dst.length
+    terminates by count - i {
+        transition i < count {
+            true -> step(dst, src, i, count),
+            false -> {},
+        }
+        machine step(dst: @mutable [u8], src: @[u8; 4096], i: u64, count: u64)
+        requires i < count, count <= 4096u64, count <= dst.length
+        terminates by count - i {
+            dst[i] = src[i];
+            copy_loop(dst, src, i + 1u64, count);
+        }
+    }
+}
+
+machine wasi_p2_write_at_impl(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult
+blocks?
+reaches |authority|::FilesystemContentWrite {
+    transition file.handle == 0u64 || offset < 0i64 {
+        true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        false -> blocks? do_pwrite(wasi_p2_decode_desc(file), bytes, offset as u64),
+    }
+    machine do_pwrite(desc: u32, bytes: @[u8], off: u64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentWrite {
+        let take: u64 = match bytes.length > 4096u64 { true -> 4096u64, false -> bytes.length };
+        transition take == 0u64 {
+            true -> |filesystem|::IoResult::Ok { count: 0u64 },
+            false -> blocks? pwrite_chunk(desc, bytes, take, off),
+        }
+    }
+    machine pwrite_chunk(desc: u32, bytes: @[u8], take: u64, off: u64) -> |filesystem|::IoResult
+    requires take > 0u64, take <= 4096u64, take <= bytes.length
+    blocks?
+    reaches |authority|::FilesystemContentWrite {
+        mutable tmp: [u8; 4096];
+        copy_in(@mutable tmp, bytes, 0u64, take);
+        mutable ret: [u64; 2];
+        let tmp_raw: u64 = address_of(@tmp) as u64;
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::write_desc(
+                    desc,
+                    tmp_raw as u32,
+                    take as u32,
+                    off,
+                    ret_raw as u32
+                );
+                let tag: u64 = ret[0u64] & 255u64;
+                match tag == 0u64 {
+                    true -> |filesystem|::IoResult::Ok { count: ret[1u64] },
+                    false -> |filesystem|::IoResult::Error { kind: wasi_p2_error_kind((ret[1u64] & 255u64) as u32) },
+                }
+            }
+        }
+    }
+    machine copy_in(dst: @mutable [u8; 4096], src: @[u8], i: u64, count: u64)
+    requires i <= count, count <= 4096u64, count <= src.length
+    terminates by count - i {
+        transition i < count {
+            true -> step(dst, src, i, count),
+            false -> {},
+        }
+        machine step(dst: @mutable [u8; 4096], src: @[u8], i: u64, count: u64)
+        requires i < count, count <= 4096u64, count <= src.length
+        terminates by count - i {
+            dst[i] = src[i];
+            copy_in(dst, src, i + 1u64, count);
+        }
+    }
+}
+
+machine wasi_p2_metadata_path_impl(path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
+blocks?
+reaches |authority|::FilesystemMetadataQuery {
+    let dir_plus1: u32 = wasi_p2_first_preopen();
+    transition dir_plus1 == 0u32 {
+        true -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+        false -> blocks? do_stat_at(dir_plus1 - 1u32, 1i32, path),
+    }
+    machine do_stat_at(dir_desc: u32, path_flags: i32, path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        mutable pbuf: [u8; 512];
+        let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+        mutable words: [u64; 14];
+        let pbuf_raw: u64 = address_of(@pbuf) as u64;
+        let words_raw: u64 = address_of(@mutable words) as u64;
+        transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && words_raw != 0u64 && words_raw <= 4294967295u64 {
+            false -> {
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::stat_at(
+                    dir_desc,
+                    path_flags,
+                    pbuf_raw as u32,
+                    plen,
+                    words_raw as u32
+                );
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                match (words[0u64] & 255u64) == 0u64 {
+                    true -> |filesystem|::MetadataResult::Ok { meta: wasi_p2_decode_stat(@words) },
+                    false -> |filesystem|::MetadataResult::Error { kind: wasi_p2_error_kind((words[1u64] & 255u64) as u32) },
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_create_dir_impl(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+blocks?
+reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    let dir_plus1: u32 = wasi_p2_first_preopen();
+    transition dir_plus1 == 0u32 {
+        true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+        false -> blocks? do_mkdir(dir_plus1 - 1u32, path),
+    }
+    machine do_mkdir(dir_desc: u32, path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        mutable pbuf: [u8; 512];
+        let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+        mutable ret: [u8; 4];
+        let pbuf_raw: u64 = address_of(@pbuf) as u64;
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> {
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::create_directory_at(
+                    dir_desc,
+                    pbuf_raw as u32,
+                    plen,
+                    ret_raw as u32
+                );
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                match ret[0u64] == 0u8 {
+                    true -> |filesystem|::UnitResult::Ok,
+                    false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_remove_dir_impl(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+blocks?
+reaches |authority|::FilesystemNamespaceMutation {
+    let dir_plus1: u32 = wasi_p2_first_preopen();
+    transition dir_plus1 == 0u32 {
+        true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+        false -> blocks? do_rmdir(dir_plus1 - 1u32, path),
+    }
+    machine do_rmdir(dir_desc: u32, path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        mutable pbuf: [u8; 512];
+        let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+        mutable ret: [u8; 4];
+        let pbuf_raw: u64 = address_of(@pbuf) as u64;
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> {
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::remove_directory_at(
+                    dir_desc,
+                    pbuf_raw as u32,
+                    plen,
+                    ret_raw as u32
+                );
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                match ret[0u64] == 0u8 {
+                    true -> |filesystem|::UnitResult::Ok,
+                    false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_open_dir_stream_impl(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
+blocks?
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
+    let dir_plus1: u32 = wasi_p2_first_preopen();
+    transition dir_plus1 == 0u32 {
+        true -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+        false -> blocks? do_open_dir(dir_plus1 - 1u32, path),
+    }
+    machine do_open_dir(preopen_desc: u32, path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
+        mutable pbuf: [u8; 512];
+        let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+        mutable ret: [u32; 2];
+        let pbuf_raw: u64 = address_of(@pbuf) as u64;
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> {
+                Wasm32WasiP2FsIo::drop_descriptor(preopen_desc);
+                |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::open_at(
+                    preopen_desc,
+                    1i32,
+                    pbuf_raw as u32,
+                    plen,
+                    2i32,
+                    1i32,
+                    ret_raw as u32
+                );
+                Wasm32WasiP2FsIo::drop_descriptor(preopen_desc);
+                let tag: u32 = ret[0u64] & 255u32;
+                match tag == 0u32 {
+                    true -> blocks? open_stream(ret[1u64]),
+                    false -> |filesystem|::OpenResult::Error { kind: wasi_p2_error_kind(ret[1u64] & 255u32) },
+                }
+            }
+        }
+    }
+    machine open_stream(dir_desc: u32) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::DirectoryEnumeration {
+        mutable sret: [u32; 2];
+        let sret_raw: u64 = address_of(@mutable sret) as u64;
+        transition sret_raw != 0u64 && sret_raw <= 4294967295u64 {
+            false -> {
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Other }
+            },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::read_directory(dir_desc, sret_raw as u32);
+                Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                let tag: u32 = sret[0u64] & 255u32;
+                match tag == 0u32 {
+                    true -> |filesystem|::OpenResult::Ok {
+                        file: |filesystem|::File { handle: (sret[1u64] as u64) + 1u64 },
+                    },
+                    false -> |filesystem|::OpenResult::Error { kind: wasi_p2_error_kind(sret[1u64] & 255u32) },
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_read_dir_entry_stream_impl(h: u64) -> |filesystem|::DirEntryResult
+blocks?
+reaches |authority|::DirectoryEnumeration {
+    transition h > 0u64 && h <= 4294967296u64 {
+        true -> blocks? next_entry((h - 1u64) as u32),
+        false -> |filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+    }
+    machine next_entry(stream: u32) -> |filesystem|::DirEntryResult
+    blocks?
+    reaches |authority|::DirectoryEnumeration {
+        mutable ret: [u32; 5];
+        let ret_raw: u64 = address_of(@mutable ret) as u64;
+        transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+            false -> |filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other },
+            true -> {
+                blocks? Wasm32WasiP2FsIo::read_directory_entry(stream, ret_raw as u32);
+                let res_tag: u32 = ret[0u64] & 255u32;
+                match res_tag == 0u32 {
+                    true -> check_opt(ret[1u64] & 255u32, ret[2u64] & 255u32, ret[3u64], ret[4u64] as u64),
+                    false -> |filesystem|::DirEntryResult::Error { kind: wasi_p2_error_kind(ret[1u64] & 255u32) },
+                }
+            }
+        }
+    }
+    machine check_opt(opt_tag: u32, dtype: u32, name_ptr: u32, name_len: u64) -> |filesystem|::DirEntryResult {
+        transition opt_tag == 0u32 {
+            true -> |filesystem|::DirEntryResult::End,
+            false -> build_entry(dtype, name_ptr, name_len),
+        }
+    }
+    machine build_entry(dtype: u32, name_ptr: u32, name_len: u64) -> |filesystem|::DirEntryResult {
+        let n: u64 = match name_len > 765u64 { true -> 765u64, false -> name_len };
+        mutable out_name: [u8; 765];
+        let out_raw: u64 = address_of(@mutable out_name) as u64;
+        transition out_raw != 0u64 && out_raw <= 4294967295u64 {
+            false -> |filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other },
+            true -> {
+                match n > 0u64 {
+                    true -> Wasm32WasiP2FsIo::copy_bytes(
+                        out_raw as u32,
+                        name_ptr,
+                        n as u32
+                    ),
+                    false -> {},
+                };
+                |filesystem|::DirEntryResult::Ok {
+                    entry: |filesystem|::DirEntry {
+                        name: out_name,
+                        name_len: n,
+                        is_dir: dtype == 3u32,
+                        is_file: dtype == 6u32,
+                    },
+                }
+            }
+        }
+    }
+}
+
+machine wasi_p2_close_dir_stream_impl(h: u64) -> |filesystem|::UnitResult
+blocks?
+reaches none {
+    transition h > 0u64 && h <= 4294967296u64 {
+        true -> drop_stream((h - 1u64) as u32),
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+    }
+    machine drop_stream(stream: u32) -> |filesystem|::UnitResult {
+        Wasm32WasiP2FsIo::drop_dir_stream(stream);
+        |filesystem|::UnitResult::Ok
+    }
+}
+
+public Wasm32WasiP2Filesystem satisfies |filesystem|::Filesystem {
+    machine create(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        blocks? wasi_p2_open_impl(path, 9i32, 3i32, false)
+    }
+
+    machine create_new(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        blocks? wasi_p2_open_impl(path, 5i32, 3i32, false)
+    }
+
+    machine open(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        blocks? wasi_p2_open_impl(path, 0i32, 1i32, false)
+    }
+
+    machine append(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        blocks? wasi_p2_open_impl(path, 1i32, 2i32, true)
+    }
+
+    machine read(file: |filesystem|::File, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentRead {
+        blocks? wasi_p2_read_at_impl(file, buffer, count, 0i64)
+    }
+
+    machine write(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentWrite {
+        transition file.handle == 0u64 {
+            true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+            false -> blocks? choose_offset(file, bytes),
+        }
+        machine choose_offset(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::IoResult
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+            let is_append: bool = (file.handle / 4294967296u64) > 0u64;
+            let desc: u32 = wasi_p2_decode_desc(file);
+            transition is_append {
+                true -> blocks? append_at_end(file, desc, bytes),
+                false -> blocks? wasi_p2_write_at_impl(file, bytes, 0i64),
+            }
+        }
+        machine append_at_end(file: |filesystem|::File, desc: u32, bytes: @[u8]) -> |filesystem|::IoResult
+        blocks?
+        reaches |authority|::FilesystemContentWrite {
+            mutable st: [u64; 14];
+            let st_raw: u64 = address_of(@mutable st) as u64;
+            transition st_raw != 0u64 && st_raw <= 4294967295u64 {
+                false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::stat_desc_for_write(
+                        desc,
+                        st_raw as u32
+                    );
+                    let eof_off: i64 = match (st[0u64] & 255u64) == 0u64 {
+                        true -> |numeric|::narrow_u64_to_i64_saturating(st[3u64]),
+                        false -> 0i64,
+                    };
+                    blocks? wasi_p2_write_at_impl(file, bytes, eof_off)
+                }
+            }
+        }
+    }
+
+    machine close(file: |filesystem|::File) -> |filesystem|::UnitResult
+    reaches none
+    blocks? {
+        blocks? wasi_p2_close_impl(file)
+    }
+
+    machine write_all(path: @[u8] in |paths|::Path, bytes: @[u8]) -> |filesystem|::UnitResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        let opened: |filesystem|::OpenResult = blocks? wasi_p2_open_impl(path, 9i32, 3i32, false);
+        match opened {
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::UnitResult::Error { kind: kind },
+            |filesystem|::OpenResult::Ok { file } -> blocks? write_loop(file, bytes, 0u64),
+        }
+
+        machine write_loop(file: |filesystem|::File, bytes: @[u8], offset: u64) -> |filesystem|::UnitResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentWrite {
+            transition offset < bytes.length && offset <= 9223372036854775807u64 {
+                true -> blocks? write_next(file, bytes, offset),
+                false -> blocks? close_ok(file),
+            }
+        }
+        machine write_next(file: |filesystem|::File, bytes: @[u8], offset: u64) -> |filesystem|::UnitResult
+        requires offset < bytes.length, offset <= 9223372036854775807u64
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentWrite {
+            let io_res: |filesystem|::IoResult = blocks? wasi_p2_write_at_impl(file, bytes[offset..bytes.length], offset as i64);
+            match io_res {
+                |filesystem|::IoResult::Error { kind } -> blocks? close_err(file, kind),
+                |filesystem|::IoResult::Ok { count } -> blocks? check_prog(file, bytes, offset, count),
+            }
+        }
+        machine check_prog(file: |filesystem|::File, bytes: @[u8], offset: u64, count: u64) -> |filesystem|::UnitResult
+        requires offset < bytes.length, offset <= 9223372036854775807u64
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentWrite {
+            transition count == 0u64 {
+                true -> blocks? close_err(file, |filesystem|::ErrorKind::WriteZero),
+                false -> blocks? advance(file, bytes, offset, count),
+            }
+            machine advance(file: |filesystem|::File, bytes: @[u8], offset: u64, count: u64) -> |filesystem|::UnitResult
+            requires offset < bytes.length, offset <= 9223372036854775807u64
+            blocks?
+            terminates?
+            reaches |authority|::FilesystemContentWrite {
+                let rem: u64 = bytes.length - offset;
+                let step: u64 = match count > rem { true -> rem, false -> count };
+                blocks? write_loop(file, bytes, offset + step)
+            }
+        }
+        machine close_ok(file: |filesystem|::File) -> |filesystem|::UnitResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(file);
+            |filesystem|::UnitResult::Ok
+        }
+        machine close_err(file: |filesystem|::File, kind: |filesystem|::ErrorKind) -> |filesystem|::UnitResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(file);
+            |filesystem|::UnitResult::Error { kind: kind }
+        }
+    }
+
+    machine read_all(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        let opened: |filesystem|::OpenResult = blocks? wasi_p2_open_impl(path, 0i32, 1i32, false);
+        match opened {
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+            |filesystem|::OpenResult::Ok { file } -> blocks? read_opened(file, buffer, count),
+        }
+        machine read_opened(file: |filesystem|::File, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
+        blocks?
+        reaches |authority|::FilesystemContentRead {
+            let res: |filesystem|::IoResult = blocks? read_loop(file, buffer, count, 0u64);
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(file);
+            res
+        }
+        machine read_loop(file: |filesystem|::File, buffer: @mutable [u8], rem: u64, pos: u64) -> |filesystem|::IoResult
+        blocks?
+        terminates by rem
+        reaches |authority|::FilesystemContentRead {
+            transition rem > 0u64 && pos < buffer.length && pos <= 9223372036854775807u64 {
+                true -> {
+                    let r: |filesystem|::IoResult = blocks? wasi_p2_read_at_impl(file, @mutable buffer[pos..buffer.length], rem, pos as i64);
+                    match r {
+                        |filesystem|::IoResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                        |filesystem|::IoResult::Ok { count } -> {
+                            let inc: u64 = match count > rem { true -> rem, false -> count };
+                            let next_rem: u64 = match inc <= rem {
+                                true -> rem - inc,
+                                false -> 0u64,
+                            };
+                            let next_pos: u64 = match inc <= 18446744073709551615u64 - pos {
+                                true -> pos + inc,
+                                false -> pos,
+                            };
+                            transition inc > 0u64 && inc <= rem && next_rem < rem && next_pos > pos {
+                                true -> blocks? read_loop(file, buffer, next_rem, next_pos),
+                                false -> |filesystem|::IoResult::Ok { count: pos },
+                            }
+                        },
+                    }
+                },
+                false -> |filesystem|::IoResult::Ok { count: pos },
+            }
+        }
+    }
+
+    machine copy(
+        from: @[u8] in |paths|::Path,
+        to: @[u8] in |paths|::Path,
+        buffer: @mutable [u8],
+        cap: u64
+    ) -> |filesystem|::IoResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
+        transition cap == 0u64 || cap > buffer.length {
+            true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            false -> blocks? open_src(from, to, buffer, cap),
+        }
+        machine open_src(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+            let src_res: |filesystem|::OpenResult = blocks? wasi_p2_open_impl(from, 0i32, 1i32, false);
+            match src_res {
+                |filesystem|::OpenResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+                |filesystem|::OpenResult::Ok { file } -> blocks? open_dst(file, to, buffer, cap),
+            }
+        }
+        machine open_dst(src_file: |filesystem|::File, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+            let dst_res: |filesystem|::OpenResult = blocks? wasi_p2_open_impl(to, 9i32, 3i32, false);
+            match dst_res {
+                |filesystem|::OpenResult::Error { kind } -> blocks? close_src_err(src_file, kind),
+                |filesystem|::OpenResult::Ok { file } -> blocks? copy_loop(src_file, file, buffer, cap, 0u64),
+            }
+        }
+        machine copy_loop(
+            src_file: |filesystem|::File,
+            dst_file: |filesystem|::File,
+            buffer: @mutable [u8],
+            cap: u64,
+            total: u64
+        ) -> |filesystem|::IoResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+            transition total <= 9223372036854775807u64 {
+                true -> {
+                    let rd: |filesystem|::IoResult = blocks? wasi_p2_read_at_impl(src_file, buffer, cap, total as i64);
+                    match rd {
+                        |filesystem|::IoResult::Error { kind } -> blocks? close_both_err(src_file, dst_file, kind),
+                        |filesystem|::IoResult::Ok { count } -> blocks? handle_chunk(src_file, dst_file, buffer, cap, total, count),
+                    }
+                },
+                false -> blocks? close_both_ok(src_file, dst_file, total),
+            }
+        }
+        machine handle_chunk(
+            src_file: |filesystem|::File,
+            dst_file: |filesystem|::File,
+            buffer: @mutable [u8],
+            cap: u64,
+            total: u64,
+            count: u64
+        ) -> |filesystem|::IoResult
+        requires total <= 9223372036854775807u64
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+            transition count == 0u64 {
+                true -> blocks? close_both_ok(src_file, dst_file, total),
+                false -> blocks? write_chunk(src_file, dst_file, buffer, cap, total, count),
+            }
+        }
+        machine write_chunk(
+            src_file: |filesystem|::File,
+            dst_file: |filesystem|::File,
+            buffer: @mutable [u8],
+            cap: u64,
+            total: u64,
+            rd_count: u64
+        ) -> |filesystem|::IoResult
+        requires total <= 9223372036854775807u64
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+            let slice_len: u64 = match rd_count > buffer.length { true -> buffer.length, false -> rd_count };
+            let wr: |filesystem|::IoResult = blocks? wasi_p2_write_at_impl(dst_file, buffer[0..slice_len], total as i64);
+            match wr {
+                |filesystem|::IoResult::Error { kind } -> blocks? close_both_err(src_file, dst_file, kind),
+                |filesystem|::IoResult::Ok { count } -> blocks? cont_copy(src_file, dst_file, buffer, cap, total, count),
+            }
+            machine cont_copy(
+                src_file: |filesystem|::File,
+                dst_file: |filesystem|::File,
+                buffer: @mutable [u8],
+                cap: u64,
+                total: u64,
+                wn: u64
+            ) -> |filesystem|::IoResult
+            blocks?
+            terminates?
+            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+                let next_total: u64 = match total <= 18446744073709551615u64 - wn {
+                    true -> total + wn,
+                    false -> 18446744073709551615u64,
+                };
+                blocks? copy_loop(src_file, dst_file, buffer, cap, next_total)
+            }
+        }
+        machine close_src_err(src_file: |filesystem|::File, kind: |filesystem|::ErrorKind) -> |filesystem|::IoResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(src_file);
+            |filesystem|::IoResult::Error { kind: kind }
+        }
+        machine close_both_err(src_file: |filesystem|::File, dst_file: |filesystem|::File, kind: |filesystem|::ErrorKind) -> |filesystem|::IoResult
+        blocks? {
+            let _c1: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(src_file);
+            let _c2: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(dst_file);
+            |filesystem|::IoResult::Error { kind: kind }
+        }
+        machine close_both_ok(src_file: |filesystem|::File, dst_file: |filesystem|::File, total: u64) -> |filesystem|::IoResult
+        blocks? {
+            let _c1: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(src_file);
+            let _c2: |filesystem|::UnitResult = blocks? wasi_p2_close_impl(dst_file);
+            |filesystem|::IoResult::Ok { count: total }
+        }
+    }
+
+    machine exists(path: @[u8] in |paths|::Path) -> bool
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        let res: |filesystem|::MetadataResult = blocks? wasi_p2_metadata_path_impl(path);
+        match res {
+            |filesystem|::MetadataResult::Ok { .. } -> true,
+            |filesystem|::MetadataResult::Error { .. } -> false,
+        }
+    }
+
+    machine try_exists(path: @[u8] in |paths|::Path) -> |filesystem|::ExistsResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        let res: |filesystem|::MetadataResult = blocks? wasi_p2_metadata_path_impl(path);
+        match res {
+            |filesystem|::MetadataResult::Ok { .. } -> |filesystem|::ExistsResult::Yes,
+            |filesystem|::MetadataResult::Error { kind } -> err_to_exists(kind),
+        }
+        machine err_to_exists(kind: |filesystem|::ErrorKind) -> |filesystem|::ExistsResult {
+            match kind {
+                |filesystem|::ErrorKind::NotFound -> |filesystem|::ExistsResult::No,
+                _ -> |filesystem|::ExistsResult::Error { kind: kind },
+            }
+        }
+    }
+
+    machine metadata_path(path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        blocks? wasi_p2_metadata_path_impl(path)
+    }
+
+    machine symlink_metadata(path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        let dir_plus1: u32 = wasi_p2_first_preopen();
+        transition dir_plus1 == 0u32 {
+            true -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+            false -> blocks? do_lstat_at(dir_plus1 - 1u32, path),
+        }
+        machine do_lstat_at(dir_desc: u32, path: @[u8] in |paths|::Path) -> |filesystem|::MetadataResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery {
+            mutable pbuf: [u8; 512];
+            let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+            mutable words: [u64; 14];
+            let pbuf_raw: u64 = address_of(@pbuf) as u64;
+            let words_raw: u64 = address_of(@mutable words) as u64;
+            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && words_raw != 0u64 && words_raw <= 4294967295u64 {
+                false -> {
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::stat_at(
+                        dir_desc,
+                        0i32,
+                        pbuf_raw as u32,
+                        plen,
+                        words_raw as u32
+                    );
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    match (words[0u64] & 255u64) == 0u64 {
+                        true -> |filesystem|::MetadataResult::Ok { meta: wasi_p2_decode_stat(@words) },
+                        false -> |filesystem|::MetadataResult::Error { kind: wasi_p2_error_kind((words[1u64] & 255u64) as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine remove(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        let dir_plus1: u32 = wasi_p2_first_preopen();
+        transition dir_plus1 == 0u32 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+            false -> blocks? do_unlink(dir_plus1 - 1u32, path),
+        }
+        machine do_unlink(dir_desc: u32, path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation {
+            mutable pbuf: [u8; 512];
+            let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+            mutable ret: [u8; 4];
+            let pbuf_raw: u64 = address_of(@pbuf) as u64;
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> {
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::unlink_file_at(
+                        dir_desc,
+                        pbuf_raw as u32,
+                        plen,
+                        ret_raw as u32
+                    );
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine create_dir(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        blocks? wasi_p2_create_dir_impl(path)
+    }
+
+    machine remove_dir(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        blocks? wasi_p2_remove_dir_impl(path)
+    }
+
+    machine create_dir_all(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
+        let dir_res: |filesystem|::UnitResult = blocks? wasi_p2_create_dir_impl(path);
+        match dir_res {
+            |filesystem|::UnitResult::Ok -> |filesystem|::UnitResult::Ok,
+            |filesystem|::UnitResult::Error { kind } -> check_exists(kind),
+        }
+        machine check_exists(kind: |filesystem|::ErrorKind) -> |filesystem|::UnitResult {
+            match kind {
+                |filesystem|::ErrorKind::AlreadyExists -> |filesystem|::UnitResult::Ok,
+                _ -> |filesystem|::UnitResult::Error { kind: kind },
+            }
+        }
+    }
+
+    machine read_dir_is_empty(path: @[u8] in |paths|::Path) -> |filesystem|::EmptyResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        let dir_res: |filesystem|::OpenResult = blocks? wasi_p2_open_dir_stream_impl(path);
+        match dir_res {
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::EmptyResult::Error { kind: kind },
+            |filesystem|::OpenResult::Ok { file } -> blocks? check_first(file.handle),
+        }
+        machine check_first(h: u64) -> |filesystem|::EmptyResult
+        blocks?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            let next: |filesystem|::DirEntryResult = blocks? wasi_p2_read_dir_entry_stream_impl(h);
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_dir_stream_impl(h);
+            match next {
+                |filesystem|::DirEntryResult::Error { kind } -> |filesystem|::EmptyResult::Error { kind: kind },
+                |filesystem|::DirEntryResult::End -> |filesystem|::EmptyResult::Empty,
+                |filesystem|::DirEntryResult::Ok { .. } -> |filesystem|::EmptyResult::NonEmpty,
+            }
+        }
+    }
+
+    machine set_permissions(path: @[u8] in |paths|::Path, perms: |filesystem|::Permissions) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation {
+        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+    }
+
+    machine symlink(target: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        let dir_plus1: u32 = wasi_p2_first_preopen();
+        transition dir_plus1 == 0u32 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+            false -> blocks? do_sym(dir_plus1 - 1u32, target, link),
+        }
+        machine do_sym(dir_desc: u32, target: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation {
+            mutable old_buf: [u8; 512];
+            mutable new_buf: [u8; 512];
+            let olen: u32 = wasi_p2_copy_path(@mutable old_buf, target);
+            let nlen: u32 = wasi_p2_copy_path(@mutable new_buf, link);
+            mutable ret: [u8; 4];
+            let old_raw: u64 = address_of(@old_buf) as u64;
+            let new_raw: u64 = address_of(@new_buf) as u64;
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition old_raw != 0u64 && old_raw <= 4294967295u64 && new_raw != 0u64 && new_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> {
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::symlink_at(
+                        dir_desc,
+                        old_raw as u32,
+                        olen,
+                        new_raw as u32,
+                        nlen,
+                        ret_raw as u32
+                    );
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_link(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        let dir_plus1: u32 = wasi_p2_first_preopen();
+        transition dir_plus1 == 0u32 {
+            true -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+            false -> blocks? do_readlink(dir_plus1 - 1u32, path, buffer, count),
+        }
+        machine do_readlink(dir_desc: u32, path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery {
+            mutable pbuf: [u8; 512];
+            let plen: u32 = wasi_p2_copy_path(@mutable pbuf, path);
+            mutable ret: [u32; 3];
+            let pbuf_raw: u64 = address_of(@pbuf) as u64;
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> {
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::readlink_at(
+                        dir_desc,
+                        pbuf_raw as u32,
+                        plen,
+                        ret_raw as u32
+                    );
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    let tag: u32 = ret[0u64] & 255u32;
+                    match tag == 0u32 {
+                        true -> copy_link(buffer, count, ret[1u64], ret[2u64] as u64),
+                        false -> |filesystem|::IoResult::Error { kind: wasi_p2_error_kind(ret[1u64] & 255u32) },
+                    }
+                }
+            }
+        }
+        machine copy_link(buffer: @mutable [u8], count: u64, src_ptr: u32, got: u64) -> |filesystem|::IoResult {
+            let cap: u64 = match count <= buffer.length { true -> count, false -> buffer.length };
+            let n0: u64 = match got > cap { true -> cap, false -> got };
+            let n: u64 = match n0 > 4096u64 { true -> 4096u64, false -> n0 };
+            mutable tmp: [u8; 4096];
+            let tmp_raw: u64 = address_of(@mutable tmp) as u64;
+            transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 {
+                false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    match n > 0u64 {
+                        true -> Wasm32WasiP2FsIo::copy_bytes(
+                            tmp_raw as u32,
+                            src_ptr,
+                            n as u32
+                        ),
+                        false -> {},
+                    };
+                    copy_loop(buffer, @tmp, 0u64, n);
+                    |filesystem|::IoResult::Ok { count: n }
+                }
+            }
+        }
+        machine copy_loop(dst: @mutable [u8], src: @[u8; 4096], i: u64, n: u64)
+        requires i <= n, n <= 4096u64, n <= dst.length
+        terminates by n - i {
+            transition i < n {
+                true -> step(dst, src, i, n),
+                false -> {},
+            }
+            machine step(dst: @mutable [u8], src: @[u8; 4096], i: u64, n: u64)
+            requires i < n, n <= 4096u64, n <= dst.length
+            terminates by n - i {
+                dst[i] = src[i];
+                copy_loop(dst, src, i + 1u64, n);
+            }
+        }
+    }
+
+    machine set_file_permissions(file: |filesystem|::File, perms: |filesystem|::Permissions) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation {
+        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+    }
+
+    machine rename(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        let dir_plus1: u32 = wasi_p2_first_preopen();
+        transition dir_plus1 == 0u32 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+            false -> blocks? do_rename(dir_plus1 - 1u32, from, to),
+        }
+        machine do_rename(dir_desc: u32, from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation {
+            mutable old_buf: [u8; 512];
+            mutable new_buf: [u8; 512];
+            let olen: u32 = wasi_p2_copy_path(@mutable old_buf, from);
+            let nlen: u32 = wasi_p2_copy_path(@mutable new_buf, to);
+            mutable ret: [u8; 4];
+            let old_raw: u64 = address_of(@old_buf) as u64;
+            let new_raw: u64 = address_of(@new_buf) as u64;
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition old_raw != 0u64 && old_raw <= 4294967295u64 && new_raw != 0u64 && new_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> {
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::rename_at(
+                        dir_desc,
+                        old_raw as u32,
+                        olen,
+                        dir_desc,
+                        new_raw as u32,
+                        nlen,
+                        ret_raw as u32
+                    );
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine set_len(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
+        transition file.handle == 0u64 || length < 0i64 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            false -> blocks? do_set_size(wasi_p2_decode_desc(file), length as u64),
+        }
+        machine do_set_size(desc: u32, len_u64: u64) -> |filesystem|::UnitResult
+        blocks?
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
+            mutable ret: [u8; 4];
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::set_size_desc(
+                        desc,
+                        len_u64,
+                        ret_raw as u32
+                    );
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine sync(file: |filesystem|::File) -> |filesystem|::UnitResult
+    reaches none
+    blocks? {
+        transition file.handle == 0u64 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+            false -> blocks? do_sync(wasi_p2_decode_desc(file)),
+        }
+        machine do_sync(desc: u32) -> |filesystem|::UnitResult
+        blocks? {
+            mutable ret: [u8; 4];
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::sync_desc(desc, ret_raw as u32);
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine sync_data(file: |filesystem|::File) -> |filesystem|::UnitResult
+    reaches none
+    blocks? {
+        transition file.handle == 0u64 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+            false -> blocks? do_sync_data(wasi_p2_decode_desc(file)),
+        }
+        machine do_sync_data(desc: u32) -> |filesystem|::UnitResult
+        blocks? {
+            mutable ret: [u8; 4];
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::sync_data_desc(desc, ret_raw as u32);
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_clone(file: |filesystem|::File) -> |filesystem|::OpenResult
+    reaches none
+    blocks? {
+        |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+    }
+
+    machine set_owner(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation {
+        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+    }
+
+    machine set_owner_no_follow(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation {
+        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+    }
+
+    machine set_file_owner(file: |filesystem|::File, uid: i32, gid: i32) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation {
+        |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
+    }
+
+    machine metadata(file: |filesystem|::File) -> |filesystem|::MetadataResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        transition file.handle == 0u64 {
+            true -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor },
+            false -> blocks? do_stat(wasi_p2_decode_desc(file)),
+        }
+        machine do_stat(desc: u32) -> |filesystem|::MetadataResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery {
+            mutable words: [u64; 14];
+            let words_raw: u64 = address_of(@mutable words) as u64;
+            transition words_raw != 0u64 && words_raw <= 4294967295u64 {
+                false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::stat_desc(desc, words_raw as u32);
+                    match (words[0u64] & 255u64) == 0u64 {
+                        true -> |filesystem|::MetadataResult::Ok { meta: wasi_p2_decode_stat(@words) },
+                        false -> |filesystem|::MetadataResult::Error { kind: wasi_p2_error_kind((words[1u64] & 255u64) as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine open_with(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions) -> |filesystem|::OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        let o_create: i32 = match options.create || options.create_new { true -> 1i32, false -> 0i32 };
+        let o_excl: i32 = match options.create_new { true -> 4i32, false -> 0i32 };
+        let o_trunc: i32 = match options.truncate { true -> 8i32, false -> 0i32 };
+        let open_flags: i32 = o_create + o_excl + o_trunc;
+        let d_read: i32 = match options.read { true -> 1i32, false -> 0i32 };
+        let d_write: i32 = match options.write || options.append { true -> 2i32, false -> 0i32 };
+        let desc_flags: i32 = d_read + d_write;
+        blocks? wasi_p2_open_impl(path, open_flags, desc_flags, options.append)
+    }
+
+    machine open_dir(path: @[u8] in |paths|::Path) -> |filesystem|::OpenDirResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        let res: |filesystem|::OpenResult = blocks? wasi_p2_open_dir_stream_impl(path);
+        match res {
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::OpenDirResult::Error { kind: kind },
+            |filesystem|::OpenResult::Ok { file } -> |filesystem|::OpenDirResult::Ok {
+                directory: |filesystem|::ReadDir {
+                    cursor: opened(file) as + |filesystem|::DirectoryCursor::Open,
+                },
+            },
+        }
+        machine opened(file: |filesystem|::File) -> |filesystem|::DirectoryCursor {
+            |filesystem|::DirectoryCursor {
+                handle: file.handle,
+                ..
+            }
+        }
+    }
+
+    machine read_dir_next(directory: @mutable |filesystem|::ReadDir) -> |filesystem|::DirEntryResult
+    blocks?
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        let h: u64 = directory.cursor.handle;
+        blocks? wasi_p2_read_dir_entry_stream_impl(h)
+    }
+
+    machine close_dir(directory: |filesystem|::ReadDir) -> |filesystem|::UnitResult
+    blocks?
+    reaches none {
+        let h: u64 = directory.cursor.handle;
+        let |filesystem|::ReadDir { cursor } = move directory;
+        blocks? wasi_p2_close_dir_stream_impl(h)
+    }
+
+    machine read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
+        let dir_res: |filesystem|::OpenResult = blocks? wasi_p2_open_dir_stream_impl(path);
+        match dir_res {
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::IoResult::Error { kind: kind },
+            |filesystem|::OpenResult::Ok { file } -> blocks? count_loop(file.handle, 0u64),
+        }
+        machine count_loop(h: u64, n: u64) -> |filesystem|::IoResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration {
+            let next: |filesystem|::DirEntryResult = blocks? wasi_p2_read_dir_entry_stream_impl(h);
+            match next {
+                |filesystem|::DirEntryResult::Error { kind } -> blocks? finish_err(h, kind),
+                |filesystem|::DirEntryResult::End -> blocks? finish_ok(h, n),
+                |filesystem|::DirEntryResult::Ok { .. } -> {
+                    transition n < 18446744073709551615u64 {
+                        true -> blocks? count_loop(h, n + 1u64),
+                        false -> blocks? finish_ok(h, n),
+                    }
+                },
+            }
+        }
+        machine finish_err(h: u64, kind: |filesystem|::ErrorKind) -> |filesystem|::IoResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_dir_stream_impl(h);
+            |filesystem|::IoResult::Error { kind: kind }
+        }
+        machine finish_ok(h: u64, n: u64) -> |filesystem|::IoResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_dir_stream_impl(h);
+            |filesystem|::IoResult::Ok { count: n }
+        }
+    }
+
+    machine read_dir_nth(path: @[u8] in |paths|::Path, n: u64) -> |filesystem|::DirEntryResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        let dir_res: |filesystem|::OpenResult = blocks? wasi_p2_open_dir_stream_impl(path);
+        match dir_res {
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::DirEntryResult::Error { kind: kind },
+            |filesystem|::OpenResult::Ok { file } -> blocks? nth_loop(file.handle, n, 0u64),
+        }
+        machine nth_loop(h: u64, target: u64, cur: u64) -> |filesystem|::DirEntryResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            let next: |filesystem|::DirEntryResult = blocks? wasi_p2_read_dir_entry_stream_impl(h);
+            match next {
+                |filesystem|::DirEntryResult::Error { kind } -> blocks? finish_err(h, kind),
+                |filesystem|::DirEntryResult::End -> blocks? finish_end(h),
+                |filesystem|::DirEntryResult::Ok { entry } -> blocks? check_hit(h, entry, target, cur),
+            }
+        }
+        machine check_hit(h: u64, e: |filesystem|::DirEntry, target: u64, cur: u64) -> |filesystem|::DirEntryResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            transition cur == target {
+                true -> blocks? finish_hit(h, e),
+                false -> {
+                    transition cur < 18446744073709551615u64 {
+                        true -> blocks? nth_loop(h, target, cur + 1u64),
+                        false -> blocks? finish_end(h),
+                    }
+                },
+            }
+        }
+        machine finish_hit(h: u64, e: |filesystem|::DirEntry) -> |filesystem|::DirEntryResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_dir_stream_impl(h);
+            |filesystem|::DirEntryResult::Ok { entry: e }
+        }
+        machine finish_err(h: u64, kind: |filesystem|::ErrorKind) -> |filesystem|::DirEntryResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_dir_stream_impl(h);
+            |filesystem|::DirEntryResult::Error { kind: kind }
+        }
+        machine finish_end(h: u64) -> |filesystem|::DirEntryResult
+        blocks? {
+            let _c: |filesystem|::UnitResult = blocks? wasi_p2_close_dir_stream_impl(h);
+            |filesystem|::DirEntryResult::End
+        }
+    }
+
+    machine remove_dir_all(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    terminates?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        blocks? wasi_p2_remove_dir_impl(path)
+    }
+
+    machine read_at(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentRead {
+        blocks? wasi_p2_read_at_impl(file, buffer, count, offset)
+    }
+
+    machine write_at(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult
+    blocks?
+    reaches |authority|::FilesystemContentWrite {
+        blocks? wasi_p2_write_at_impl(file, bytes, offset)
+    }
+
+    machine hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemNamespaceMutation {
+        let dir_plus1: u32 = wasi_p2_first_preopen();
+        transition dir_plus1 == 0u32 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::NotFound },
+            false -> blocks? do_link(dir_plus1 - 1u32, original, link),
+        }
+        machine do_link(dir_desc: u32, original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation {
+            mutable old_buf: [u8; 512];
+            mutable new_buf: [u8; 512];
+            let olen: u32 = wasi_p2_copy_path(@mutable old_buf, original);
+            let nlen: u32 = wasi_p2_copy_path(@mutable new_buf, link);
+            mutable ret: [u8; 4];
+            let old_raw: u64 = address_of(@old_buf) as u64;
+            let new_raw: u64 = address_of(@new_buf) as u64;
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition old_raw != 0u64 && old_raw <= 4294967295u64 && new_raw != 0u64 && new_raw <= 4294967295u64 && ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> {
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }
+                },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::link_at(
+                        dir_desc,
+                        0i32,
+                        old_raw as u32,
+                        olen,
+                        dir_desc,
+                        new_raw as u32,
+                        nlen,
+                        ret_raw as u32
+                    );
+                    Wasm32WasiP2FsIo::drop_descriptor(dir_desc);
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine set_times(file: |filesystem|::File, accessed: i64, modified: i64) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation {
+        transition file.handle == 0u64 || accessed < 0i64 || modified < 0i64 {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            false -> blocks? do_times(wasi_p2_decode_desc(file), accessed as u64, modified as u64),
+        }
+        machine do_times(desc: u32, acc_s: u64, mod_s: u64) -> |filesystem|::UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation {
+            mutable ret: [u8; 4];
+            let ret_raw: u64 = address_of(@mutable ret) as u64;
+            transition ret_raw != 0u64 && ret_raw <= 4294967295u64 {
+                false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other },
+                true -> {
+                    blocks? Wasm32WasiP2FsIo::set_times_desc(
+                        desc,
+                        2i32,
+                        acc_s,
+                        0i32,
+                        2i32,
+                        mod_s,
+                        0i32,
+                        ret_raw as u32
+                    );
+                    match ret[0u64] == 0u8 {
+                        true -> |filesystem|::UnitResult::Ok,
+                        false -> |filesystem|::UnitResult::Error { kind: wasi_p2_error_kind(ret[1u64] as u32) },
+                    }
+                }
+            }
+        }
+    }
+
+    machine canonicalize(path: @[u8] in |paths|::Path, buffer: @mutable [u8]) -> |filesystem|::UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataQuery {
+        let raw_path: @[u8] = path as - |paths|::Path;
+        transition raw_path.length > buffer.length {
+            true -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+            false -> copy_path_bytes(raw_path, buffer, 0u64),
+        }
+        machine copy_path_bytes(src: @[u8], dst: @mutable [u8], i: u64) -> |filesystem|::UnitResult
+        requires i <= src.length, src.length <= dst.length
+        terminates by src.length - i {
+            transition i < src.length {
+                true -> step(src, dst, i),
+                false -> |filesystem|::UnitResult::Ok,
+            }
+            machine step(src: @[u8], dst: @mutable [u8], i: u64) -> |filesystem|::UnitResult
+            requires i < src.length, src.length <= dst.length
+            terminates by src.length - i {
+                dst[i] = src[i];
+                copy_path_bytes(src, dst, i + 1u64)
+            }
+        }
+    }
+
+    machine lock(file: |filesystem|::File) -> |filesystem|::UnitResult
+    reaches none
+    blocks? {
+        |filesystem|::UnitResult::Ok
+    }
+
+    machine lock_shared(file: |filesystem|::File) -> |filesystem|::UnitResult
+    reaches none
+    blocks? {
+        |filesystem|::UnitResult::Ok
+    }
+
+    machine try_lock(file: |filesystem|::File) -> |filesystem|::TryLockResult
+    reaches none
+    blocks? {
+        |filesystem|::TryLockResult::Acquired
+    }
+
+    machine try_lock_shared(file: |filesystem|::File) -> |filesystem|::TryLockResult
+    reaches none
+    blocks? {
+        |filesystem|::TryLockResult::Acquired
+    }
+
+    machine unlock(file: |filesystem|::File) -> |filesystem|::UnitResult
+    reaches none
+    blocks? {
+        |filesystem|::UnitResult::Ok
+    }
+}

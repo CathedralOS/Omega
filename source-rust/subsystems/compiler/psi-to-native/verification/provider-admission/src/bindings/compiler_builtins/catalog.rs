@@ -77,6 +77,18 @@ fn compiler_builtin_execution(
         CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart => {
             Some(CompilerBuiltinExecution::ProgramImageRetainedSuffixStart)
         }
+        CompilerIntrinsicExecutionIdentity::WasmMemoryGrow => {
+            Some(CompilerBuiltinExecution::WasmMemoryGrow)
+        }
+        CompilerIntrinsicExecutionIdentity::WasmAtomicWait32 => {
+            Some(CompilerBuiltinExecution::WasmAtomicWait32)
+        }
+        CompilerIntrinsicExecutionIdentity::WasmAtomicWait64 => {
+            Some(CompilerBuiltinExecution::WasmAtomicWait64)
+        }
+        CompilerIntrinsicExecutionIdentity::WasmAtomicNotify => {
+            Some(CompilerBuiltinExecution::WasmAtomicNotify)
+        }
         CompilerIntrinsicExecutionIdentity::ProgramStorageEntry => {
             Some(CompilerBuiltinExecution::ProgramStorageEntry)
         }

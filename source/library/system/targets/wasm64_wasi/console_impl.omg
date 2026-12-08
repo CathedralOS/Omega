@@ -1,0 +1,605 @@
+use calling.omg as abi;
+use console.omg;
+use filesystem.omg;
+use stderr.omg;
+use targets/wasm64_wasi/calling.omg as wasm64_abi;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+data Wasi64IoVec [copy] {
+    buf: u32;
+    buf_len: u32;
+}
+
+// WASI Preview 1 `fd_write` / `fd_read` under `memory64` (`wasmtime -W memory64=y`):
+// Wasmtime expects 32-bit `i32` guest pointers/lengths in `wasi_snapshot_preview1`,
+// so all stack/bounce buffers live below 4 GiB and `u64` addresses are checked-narrowed.
+public boundary trait Wasm64WasiConsoleIo: |abi|::Calling<|wasm64_abi|::Wasm64WasiCalling> {
+    machine fd_write_stdout(fd: i32, iovs: u32, iovs_len: u32, nwritten: u32) -> i32
+    requires fd == 1i32
+    reaches |process|::StandardOutput;
+
+    machine fd_write_stderr(fd: i32, iovs: u32, iovs_len: u32, nwritten: u32) -> i32
+    requires fd == 2i32
+    reaches |process|::StandardError;
+
+    machine fd_read(fd: i32, iovs: u32, iovs_len: u32, nread: u32) -> i32
+    requires fd == 0i32
+    reaches |process|::StandardInput
+    blocks?;
+}
+
+public data Wasi32Pointer {
+    case Valid(value: u32);
+    case OutOfRange;
+}
+
+public machine wasi64_check_ptr_u32(addr: address) -> Wasi32Pointer {
+    let raw: u64 = addr as u64;
+    transition raw != 0u64 && raw <= 4294967295u64 {
+        true -> Wasi32Pointer::Valid { value: raw as u32 },
+        false -> Wasi32Pointer::OutOfRange
+    }
+}
+
+machine copy_slice_to_4k_64(buf: @mutable [u8; 4096], rem: @[u8], dst_idx: u64)
+terminates by rem -> Slice::Length {
+    transition rem.length > 0u64 && dst_idx < 4096u64 {
+        true -> step(buf, rem, dst_idx),
+        false -> done()
+    }
+    machine step(buf: @mutable [u8; 4096], rem: @[u8], dst_idx: u64)
+    requires rem.length > 0u64, dst_idx < 4096u64 {
+        buf[dst_idx] = rem[0];
+        copy_slice_to_4k_64(buf, rem[1..], dst_idx + 1u64);
+    }
+    machine done() { }
+}
+
+machine wasi64_write_stdout_all(rem: @[u8], newline: bool)
+terminates by rem -> Slice::Length
+reaches |process|::StandardOutput {
+    transition rem.length > 0u64 {
+        true -> emit_chunk(rem, newline),
+        false -> maybe_nl(newline)
+    }
+
+    machine emit_chunk(rem: @[u8], newline: bool)
+    terminates by rem -> Slice::Length
+    requires rem.length > 0u64
+    reaches |process|::StandardOutput {
+        let take: u64 = match rem.length > 4096u64 {
+            true -> 4096u64,
+            false -> rem.length
+        };
+        mutable buf: [u8; 4096];
+        copy_slice_to_4k_64(@mutable buf, rem[0..take], 0u64);
+        let ok: bool = send_chunk(@buf, take as u32);
+        transition ok {
+            true -> wasi64_write_stdout_all(rem[take..], newline),
+            false -> done_write()
+        }
+
+        machine send_chunk(buf: @[u8; 4096], take_u32: u32) -> bool
+        reaches |process|::StandardOutput {
+            mutable nwritten: [u32; 1] = [0u32];
+            let buf_raw: u64 = address_of(buf) as u64;
+            let nw_raw: u64 = address_of(@mutable nwritten) as u64;
+            transition buf_raw != 0u64 && buf_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    mutable iov: Wasi64IoVec;
+                    iov.buf = buf_raw as u32;
+                    iov.buf_len = take_u32;
+                    let iov_raw: u64 = address_of(@iov) as u64;
+                    transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                        false -> false,
+                        true -> {
+                            let _rc: i32 = Wasm64WasiConsoleIo::fd_write_stdout(
+                                1i32,
+                                iov_raw as u32,
+                                1u32,
+                                nw_raw as u32
+                            );
+                            true
+                        }
+                    }
+                }
+            }
+        }
+
+        machine done_write() { }
+    }
+
+    machine maybe_nl(newline: bool)
+    reaches |process|::StandardOutput {
+        transition newline {
+            true -> wasi64_write_byte_stdout(10i32),
+            false -> done()
+        }
+        machine done() { }
+    }
+}
+
+machine wasi64_write_byte_stdout(byte: i32)
+reaches |process|::StandardOutput {
+    mutable ch: [u8; 1];
+    ch[0] = (byte & 255i32) as u8;
+    mutable nwritten: [u32; 1] = [0u32];
+    let ch_raw: u64 = address_of(@ch) as u64;
+    let nw_raw: u64 = address_of(@mutable nwritten) as u64;
+    transition ch_raw != 0u64 && ch_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+        true -> {
+            mutable iov: Wasi64IoVec;
+            iov.buf = ch_raw as u32;
+            iov.buf_len = 1u32;
+            let iov_raw: u64 = address_of(@iov) as u64;
+            transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                true -> {
+                    let _rc: i32 = Wasm64WasiConsoleIo::fd_write_stdout(
+                        1i32,
+                        iov_raw as u32,
+                        1u32,
+                        nw_raw as u32
+                    );
+                },
+                false -> { }
+            }
+        },
+        false -> { }
+    }
+}
+
+machine wasi64_write_stderr_all(rem: @[u8], newline: bool)
+terminates by rem -> Slice::Length
+reaches |process|::StandardError {
+    transition rem.length > 0u64 {
+        true -> emit_chunk(rem, newline),
+        false -> maybe_nl(newline)
+    }
+
+    machine emit_chunk(rem: @[u8], newline: bool)
+    terminates by rem -> Slice::Length
+    requires rem.length > 0u64
+    reaches |process|::StandardError {
+        let take: u64 = match rem.length > 4096u64 {
+            true -> 4096u64,
+            false -> rem.length
+        };
+        mutable buf: [u8; 4096];
+        copy_slice_to_4k_64(@mutable buf, rem[0..take], 0u64);
+        let ok: bool = send_chunk(@buf, take as u32);
+        transition ok {
+            true -> wasi64_write_stderr_all(rem[take..], newline),
+            false -> done_err()
+        }
+
+        machine send_chunk(buf: @[u8; 4096], take_u32: u32) -> bool
+        reaches |process|::StandardError {
+            mutable nwritten: [u32; 1] = [0u32];
+            let buf_raw: u64 = address_of(buf) as u64;
+            let nw_raw: u64 = address_of(@mutable nwritten) as u64;
+            transition buf_raw != 0u64 && buf_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    mutable iov: Wasi64IoVec;
+                    iov.buf = buf_raw as u32;
+                    iov.buf_len = take_u32;
+                    let iov_raw: u64 = address_of(@iov) as u64;
+                    transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                        false -> false,
+                        true -> {
+                            let _rc: i32 = Wasm64WasiConsoleIo::fd_write_stderr(
+                                2i32,
+                                iov_raw as u32,
+                                1u32,
+                                nw_raw as u32
+                            );
+                            true
+                        }
+                    }
+                }
+            }
+        }
+
+        machine done_err() { }
+    }
+
+    machine maybe_nl(newline: bool)
+    reaches |process|::StandardError {
+        transition newline {
+            true -> wasi64_write_byte_stderr(10i32),
+            false -> done()
+        }
+        machine done() { }
+    }
+}
+
+machine wasi64_write_byte_stderr(byte: i32)
+reaches |process|::StandardError {
+    mutable ch: [u8; 1];
+    ch[0] = (byte & 255i32) as u8;
+    mutable nwritten: [u32; 1] = [0u32];
+    let ch_raw: u64 = address_of(@ch) as u64;
+    let nw_raw: u64 = address_of(@mutable nwritten) as u64;
+    transition ch_raw != 0u64 && ch_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+        true -> {
+            mutable iov: Wasi64IoVec;
+            iov.buf = ch_raw as u32;
+            iov.buf_len = 1u32;
+            let iov_raw: u64 = address_of(@iov) as u64;
+            transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                true -> {
+                    let _rc: i32 = Wasm64WasiConsoleIo::fd_write_stderr(
+                        2i32,
+                        iov_raw as u32,
+                        1u32,
+                        nw_raw as u32
+                    );
+                },
+                false -> { }
+            }
+        },
+        false -> { }
+    }
+}
+
+machine wasi64_write_stdout_loop(rem: @[u8], written: u64) -> |filesystem|::IoResult
+terminates?
+reaches |process|::StandardOutput {
+    transition rem.length == 0u64 {
+        true -> (|filesystem|::IoResult::Ok { count: written }),
+        false -> write_step(rem, written)
+    }
+
+    machine write_step(rem: @[u8], written: u64) -> |filesystem|::IoResult
+    terminates?
+    requires rem.length > 0u64
+    reaches |process|::StandardOutput {
+        let take: u64 = match rem.length > 4096u64 {
+            true -> 4096u64,
+            false -> rem.length
+        };
+        mutable buf: [u8; 4096];
+        copy_slice_to_4k_64(@mutable buf, rem[0..take], 0u64);
+        mutable nwritten: [u32; 1] = [0u32];
+        let buf_raw: u64 = address_of(@buf) as u64;
+        let nw_raw: u64 = address_of(@mutable nwritten) as u64;
+        transition buf_raw != 0u64 && buf_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+            true -> {
+                mutable iov: Wasi64IoVec;
+                iov.buf = buf_raw as u32;
+                iov.buf_len = take as u32;
+                let iov_raw: u64 = address_of(@iov) as u64;
+                transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                    false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                    true -> {
+                        let rc: i32 = Wasm64WasiConsoleIo::fd_write_stdout(
+                            1i32,
+                            iov_raw as u32,
+                            1u32,
+                            nw_raw as u32
+                        );
+                        let n: u64 = nwritten[0u64] as u64;
+                        transition rc != 0i32 {
+                            true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                            false -> check_short(rem, written, n)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_short(rem: @[u8], written: u64, n: u64) -> |filesystem|::IoResult
+    terminates?
+    requires rem.length > 0u64
+    reaches |process|::StandardOutput {
+        transition n == 0u64 {
+            true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero }),
+            false -> advance(rem, written, n)
+        }
+    }
+
+    machine advance(rem: @[u8], written: u64, n: u64) -> |filesystem|::IoResult
+    terminates?
+    requires n > 0u64
+    reaches |process|::StandardOutput {
+        transition n < rem.length {
+            true -> {
+                transition written <= 18446744073709551615u64 - n {
+                    true -> wasi64_write_stdout_loop(rem[n..], written + n),
+                    false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
+                }
+            },
+            false -> {
+                transition written <= 18446744073709551615u64 - rem.length {
+                    true -> (|filesystem|::IoResult::Ok { count: written + rem.length }),
+                    false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
+                }
+            }
+        }
+    }
+}
+
+machine wasi64_write_stderr_loop(rem: @[u8], written: u64) -> |filesystem|::IoResult
+terminates?
+reaches |process|::StandardError {
+    transition rem.length == 0u64 {
+        true -> (|filesystem|::IoResult::Ok { count: written }),
+        false -> write_step(rem, written)
+    }
+
+    machine write_step(rem: @[u8], written: u64) -> |filesystem|::IoResult
+    terminates?
+    requires rem.length > 0u64
+    reaches |process|::StandardError {
+        let take: u64 = match rem.length > 4096u64 {
+            true -> 4096u64,
+            false -> rem.length
+        };
+        mutable buf: [u8; 4096];
+        copy_slice_to_4k_64(@mutable buf, rem[0..take], 0u64);
+        mutable nwritten: [u32; 1] = [0u32];
+        let buf_raw: u64 = address_of(@buf) as u64;
+        let nw_raw: u64 = address_of(@mutable nwritten) as u64;
+        transition buf_raw != 0u64 && buf_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+            true -> {
+                mutable iov: Wasi64IoVec;
+                iov.buf = buf_raw as u32;
+                iov.buf_len = take as u32;
+                let iov_raw: u64 = address_of(@iov) as u64;
+                transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                    false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                    true -> {
+                        let rc: i32 = Wasm64WasiConsoleIo::fd_write_stderr(
+                            2i32,
+                            iov_raw as u32,
+                            1u32,
+                            nw_raw as u32
+                        );
+                        let n: u64 = nwritten[0u64] as u64;
+                        transition rc != 0i32 {
+                            true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                            false -> check_short(rem, written, n)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_short(rem: @[u8], written: u64, n: u64) -> |filesystem|::IoResult
+    terminates?
+    requires rem.length > 0u64
+    reaches |process|::StandardError {
+        transition n == 0u64 {
+            true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::WriteZero }),
+            false -> advance(rem, written, n)
+        }
+    }
+
+    machine advance(rem: @[u8], written: u64, n: u64) -> |filesystem|::IoResult
+    terminates?
+    requires n > 0u64
+    reaches |process|::StandardError {
+        transition n < rem.length {
+            true -> {
+                transition written <= 18446744073709551615u64 - n {
+                    true -> wasi64_write_stderr_loop(rem[n..], written + n),
+                    false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
+                }
+            },
+            false -> {
+                transition written <= 18446744073709551615u64 - rem.length {
+                    true -> (|filesystem|::IoResult::Ok { count: written + rem.length }),
+                    false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
+                }
+            }
+        }
+    }
+}
+
+machine wasi64_read_byte() -> |console|::ByteRead
+reaches |process|::StandardInput
+blocks?
+terminates? {
+    mutable ch: [u8; 1];
+    mutable nread: [u32; 1] = [0u32];
+    let ch_raw: u64 = address_of(@ch) as u64;
+    let nr_raw: u64 = address_of(@mutable nread) as u64;
+    transition ch_raw != 0u64 && ch_raw <= 4294967295u64 && nr_raw != 0u64 && nr_raw <= 4294967295u64 {
+        false -> (|console|::ByteRead::Error),
+        true -> {
+            mutable iov: Wasi64IoVec;
+            iov.buf = ch_raw as u32;
+            iov.buf_len = 1u32;
+            let iov_raw: u64 = address_of(@iov) as u64;
+            transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                false -> (|console|::ByteRead::Error),
+                true -> {
+                    let rc: i32 = blocks? Wasm64WasiConsoleIo::fd_read(
+                        0i32,
+                        iov_raw as u32,
+                        1u32,
+                        nr_raw as u32
+                    );
+                    transition rc != 0i32 {
+                        true -> (|console|::ByteRead::Error),
+                        false -> check_read(nread[0u64], ch[0])
+                    }
+                }
+            }
+        }
+    }
+    machine check_read(nread: u32, b: u8) -> |console|::ByteRead {
+        transition nread == 0u32 {
+            true -> (|console|::ByteRead::Eof),
+            false -> (|console|::ByteRead::Byte { value: b as i32 })
+        }
+    }
+}
+
+public Wasm64WasiConsole satisfies |console|::Console {
+    machine write_line(text: @[u8])
+    reaches |process|::StandardOutput {
+        wasi64_write_stdout_all(text, true);
+    }
+
+    machine write(text: @[u8])
+    reaches |process|::StandardOutput {
+        wasi64_write_stdout_all(text, false);
+    }
+
+    machine read_byte() -> |console|::ByteRead
+    reaches |process|::StandardInput
+    blocks?
+    terminates? {
+        blocks? wasi64_read_byte()
+    }
+
+    machine write_byte(byte: i32)
+    reaches |process|::StandardOutput {
+        wasi64_write_byte_stdout(byte);
+    }
+
+    machine read_line(out_line: @mutable [u8]) -> |console|::LineReadResult
+    reaches |process|::StandardInput
+    blocks?
+    terminates? {
+        blocks? loop_read(out_line, 0u64)
+
+        machine loop_read(out_line: @mutable [u8], pos: u64) -> |console|::LineReadResult
+        reaches |process|::StandardInput
+        blocks?
+        terminates? {
+            transition pos >= out_line.length {
+                true -> (|console|::LineReadResult::Full { count: out_line.length }),
+                false -> blocks? read_next(out_line, pos)
+            }
+        }
+
+        machine read_next(out_line: @mutable [u8], pos: u64) -> |console|::LineReadResult
+        requires pos < out_line.length
+        reaches |process|::StandardInput
+        blocks?
+        terminates? {
+            let b: |console|::ByteRead = blocks? wasi64_read_byte();
+            transition b {
+                |console|::ByteRead::Eof -> (|console|::LineReadResult::EndOfInput { count: pos }),
+                |console|::ByteRead::Error -> (|console|::LineReadResult::Error { count: pos }),
+                |console|::ByteRead::Byte { value } -> blocks? append_byte(out_line, pos, value)
+            }
+        }
+
+        machine append_byte(out_line: @mutable [u8], pos: u64, value: i32) -> |console|::LineReadResult
+        requires pos < out_line.length, value >= 0, value <= 255
+        reaches |process|::StandardInput
+        blocks?
+        terminates? {
+            out_line[pos] = value as u8;
+            let next: u64 = pos + 1u64;
+            transition value == 10i32 {
+                true -> (|console|::LineReadResult::LineComplete { count: next }),
+                false -> blocks? loop_read(out_line, next)
+            }
+        }
+    }
+
+    machine read_stdin_bytes(buf: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput
+    blocks?
+    terminates? {
+        transition buf.length == 0u64 {
+            true -> (|filesystem|::IoResult::Ok { count: 0u64 }),
+            false -> blocks? read_chunk(buf)
+        }
+
+        machine read_chunk(buf: @mutable [u8]) -> |filesystem|::IoResult
+        requires buf.length > 0u64
+        reaches |process|::StandardInput
+        blocks?
+        terminates? {
+            let want: u64 = match buf.length > 4096u64 {
+                true -> 4096u64,
+                false -> buf.length
+            };
+            mutable tmp: [u8; 4096];
+            mutable nread: [u32; 1] = [0u32];
+            let tmp_raw: u64 = address_of(@tmp) as u64;
+            let nr_raw: u64 = address_of(@mutable nread) as u64;
+            transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nr_raw != 0u64 && nr_raw <= 4294967295u64 {
+                false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                true -> {
+                    mutable iov: Wasi64IoVec;
+                    iov.buf = tmp_raw as u32;
+                    iov.buf_len = want as u32;
+                    let iov_raw: u64 = address_of(@iov) as u64;
+                    transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                        true -> {
+                            let rc: i32 = blocks? Wasm64WasiConsoleIo::fd_read(
+                                0i32,
+                                iov_raw as u32,
+                                1u32,
+                                nr_raw as u32
+                            );
+                            transition rc != 0i32 {
+                                true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
+                                false -> finish_copy(buf, @tmp, nread[0u64] as u64, want)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine finish_copy(buf: @mutable [u8], tmp: @[u8; 4096], got: u64, want: u64) -> |filesystem|::IoResult {
+            let count: u64 = match got > want { true -> want, false -> got };
+            copy_out(buf, tmp, 0u64, count);
+            |filesystem|::IoResult::Ok { count: count }
+        }
+
+        machine copy_out(buf: @mutable [u8], tmp: @[u8; 4096], idx: u64, count: u64)
+        requires idx <= count
+        terminates by count - idx {
+            transition idx < count && idx < buf.length && idx < 4096u64 {
+                true -> {
+                    buf[idx] = tmp[idx];
+                    copy_out(buf, tmp, idx + 1u64, count)
+                },
+                false -> { }
+            }
+        }
+    }
+
+    machine write_stdout_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput
+    terminates? {
+        wasi64_write_stdout_loop(buf, 0u64)
+    }
+}
+
+public Wasm64WasiErrorConsole satisfies |stderr|::ErrorConsole {
+    machine write_line(text: @[u8])
+    reaches |process|::StandardError {
+        wasi64_write_stderr_all(text, true);
+    }
+
+    machine write(text: @[u8])
+    reaches |process|::StandardError {
+        wasi64_write_stderr_all(text, false);
+    }
+
+    machine write_byte(byte: i32)
+    reaches |process|::StandardError {
+        wasi64_write_byte_stderr(byte);
+    }
+
+    machine write_stderr_bytes(buf: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardError
+    terminates? {
+        wasi64_write_stderr_loop(buf, 0u64)
+    }
+}

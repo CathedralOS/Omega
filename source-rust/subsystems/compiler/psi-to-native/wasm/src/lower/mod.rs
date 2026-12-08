@@ -1,0 +1,14 @@
+pub mod activation;
+pub(crate) mod coroutine;
+pub mod function;
+pub mod imports_exports;
+pub(crate) mod ops;
+pub(crate) mod ops_ext;
+pub mod scalar;
+pub mod storage;
+
+pub use function::CompiledFunctionMeta;
+pub(crate) use function::lower_plan_functions;
+pub use imports_exports::{
+    AdmittedWasmImport, WasmExportSpec, WasmImportPlan, collect_foreign_exports, intern_type_vec,
+};

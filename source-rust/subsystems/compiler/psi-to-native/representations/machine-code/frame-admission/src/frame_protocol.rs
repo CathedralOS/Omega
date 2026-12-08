@@ -35,6 +35,8 @@ pub const fn frame_protocol_codec(target: NativeTarget) -> Option<FrameProtocolC
         (Architecture::Aarch64, ObjectFormat::Elf)
         | (Architecture::Aarch64, ObjectFormat::MachO)
         | (Architecture::Aarch64, ObjectFormat::Coff) => Some(FrameProtocolCodec::Aarch64),
+        (Architecture::Wasm32 | Architecture::Wasm64, _)
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => None,
     }
 }
 

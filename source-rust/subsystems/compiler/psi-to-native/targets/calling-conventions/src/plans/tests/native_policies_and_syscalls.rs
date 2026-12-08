@@ -64,6 +64,11 @@ fn native_syscall_for_target_maps_each_supported_target_to_its_row() {
         (target::NativeTarget::uefi_x64(), None),
         (target::NativeTarget::macos_arm64(), None),
         (target::NativeTarget::macos_x64(), None),
+        (target::NativeTarget::wasm32_wasi(), None),
+        (target::NativeTarget::wasm32_freestanding(), None),
+        (target::NativeTarget::wasm32_wasi_p2(), None),
+        (target::NativeTarget::wasm64_wasi(), None),
+        (target::NativeTarget::wasm64_freestanding(), None),
     ] {
         assert_eq!(CallingPolicy::native_syscall_for_target(target), policy);
         if let Some(policy) = policy {
@@ -87,6 +92,9 @@ fn syscall_matrix_rows_evaluate_and_reject_architecture_drift() {
         let foreign = match target.architecture {
             Architecture::X86_64 => MachineRegister::Aarch64X(0),
             Architecture::Aarch64 => MachineRegister::X86Rax,
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                unreachable!("wasm targets declare no Linux syscall row")
+            }
         };
         let mut drifted = plan.clone();
         drifted.ordinary_clobbers = RegisterSet::new([foreign]);
@@ -246,4 +254,42 @@ fn darwin_aapcs64_packs_narrow_stack_arguments_and_generic_aapcs64_does_not() {
         generic.parameters[9].locations,
         [ValueLocation::stack(8, 0, 4, 4)]
     );
+}
+
+#[test]
+fn wasm_policies_evaluate_stack_placed_calls_without_hardware_registers() {
+    for (target, policy) in [
+        (
+            target::NativeTarget::wasm32_wasi(),
+            CallingPolicy::Wasm32Core,
+        ),
+        (
+            target::NativeTarget::wasm32_freestanding(),
+            CallingPolicy::Wasm32Core,
+        ),
+        (
+            target::NativeTarget::wasm32_wasi_p2(),
+            CallingPolicy::WasmCanonicalAbi,
+        ),
+        (
+            target::NativeTarget::wasm64_wasi(),
+            CallingPolicy::Wasm64Core,
+        ),
+        (
+            target::NativeTarget::wasm64_freestanding(),
+            CallingPolicy::Wasm64Core,
+        ),
+    ] {
+        assert_eq!(CallingPolicy::native_for_target(target), policy);
+        assert!(policy.is_wasm());
+        assert_eq!(CallingPolicy::native_syscall_for_target(target), None);
+        let signature = call_signature(
+            vec![ValueShape::integer(4, 4), ValueShape::integer(8, 8)],
+            Some(ValueShape::integer(4, 4)),
+        );
+        let plan = evaluate_call_plan(policy, &signature).expect("wasm call plan");
+        validate_call_plan(&plan, &signature).expect("wasm call plan validates");
+        assert!(plan.ordinary_clobbers.as_slice().is_empty());
+        assert_eq!(plan.entry_control, EntryControl::CallReturn);
+    }
 }

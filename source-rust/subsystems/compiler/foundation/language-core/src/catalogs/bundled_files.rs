@@ -51,6 +51,7 @@ macro_rules! bundled_library_files {
             CoreUefiHandoffTermination => "core/process/uefi_handoff_termination.omg",
             CoreUnsafe => "core/memory/unsafe.omg",
             CoreWaitWake => "core/concurrency/wait_wake.omg",
+            CoreWasmPrimitives => "core/wasm_primitives.omg",
         }
     };
 }
@@ -110,6 +111,7 @@ macro_rules! define_files {
                     Self::CoreUefiHandoffTermination => Some(&core_revision::UEFI_HANDOFF_TERMINATION),
                     Self::CoreUnsafe => Some(&core_revision::UNSAFE),
                     Self::CoreWaitWake => Some(&core_revision::WAIT_WAKE),
+                    Self::CoreWasmPrimitives => Some(&core_revision::WASM_PRIMITIVES),
                     _ => None,
                 }
             }

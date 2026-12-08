@@ -1,0 +1,1302 @@
+﻿//! Canonical WebAssembly module IR and binary serializer.
+
+use crate::wasm::codec::leb128::{
+    encode_i32, encode_i33, encode_i64, encode_name, encode_section, encode_u32, encode_u64,
+};
+
+pub const WASM_MAGIC: [u8; 4] = *b"\0asm";
+pub const WASM_VERSION: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+
+/// Canonical section IDs in standard WebAssembly module emission order.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SectionId {
+    Custom = 0,
+    Type = 1,
+    Import = 2,
+    Function = 3,
+    Table = 4,
+    Memory = 5,
+    Global = 6,
+    Export = 7,
+    Start = 8,
+    Element = 9,
+    Code = 10,
+    Data = 11,
+    DataCount = 12,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ValType {
+    I32,
+    I64,
+    F32,
+    F64,
+    V128,
+    FuncRef,
+    ExternRef,
+}
+
+impl ValType {
+    pub fn byte(self) -> u8 {
+        match self {
+            Self::I32 => 0x7F,
+            Self::I64 => 0x7E,
+            Self::F32 => 0x7D,
+            Self::F64 => 0x7C,
+            Self::V128 => 0x7B,
+            Self::FuncRef => 0x70,
+            Self::ExternRef => 0x6F,
+        }
+    }
+
+    pub fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            0x7F => Some(Self::I32),
+            0x7E => Some(Self::I64),
+            0x7D => Some(Self::F32),
+            0x7C => Some(Self::F64),
+            0x7B => Some(Self::V128),
+            0x70 => Some(Self::FuncRef),
+            0x6F => Some(Self::ExternRef),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefType {
+    FuncRef,
+    ExternRef,
+}
+
+impl RefType {
+    pub fn byte(self) -> u8 {
+        match self {
+            Self::FuncRef => 0x70,
+            Self::ExternRef => 0x6F,
+        }
+    }
+
+    pub fn as_val_type(self) -> ValType {
+        match self {
+            Self::FuncRef => ValType::FuncRef,
+            Self::ExternRef => ValType::ExternRef,
+        }
+    }
+
+    pub fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            0x70 => Some(Self::FuncRef),
+            0x6F => Some(Self::ExternRef),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FuncType {
+    pub params: Vec<ValType>,
+    pub results: Vec<ValType>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockType {
+    Empty,
+    Val(ValType),
+    TypeIdx(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub min: u64,
+    pub max: Option<u64>,
+    pub is_memory64: bool,
+    pub is_shared: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableType {
+    pub elem_type: RefType,
+    pub limits: Limits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryType {
+    pub limits: Limits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GlobalType {
+    pub val_type: ValType,
+    pub mutable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportDesc {
+    Func(u32),
+    Table(TableType),
+    Memory(MemoryType),
+    Global(GlobalType),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    pub module: String,
+    pub name: String,
+    pub desc: ImportDesc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportKind {
+    Func = 0,
+    Table = 1,
+    Memory = 2,
+    Global = 3,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Export {
+    pub name: String,
+    pub kind: ExportKind,
+    pub index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConstInstruction {
+    I32Const(i32),
+    I64Const(i64),
+    F32Const(u32),
+    F64Const(u64),
+    GlobalGet(u32),
+    RefNull(RefType),
+    RefFunc(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstExpr {
+    pub ops: Vec<ConstInstruction>,
+}
+
+impl ConstExpr {
+    pub fn i32(v: i32) -> Self {
+        Self {
+            ops: vec![ConstInstruction::I32Const(v)],
+        }
+    }
+
+    pub fn i64(v: i64) -> Self {
+        Self {
+            ops: vec![ConstInstruction::I64Const(v)],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Global {
+    pub ty: GlobalType,
+    pub init: ConstExpr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElemSegment {
+    pub table_idx: u32,
+    pub offset: ConstExpr,
+    pub func_indices: Vec<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DataSegment {
+    Active {
+        mem_idx: u32,
+        offset: ConstExpr,
+        bytes: Vec<u8>,
+    },
+    Passive {
+        bytes: Vec<u8>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemArg {
+    pub align: u32,
+    pub offset: u64,
+}
+
+impl MemArg {
+    pub fn new(align_bytes: u32, offset: u64) -> Self {
+        debug_assert!(align_bytes.is_power_of_two());
+        Self {
+            align: align_bytes.trailing_zeros(),
+            offset,
+        }
+    }
+
+    pub fn natural_i32(offset: u64) -> Self {
+        Self { align: 2, offset }
+    }
+
+    pub fn natural_i64(offset: u64) -> Self {
+        Self { align: 3, offset }
+    }
+}
+
+/// Core Wasm instructions emitted by the lowering pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Instruction {
+    Unreachable,
+    Nop,
+    Block(BlockType),
+    Loop(BlockType),
+    If(BlockType),
+    Else,
+    End,
+    Br(u32),
+    BrIf(u32),
+    BrTable {
+        labels: Vec<u32>,
+        default: u32,
+    },
+    Return,
+    Call(u32),
+    CallIndirect {
+        type_idx: u32,
+        table_idx: u32,
+    },
+    ReturnCall(u32),
+    ReturnCallIndirect {
+        type_idx: u32,
+        table_idx: u32,
+    },
+    Drop,
+    Select,
+    TypedSelect(Vec<ValType>),
+
+    LocalGet(u32),
+    LocalSet(u32),
+    LocalTee(u32),
+    GlobalGet(u32),
+    GlobalSet(u32),
+
+    I32Load(MemArg),
+    I64Load(MemArg),
+    F32Load(MemArg),
+    F64Load(MemArg),
+    I32Load8S(MemArg),
+    I32Load8U(MemArg),
+    I32Load16S(MemArg),
+    I32Load16U(MemArg),
+    I64Load8S(MemArg),
+    I64Load8U(MemArg),
+    I64Load16S(MemArg),
+    I64Load16U(MemArg),
+    I64Load32S(MemArg),
+    I64Load32U(MemArg),
+
+    I32Store(MemArg),
+    I64Store(MemArg),
+    F32Store(MemArg),
+    F64Store(MemArg),
+    I32Store8(MemArg),
+    I32Store16(MemArg),
+    I64Store8(MemArg),
+    I64Store16(MemArg),
+    I64Store32(MemArg),
+
+    MemorySize(u32),
+    MemoryGrow(u32),
+
+    I32Const(i32),
+    I64Const(i64),
+    F32Const(u32),
+    F64Const(u64),
+
+    I32Eqz,
+    I32Eq,
+    I32Ne,
+    I32LtS,
+    I32LtU,
+    I32GtS,
+    I32GtU,
+    I32LeS,
+    I32LeU,
+    I32GeS,
+    I32GeU,
+
+    I64Eqz,
+    I64Eq,
+    I64Ne,
+    I64LtS,
+    I64LtU,
+    I64GtS,
+    I64GtU,
+    I64LeS,
+    I64LeU,
+    I64GeS,
+    I64GeU,
+
+    F32Eq,
+    F32Ne,
+    F32Lt,
+    F32Gt,
+    F32Le,
+    F32Ge,
+
+    F64Eq,
+    F64Ne,
+    F64Lt,
+    F64Gt,
+    F64Le,
+    F64Ge,
+
+    I32Clz,
+    I32Ctz,
+    I32Popcnt,
+    I32Add,
+    I32Sub,
+    I32Mul,
+    I32DivS,
+    I32DivU,
+    I32RemS,
+    I32RemU,
+    I32And,
+    I32Or,
+    I32Xor,
+    I32Shl,
+    I32ShrS,
+    I32ShrU,
+    I32Rotl,
+    I32Rotr,
+
+    I64Clz,
+    I64Ctz,
+    I64Popcnt,
+    I64Add,
+    I64Sub,
+    I64Mul,
+    I64DivS,
+    I64DivU,
+    I64RemS,
+    I64RemU,
+    I64And,
+    I64Or,
+    I64Xor,
+    I64Shl,
+    I64ShrS,
+    I64ShrU,
+    I64Rotl,
+    I64Rotr,
+
+    F32Abs,
+    F32Neg,
+    F32Ceil,
+    F32Floor,
+    F32Trunc,
+    F32Nearest,
+    F32Sqrt,
+    F32Add,
+    F32Sub,
+    F32Mul,
+    F32Div,
+    F32Min,
+    F32Max,
+    F32Copysign,
+
+    F64Abs,
+    F64Neg,
+    F64Ceil,
+    F64Floor,
+    F64Trunc,
+    F64Nearest,
+    F64Sqrt,
+    F64Add,
+    F64Sub,
+    F64Mul,
+    F64Div,
+    F64Min,
+    F64Max,
+    F64Copysign,
+
+    I32WrapI64,
+    I32TruncF32S,
+    I32TruncF32U,
+    I32TruncF64S,
+    I32TruncF64U,
+    I64ExtendI32S,
+    I64ExtendI32U,
+    I64TruncF32S,
+    I64TruncF32U,
+    I64TruncF64S,
+    I64TruncF64U,
+    F32ConvertI32S,
+    F32ConvertI32U,
+    F32ConvertI64S,
+    F32ConvertI64U,
+    F32DemoteF64,
+    F64ConvertI32S,
+    F64ConvertI32U,
+    F64ConvertI64S,
+    F64ConvertI64U,
+    F64PromoteF32,
+    I32ReinterpretF32,
+    I64ReinterpretF64,
+    F32ReinterpretI32,
+    F64ReinterpretI64,
+
+    I32Extend8S,
+    I32Extend16S,
+    I64Extend8S,
+    I64Extend16S,
+    I64Extend32S,
+
+    I32TruncSatF32S,
+    I32TruncSatF32U,
+    I32TruncSatF64S,
+    I32TruncSatF64U,
+    I64TruncSatF32S,
+    I64TruncSatF32U,
+    I64TruncSatF64S,
+    I64TruncSatF64U,
+
+    MemoryInit {
+        data_idx: u32,
+        mem_idx: u32,
+    },
+    DataDrop(u32),
+    MemoryCopy {
+        dst_mem: u32,
+        src_mem: u32,
+    },
+    MemoryFill(u32),
+
+    /// Extension seam for M3 SIMD (`0xFD`) and Atomics (`0xFE`) prefixed instructions.
+    Prefixed {
+        prefix: u8,
+        subopcode: u32,
+        memarg: Option<MemArg>,
+        lane_or_imm: Option<Vec<u8>>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalDecl {
+    pub count: u32,
+    pub val_type: ValType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedFunction {
+    pub type_idx: u32,
+    pub name: Option<String>,
+    pub locals: Vec<ValType>,
+    pub body: Vec<Instruction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomSection {
+    pub name: String,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WasmModule {
+    pub types: Vec<FuncType>,
+    pub imports: Vec<Import>,
+    pub functions: Vec<DefinedFunction>,
+    pub tables: Vec<TableType>,
+    pub memories: Vec<MemoryType>,
+    pub globals: Vec<Global>,
+    pub exports: Vec<Export>,
+    pub start: Option<u32>,
+    pub elements: Vec<ElemSegment>,
+    pub data: Vec<DataSegment>,
+    pub emit_name_section: bool,
+    pub custom_sections: Vec<CustomSection>,
+}
+
+impl WasmModule {
+    pub fn intern_type(&mut self, sig: FuncType) -> u32 {
+        if let Some(idx) = self.types.iter().position(|existing| existing == &sig) {
+            return idx as u32;
+        }
+        let idx = self.types.len() as u32;
+        self.types.push(sig);
+        idx
+    }
+
+    pub fn imported_func_count(&self) -> u32 {
+        self.imports
+            .iter()
+            .filter(|imp| matches!(imp.desc, ImportDesc::Func(_)))
+            .count() as u32
+    }
+
+    pub fn is_memory64(&self) -> bool {
+        self.memories.iter().any(|m| m.limits.is_memory64)
+            || self
+                .imports
+                .iter()
+                .any(|imp| matches!(imp.desc, ImportDesc::Memory(mem) if mem.limits.is_memory64))
+    }
+
+    /// Encodes the module into canonical `.wasm` binary bytes.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4096);
+        out.extend_from_slice(&WASM_MAGIC);
+        out.extend_from_slice(&WASM_VERSION);
+
+        if !self.types.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.types.len() as u32);
+            for ft in &self.types {
+                sec.push(0x60);
+                encode_u32(&mut sec, ft.params.len() as u32);
+                for p in &ft.params {
+                    sec.push(p.byte());
+                }
+                encode_u32(&mut sec, ft.results.len() as u32);
+                for r in &ft.results {
+                    sec.push(r.byte());
+                }
+            }
+            encode_section(&mut out, SectionId::Type as u8, &sec);
+        }
+
+        if !self.imports.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.imports.len() as u32);
+            for imp in &self.imports {
+                encode_name(&mut sec, &imp.module);
+                encode_name(&mut sec, &imp.name);
+                match &imp.desc {
+                    ImportDesc::Func(type_idx) => {
+                        sec.push(0x00);
+                        encode_u32(&mut sec, *type_idx);
+                    }
+                    ImportDesc::Table(table) => {
+                        sec.push(0x01);
+                        encode_table_type(&mut sec, table);
+                    }
+                    ImportDesc::Memory(mem) => {
+                        sec.push(0x02);
+                        encode_limits(&mut sec, &mem.limits);
+                    }
+                    ImportDesc::Global(global) => {
+                        sec.push(0x03);
+                        encode_global_type(&mut sec, global);
+                    }
+                }
+            }
+            encode_section(&mut out, SectionId::Import as u8, &sec);
+        }
+
+        if !self.functions.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.functions.len() as u32);
+            for f in &self.functions {
+                encode_u32(&mut sec, f.type_idx);
+            }
+            encode_section(&mut out, SectionId::Function as u8, &sec);
+        }
+
+        if !self.tables.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.tables.len() as u32);
+            for t in &self.tables {
+                encode_table_type(&mut sec, t);
+            }
+            encode_section(&mut out, SectionId::Table as u8, &sec);
+        }
+
+        if !self.memories.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.memories.len() as u32);
+            for m in &self.memories {
+                encode_limits(&mut sec, &m.limits);
+            }
+            encode_section(&mut out, SectionId::Memory as u8, &sec);
+        }
+
+        if !self.globals.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.globals.len() as u32);
+            for g in &self.globals {
+                encode_global_type(&mut sec, &g.ty);
+                encode_const_expr(&mut sec, &g.init);
+            }
+            encode_section(&mut out, SectionId::Global as u8, &sec);
+        }
+
+        if !self.exports.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.exports.len() as u32);
+            for exp in &self.exports {
+                encode_name(&mut sec, &exp.name);
+                sec.push(exp.kind as u8);
+                encode_u32(&mut sec, exp.index);
+            }
+            encode_section(&mut out, SectionId::Export as u8, &sec);
+        }
+
+        if let Some(start_fn) = self.start {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, start_fn);
+            encode_section(&mut out, SectionId::Start as u8, &sec);
+        }
+
+        if !self.elements.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.elements.len() as u32);
+            for elem in &self.elements {
+                if elem.table_idx == 0 {
+                    encode_u32(&mut sec, 0x00);
+                    encode_const_expr(&mut sec, &elem.offset);
+                    encode_u32(&mut sec, elem.func_indices.len() as u32);
+                    for &fidx in &elem.func_indices {
+                        encode_u32(&mut sec, fidx);
+                    }
+                } else {
+                    encode_u32(&mut sec, 0x02);
+                    encode_u32(&mut sec, elem.table_idx);
+                    encode_const_expr(&mut sec, &elem.offset);
+                    sec.push(0x00); // elemkind funcref
+                    encode_u32(&mut sec, elem.func_indices.len() as u32);
+                    for &fidx in &elem.func_indices {
+                        encode_u32(&mut sec, fidx);
+                    }
+                }
+            }
+            encode_section(&mut out, SectionId::Element as u8, &sec);
+        }
+
+        let needs_datacount = self
+            .data
+            .iter()
+            .any(|seg| matches!(seg, DataSegment::Passive { .. }))
+            || self.functions.iter().any(|f| {
+                f.body.iter().any(|ins| {
+                    matches!(
+                        ins,
+                        Instruction::MemoryInit { .. } | Instruction::DataDrop(_)
+                    )
+                })
+            });
+        if needs_datacount {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.data.len() as u32);
+            encode_section(&mut out, SectionId::DataCount as u8, &sec);
+        }
+
+        if !self.functions.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.functions.len() as u32);
+            for func in &self.functions {
+                let body_bytes = encode_function_body(func);
+                encode_u32(&mut sec, body_bytes.len() as u32);
+                sec.extend_from_slice(&body_bytes);
+            }
+            encode_section(&mut out, SectionId::Code as u8, &sec);
+        }
+
+        if !self.data.is_empty() {
+            let mut sec = Vec::new();
+            encode_u32(&mut sec, self.data.len() as u32);
+            for seg in &self.data {
+                match seg {
+                    DataSegment::Active {
+                        mem_idx: 0,
+                        offset,
+                        bytes,
+                    } => {
+                        encode_u32(&mut sec, 0x00);
+                        encode_const_expr(&mut sec, offset);
+                        encode_u32(&mut sec, bytes.len() as u32);
+                        sec.extend_from_slice(bytes);
+                    }
+                    DataSegment::Passive { bytes } => {
+                        encode_u32(&mut sec, 0x01);
+                        encode_u32(&mut sec, bytes.len() as u32);
+                        sec.extend_from_slice(bytes);
+                    }
+                    DataSegment::Active {
+                        mem_idx,
+                        offset,
+                        bytes,
+                    } => {
+                        encode_u32(&mut sec, 0x02);
+                        encode_u32(&mut sec, *mem_idx);
+                        encode_const_expr(&mut sec, offset);
+                        encode_u32(&mut sec, bytes.len() as u32);
+                        sec.extend_from_slice(bytes);
+                    }
+                }
+            }
+            encode_section(&mut out, SectionId::Data as u8, &sec);
+        }
+
+        if self.emit_name_section {
+            let name_payload = self.encode_name_custom_section();
+            let mut sec = Vec::new();
+            encode_name(&mut sec, "name");
+            sec.extend_from_slice(&name_payload);
+            encode_section(&mut out, SectionId::Custom as u8, &sec);
+        }
+
+        for custom in &self.custom_sections {
+            let mut sec = Vec::new();
+            encode_name(&mut sec, &custom.name);
+            sec.extend_from_slice(&custom.payload);
+            encode_section(&mut out, SectionId::Custom as u8, &sec);
+        }
+
+        out
+    }
+
+    fn encode_name_custom_section(&self) -> Vec<u8> {
+        let mut payload = Vec::new();
+        let imported = self.imported_func_count();
+        let mut entries = Vec::new();
+        for (i, func) in self.functions.iter().enumerate() {
+            if let Some(name) = &func.name {
+                entries.push((imported + i as u32, name.as_str()));
+            }
+        }
+        if !entries.is_empty() {
+            let mut sub = Vec::new();
+            encode_u32(&mut sub, entries.len() as u32);
+            for (idx, name) in entries {
+                encode_u32(&mut sub, idx);
+                encode_name(&mut sub, name);
+            }
+            payload.push(0x01); // function names subsection
+            encode_u32(&mut payload, sub.len() as u32);
+            payload.extend_from_slice(&sub);
+        }
+        payload
+    }
+}
+
+fn encode_limits(out: &mut Vec<u8>, limits: &Limits) {
+    let mut flags = 0u8;
+    if limits.max.is_some() {
+        flags |= 0x01;
+    }
+    if limits.is_shared {
+        flags |= 0x02;
+    }
+    if limits.is_memory64 {
+        flags |= 0x04;
+    }
+    out.push(flags);
+    if limits.is_memory64 {
+        encode_u64(out, limits.min);
+        if let Some(max) = limits.max {
+            encode_u64(out, max);
+        }
+    } else {
+        encode_u32(out, limits.min as u32);
+        if let Some(max) = limits.max {
+            encode_u32(out, max as u32);
+        }
+    }
+}
+
+fn encode_table_type(out: &mut Vec<u8>, table: &TableType) {
+    out.push(table.elem_type.byte());
+    encode_limits(out, &table.limits);
+}
+
+fn encode_global_type(out: &mut Vec<u8>, global: &GlobalType) {
+    out.push(global.val_type.byte());
+    out.push(if global.mutable { 0x01 } else { 0x00 });
+}
+
+fn encode_const_expr(out: &mut Vec<u8>, expr: &ConstExpr) {
+    for op in &expr.ops {
+        match op {
+            ConstInstruction::I32Const(v) => {
+                out.push(0x41);
+                encode_i32(out, *v);
+            }
+            ConstInstruction::I64Const(v) => {
+                out.push(0x42);
+                encode_i64(out, *v);
+            }
+            ConstInstruction::F32Const(bits) => {
+                out.push(0x43);
+                out.extend_from_slice(&bits.to_le_bytes());
+            }
+            ConstInstruction::F64Const(bits) => {
+                out.push(0x44);
+                out.extend_from_slice(&bits.to_le_bytes());
+            }
+            ConstInstruction::GlobalGet(idx) => {
+                out.push(0x23);
+                encode_u32(out, *idx);
+            }
+            ConstInstruction::RefNull(rt) => {
+                out.push(0xD0);
+                out.push(rt.byte());
+            }
+            ConstInstruction::RefFunc(idx) => {
+                out.push(0xD2);
+                encode_u32(out, *idx);
+            }
+        }
+    }
+    out.push(0x0B);
+}
+
+fn encode_function_body(func: &DefinedFunction) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut runs: Vec<LocalDecl> = Vec::new();
+    for &vt in &func.locals {
+        if let Some(last) = runs.last_mut()
+            && last.val_type == vt
+        {
+            last.count += 1;
+            continue;
+        }
+        runs.push(LocalDecl {
+            count: 1,
+            val_type: vt,
+        });
+    }
+    encode_u32(&mut out, runs.len() as u32);
+    for run in &runs {
+        encode_u32(&mut out, run.count);
+        out.push(run.val_type.byte());
+    }
+    for insn in &func.body {
+        encode_instruction(&mut out, insn);
+    }
+    out.push(0x0B);
+    out
+}
+
+fn encode_block_type(out: &mut Vec<u8>, bt: BlockType) {
+    match bt {
+        BlockType::Empty => out.push(0x40),
+        BlockType::Val(vt) => out.push(vt.byte()),
+        BlockType::TypeIdx(idx) => encode_i33(out, i64::from(idx)),
+    }
+}
+
+fn encode_memarg(out: &mut Vec<u8>, m: MemArg) {
+    encode_u32(out, m.align);
+    encode_u64(out, m.offset);
+}
+
+fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
+    match insn {
+        Instruction::Unreachable => out.push(0x00),
+        Instruction::Nop => out.push(0x01),
+        Instruction::Block(bt) => {
+            out.push(0x02);
+            encode_block_type(out, *bt);
+        }
+        Instruction::Loop(bt) => {
+            out.push(0x03);
+            encode_block_type(out, *bt);
+        }
+        Instruction::If(bt) => {
+            out.push(0x04);
+            encode_block_type(out, *bt);
+        }
+        Instruction::Else => out.push(0x05),
+        Instruction::End => out.push(0x0B),
+        Instruction::Br(depth) => {
+            out.push(0x0C);
+            encode_u32(out, *depth);
+        }
+        Instruction::BrIf(depth) => {
+            out.push(0x0D);
+            encode_u32(out, *depth);
+        }
+        Instruction::BrTable { labels, default } => {
+            out.push(0x0E);
+            encode_u32(out, labels.len() as u32);
+            for &lbl in labels {
+                encode_u32(out, lbl);
+            }
+            encode_u32(out, *default);
+        }
+        Instruction::Return => out.push(0x0F),
+        Instruction::Call(idx) => {
+            out.push(0x10);
+            encode_u32(out, *idx);
+        }
+        Instruction::CallIndirect {
+            type_idx,
+            table_idx,
+        } => {
+            out.push(0x11);
+            encode_u32(out, *type_idx);
+            encode_u32(out, *table_idx);
+        }
+        Instruction::ReturnCall(idx) => {
+            out.push(0x12);
+            encode_u32(out, *idx);
+        }
+        Instruction::ReturnCallIndirect {
+            type_idx,
+            table_idx,
+        } => {
+            out.push(0x13);
+            encode_u32(out, *type_idx);
+            encode_u32(out, *table_idx);
+        }
+        Instruction::Drop => out.push(0x1A),
+        Instruction::Select => out.push(0x1B),
+        Instruction::TypedSelect(types) => {
+            out.push(0x1C);
+            encode_u32(out, types.len() as u32);
+            for t in types {
+                out.push(t.byte());
+            }
+        }
+        Instruction::LocalGet(idx) => {
+            out.push(0x20);
+            encode_u32(out, *idx);
+        }
+        Instruction::LocalSet(idx) => {
+            out.push(0x21);
+            encode_u32(out, *idx);
+        }
+        Instruction::LocalTee(idx) => {
+            out.push(0x22);
+            encode_u32(out, *idx);
+        }
+        Instruction::GlobalGet(idx) => {
+            out.push(0x23);
+            encode_u32(out, *idx);
+        }
+        Instruction::GlobalSet(idx) => {
+            out.push(0x24);
+            encode_u32(out, *idx);
+        }
+        Instruction::I32Load(m) => {
+            out.push(0x28);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load(m) => {
+            out.push(0x29);
+            encode_memarg(out, *m);
+        }
+        Instruction::F32Load(m) => {
+            out.push(0x2A);
+            encode_memarg(out, *m);
+        }
+        Instruction::F64Load(m) => {
+            out.push(0x2B);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Load8S(m) => {
+            out.push(0x2C);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Load8U(m) => {
+            out.push(0x2D);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Load16S(m) => {
+            out.push(0x2E);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Load16U(m) => {
+            out.push(0x2F);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load8S(m) => {
+            out.push(0x30);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load8U(m) => {
+            out.push(0x31);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load16S(m) => {
+            out.push(0x32);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load16U(m) => {
+            out.push(0x33);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load32S(m) => {
+            out.push(0x34);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Load32U(m) => {
+            out.push(0x35);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Store(m) => {
+            out.push(0x36);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Store(m) => {
+            out.push(0x37);
+            encode_memarg(out, *m);
+        }
+        Instruction::F32Store(m) => {
+            out.push(0x38);
+            encode_memarg(out, *m);
+        }
+        Instruction::F64Store(m) => {
+            out.push(0x39);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Store8(m) => {
+            out.push(0x3A);
+            encode_memarg(out, *m);
+        }
+        Instruction::I32Store16(m) => {
+            out.push(0x3B);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Store8(m) => {
+            out.push(0x3C);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Store16(m) => {
+            out.push(0x3D);
+            encode_memarg(out, *m);
+        }
+        Instruction::I64Store32(m) => {
+            out.push(0x3E);
+            encode_memarg(out, *m);
+        }
+        Instruction::MemorySize(mem) => {
+            out.push(0x3F);
+            encode_u32(out, *mem);
+        }
+        Instruction::MemoryGrow(mem) => {
+            out.push(0x40);
+            encode_u32(out, *mem);
+        }
+        Instruction::I32Const(v) => {
+            out.push(0x41);
+            encode_i32(out, *v);
+        }
+        Instruction::I64Const(v) => {
+            out.push(0x42);
+            encode_i64(out, *v);
+        }
+        Instruction::F32Const(bits) => {
+            out.push(0x43);
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
+        Instruction::F64Const(bits) => {
+            out.push(0x44);
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
+        Instruction::I32Eqz => out.push(0x45),
+        Instruction::I32Eq => out.push(0x46),
+        Instruction::I32Ne => out.push(0x47),
+        Instruction::I32LtS => out.push(0x48),
+        Instruction::I32LtU => out.push(0x49),
+        Instruction::I32GtS => out.push(0x4A),
+        Instruction::I32GtU => out.push(0x4B),
+        Instruction::I32LeS => out.push(0x4C),
+        Instruction::I32LeU => out.push(0x4D),
+        Instruction::I32GeS => out.push(0x4E),
+        Instruction::I32GeU => out.push(0x4F),
+
+        Instruction::I64Eqz => out.push(0x50),
+        Instruction::I64Eq => out.push(0x51),
+        Instruction::I64Ne => out.push(0x52),
+        Instruction::I64LtS => out.push(0x53),
+        Instruction::I64LtU => out.push(0x54),
+        Instruction::I64GtS => out.push(0x55),
+        Instruction::I64GtU => out.push(0x56),
+        Instruction::I64LeS => out.push(0x57),
+        Instruction::I64LeU => out.push(0x58),
+        Instruction::I64GeS => out.push(0x59),
+        Instruction::I64GeU => out.push(0x5A),
+
+        Instruction::F32Eq => out.push(0x5B),
+        Instruction::F32Ne => out.push(0x5C),
+        Instruction::F32Lt => out.push(0x5D),
+        Instruction::F32Gt => out.push(0x5E),
+        Instruction::F32Le => out.push(0x5F),
+        Instruction::F32Ge => out.push(0x60),
+
+        Instruction::F64Eq => out.push(0x61),
+        Instruction::F64Ne => out.push(0x62),
+        Instruction::F64Lt => out.push(0x63),
+        Instruction::F64Gt => out.push(0x64),
+        Instruction::F64Le => out.push(0x65),
+        Instruction::F64Ge => out.push(0x66),
+
+        Instruction::I32Clz => out.push(0x67),
+        Instruction::I32Ctz => out.push(0x68),
+        Instruction::I32Popcnt => out.push(0x69),
+        Instruction::I32Add => out.push(0x6A),
+        Instruction::I32Sub => out.push(0x6B),
+        Instruction::I32Mul => out.push(0x6C),
+        Instruction::I32DivS => out.push(0x6D),
+        Instruction::I32DivU => out.push(0x6E),
+        Instruction::I32RemS => out.push(0x6F),
+        Instruction::I32RemU => out.push(0x70),
+        Instruction::I32And => out.push(0x71),
+        Instruction::I32Or => out.push(0x72),
+        Instruction::I32Xor => out.push(0x73),
+        Instruction::I32Shl => out.push(0x74),
+        Instruction::I32ShrS => out.push(0x75),
+        Instruction::I32ShrU => out.push(0x76),
+        Instruction::I32Rotl => out.push(0x77),
+        Instruction::I32Rotr => out.push(0x78),
+
+        Instruction::I64Clz => out.push(0x79),
+        Instruction::I64Ctz => out.push(0x7A),
+        Instruction::I64Popcnt => out.push(0x7B),
+        Instruction::I64Add => out.push(0x7C),
+        Instruction::I64Sub => out.push(0x7D),
+        Instruction::I64Mul => out.push(0x7E),
+        Instruction::I64DivS => out.push(0x7F),
+        Instruction::I64DivU => out.push(0x80),
+        Instruction::I64RemS => out.push(0x81),
+        Instruction::I64RemU => out.push(0x82),
+        Instruction::I64And => out.push(0x83),
+        Instruction::I64Or => out.push(0x84),
+        Instruction::I64Xor => out.push(0x85),
+        Instruction::I64Shl => out.push(0x86),
+        Instruction::I64ShrS => out.push(0x87),
+        Instruction::I64ShrU => out.push(0x88),
+        Instruction::I64Rotl => out.push(0x89),
+        Instruction::I64Rotr => out.push(0x8A),
+
+        Instruction::F32Abs => out.push(0x8B),
+        Instruction::F32Neg => out.push(0x8C),
+        Instruction::F32Ceil => out.push(0x8D),
+        Instruction::F32Floor => out.push(0x8E),
+        Instruction::F32Trunc => out.push(0x8F),
+        Instruction::F32Nearest => out.push(0x90),
+        Instruction::F32Sqrt => out.push(0x91),
+        Instruction::F32Add => out.push(0x92),
+        Instruction::F32Sub => out.push(0x93),
+        Instruction::F32Mul => out.push(0x94),
+        Instruction::F32Div => out.push(0x95),
+        Instruction::F32Min => out.push(0x96),
+        Instruction::F32Max => out.push(0x97),
+        Instruction::F32Copysign => out.push(0x98),
+
+        Instruction::F64Abs => out.push(0x99),
+        Instruction::F64Neg => out.push(0x9A),
+        Instruction::F64Ceil => out.push(0x9B),
+        Instruction::F64Floor => out.push(0x9C),
+        Instruction::F64Trunc => out.push(0x9D),
+        Instruction::F64Nearest => out.push(0x9E),
+        Instruction::F64Sqrt => out.push(0x9F),
+        Instruction::F64Add => out.push(0xA0),
+        Instruction::F64Sub => out.push(0xA1),
+        Instruction::F64Mul => out.push(0xA2),
+        Instruction::F64Div => out.push(0xA3),
+        Instruction::F64Min => out.push(0xA4),
+        Instruction::F64Max => out.push(0xA5),
+        Instruction::F64Copysign => out.push(0xA6),
+
+        Instruction::I32WrapI64 => out.push(0xA7),
+        Instruction::I32TruncF32S => out.push(0xA8),
+        Instruction::I32TruncF32U => out.push(0xA9),
+        Instruction::I32TruncF64S => out.push(0xAA),
+        Instruction::I32TruncF64U => out.push(0xAB),
+        Instruction::I64ExtendI32S => out.push(0xAC),
+        Instruction::I64ExtendI32U => out.push(0xAD),
+        Instruction::I64TruncF32S => out.push(0xAE),
+        Instruction::I64TruncF32U => out.push(0xAF),
+        Instruction::I64TruncF64S => out.push(0xB0),
+        Instruction::I64TruncF64U => out.push(0xB1),
+        Instruction::F32ConvertI32S => out.push(0xB2),
+        Instruction::F32ConvertI32U => out.push(0xB3),
+        Instruction::F32ConvertI64S => out.push(0xB4),
+        Instruction::F32ConvertI64U => out.push(0xB5),
+        Instruction::F32DemoteF64 => out.push(0xB6),
+        Instruction::F64ConvertI32S => out.push(0xB7),
+        Instruction::F64ConvertI32U => out.push(0xB8),
+        Instruction::F64ConvertI64S => out.push(0xB9),
+        Instruction::F64ConvertI64U => out.push(0xBA),
+        Instruction::F64PromoteF32 => out.push(0xBB),
+        Instruction::I32ReinterpretF32 => out.push(0xBC),
+        Instruction::I64ReinterpretF64 => out.push(0xBD),
+        Instruction::F32ReinterpretI32 => out.push(0xBE),
+        Instruction::F64ReinterpretI64 => out.push(0xBF),
+
+        Instruction::I32Extend8S => out.push(0xC0),
+        Instruction::I32Extend16S => out.push(0xC1),
+        Instruction::I64Extend8S => out.push(0xC2),
+        Instruction::I64Extend16S => out.push(0xC3),
+        Instruction::I64Extend32S => out.push(0xC4),
+
+        Instruction::I32TruncSatF32S => {
+            out.push(0xFC);
+            encode_u32(out, 0);
+        }
+        Instruction::I32TruncSatF32U => {
+            out.push(0xFC);
+            encode_u32(out, 1);
+        }
+        Instruction::I32TruncSatF64S => {
+            out.push(0xFC);
+            encode_u32(out, 2);
+        }
+        Instruction::I32TruncSatF64U => {
+            out.push(0xFC);
+            encode_u32(out, 3);
+        }
+        Instruction::I64TruncSatF32S => {
+            out.push(0xFC);
+            encode_u32(out, 4);
+        }
+        Instruction::I64TruncSatF32U => {
+            out.push(0xFC);
+            encode_u32(out, 5);
+        }
+        Instruction::I64TruncSatF64S => {
+            out.push(0xFC);
+            encode_u32(out, 6);
+        }
+        Instruction::I64TruncSatF64U => {
+            out.push(0xFC);
+            encode_u32(out, 7);
+        }
+        Instruction::MemoryInit { data_idx, mem_idx } => {
+            out.push(0xFC);
+            encode_u32(out, 8);
+            encode_u32(out, *data_idx);
+            encode_u32(out, *mem_idx);
+        }
+        Instruction::DataDrop(data_idx) => {
+            out.push(0xFC);
+            encode_u32(out, 9);
+            encode_u32(out, *data_idx);
+        }
+        Instruction::MemoryCopy { dst_mem, src_mem } => {
+            out.push(0xFC);
+            encode_u32(out, 10);
+            encode_u32(out, *dst_mem);
+            encode_u32(out, *src_mem);
+        }
+        Instruction::MemoryFill(mem_idx) => {
+            out.push(0xFC);
+            encode_u32(out, 11);
+            encode_u32(out, *mem_idx);
+        }
+        Instruction::Prefixed {
+            prefix,
+            subopcode,
+            memarg,
+            lane_or_imm,
+        } => {
+            out.push(*prefix);
+            encode_u32(out, *subopcode);
+            if let Some(m) = memarg {
+                encode_memarg(out, *m);
+            }
+            if let Some(extra) = lane_or_imm {
+                out.extend_from_slice(extra);
+            }
+        }
+    }
+}

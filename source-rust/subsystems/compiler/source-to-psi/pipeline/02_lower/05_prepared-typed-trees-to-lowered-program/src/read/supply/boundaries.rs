@@ -328,6 +328,31 @@ impl Program<'_> {
             let envelope = self.signature_envelope(context, &declared)?;
             let binders = self.application_binders_for(context, target)?;
             self.closed_argument_requirements(context, target)?;
+            if typed.sealed_callable(target)
+                == Some(
+                    language_core::sealed_intrinsics::SealedIntrinsic::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::Prepare,
+                    ),
+                )
+                && let Some(crate::source_state::MachineInstantiation::Specialization(receipt)) =
+                    typed
+                        .machine_instantiation(target)
+                        .map_err(|reason| foreign(context, reason))?
+            {
+                for binding in typed
+                    .expression_table
+                    .static_machine_application_bindings(receipt.binding_application)
+                {
+                    if let crate::source_state::static_applications::StaticMachineBindingValue::Machine(
+                        selected,
+                    ) = &binding.value
+                        && let Some(body) = typed.machine_by_own_or_state_symbol(selected.symbol)
+                    {
+                        let worker_id = self.machine(body.symbol)?;
+                        self.retain_prepared_activation_body(worker_id);
+                    }
+                }
+            }
             let declaration = crate::declare::intrinsic_boundary_source(typed, target, &binders)
                 .map_err(|reason| foreign(context, reason))?;
             let id = self.boundaries.rows.push(BoundarySource {

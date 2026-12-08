@@ -69,6 +69,11 @@ fn choices(bundle: &PackageBuildHandoff, output: &mut Vec<u8>) {
                 push_framed(output, install_name);
                 push_framed(output, symbol);
             }
+            NativeBindingLocator::Import(ForeignLocatorCandidate::WasmImport { module, name }) => {
+                output.push(6);
+                push_framed(output, module);
+                push_framed(output, name);
+            }
             NativeBindingLocator::FunctionField(binding) => {
                 output.push(5);
                 output.extend_from_slice(&binding.identity_digest());

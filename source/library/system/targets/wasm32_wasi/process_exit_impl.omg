@@ -1,0 +1,17 @@
+use calling.omg as abi;
+use targets/wasm32_wasi/calling.omg as wasm32_abi;
+use {omega}/language/core/types/never.omg;
+use {omega}/language/core/process/process_exit.omg as process_exit;
+
+// WASI Preview 1 `proc_exit(code: i32) -> !` for `wasm32_wasi`.
+public boundary trait Wasm32WasiProcessExitIo: |abi|::Calling<|wasm32_abi|::Wasm32WasiCalling> {
+    machine proc_exit(code: i32) -> |never|::Never
+    reaches |process_exit|::ProcessExit;
+}
+
+public Wasm32WasiProcessExit satisfies |process_exit|::ProcessExit {
+    machine exit_process(return_code: i32) -> |never|::Never
+    reaches |process_exit|::ProcessExit {
+        Wasm32WasiProcessExitIo::proc_exit(return_code);
+    }
+}

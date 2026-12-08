@@ -58,7 +58,9 @@ pub fn prepare_object_for_image(
         let alignment = frame.map_or(16, |frame| u32::from(frame.abi_stack_alignment_bytes));
         let linkage = match text.target.architecture {
             target::Architecture::X86_64 => 8,
-            target::Architecture::Aarch64 => 0,
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => 0,
         };
         let unit = matches!(
             abstracted.result,

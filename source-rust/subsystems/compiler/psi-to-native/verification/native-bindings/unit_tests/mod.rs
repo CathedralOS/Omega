@@ -83,14 +83,9 @@ fn native_declared_types_reject_changed_input_lifetime_relations() {
     )
     .unwrap();
     for changed in [[first, first], [second, first]] {
-        let error = validate_native_declared_types(
-            &method,
-            &changed,
-            unit,
-            &result,
-            identities.as_table(),
-        )
-        .unwrap_err();
+        let error =
+            validate_native_declared_types(&method, &changed, unit, &result, identities.as_table())
+                .unwrap_err();
         assert!(error.contains("declared types differ"), "{error}");
     }
 }
@@ -254,9 +249,7 @@ fn evaluated(with_origin: bool) -> (EvaluatedNativeBinding, TerminalIdentityTabl
                     source_occurrence_digest: [5; 32],
                     terminal_code: terminal_psi::TerminalPsiIdentity {
                         vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
-                        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes(
-                            [6; 32],
-                        ),
+                        program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([6; 32]),
                     },
                     work_schedule: 1,
                     storage_schedule: 1,
@@ -370,11 +363,8 @@ fn specialized_native_declared_types_check_template_roster_and_signature() {
     let array_applied = identities.intern("@[u8; 16]");
     let result = terminal_psi::BoundaryMachineResult::Scalar(
         semantic_vocabulary::ScalarType::Integer(
-            semantic_vocabulary::IntegerType::new(
-                semantic_vocabulary::IntegerSign::Unsigned,
-                64,
-            )
-            .unwrap(),
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
         )
         .into(),
     );
@@ -428,16 +418,16 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
         CallSignature, CallingPolicy, ValueShape,
     };
     use semantic_vocabulary::{
-        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, IntegerSign,
-        IntegerType, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId,
+        BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, IntegerSign, IntegerType,
+        PlaceId, ScalarType, StructuralFieldId, StructuralTypeId,
     };
     use terminal_psi::{
         BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
         BoundaryParameterKind, BoundaryStructuralResultDeclaration, NominalDeclarationIdentity,
-        StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
-        StructuralMultiplicity, StructuralParameterDeclaration, StructuralRecordStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
-        TerminalIdentityTableBuilder, TerminalModule, TerminalOpaqueRepresentation,
+        StructuralAccess, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex, TerminalIdentityTableBuilder, TerminalModule,
+        TerminalOpaqueRepresentation,
     };
 
     let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
@@ -677,31 +667,29 @@ fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
     // Negative twin 5: unclosed opaque (missing representation selection) rejects.
     let mut unclosed = module.clone();
     unclosed.types.opaque_representations.clear();
-    let error =
-        validate_native_geometry(&unclosed, profile, &boundary, &application).unwrap_err();
+    let error = validate_native_geometry(&unclosed, profile, &boundary, &application).unwrap_err();
     assert!(error.contains("selected representation"), "{error}");
 }
 
 #[test]
 fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes() {
     use semantic_vocabulary::{
-        BlockId, BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind,
-        DomainSemanticId, FieldInfoDescription, FunctionFieldBinding, IntegerType, MachineId,
-        ParameterDescription, PlaceId, ScalarType, StructuralDomainId, StructuralFieldId,
-        StructuralTypeId,
+        BlockId, BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, DomainSemanticId,
+        FieldInfoDescription, FunctionFieldBinding, IntegerType, MachineId, ParameterDescription,
+        PlaceId, ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId,
     };
     use terminal_psi::{
         BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
         BoundaryParameterKind, CheckedBoundaryCallable, CheckedBoundaryExecution,
         CheckedMachineDeclaration, MachineContract, NominalDeclarationIdentity,
-        ProviderCandidateConformance, ProviderExportMember, ProviderRefinement,
-        ProviderSignature, StructuralAccess, StructuralDomainAccessPlan,
-        StructuralDomainDeclaration, StructuralEstablishmentRoute, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralMultiplicity, StructuralParameterDeclaration,
-        StructuralPathQualification, StructuralPathSegment, StructuralRecordStorage,
-        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
-        TerminalIdentityTableBuilder, TerminalMachine, TerminalMachineResult, TerminalModule,
-        TerminalProgramEntryContract, TerminalProviderExport, TerminalServiceSchema,
+        ProviderCandidateConformance, ProviderExportMember, ProviderRefinement, ProviderSignature,
+        StructuralAccess, StructuralDomainAccessPlan, StructuralDomainDeclaration,
+        StructuralEstablishmentRoute, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralPathQualification,
+        StructuralPathSegment, StructuralRecordStorage, StructuralTypeDeclaration,
+        StructuralTypeShape, TerminalIdentityIndex, TerminalIdentityTableBuilder, TerminalMachine,
+        TerminalMachineResult, TerminalModule, TerminalProgramEntryContract,
+        TerminalProviderExport, TerminalServiceSchema,
     };
 
     let profile = target::TargetProfile::LinuxX64;
@@ -970,22 +958,20 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
         vec![
             schema_reflection::SchemaNode::Invalid,
-            schema_reflection::SchemaNode::Declaration(
-                schema_reflection::DeclarationDescription {
-                    owner_identity: "pkg::Protocol".into(),
-                    identity_is_hermetic: true,
-                    name: "Protocol".into(),
-                    shape: schema_reflection::SchemaShape::Empty,
-                    supply: "Ordinary".into(),
-                    multiplicity: "Unrestricted".into(),
-                    type_parameters: Vec::new(),
-                    lifetime_parameters: Vec::new(),
-                    parameter_references: Vec::new(),
-                    application_identity: Some("pkg::Protocol".into()),
-                    members: Vec::new(),
-                    retired_identities: Vec::new(),
-                },
-            ),
+            schema_reflection::SchemaNode::Declaration(schema_reflection::DeclarationDescription {
+                owner_identity: "pkg::Protocol".into(),
+                identity_is_hermetic: true,
+                name: "Protocol".into(),
+                shape: schema_reflection::SchemaShape::Empty,
+                supply: "Ordinary".into(),
+                multiplicity: "Unrestricted".into(),
+                type_parameters: Vec::new(),
+                lifetime_parameters: Vec::new(),
+                parameter_references: Vec::new(),
+                application_identity: Some("pkg::Protocol".into()),
+                members: Vec::new(),
+                retired_identities: Vec::new(),
+            }),
         ],
         root_node,
         schema_reflection::SchemaQueryAuthority::OwningScope {
@@ -1399,4 +1385,3 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     )
     .unwrap();
 }
-

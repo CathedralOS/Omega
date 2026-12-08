@@ -100,9 +100,9 @@ requires idx < 4096 terminates? {
     machine record_bind(ts: @|lex|::TokenStream, i: u64, tgt: u8, pos: u64, cfg: @mutable |sa_cor|::BuildConfig, st: @mutable |sa_cor|::BuildScanState) -> u64
     requires i < 4090 terminates? {
         let bc: u64 = st.bind_count;
-        transition tgt >= 1 && tgt <= 6 && bc < 32 {
+        transition tgt >= 1 && tgt <= 11 && bc < 32 {
             true -> write_bind(ts, i, tgt, pos, bc, st),
-            _ -> fail_cfg(cfg, match tgt >= 1 && tgt <= 6 { true -> |arena|::CHK_SLAB_CAPACITY, _ -> |sa_cor|::CHK_BUILD_UNKNOWN_TARGET }, pos)
+            _ -> fail_cfg(cfg, match tgt >= 1 && tgt <= 11 { true -> |arena|::CHK_SLAB_CAPACITY, _ -> |sa_cor|::CHK_BUILD_UNKNOWN_TARGET }, pos)
         }
     }
     machine write_bind(ts: @|lex|::TokenStream, i: u64, tgt: u8, pos: u64, bc: u64, st: @mutable |sa_cor|::BuildScanState) -> u64
@@ -992,7 +992,7 @@ machine parse_build_file_ex(
             let om: u8 = st.bind_owner_m[k];
             let active: bool = om == 255 || (om < 128 && |sa_cor|::reach128_has(rm, om as u64));
             let tgt: u8 = st.bind_tgt[k];
-            let dup: bool = active && !st.allow_dup_bind && (cfg.bound_targets & |sa_cor|::target_bit(tgt)) != 0;
+            let dup: bool = active && !st.allow_dup_bind && (cfg.bound_targets & |sa_cor|::target_bit16(tgt)) != 0;
             transition {
                 dup -> {
                     cfg.err_code = |sa_cor|::CHK_BUILD_DUP_ENTRY;
@@ -1000,9 +1000,9 @@ machine parse_build_file_ex(
                     cfg.ok = false;
                     false
                 },
-                active && tgt >= 1 && tgt <= 6 -> {
+                active && tgt >= 1 && tgt <= 11 -> {
                     let ti: u64 = tgt as u64;
-                    cfg.bound_targets = cfg.bound_targets | |sa_cor|::target_bit(tgt);
+                    cfg.bound_targets = cfg.bound_targets | |sa_cor|::target_bit16(tgt);
                     cfg.target_entry_start[ti] = st.bind_entry_s[k];
                     cfg.target_entry_len[ti] = st.bind_entry_l[k];
                     reapply_binds(cfg, st, rm, k + 1)

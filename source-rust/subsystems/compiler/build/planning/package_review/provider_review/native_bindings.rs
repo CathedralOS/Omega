@@ -559,6 +559,12 @@ fn import_policy(
                 install_name: install_name.clone(),
                 symbol: symbol.clone(),
             },
+            ForeignLocatorCandidate::WasmImport { module, name } => {
+                PackageReviewForeignLocator::WasmImport {
+                    module: module.clone(),
+                    name: name.clone(),
+                }
+            }
         },
         producer,
     }

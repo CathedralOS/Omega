@@ -122,9 +122,10 @@ pub use compilation::{
 // Crate-internal orchestration and representation imports.
 pub(crate) use callables::formations::check_bound_callable_shapes;
 pub(crate) use elaboration::{
-    CalleeSummaries, CalleeSummary, WitnessInputs, callable_refinement_body, elaborate_source_for,
-    is_generic_template, prepare_call_components, prepare_callback_witness, prepare_generic_forms,
-    prepare_witness, read_bodies, selected_witness_is_declared, template_of,
+    CalleeSummaries, CalleeSummary, WitnessInputs, callable_refinement_body,
+    elaborate_source_with_address_type_for, is_generic_template, prepare_call_components,
+    prepare_callback_witness, prepare_generic_forms, prepare_witness, read_bodies,
+    selected_witness_is_declared, template_of,
 };
 #[cfg(test)]
 pub(crate) use elaboration::{

@@ -2,6 +2,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
@@ -13,7 +14,9 @@ use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm_lower;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
@@ -21,6 +24,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
 use cli/diagnostics.omg as diag;
+use cli/wasm_emit.omg as we;
 
 machine pol_count_sat_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, slot_did: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64, cnt: u64) -> u64 terminates? {
     transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
@@ -1693,11 +1697,16 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
 ) -> u64 terminates? {
     |sa_cor|::reset_excl_facts(ef);
     |emit|::reset_output(out);
+    |fir|::set_flat_ir_addr_bytes(ir, |sa_cor|::target_addr_bytes(target));
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs);
-    let result: u64 = match target >= 1 && target <= 6 && ok_pp && prov.ok {
-        true -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, @mutable mt, 1, 0, ir, cs, out),
+    let result: u64 = match {
+        |sa_cor|::target_is_wasm(target) && ok_pp && prov.ok -> cli_build_loaded_wasm_outbuf(
+            src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask,
+            ts, prog, prov, ef, @mutable mt, ir, cs, out
+        ),
+        target >= 1 && target <= 6 && ok_pp && prov.ok -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, @mutable mt, 1, 0, ir, cs, out),
         _ -> {
             match !prov.ok {
                 true -> {
@@ -1709,6 +1718,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
             0
         }
     };
+    |fir|::set_flat_ir_addr_bytes(ir, 8);
     prog.private_progress_checked = false;
     result
     machine walk(
@@ -1756,6 +1766,155 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
             true -> |native|::emit_body(target, prog, ir, cs, out),
             _ -> false
         }
+    }
+}
+
+public machine cli_build_loaded_prog_emit_wasm_view_ledger(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    artifact_kind: u8,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    mt: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out_v: @mutable |slab|::OutputView,
+    out_b: @mutable [u8],
+    ledger: @mutable |slab|::ExtentLedger,
+    grow_b: @mutable [u8],
+    wit_v: @mutable |slab|::OutputView,
+    wit_b: @mutable [u8],
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    scratch_b: @mutable [u8],
+    core_b: @mutable [u8]
+) -> u64 terminates? {
+    |fir|::set_flat_ir_addr_bytes(ir, |sa_cor|::target_addr_bytes(target));
+    mutable wprog: |tp|::WasmProgramTable;
+    |native|::wasm_begin_program(@mutable wprog, target, artifact_kind);
+    mutable ws: |wasm_lower|::WasmLowerWorkspace;
+    let main_id: u64 = walk_wl(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, mt, 1, 0, ir, cs, @mutable wprog, @mutable ws, body_b);
+    let out_id: u64 = |we|::wasm_finish_and_validate_view_ledger(
+        main_id, prog, cs, @mutable wprog, body_b, data_b,
+        out_v, out_b, ledger, grow_b, scratch_b, core_b, wit_v, wit_b
+    );
+    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    out_id
+
+    machine walk_wl(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace, body_b: @mutable [u8]
+    ) -> u64 terminates? {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step_wl(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, ef, mt, did, main_id, ir, cs, wprog, ws, body_b),
+            _ -> main_id
+        }
+    }
+    machine step_wl(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace, body_b: @mutable [u8]
+    ) -> u64 requires did < 512 terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        let is_m: bool = |driver|::selects_body(prog, did, efid != 0 || enl != 0);
+        let is_entry: bool = is_m && match efid == 0 && enl == 0 {
+            true -> |driver|::is_main_decl_name(src, d.name_start, d.name_len),
+            _ -> |driver|::decl_matches_entry(src, d, efid, ens, enl)
+        };
+        let next_main: u64 = match is_entry { true -> did, _ -> main_id };
+        let ok: bool = match is_m {
+            true -> optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask)
+                && |native|::wasm_admit_and_lower_body_src(src, target, prog, ir, cs, is_entry, wprog, ws, body_b),
+            _ -> true
+        };
+        transition ok {
+            true -> walk_wl(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, ef, mt, did + 1, next_main, ir, cs, wprog, ws, body_b),
+            _ -> 0
+        }
+    }
+}
+
+public machine cli_build_loaded_prog_emit_wasm_view(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    artifact_kind: u8,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    mt: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out_v: @mutable |slab|::OutputView,
+    out_b: @mutable [u8],
+    wit_v: @mutable |slab|::OutputView,
+    wit_b: @mutable [u8]
+) -> u64 terminates? {
+    mutable body_b: [u8; 131072];
+    mutable data_b: [u8; 16384];
+    mutable scratch_b: [u8; 32768];
+    mutable core_b: [u8; 131072];
+    mutable ledger: |slab|::ExtentLedger;
+    mutable grow_dummy: [u8; 1];
+    cli_build_loaded_prog_emit_wasm_view_ledger(
+        src, entry_fid, entry_name_s, entry_name_l, target, artifact_kind, disable_opt_mask,
+        ts, prog, prov, ef, mt, ir, cs,
+        out_v, out_b, @mutable ledger, @mutable grow_dummy[..], wit_v, wit_b,
+        @mutable body_b[..], @mutable data_b[..], @mutable scratch_b[..], @mutable core_b[..]
+    )
+}
+
+machine cli_build_loaded_wasm_outbuf(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    target: u8,
+    disable_opt_mask: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    mt: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> u64 terminates? {
+    mutable ob_init: [u8; 32768];
+    mutable ob_grow: [u8; 131072];
+    mutable wb: [u8; 8192];
+    mutable body_b: [u8; 131072];
+    mutable data_b: [u8; 16384];
+    mutable scratch_b: [u8; 32768];
+    mutable core_b: [u8; 131072];
+    mutable ledger: |slab|::ExtentLedger;
+    mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 32768, 0, 0);
+    mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 8192, 0, 0);
+    let mid: u64 = cli_build_loaded_prog_emit_wasm_view_ledger(
+        src, entry_fid, entry_name_s, entry_name_l, target, |tp|::WASM_KIND_APP,
+        disable_opt_mask, ts, prog, prov, ef, mt, ir, cs,
+        @mutable ov, @mutable ob_init[..], @mutable ledger, @mutable ob_grow[..], @mutable wv, @mutable wb[..],
+        @mutable body_b[..], @mutable data_b[..], @mutable scratch_b[..], @mutable core_b[..]
+    );
+    let ok_cp: bool = |we|::copy_growth_view_to_outbuf(@ov, @ob_init[..], @ob_grow[..], out);
+    match mid > 0 && ok_cp {
+        true -> mid,
+        _ -> 0
     }
 }
 
@@ -2318,11 +2477,28 @@ public machine target_bit(tgt: u8) -> u8 terminates? {
     |sa_cor|::target_bit(tgt)
 }
 
+public machine target_bit16(tgt: u8) -> u16 terminates? {
+    |sa_cor|::target_bit16(tgt)
+}
+
+public machine target_is_wasm(tgt: u8) -> bool terminates? {
+    |sa_cor|::target_is_wasm(tgt)
+}
+
+public machine target_addr_bytes(tgt: u8) -> u8 terminates? {
+    |sa_cor|::target_addr_bytes(tgt)
+}
+
 public const TGT_LINUX_ARM64: u8 = |sa_cor|::TGT_LINUX_ARM64;
 public const TGT_LINUX_X86_64: u8 = |sa_cor|::TGT_LINUX_X86_64;
 public const TGT_MACOS_ARM64: u8 = |sa_cor|::TGT_MACOS_ARM64;
 public const TGT_MACOS_X86_64: u8 = |sa_cor|::TGT_MACOS_X86_64;
 public const TGT_NONE: u8 = |sa_cor|::TGT_NONE;
+public const TGT_WASM32_FREESTANDING: u8 = |sa_cor|::TGT_WASM32_FREESTANDING;
+public const TGT_WASM32_WASI: u8 = |sa_cor|::TGT_WASM32_WASI;
+public const TGT_WASM32_WASI_P2: u8 = |sa_cor|::TGT_WASM32_WASI_P2;
+public const TGT_WASM64_FREESTANDING: u8 = |sa_cor|::TGT_WASM64_FREESTANDING;
+public const TGT_WASM64_WASI: u8 = |sa_cor|::TGT_WASM64_WASI;
 public const TGT_WINDOWS_ARM64: u8 = |sa_cor|::TGT_WINDOWS_ARM64;
 public const TGT_WINDOWS_X86_64: u8 = |sa_cor|::TGT_WINDOWS_X86_64;
 public machine validate_build_target(cfg: @|sa_cor|::BuildConfig, target: u8) -> u8 terminates? {

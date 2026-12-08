@@ -87,16 +87,21 @@ impl PlannedTest {
     ) -> Self {
         let linux = matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64);
         let darwin = matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64);
+        let wasm_private_fs = matches!(
+            target,
+            TargetProfile::Wasm32Wasi | TargetProfile::Wasm64Wasi | TargetProfile::Wasm32WasiP2
+        );
         let windows_host_private_psi = cfg!(windows)
             && matches!(
                 target,
                 TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
             )
             && TargetProfile::host_if_supported() == Some(target);
-        let psi_private_filesystem = linux || darwin || windows_host_private_psi;
+        let psi_private_filesystem = linux || darwin || windows_host_private_psi || wasm_private_fs;
         let psi_missing_adapter = (root.inputs.private_filesystem && !psi_private_filesystem)
             .then_some("the target has no private filesystem adapter");
-        let native_missing_adapter = (root.inputs.private_filesystem && !linux)
+        let native_missing_adapter = (root.inputs.private_filesystem
+            && !(linux || wasm_private_fs))
             .then_some("the target has no private filesystem adapter");
         let psi = Destination {
             policy: root.engines.psi,
@@ -110,7 +115,9 @@ impl PlannedTest {
             (TestExecution::Interpret, _) => None,
             (_, policy) => Some(Destination {
                 policy,
-                unavailable: if TargetProfile::host_if_supported() == Some(target) {
+                unavailable: if TargetProfile::host_if_supported() == Some(target)
+                    || target.is_wasm()
+                {
                     native_missing_adapter
                 } else {
                     Some("its target does not execute on this host")

@@ -1,0 +1,119 @@
+use calling.omg as abi;
+use entry_shapes.omg as shapes;
+use {omega}/language/core/memory/extent.omg as storage;
+
+// WASI Preview 1 enters a 64-bit (`memory64`) WebAssembly module via `_start()`
+// with no parameters and no return value; process exit uses
+// `wasi_snapshot_preview1::proc_exit(code)`. `ProgramStorageEntry` supplies the
+// image and initial-storage `Extent` values from the generated startup bridge.
+boundary trait Wasm64WasiPhysicalEntry {
+    machine enter() reaches none crashes? Trap crashes? Abort;
+}
+
+Wasm64WasiCallingPolicy satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        wasm64_wasi_entry_plan(signature)
+    }
+}
+
+machine wasm64_wasi_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult
+    satisfies |abi|::CallingPolicy::plan
+{
+    transition signature.parameter_count {
+        0 -> physical(signature),
+        2 -> semantic(signature),
+        _ -> reject()
+    }
+
+    machine physical(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        transition signature.has_result {
+            false -> build_physical(),
+            _ -> reject()
+        }
+    }
+
+    machine build_physical() -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan;
+        output.call.parameter_count = 0;
+        output.call.has_result = false;
+        transition { _ -> finish(output) }
+    }
+
+    machine semantic(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        transition signature.has_result {
+            false -> semantic_indices(signature, signature.parameters[0],
+                signature.parameters[1]),
+            _ -> reject()
+        }
+    }
+
+    machine semantic_indices(signature: |abi|::BoundarySignature, image: u64,
+        storage: u64) -> |abi|::BoundaryPlanResult
+    {
+        transition image < 256 && storage < 256
+            && image < signature.shape_count && storage < signature.shape_count
+        {
+            true -> semantic_shapes(signature.shapes[image],
+                signature.shapes[storage], signature),
+            _ -> reject()
+        }
+    }
+
+    machine semantic_shapes(image: |abi|::ValueShape, storage: |abi|::ValueShape,
+        signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult
+    {
+        transition |shapes|::hosted_entry_extent_shape(image, @signature)
+            && |shapes|::hosted_entry_extent_shape(storage, @signature)
+        {
+            true -> build_semantic(),
+            _ -> reject()
+        }
+    }
+
+    machine wasm_extent_value(stack_offset: u64) -> |abi|::ValuePlacement {
+        mutable value: |abi|::ValuePlacement;
+        value.shape.class = |abi|::AbiValueClass::Integer;
+        value.shape.byte_size = 16;
+        value.shape.alignment = 8;
+        value.location_count = 1;
+        value.locations[0] = |abi|::ValueLocation::Stack {
+            stack_byte_offset: stack_offset,
+            value_byte_offset: 0,
+            byte_size: 16,
+            alignment: 8,
+        };
+        value
+    }
+
+    machine build_semantic() -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan;
+        output.call.parameter_count = 2;
+        output.call.parameters[0] = wasm_extent_value(0);
+        output.call.parameters[1] = wasm_extent_value(16);
+        transition { _ -> finish(output) }
+    }
+
+    machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
+        mutable plan: |abi|::BoundaryEntryPlan = output;
+        plan.call.stack_alignment = 16;
+        plan.call.entry_control = |abi|::EntryControl::CallReturn;
+        plan.state.initial_regime = |abi|::MachineRegime::Wasm64Linear;
+        plan.state.permitted_transitive_use.flags = true;
+        plan.state.permitted_transitive_use.instruction_pointer = true;
+        plan.state.permitted_transitive_use.stack_pointer = true;
+        plan.state.permitted_transitive_use.control_state = true;
+        plan.state.stack = |abi|::EntryStack::ProviderSelected;
+        plan.state.preemption = |abi|::Preemption::NotApplicable;
+        |abi|::BoundaryPlanResult::Accepted { plan: plan }
+    }
+
+    machine reject() -> |abi|::BoundaryPlanResult {
+        |abi|::BoundaryPlanResult::Rejected {
+            reason: |abi|::CallingPolicyRejection {
+                reason: "Wasm64WasiApplication requires exact physical or program-storage entry shapes" as + |abi|::Utf8,
+            },
+        }
+    }
+}
+
+boundary trait Wasm64WasiApplication: |storage|::ProgramStorageEntry + Wasm64WasiPhysicalEntry + |abi|::Calling<Wasm64WasiCallingPolicy> {}

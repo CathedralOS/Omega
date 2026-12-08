@@ -99,3 +99,21 @@ A descendant boundary trait may own an inherited requirement's schema while the 
 Import, vtable, and service-table consumers carry the evaluated plan through layout and emission; they cannot reselect it from the target or duplicate its arity in a dispatch recipe. Dispatch-only operands are semantic parameters in the plan, never synthetic operands added by a binding kind. Missing or unrealizable plans reject. Wider scratch slots never redefine foreign scalar types, and insufficient storage rejects.
 
 The evaluated plan is the published promise; backend stages carry it through realization, and emitted code must obey its [machine-state limits](machine_state_evidence.md).
+
+## WebAssembly calling policies and regimes
+
+WebAssembly targets use three compiler-owned boundary calling policies and two linear-memory `MachineRegime` values:
+
+| Calling policy | Target profiles | `MachineRegime` | Entry control |
+| --- | --- | --- | --- |
+| `Wasm32Core` | `wasm32_wasi`, `wasm32_freestanding` | `Wasm32Linear` | `CallReturn` |
+| `Wasm64Core` | `wasm64_wasi`, `wasm64_freestanding` | `Wasm64Linear` | `CallReturn` |
+| `WasmCanonicalAbi` | `wasm32_wasi_p2` | `Wasm32Linear` | `CallReturn` |
+
+`Wasm32Linear` executes against 32-bit linear memory (`Address(32)` shadow-stack pointer in `i32`), and `Wasm64Linear` executes against 64-bit `memory64` linear memory (`Address(64)` shadow-stack pointer in `i64`). Neither regime exposes hardware general-purpose registers, vector register banks, or interrupt state, so `SupervisorCall` and `InterruptReturn` entry controls reject on all WebAssembly targets.
+
+Placement follows the selected policy:
+
+- **Scalars (`Wasm32Core` and `Wasm64Core`):** Integers up to 32 bits pass as Wasm `i32`; 64-bit integers pass as `i64`; `f32` and `f64` pass as Wasm `f32` and `f64`; admitted `v128` vectors pass as `v128`; `address` and `Ptr<T>` pass as `i32` under `Wasm32Linear` and `i64` under `Wasm64Linear`.
+- **Aggregates (`Wasm32Core` and `Wasm64Core`):** Fixed-layout aggregates pass either as explicit flattened core operands/results when permitted by the policy or indirectly via a linear-memory pointer (`i32` or `i64`) backed by caller or shadow-stack storage with checked alignment and borrow/copy custody.
+- **Canonical ABI (`WasmCanonicalAbi`):** Component imports and exports on `wasm32_wasi_p2` lift and lower strings, lists/slices, records, variants, and resource handles under the Component Model Canonical ABI, representing guest buffers in linear memory as `(ptr: i32, len: i32)` pairs allocated through `cabi_realloc` for inbound lifting/lowering.

@@ -259,7 +259,11 @@ mod tests {
         files: impl IntoIterator<Item = (&'static [u8], FileObservation)>,
     ) -> EngineRun {
         Ok(TestObservation {
-            termination: TestTermination::Native(NativeTermination { status, can_exit }),
+            termination: TestTermination::Native(NativeTermination {
+                target: target::TargetProfile::LinuxX64,
+                status,
+                can_exit,
+            }),
             stdout: stdout.to_vec(),
             stderr: stderr.to_vec(),
             files: files
@@ -444,6 +448,7 @@ mod tests {
     #[test]
     fn a_different_visible_exit_status_proves_disagreement() {
         let native = NativeTermination {
+            target: target::TargetProfile::LinuxX64,
             status: ProcessExitObservation::Exited(7),
             can_exit: true,
         };

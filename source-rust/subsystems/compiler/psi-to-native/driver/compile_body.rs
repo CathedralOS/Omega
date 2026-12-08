@@ -117,6 +117,8 @@ pub(crate) fn unimplemented_optimization(
     let target = match architecture {
         target::Architecture::X86_64 => "x86_64",
         target::Architecture::Aarch64 => "arm64",
+        target::Architecture::Wasm32 => "wasm32",
+        target::Architecture::Wasm64 => "wasm64",
     };
     vec![
         diagnostics::Diagnostic::error(format!(

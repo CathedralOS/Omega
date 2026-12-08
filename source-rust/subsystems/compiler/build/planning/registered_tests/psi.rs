@@ -133,6 +133,9 @@ fn prepare_filesystem(
             | TargetProfile::LinuxArm64
             | TargetProfile::MacosArm64
             | TargetProfile::MacosX64
+            | TargetProfile::Wasm32Wasi
+            | TargetProfile::Wasm64Wasi
+            | TargetProfile::Wasm32WasiP2
     ) {
         return Ok((
             TerminalFilesystemDelegation::Private {

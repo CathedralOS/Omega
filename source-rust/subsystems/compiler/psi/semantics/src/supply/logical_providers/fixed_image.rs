@@ -7,7 +7,7 @@ use application_identity::type_identity::encoding::{
 use application_identity::type_identity::vocabulary::{Label, NameForm, OwnerForm};
 use language_core::bundled_files::{BundledFile, core_revision};
 use language_core::sealed_intrinsics::{
-    FixedImageOperation, SealedIntrinsic, SealedIntrinsicCatalog,
+    FixedImageOperation, SealedIntrinsic, SealedIntrinsicCatalog, WasmOperation,
 };
 use semantic_vocabulary::{
     BoundaryRequirementKind, ExternalBindingIdentity, IntegerType, ScalarType,
@@ -48,24 +48,42 @@ pub(super) fn selected<'m>(
                 "a sealed fixed-image supply requires its exact bundled implementation".into(),
             );
         }
-        let Some(TerminalSealedNativeIntrinsic::FixedImage(operation)) = supply.sealed_intrinsic
-        else {
-            return Err(
-                "selected external operation has no admitted logical provider realization".into(),
-            );
+        let operation = match supply.sealed_intrinsic {
+            Some(TerminalSealedNativeIntrinsic::FixedImage(operation)) => {
+                if supply.target.as_deref() != Some(FixedImageOperation::TARGET)
+                    || choice.target != FixedImageOperation::TARGET
+                {
+                    return Err("the selected fixed-image operation requires uefi_x86_64".into());
+                }
+                if matched.is_some() {
+                    return Err(
+                        "chosen provider has competing fixed-image conformances for the same requirement"
+                            .into(),
+                    );
+                }
+                verify_fixed_image_member(module, choice, supply, owner, operation)?;
+                let _ = operation;
+                matched = Some((position, supply));
+                continue;
+            }
+            Some(TerminalSealedNativeIntrinsic::Wasm(operation)) => operation,
+            Some(TerminalSealedNativeIntrinsic::Hosted(_)) => {
+                return Err(
+                    "selected external operation has no admitted logical provider realization"
+                        .into(),
+                );
+            }
+            None => continue,
         };
-        if supply.target.as_deref() != Some(FixedImageOperation::TARGET)
-            || choice.target != FixedImageOperation::TARGET
-        {
-            return Err("the selected fixed-image operation requires uefi_x86_64".into());
+        if supply.target.is_some() || !WasmOperation::is_wasm_target(&choice.target) {
+            return Err("the selected Wasm primitive requires a WebAssembly target".into());
         }
         if matched.is_some() {
             return Err(
-                "chosen provider has competing fixed-image conformances for the same requirement"
-                    .into(),
+                "chosen provider has competing Wasm conformances for the same requirement".into(),
             );
         }
-        verify_fixed_image_member(module, choice, supply, owner, operation)?;
+        verify_wasm_member(module, choice, supply, owner, operation)?;
         matched = Some((position, supply));
     }
     Ok(matched)
@@ -279,4 +297,152 @@ fn storage_transport(
         && crashes
         && boundary.result == BoundaryMachineResult::Unit
         && text(module, declared.result_type)? == "unit")
+}
+
+fn verify_wasm_member(
+    module: &TerminalModule,
+    choice: &TerminalProviderSelection,
+    supply: &ExternalProviderConformance,
+    owner: &terminal_psi::ExternalProviderOwner,
+    operation: WasmOperation,
+) -> Result<(), String> {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    let catalog_path = |intrinsic| {
+        SealedIntrinsicCatalog::exact_declaration(intrinsic)
+            .filter(|member| member.source == BundledFile::CoreWasmPrimitives)
+            .map(|member| member.declaration)
+            .ok_or("Wasm primitive lost its bundled declaration")
+    };
+    let method = catalog_path(SealedIntrinsic::WasmRequirement(operation))?;
+    let member = catalog_path(SealedIntrinsic::WasmRealization(operation))?;
+    let (service, name) = method
+        .rsplit_once("::")
+        .ok_or("Wasm requirement has no owner")?;
+    let (provider, _) = member
+        .split_once("::")
+        .ok_or("Wasm realization has no provider")?;
+    let exact = |path| {
+        compound(
+            NameForm::Nominal,
+            [
+                byte_atom(OwnerForm::ToolchainSource, &core_revision::WASM_PRIMITIVES),
+                atom(Label::Path, path),
+            ],
+        )
+    };
+    let leaf = &supply.realization;
+    let boundary = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| row.identity == supply.requirement_identity)
+        .ok_or("Wasm primitive has no declared requirement")?;
+    let checked = boundary
+        .declaration
+        .as_ref()
+        .ok_or("Wasm requirement has no checked source")?;
+    let declared = &checked.source;
+    let boundary_callable = text(module, boundary.identity)?;
+    let leaf_callable = text(module, leaf.callable)?;
+    let i32_scalar = || -> Result<ScalarType, String> {
+        Ok(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Signed, 32).map_err(|_| "invalid i32")?,
+        ))
+    };
+    let u32_scalar = || -> Result<ScalarType, String> {
+        Ok(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 32).map_err(|_| "invalid u32")?,
+        ))
+    };
+    let i64_scalar = || -> Result<ScalarType, String> {
+        Ok(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Signed, 64).map_err(|_| "invalid i64")?,
+        ))
+    };
+    let u64_scalar = || -> Result<ScalarType, String> {
+        Ok(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| "invalid u64")?,
+        ))
+    };
+    let signature_ok = match operation {
+        WasmOperation::MemoryGrow => {
+            boundary.structural_parameters.is_empty()
+                && boundary.scalar_parameters.len() == 1
+                && boundary.scalar_parameters[0] == u64_scalar()?
+                && boundary.result == BoundaryMachineResult::Scalar(i64_scalar()?.into())
+                && !declared.published_may_block
+        }
+        WasmOperation::AtomicWait32 => {
+            boundary.structural_parameters.len() == 1
+                && boundary.scalar_parameters.len() == 2
+                && boundary.scalar_parameters[0] == u32_scalar()?
+                && boundary.scalar_parameters[1] == i64_scalar()?
+                && boundary.result == BoundaryMachineResult::Scalar(i32_scalar()?.into())
+                && declared.published_may_block
+        }
+        WasmOperation::AtomicWait64 | WasmOperation::AtomicCellWait64 => {
+            boundary.structural_parameters.len() == 1
+                && boundary.scalar_parameters.len() == 2
+                && boundary.scalar_parameters[0] == u64_scalar()?
+                && boundary.scalar_parameters[1] == i64_scalar()?
+                && boundary.result == BoundaryMachineResult::Scalar(i32_scalar()?.into())
+                && declared.published_may_block
+        }
+        WasmOperation::AtomicNotify | WasmOperation::AtomicCellNotify => {
+            boundary.structural_parameters.len() == 1
+                && boundary.scalar_parameters.len() == 1
+                && boundary.scalar_parameters[0] == u32_scalar()?
+                && boundary.result == BoundaryMachineResult::Scalar(i32_scalar()?.into())
+                && !declared.published_may_block
+        }
+    };
+
+    if supply.binding != ExternalBindingIdentity::CompilerIntrinsic
+        || supply.numeric_intrinsic.is_some()
+        || supply.requirement_schema.is_some()
+        || owner.package.is_some()
+        || supply.realization_package.is_some()
+        || supply.requirement_package.is_some()
+        || text(module, choice.schema_declaration)? != format!("toolchain::{service}")
+        || !module.interfaces.services.iter().any(|row| {
+            Some(row.id) == boundary.owning_service
+                && row.identity == choice.schema_application
+                && row.parents.is_empty()
+        })
+        || text(module, owner.identity)? != format!("toolchain::conformance({provider})")
+        || text(module, owner.declaration.identity())? != exact(provider)
+        || text(module, supply.requirement.identity())? != exact(service)
+        || declared.machine != supply.requirement
+        || boundary.owner != supply.requirement
+        || text(module, declared.state.identity())? != exact(method)
+        || declared.callable != boundary.identity
+        || text(module, declared.semantic_declaration)?
+            != format!(
+                "toolchain::{}",
+                callable_declaration_path(method, boundary_callable)
+            )
+        || text(module, leaf.machine.identity())? != exact(member)
+        || text(module, leaf.state.identity())? != exact(&format!("{member}::{name}"))
+        || text(module, leaf.semantic_declaration)?
+            != format!(
+                "toolchain::{}",
+                callable_declaration_path(member, leaf_callable)
+            )
+        || checked.execution != terminal_psi::CheckedBoundaryExecution::Provider
+        || !checked.method_arguments.is_empty()
+        || declared.specialization.is_some()
+        || declared.published_may_suspend
+        || boundary.kind != BoundaryRequirementKind::Trait
+        || boundary.role != terminal_psi::BoundaryDeclarationRole::Callable
+        || boundary.completion != terminal_psi::BoundaryCompletion::NormalReturn
+        || leaf.parameter_types != declared.parameter_types
+        || leaf.result_type != declared.result_type
+        || leaf.specialization.is_some()
+        || leaf.published_may_suspend
+        || leaf.published_may_block != declared.published_may_block
+        || !signature_ok
+    {
+        return Err("Wasm primitive differs from its checked Core member or requirement".into());
+    }
+    Ok(())
 }

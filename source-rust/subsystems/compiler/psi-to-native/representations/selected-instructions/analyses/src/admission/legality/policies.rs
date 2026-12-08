@@ -22,6 +22,11 @@ pub(super) fn all_environment_allocatable_views(
         let owner_name = match environment.target().architecture {
             target::Architecture::X86_64 => "r12",
             target::Architecture::Aarch64 => "x19",
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                return Err(
+                    OptimizedAllocationLegalityCustodyError::MissingFixedActivationOwnerRegister,
+                );
+            }
         };
         let owner = model
             .view_named(owner_name)
@@ -67,6 +72,7 @@ pub(super) fn frameless_leaf_caller_saved_views(
         target::Architecture::Aarch64 => {
             aarch64_preservation_convention_for_target(environment.physical(), environment.target())
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => None,
     }
     .ok_or(OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention)?;
     let caller_saved = convention
@@ -128,6 +134,11 @@ fn active_resident_immediate_u64_multi_use_rematerialization_v1_views(
     let names = match architecture {
         target::Architecture::X86_64 => ["rax", "rcx"],
         target::Architecture::Aarch64 => ["x0", "x1"],
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            return Err(
+                OptimizedAllocationLegalityCustodyError::UnsupportedFramelessLeafConvention,
+            );
+        }
     };
     names
         .into_iter()

@@ -120,6 +120,7 @@ pub(super) fn encode_address_routed(
             .map_err(Error::Aarch64)?;
             selected_encoded_parts!(encoded)
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     let footprint =
         validate_operand_footprint(instruction, machine, &encoded_effects, &reads, &writes)?;
@@ -184,6 +185,7 @@ pub(super) fn encode_scalar(
             .map_err(Error::Aarch64)?;
             selected_encoded_parts!(encoded)
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     let footprint =
         validate_operand_footprint(instruction, machine, &encoded_effects, &reads, &writes)?;

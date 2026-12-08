@@ -133,6 +133,9 @@ fn scoped_foreign_authority(
     if descriptor_mode_import_by_digest(target, locator) {
         return Some(TerminalAuthorityDisposition::from_classes([]));
     }
+    if target.is_wasm() {
+        return wasm_foreign_authority(target, locator, private_filesystem);
+    }
     if private_filesystem {
         if target.imports_through_pe() {
             return private_windows_filesystem_authority(target, locator);
@@ -441,6 +444,384 @@ fn private_windows_filesystem_authority(
     imports
         .iter()
         .find(|entry| entry.target == target && entry.locator == locator)
+        .map(|entry| entry.disposition.clone())
+}
+
+fn wasm_foreign_authority(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+    private_filesystem: bool,
+) -> Option<TerminalAuthorityDisposition> {
+    if !matches!(
+        target,
+        TargetProfile::Wasm32Wasi | TargetProfile::Wasm64Wasi | TargetProfile::Wasm32WasiP2
+    ) {
+        return None;
+    }
+    struct Entry {
+        target: TargetProfile,
+        locator: ForeignLocatorIdentityDigest,
+        requires_private_fs: bool,
+        disposition: TerminalAuthorityDisposition,
+    }
+    static IMPORTS: OnceLock<Vec<Entry>> = OnceLock::new();
+    let imports = IMPORTS.get_or_init(|| {
+        let all_fs = PortableFilesystemAuthorityFacet::ALL.map(Class::from);
+        let p1_rows: &[(&str, &str, bool, &[Class])] = &[
+            (
+                "wasi_snapshot_preview1",
+                "fd_write",
+                false,
+                &[Class::ProcessOutput],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "fd_read",
+                false,
+                &[Class::ProcessInput],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "proc_exit",
+                false,
+                &[Class::ProcessTermination],
+            ),
+            ("wasi_snapshot_preview1", "args_sizes_get", false, &[]),
+            ("wasi_snapshot_preview1", "args_get", false, &[]),
+            ("wasi_snapshot_preview1", "clock_time_get", false, &[]),
+            ("wasi_snapshot_preview1", "poll_oneoff", false, &[]),
+            ("wasi_snapshot_preview1", "path_open", true, &all_fs),
+            (
+                "wasi_snapshot_preview1",
+                "fd_pread",
+                true,
+                &[Class::FilesystemContentRead],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "fd_pwrite",
+                true,
+                &[Class::FilesystemContentWrite],
+            ),
+            ("wasi_snapshot_preview1", "fd_close", true, &[]),
+            ("wasi_snapshot_preview1", "fd_sync", true, &[]),
+            ("wasi_snapshot_preview1", "fd_datasync", true, &[]),
+            (
+                "wasi_snapshot_preview1",
+                "fd_readdir",
+                true,
+                &[Class::DirectoryEnumeration],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "fd_filestat_get",
+                true,
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_filestat_get",
+                true,
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_readlink",
+                true,
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "fd_filestat_set_size",
+                true,
+                &[Class::FilesystemMetadataMutation],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "fd_filestat_set_times",
+                true,
+                &[Class::FilesystemMetadataMutation],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_create_directory",
+                true,
+                &[
+                    Class::FilesystemNamespaceMutation,
+                    Class::FilesystemMetadataMutation,
+                ],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_unlink_file",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_remove_directory",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_rename",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_link",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi_snapshot_preview1",
+                "path_symlink",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+        ];
+        let p2_rows: &[(&str, &str, bool, &[Class])] = &[
+            ("__omega_cabi_mem", "copy_bytes", false, &[]),
+            ("__omega_cabi_mem", "read_u32", false, &[]),
+            (
+                "wasi:cli/stdout@0.2.0",
+                "get-stdout",
+                false,
+                &[Class::ProcessOutput],
+            ),
+            (
+                "wasi:cli/stderr@0.2.0",
+                "get-stderr",
+                false,
+                &[Class::ProcessOutput],
+            ),
+            (
+                "wasi:io/streams@0.2.0",
+                "[method]output-stream.blocking-write-and-flush",
+                false,
+                &[Class::ProcessOutput],
+            ),
+            (
+                "wasi:io/streams@0.2.0",
+                "[resource-drop]output-stream",
+                false,
+                &[Class::ProcessOutput],
+            ),
+            (
+                "wasi:cli/stdin@0.2.0",
+                "get-stdin",
+                false,
+                &[Class::ProcessInput],
+            ),
+            (
+                "wasi:io/streams@0.2.0",
+                "[method]input-stream.blocking-read",
+                false,
+                &[Class::ProcessInput],
+            ),
+            (
+                "wasi:io/streams@0.2.0",
+                "[resource-drop]input-stream",
+                false,
+                &[Class::ProcessInput],
+            ),
+            (
+                "wasi:cli/exit@0.2.0",
+                "exit",
+                false,
+                &[Class::ProcessTermination],
+            ),
+            ("wasi:cli/environment@0.2.0", "get-arguments", false, &[]),
+            ("wasi:clocks/monotonic-clock@0.2.0", "now", false, &[]),
+            (
+                "wasi:clocks/monotonic-clock@0.2.0",
+                "subscribe-duration",
+                false,
+                &[],
+            ),
+            ("wasi:clocks/wall-clock@0.2.0", "now", false, &[]),
+            ("wasi:io/poll@0.2.0", "[method]pollable.block", false, &[]),
+            ("wasi:io/poll@0.2.0", "[resource-drop]pollable", false, &[]),
+            ("wasi:io/error@0.2.0", "[resource-drop]error", false, &[]),
+            (
+                "wasi:filesystem/preopens@0.2.0",
+                "get-directories",
+                true,
+                &[],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[resource-drop]descriptor",
+                true,
+                &[],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[resource-drop]directory-entry-stream",
+                true,
+                &[],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.sync",
+                true,
+                &[],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.sync-data",
+                true,
+                &[],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.open-at",
+                true,
+                &all_fs,
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.read",
+                true,
+                &[Class::FilesystemContentRead],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.write",
+                true,
+                &[Class::FilesystemContentWrite],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.read-directory",
+                true,
+                &[Class::DirectoryEnumeration],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]directory-entry-stream.read-directory-entry",
+                true,
+                &[Class::DirectoryEnumeration],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.stat",
+                true,
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.stat-at",
+                true,
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.readlink-at",
+                true,
+                &[Class::FilesystemMetadataQuery],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.set-size",
+                true,
+                &[Class::FilesystemMetadataMutation],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.set-times",
+                true,
+                &[Class::FilesystemMetadataMutation],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.create-directory-at",
+                true,
+                &[
+                    Class::FilesystemNamespaceMutation,
+                    Class::FilesystemMetadataMutation,
+                ],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.link-at",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.remove-directory-at",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.rename-at",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.symlink-at",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+            (
+                "wasi:filesystem/types@0.2.0",
+                "[method]descriptor.unlink-file-at",
+                true,
+                &[Class::FilesystemNamespaceMutation],
+            ),
+        ];
+
+        let mut entries = Vec::new();
+        for profile in [TargetProfile::Wasm32Wasi, TargetProfile::Wasm64Wasi] {
+            for &(module, name, requires_private_fs, classes) in p1_rows {
+                let normalized = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::WasmImport {
+                        module: module.as_bytes().to_vec(),
+                        name: name.as_bytes().to_vec(),
+                    },
+                    profile,
+                )
+                .expect("confined WASI Preview 1 locator");
+                entries.push(Entry {
+                    target: profile,
+                    locator: normalized.identity_digest(),
+                    requires_private_fs,
+                    disposition: TerminalAuthorityDisposition::from_classes(
+                        classes.iter().copied(),
+                    ),
+                });
+            }
+        }
+        for &(module, name, requires_private_fs, classes) in p2_rows {
+            let normalized = target::normalize_foreign_locator(
+                ForeignLocatorCandidate::WasmImport {
+                    module: module.as_bytes().to_vec(),
+                    name: name.as_bytes().to_vec(),
+                },
+                TargetProfile::Wasm32WasiP2,
+            )
+            .expect("confined WASI Preview 2 locator");
+            entries.push(Entry {
+                target: TargetProfile::Wasm32WasiP2,
+                locator: normalized.identity_digest(),
+                requires_private_fs,
+                disposition: TerminalAuthorityDisposition::from_classes(classes.iter().copied()),
+            });
+        }
+        entries
+    });
+    imports
+        .iter()
+        .find(|entry| {
+            entry.target == target
+                && entry.locator == locator
+                && (!entry.requires_private_fs || private_filesystem)
+        })
         .map(|entry| entry.disposition.clone())
 }
 

@@ -33,9 +33,13 @@ pub(super) fn lower_roster_closure(
     roster: SourceCompilationRoster,
     typed: &PreparedTypedTrees,
 ) -> Result<LoweredRosterClosure<'_>, Vec<Diagnostic>> {
+    let address_type = roster.address_model.as_ref().map_or_else(
+        semantic_vocabulary::IntegerType::supported_address_representation,
+        |model| model.carrier.as_checking(),
+    );
     let prepared = {
         let calling = roster.normalization.calling.borrow(typed.trees());
-        crate::compilation::prepare_closure(
+        crate::compilation::prepare_closure_with_address_type(
             typed,
             Compilation {
                 declaration_metadata: &roster.declaration_metadata,
@@ -49,6 +53,7 @@ pub(super) fn lower_roster_closure(
                 providers: roster.normalization.providers(typed.trees()),
             },
             terminal_codec::TerminalPublication::Portable,
+            address_type,
         )?
     };
     Ok(LoweredRosterClosure {

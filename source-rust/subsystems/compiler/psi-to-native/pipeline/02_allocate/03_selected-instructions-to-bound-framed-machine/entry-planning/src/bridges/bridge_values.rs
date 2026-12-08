@@ -326,6 +326,7 @@ impl Encoding {
                 // Scalar transfers can form the exact byte address in the reserved scratch.
                 // The full-width vector transfer still requires a naturally aligned slot.
                 Architecture::Aarch64 => size == 16 && !offset.is_multiple_of(u32::from(size)),
+                Architecture::Wasm32 | Architecture::Wasm64 => true,
             }
         {
             return Err(Error::Encoding);

@@ -1,0 +1,4 @@
+// The `wasm32_freestanding` system target definition (standalone 32-bit
+// WebAssembly module with zero ambient imports; checked implementations live
+// under `system/targets/wasm32_freestanding/`). Target filtering keeps
+// non-selected implementations inert.

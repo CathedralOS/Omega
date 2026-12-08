@@ -130,6 +130,9 @@ pub(super) fn collect_from(
             let decoded = match body.target.architecture {
                 target::Architecture::X86_64 => target_x86_64::decode_x86_64_generated_entry(bytes, None),
                 target::Architecture::Aarch64 => target_aarch64::decode_aarch64_generated_entry(bytes, None),
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                    return Err(Error::Unsupported("WebAssembly has no generated machine entry"));
+                }
             }.map_err(|reason| Error::NativeEntryBridge(physical_recipes::native_entry_bridge::NativeEntryBridgeError::GeneratedEntryEffects(reason)))?;
             generated_effects = generated_effects.compose(&decoded.effects);
         }
@@ -427,6 +430,11 @@ fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffect
             &target_aarch64::ORDINARY_DIRECT_CALL_BYTES,
             Some(0),
         ),
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            return Err(Error::Unsupported(
+                "WebAssembly has no machine direct call template",
+            ));
+        }
     }
     .map_err(|reason| {
         Error::NativeEntryBridge(

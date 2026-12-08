@@ -574,6 +574,9 @@ mod entry_tests {
                     &bridge.bytes()[offset - 1..offset + 4],
                     &isa_x86_64::ORDINARY_DIRECT_CALL_BYTES
                 ),
+                Architecture::Wasm32 | Architecture::Wasm64 => {
+                    unreachable!("native entry bridge test targets X86_64/Aarch64 ISAs")
+                }
             }
         }
     }

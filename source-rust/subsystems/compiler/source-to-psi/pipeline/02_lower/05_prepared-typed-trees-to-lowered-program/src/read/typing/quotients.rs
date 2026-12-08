@@ -285,7 +285,7 @@ impl<'t> Program<'t> {
         let body = self.mathematical_predicate_definition(
             id,
             index,
-            crate::read::logical::MathematicalAddressContext::Ordinary,
+            self.mathematical_address_context(),
             &[],
         )?;
         let parameters = typed.mathematical_parameters(relation.parameters);

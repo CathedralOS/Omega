@@ -66,9 +66,14 @@ pub(crate) fn settle<'a>(
                 | target::TargetProfile::MacosX64
                 | target::TargetProfile::WindowsX64
                 | target::TargetProfile::WindowsArm64
+                | target::TargetProfile::Wasm32Wasi
+                | target::TargetProfile::Wasm32Freestanding
+                | target::TargetProfile::Wasm32WasiP2
+                | target::TargetProfile::Wasm64Wasi
+                | target::TargetProfile::Wasm64Freestanding
         ) {
             return Err(fail(
-                "caller-funded activation transfer requires a hosted x86-64 or AArch64 target",
+                "caller-funded activation transfer requires a hosted x86-64, AArch64, or WebAssembly target",
             ));
         }
         let geometry = match geometry.as_ref() {
@@ -80,12 +85,22 @@ pub(crate) fn settle<'a>(
                 })?,
             ),
         };
-        let signature = signature(decl, geometry).map_err(fail)?;
+        let pointer_size = u32::try_from(profile.native_target().pointer_size)
+            .map_err(|_| fail("target pointer size exceeds u32"))?;
+        let signature = signature(decl, geometry, pointer_size).map_err(fail)?;
         let policy_abi = CallingPolicy::native_for_target(profile.native_target());
         let plan =
             calling_conventions::evaluate_ordinary_boundary_entry_plan(policy_abi, &signature)
                 .map_err(|_| fail("activation call has no ordinary target ABI transport"))?;
-        let action = action(input.module(), decl, operation, &signature, geometry).map_err(fail)?;
+        let action = action(
+            input.module(),
+            decl,
+            operation,
+            &signature,
+            geometry,
+            pointer_size,
+        )
+        .map_err(fail)?;
         let mechanism =
             native_intrinsics::CompilerIntrinsicExecutionIdentity::FixedActivation(operation);
         policy
@@ -120,6 +135,7 @@ pub(crate) fn settle<'a>(
 fn signature(
     boundary: &BoundaryMachineDeclaration,
     geometry: &NativeGeometry<'_>,
+    pointer_size: u32,
 ) -> Result<CallSignature, &'static str> {
     let mut scalars = boundary.scalar_parameters.iter();
     let mut structures = boundary.structural_parameters.iter();
@@ -142,7 +158,8 @@ fn signature(
                     } else if s.access != terminal_psi::StructuralAccess::Owned {
                         // Foreign calls pass non-byte-descriptor borrows as raw pointer
                         // words (`ParameterLane::Foreign`), not `BorrowedReference`.
-                        Some(ValueShape::integer(8, 8))
+                        let pointer_align = u16::try_from(pointer_size).ok()?;
+                        Some(ValueShape::integer(pointer_size, pointer_align))
                     } else {
                         structural_parameter_shape(
                             s.structural_type,
@@ -179,7 +196,9 @@ fn action(
     operation: ActivationOperation,
     sig: &CallSignature,
     geometry: &NativeGeometry<'_>,
+    pointer_size: u32,
 ) -> Result<FixedActivationAction, &'static str> {
+    let scalar_ref_layout = runtime_abi::ScalarReferenceLayout::for_pointer_width(pointer_size);
     let tag = |root| {
         let layout = geometry
             .sum_layout(root)
@@ -206,12 +225,12 @@ fn action(
             .find(|f| f.id == id && !f.relevance.is_erased())
             .ok_or("activation role has no checked anchor field")?;
         let mut location = field_at(geometry, root, field, 0)?;
-        if location.bytes == runtime_abi::ScalarReferenceLayout::NATIVE.byte_size {
+        if location.bytes == scalar_ref_layout.byte_size {
             location.offset = location
                 .offset
-                .checked_add(runtime_abi::ScalarReferenceLayout::NATIVE.address_byte_offset)
+                .checked_add(scalar_ref_layout.address_byte_offset)
                 .ok_or("activation anchor address overflows field offset")?;
-            location.bytes = runtime_abi::ScalarReferenceLayout::NATIVE.address_byte_size;
+            location.bytes = scalar_ref_layout.address_byte_size;
         }
         Ok(location)
     };

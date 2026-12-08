@@ -159,7 +159,8 @@ pub(crate) fn prepare_witness<'source>(
         },
         None => BodyScope::All,
     };
-    let mut prepared = finish_reading_into(
+    let mut retry_without_stubs = false;
+    let result = finish_reading_into(
         program,
         Some(entry),
         bodies,
@@ -169,7 +170,23 @@ pub(crate) fn prepare_witness<'source>(
         &mut Vec::new(),
         parallel_machines,
         scope,
-    )?;
+        summaries.is_some().then_some(&mut retry_without_stubs),
+    );
+    if retry_without_stubs {
+        return prepare_witness(
+            typed,
+            declaring_trait,
+            requirement,
+            arguments,
+            implementation,
+            expected,
+            WitnessInputs {
+                callee_summaries: None,
+                ..inputs
+            },
+        );
+    }
+    let mut prepared = result?;
     // A callee summary describes its operational envelope and write ceiling.
     // Checking which caller may access a governed path also needs the actual
     // reads and writes in its callees. Only rebuild witnesses that used a

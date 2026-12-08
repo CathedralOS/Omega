@@ -135,7 +135,10 @@ impl TerminalClockEnvironment {
         }
     }
 
-    fn wait(&mut self, nanoseconds: u64) -> Result<(), TerminalEffectRejection> {
+    pub(in crate::execution::host_imports) fn wait(
+        &mut self,
+        nanoseconds: u64,
+    ) -> Result<(), TerminalEffectRejection> {
         match self {
             Self::Snapshot(snapshot) => *snapshot = snapshot.advanced(nanoseconds)?,
             Self::Host => std::thread::sleep(std::time::Duration::from_nanos(nanoseconds)),
@@ -157,7 +160,7 @@ impl TerminalClockEnvironment {
         matches!(self, Self::Host | Self::HostWithin { .. })
     }
 
-    const fn serves_contained_execution(&self) -> bool {
+    pub(in crate::execution::host_imports) const fn serves_contained_execution(&self) -> bool {
         matches!(self, Self::Snapshot(_) | Self::HostWithin { .. })
     }
 }

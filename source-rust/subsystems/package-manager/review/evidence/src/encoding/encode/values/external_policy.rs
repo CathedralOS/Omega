@@ -145,6 +145,11 @@ pub(crate) fn encode_locator(
             encoder.field("install_name", |encoder| encoder.bytes(install_name))?;
             encoder.field("symbol", |encoder| encoder.bytes(symbol))?;
         }
+        PackageReviewForeignLocator::WasmImport { module, name } => {
+            encoder.tag("wasm_import", 4);
+            encoder.field("module", |encoder| encoder.bytes(module))?;
+            encoder.field("name", |encoder| encoder.bytes(name))?;
+        }
     }
     Ok(())
 }

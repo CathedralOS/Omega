@@ -5,6 +5,7 @@ mod observation;
 mod plan;
 mod psi;
 mod result;
+pub mod wasm;
 
 use super::super::ProductStage;
 use compiler::{Artifact, CompileRequest, Program};
@@ -137,6 +138,9 @@ fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Optio
                 | TargetProfile::MacosX64
                 | TargetProfile::WindowsX64
                 | TargetProfile::WindowsArm64
+                | TargetProfile::Wasm32Wasi
+                | TargetProfile::Wasm64Wasi
+                | TargetProfile::Wasm32WasiP2
         )
         .then_some(&[])
     })

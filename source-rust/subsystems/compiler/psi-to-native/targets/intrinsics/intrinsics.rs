@@ -15,6 +15,10 @@ pub enum CompilerIntrinsicExecutionIdentity {
     HostedWriteByteI32,
     HostedReadByte,
     ProgramImageRetainedSuffixStart,
+    WasmMemoryGrow,
+    WasmAtomicWait32,
+    WasmAtomicWait64,
+    WasmAtomicNotify,
     ProgramStorageEntry,
     AccessLifecycle(terminal_psi::TerminalAccessLifecycleOperation),
     EmptyRunRelease,
@@ -228,6 +232,10 @@ enum IntrinsicTag {
     RunSlice = 21,
     ByteRun = 22,
     ZeroedRun = 23,
+    WasmMemoryGrow = 24,
+    WasmAtomicWait32 = 25,
+    WasmAtomicWait64 = 26,
+    WasmAtomicNotify = 27,
 }
 
 pub fn compiler_intrinsic_execution_identity_bytes(
@@ -255,6 +263,10 @@ pub fn compiler_intrinsic_execution_identity_bytes(
         Execution::HostedWriteByteI32 => IntrinsicTag::HostedWriteByteI32,
         Execution::HostedReadByte => IntrinsicTag::HostedReadByte,
         Execution::ProgramImageRetainedSuffixStart => IntrinsicTag::ProgramImageRetainedSuffixStart,
+        Execution::WasmMemoryGrow => IntrinsicTag::WasmMemoryGrow,
+        Execution::WasmAtomicWait32 => IntrinsicTag::WasmAtomicWait32,
+        Execution::WasmAtomicWait64 => IntrinsicTag::WasmAtomicWait64,
+        Execution::WasmAtomicNotify => IntrinsicTag::WasmAtomicNotify,
         Execution::ProgramStorageEntry => IntrinsicTag::ProgramStorageEntry,
         Execution::EmptyRunRelease => IntrinsicTag::EmptyRunRelease,
         Execution::RunPartition(operation) => {

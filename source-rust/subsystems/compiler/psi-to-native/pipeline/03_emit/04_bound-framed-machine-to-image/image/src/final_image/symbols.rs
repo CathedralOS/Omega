@@ -11,11 +11,15 @@ pub fn final_image_symbol_digest(image: &FinalImage) -> FinalImageSymbolDigest {
     digest.byte(match image.target.architecture {
         target::Architecture::Aarch64 => 1,
         target::Architecture::X86_64 => 2,
+        target::Architecture::Wasm32 => 3,
+        target::Architecture::Wasm64 => 4,
     });
     digest.byte(match image.target.object_format {
         target::ObjectFormat::Elf => 1,
         target::ObjectFormat::MachO => 2,
         target::ObjectFormat::Coff => 3,
+        target::ObjectFormat::WasmModule => 4,
+        target::ObjectFormat::WasmComponent => 5,
     });
     digest.u64(image.target.pointer_size as u64);
     digest.u64(image.target.pointer_alignment as u64);

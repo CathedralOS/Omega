@@ -232,6 +232,7 @@ impl Worker {
             target::ObjectFormat::Elf => "so",
             target::ObjectFormat::MachO => "dylib",
             target::ObjectFormat::Coff => "dll",
+            target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => "wasm",
         };
         let path = self
             .directory

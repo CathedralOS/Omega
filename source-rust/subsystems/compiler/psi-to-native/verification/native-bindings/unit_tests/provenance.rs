@@ -20,16 +20,16 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         Block, BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
         BoundaryMachineResult, BoundaryParameterKind, CheckedBoundaryCallable,
         CheckedBoundaryExecution, CheckedMachineDeclaration, MachineContract,
-        NominalDeclarationIdentity, Operation, OperationKind, OperationResult,
-        StructuralAccess, StructuralArgument, StructuralDomainAccessPlan,
-        StructuralDomainDeclaration, StructuralEstablishmentRoute, StructuralFieldDeclaration,
-        StructuralFieldType, StructuralMultiplicity, StructuralOperationResult,
-        StructuralParameterDeclaration, StructuralRecordStorage, StructuralTypeDeclaration,
-        StructuralTypeShape, TerminalAccessLifecycleExecution,
-        TerminalAccessLifecycleOperation, TerminalAccessLifecyclePlan, TerminalAccessOwner,
-        TerminalAccessStorage, TerminalIdentityIndex, TerminalIdentityTableBuilder,
-        TerminalMachine, TerminalMachineResult, TerminalModule, TerminalProgramEntryContract,
-        TerminalServiceSchema, Terminator,
+        NominalDeclarationIdentity, Operation, OperationKind, OperationResult, StructuralAccess,
+        StructuralArgument, StructuralDomainAccessPlan, StructuralDomainDeclaration,
+        StructuralEstablishmentRoute, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralOperationResult, StructuralParameterDeclaration,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalAccessLifecycleExecution, TerminalAccessLifecycleOperation,
+        TerminalAccessLifecyclePlan, TerminalAccessOwner, TerminalAccessStorage,
+        TerminalIdentityIndex, TerminalIdentityTableBuilder, TerminalMachine,
+        TerminalMachineResult, TerminalModule, TerminalProgramEntryContract, TerminalServiceSchema,
+        Terminator,
     };
 
     let profile = TargetProfile::from_canonical_target_name("linux_x86_64").unwrap();
@@ -137,8 +137,8 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
         EvaluatedFunctionField::from_retained_evidence(profile, Box::new(selector), receipt)
             .unwrap();
 
-    let make_param = |structural_type, qualifications: Vec<StructuralDomainId>| {
-        StructuralParameterDeclaration {
+    let make_param =
+        |structural_type, qualifications: Vec<StructuralDomainId>| StructuralParameterDeclaration {
             place: PlaceId::new(1).unwrap(),
             position: 0,
             structural_type,
@@ -147,8 +147,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             qualifications,
             projected_qualifications: Vec::new(),
             additional_input_qualifications: Vec::new(),
-        }
-    };
+        };
     let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
         machine: NominalDeclarationIdentity::new(name),
         state: NominalDeclarationIdentity::new(name),
@@ -504,12 +503,10 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             subject_identity: boot_table_name,
             content_projection: None,
             byte_predicate: None,
-            establishment_routes: Some(vec![
-                StructuralEstablishmentRoute::BoundaryRequirement {
-                    declaration: NominalDeclarationIdentity::new(view_req_name),
-                    requirement_identity: view_req_name,
-                },
-            ]),
+            establishment_routes: Some(vec![StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: NominalDeclarationIdentity::new(view_req_name),
+                requirement_identity: view_req_name,
+            }]),
             access_policy: None,
         },
         StructuralDomainDeclaration {
@@ -605,14 +602,8 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
 
     // Positive 1: view_extent over Extent in Granted & BootServicesExtent
     // issued from the entry-supplied EfiSystemTable::Firmware passes.
-    function_field::check_table_issuers(
-        &base,
-        &op_boundary,
-        &evaluated,
-        &empty_retained,
-        profile,
-    )
-    .unwrap();
+    function_field::check_table_issuers(&base, &op_boundary, &evaluated, &empty_retained, profile)
+        .unwrap();
 
     // Negative 1: unrelated extent (dropping BootServicesExtent leaves only
     // Extent::Granted, whose route is forge_unrelated_extent over PlainRecord).
@@ -794,8 +785,8 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
     use semantic_vocabulary::{
         AuthoredRecordStorage, BlockId, BoundaryCompletion, BoundaryMachineId,
         BoundaryRequirementKind, ContentPlaceVersion, DomainSemanticId, FieldInfoDescription,
-        FunctionFieldBinding, IntegerType, MachineId, OperationId, ParameterDescription,
-        PlaceId, ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId,
+        FunctionFieldBinding, IntegerType, MachineId, OperationId, ParameterDescription, PlaceId,
+        ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId,
     };
     use service_surface::ServiceSurface;
     use terminal_psi::{
@@ -944,55 +935,51 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         published_may_block: false,
         specialization: None,
     };
-    let make_boundary =
-        |id: BoundaryMachineId,
-         name: TerminalIdentityIndex,
-         structural_parameters: Vec<StructuralParameterDeclaration>,
-         result: BoundaryMachineResult,
-         membership_ensures: Vec<RuntimeDomainMembership>| {
-            BoundaryMachineDeclaration {
-                id,
-                declaration: Some(CheckedBoundaryCallable {
-                    source: make_checked_decl(name),
-                    service_declaration: [2; 32],
-                    execution: CheckedBoundaryExecution::Provider,
-                    method_arguments: Vec::new(),
-                }),
-                numeric_intrinsic: None,
-                role: BoundaryDeclarationRole::Callable,
-                kind: BoundaryRequirementKind::Trait,
-                completion: BoundaryCompletion::NormalReturn,
-                unconditional_termination: true,
-                identity: name,
-                owner: NominalDeclarationIdentity::new(name),
-                attachment: None,
-                parameter_order: vec![
-                    BoundaryParameterKind::Structural;
-                    structural_parameters.len()
-                ],
-                scalar_parameters: Vec::new(),
-                crash_routes: Vec::new(),
-                structural_parameters,
-                result,
-                result_reference_regions: Vec::new(),
-                result_lifetimes: None,
-                requires: Vec::new(),
-                normal_qualifications: Vec::new(),
-                scalar_domain_requirements: Vec::new(),
-                membership_requires: Vec::new(),
-                membership_ensures,
-                scalar_requires: Vec::new(),
-                scalar_ensures: Vec::new(),
-                reference_outputs: Vec::new(),
-                program_local_root_introductions: Vec::new(),
-                content_guarantees: Vec::new(),
-                fixed_service_reach: Vec::new(),
-                service_reach_is_installation_bound: false,
-                owning_service: None,
-                published_service_ceiling: Vec::new(),
-                published_synchronous_entries: Vec::new(),
-            }
-        };
+    let make_boundary = |id: BoundaryMachineId,
+                         name: TerminalIdentityIndex,
+                         structural_parameters: Vec<StructuralParameterDeclaration>,
+                         result: BoundaryMachineResult,
+                         membership_ensures: Vec<RuntimeDomainMembership>| {
+        BoundaryMachineDeclaration {
+            id,
+            declaration: Some(CheckedBoundaryCallable {
+                source: make_checked_decl(name),
+                service_declaration: [2; 32],
+                execution: CheckedBoundaryExecution::Provider,
+                method_arguments: Vec::new(),
+            }),
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity: name,
+            owner: NominalDeclarationIdentity::new(name),
+            attachment: None,
+            parameter_order: vec![BoundaryParameterKind::Structural; structural_parameters.len()],
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters,
+            result,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures,
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    };
     let make_machine = |id: MachineId,
                         name: TerminalIdentityIndex,
                         structural_parameters: Vec<StructuralParameterDeclaration>,
@@ -1014,10 +1001,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
             declaration: Some(make_checked_decl(name)),
             selected_application: None,
             parameters: Vec::new(),
-            parameter_order: vec![
-                BoundaryParameterKind::Structural;
-                structural_parameters.len()
-            ],
+            parameter_order: vec![BoundaryParameterKind::Structural; structural_parameters.len()],
             structural_parameters,
             result: TerminalMachineResult::Unit,
             result_lifetimes: None,

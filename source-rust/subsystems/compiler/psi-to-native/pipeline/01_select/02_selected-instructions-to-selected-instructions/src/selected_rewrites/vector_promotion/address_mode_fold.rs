@@ -173,6 +173,7 @@ pub(super) fn fold_load_store_addressing_modes(
                         || (allow_unscaled_255 && combined <= 255)
                 }
                 target::Architecture::X86_64 => combined <= i32::MAX as u32,
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
             }
         };
 

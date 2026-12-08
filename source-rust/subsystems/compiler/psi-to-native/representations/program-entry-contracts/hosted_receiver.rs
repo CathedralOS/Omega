@@ -1,7 +1,7 @@
 //! Join a hosted receiver's sealed semantic entry and private RAM to its physical ABI.
+use crate::issuer::ProgramEntryContractIssuer;
 use crate::{ProgramEntryPhysicalContractPlan, SelectedProgramEntrySignature};
 use diagnostics::Diagnostic;
-use crate::issuer::ProgramEntryContractIssuer;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedHostedReceiver {
@@ -56,6 +56,7 @@ fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContrac
         LINUX_X86_64_ADDRESS_TYPE_IDENTITY, LINUX_X86_64_I32_TYPE_IDENTITY,
         MACOS_ARM64_ADDRESS_TYPE_IDENTITY, MACOS_ARM64_I32_TYPE_IDENTITY,
         MACOS_X86_64_ADDRESS_TYPE_IDENTITY, MACOS_X86_64_I32_TYPE_IDENTITY,
+        WASM_UNIT_RESULT_TYPE_IDENTITY, WASM32_WASI_P2_I32_TYPE_IDENTITY,
         WINDOWS_ARM64_U32_TYPE_IDENTITY, WINDOWS_X86_64_U32_TYPE_IDENTITY,
     };
     Some(if target == target::NativeTarget::macos_arm64() {
@@ -103,6 +104,36 @@ fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContrac
             profile: target::TargetProfile::WindowsArm64,
             parameter_type_identities: &[],
             result_type_identity: WINDOWS_ARM64_U32_TYPE_IDENTITY,
+        }
+    } else if target == target::NativeTarget::wasm32_wasi() {
+        PhysicalContractRow {
+            profile: target::TargetProfile::Wasm32Wasi,
+            parameter_type_identities: &[],
+            result_type_identity: WASM_UNIT_RESULT_TYPE_IDENTITY,
+        }
+    } else if target == target::NativeTarget::wasm32_freestanding() {
+        PhysicalContractRow {
+            profile: target::TargetProfile::Wasm32Freestanding,
+            parameter_type_identities: &[],
+            result_type_identity: WASM_UNIT_RESULT_TYPE_IDENTITY,
+        }
+    } else if target == target::NativeTarget::wasm32_wasi_p2() {
+        PhysicalContractRow {
+            profile: target::TargetProfile::Wasm32WasiP2,
+            parameter_type_identities: &[],
+            result_type_identity: WASM32_WASI_P2_I32_TYPE_IDENTITY,
+        }
+    } else if target == target::NativeTarget::wasm64_wasi() {
+        PhysicalContractRow {
+            profile: target::TargetProfile::Wasm64Wasi,
+            parameter_type_identities: &[],
+            result_type_identity: WASM_UNIT_RESULT_TYPE_IDENTITY,
+        }
+    } else if target == target::NativeTarget::wasm64_freestanding() {
+        PhysicalContractRow {
+            profile: target::TargetProfile::Wasm64Freestanding,
+            parameter_type_identities: &[],
+            result_type_identity: WASM_UNIT_RESULT_TYPE_IDENTITY,
         }
     } else {
         return None;

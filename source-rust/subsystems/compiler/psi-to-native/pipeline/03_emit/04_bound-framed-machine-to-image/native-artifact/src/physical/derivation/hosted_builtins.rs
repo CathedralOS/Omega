@@ -39,7 +39,7 @@ enum HostedScalarArgumentForm {
     Absent,
     Immediate {
         scalar: fn() -> ScalarType,
-        destination: fn(Architecture) -> MachineRegister,
+        destination: fn(Architecture) -> Option<MachineRegister>,
     },
     RuntimeScalar {
         source: Option<fn(&InternalUnitScalarArgumentSourceRecord) -> bool>,
@@ -110,10 +110,11 @@ fn i32_scalar() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).expect("i32 is valid"))
 }
 
-fn process_exit_argument_destination(architecture: Architecture) -> MachineRegister {
+fn process_exit_argument_destination(architecture: Architecture) -> Option<MachineRegister> {
     match architecture {
-        Architecture::X86_64 => MachineRegister::X86Rdi,
-        Architecture::Aarch64 => MachineRegister::Aarch64X(0),
+        Architecture::X86_64 => Some(MachineRegister::X86Rdi),
+        Architecture::Aarch64 => Some(MachineRegister::Aarch64X(0)),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 
@@ -179,6 +180,9 @@ fn read_byte_result(
                 (13 + reach) * 4
             }
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err("WebAssembly does not support native hosted read-byte lowering");
+        }
     };
     Ok(Some(ReadByteResult {
         home: result.home_byte_offset,
@@ -220,7 +224,7 @@ fn bind_scalar_form(
             ([argument], [])
                 if argument.scalar_type == scalar()
                     && signed_immediate_fits_declared(argument.immediate, argument.scalar_type)
-                    && argument.destination == destination(architecture) =>
+                    && Some(argument.destination) == destination(architecture) =>
             {
                 Some(Some(CompilerBuiltinScalarArgument::Immediate(*argument)))
             }
@@ -322,6 +326,7 @@ pub(super) fn derive_hosted_builtin_child(
                         machine_bytes,
                     )
                 }
+                Architecture::Wasm32 | Architecture::Wasm64 => None,
             };
             home != Some(expected.home)
         })

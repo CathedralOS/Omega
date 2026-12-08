@@ -28,7 +28,7 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 use super::UnclassifiedTerminalMechanism;
 
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 68;
+    let mut count = 72;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -55,6 +55,10 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     mechanisms.push(CompilerIntrinsicExecutionIdentity::HostedWriteByteI32);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::HostedReadByte);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmMemoryGrow);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicWait32);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicWait64);
+    mechanisms.push(CompilerIntrinsicExecutionIdentity::WasmAtomicNotify);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::ProgramStorageEntry);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::EmptyRunRelease);
     use language_core::sealed_intrinsics::RunPartitionOperation as PartitionOp;
@@ -169,6 +173,10 @@ pub(super) fn classify_compiler_intrinsic(
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
         | CompilerIntrinsicExecutionIdentity::AccessLifecycle(_)
         | CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
+        | CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
+        | CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
         | CompilerIntrinsicExecutionIdentity::AccessorScalarAccess { .. } => empty_disposition(),
         CompilerIntrinsicExecutionIdentity::HostedExitProcessI32 => {
             disposition([TerminalAuthorityClass::ProcessTermination])
