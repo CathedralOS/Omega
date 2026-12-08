@@ -31,6 +31,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedAbsI32x4
             | Semantic::PackedSqrtF32x4
             | Semantic::PackedSqrtF64x2
+            | Semantic::PackedConvertI32x4ToF32x4
+            | Semantic::PackedConvertF32x4ToI32x4Saturating
             | Semantic::PackedAddU32x4
             | Semantic::PackedUdotU8x16ToU32x4
             | Semantic::PackedBitXorU64x2
@@ -378,6 +380,8 @@ pub(super) fn declaration(
         | Semantic::PackedAbsI32x4
         | Semantic::PackedSqrtF32x4
         | Semantic::PackedSqrtF64x2
+        | Semantic::PackedConvertI32x4ToF32x4
+        | Semantic::PackedConvertF32x4ToI32x4Saturating
         | Semantic::PackedDeinterleave3U8x16
         | Semantic::PackedInterleave3U8x16
         | Semantic::PackedDeinterleave4U8x16
@@ -392,8 +396,11 @@ pub(super) fn declaration(
                 destination_pointer_operand: 1,
             },
             match semantic {
-                Semantic::PackedSqrtF32x4 | Semantic::PackedSqrtF64x2 => {
-                    crate::encoder_resolved(12, Some(16))
+                Semantic::PackedSqrtF32x4
+                | Semantic::PackedSqrtF64x2
+                | Semantic::PackedConvertI32x4ToF32x4 => crate::encoder_resolved(12, Some(16)),
+                Semantic::PackedConvertF32x4ToI32x4Saturating => {
+                    crate::encoder_resolved(58, Some(64))
                 }
                 Semantic::PackedWidenHighI16x8ToI32x4 => crate::encoder_resolved(17, Some(21)),
                 Semantic::PackedRoundingShiftRightArithmeticI32x4 => {

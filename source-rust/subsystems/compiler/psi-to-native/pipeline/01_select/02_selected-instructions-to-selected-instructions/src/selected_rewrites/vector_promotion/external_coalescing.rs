@@ -684,6 +684,8 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedAbsI32x4Reg
         | SelectedInstructionKind::PackedSqrtF32x4Reg
         | SelectedInstructionKind::PackedSqrtF64x2Reg
+        | SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
+        | SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
         | SelectedInstructionKind::PackedAddU32x4Reg
         | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
         | SelectedInstructionKind::PackedBitXorU64x2Reg

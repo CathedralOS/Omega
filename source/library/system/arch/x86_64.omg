@@ -1045,3 +1045,21 @@ public machine mm_clmul_fold_si128(acc: @M128i, k: @M128i) -> M128i {
     asm { vclmul_step out, acc.bytes, k.bytes }
     M128i { bytes: out }
 }
+
+// --- Packed integer <-> float conversions ---
+
+// Convert four packed signed 32-bit integers to four binary32 floats (round-to-nearest-even).
+public machine mm_cvtepi32_ps(a: @M128i) -> M128 {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    mutable out: [f32; 4];
+    asm { vcvtdq2ps out, la }
+    M128 { lanes: out }
+}
+
+// Convert four binary32 floats to signed 32-bit integers with truncation toward zero and saturation
+// (NaN -> 0, >= 2^31 -> i32::MAX, <= -2^31 -> i32::MIN).
+public machine mm_cvttps_epi32(a: @M128) -> M128i {
+    mutable out: [i32; 4];
+    asm { vcvttps2dq out, a.lanes }
+    i32x4_to_m128i(@out)
+}

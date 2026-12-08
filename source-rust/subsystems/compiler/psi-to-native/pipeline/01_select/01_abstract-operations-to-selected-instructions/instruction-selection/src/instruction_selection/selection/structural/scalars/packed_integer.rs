@@ -1081,6 +1081,22 @@ pub(crate) fn emit(
                         .packed_sqrt_f64x2
                         .ok_or_else(invalid)?,
                 ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => (
+                    SelectedInstructionKind::PackedConvertI32x4ToF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_i32x4_to_f32x4
+                        .ok_or_else(invalid)?,
+                ),
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => (
+                    SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_convert_f32x4_to_i32x4_saturating
+                        .ok_or_else(invalid)?,
+                ),
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
                 | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => {
                     unreachable!("handled by emit_f32x8")
@@ -1667,6 +1683,14 @@ fn packed_reg_equivalent(
         K::PackedAbsI16x8 => Some((K::PackedAbsI16x8Reg, keys.packed_abs_i16x8_reg?)),
         K::PackedSqrtF32x4 => Some((K::PackedSqrtF32x4Reg, keys.packed_sqrt_f32x4_reg?)),
         K::PackedSqrtF64x2 => Some((K::PackedSqrtF64x2Reg, keys.packed_sqrt_f64x2_reg?)),
+        K::PackedConvertI32x4ToF32x4 => Some((
+            K::PackedConvertI32x4ToF32x4Reg,
+            keys.packed_convert_i32x4_to_f32x4_reg?,
+        )),
+        K::PackedConvertF32x4ToI32x4Saturating => Some((
+            K::PackedConvertF32x4ToI32x4SaturatingReg,
+            keys.packed_convert_f32x4_to_i32x4_saturating_reg?,
+        )),
         K::PackedAddU32x4 => Some((K::PackedAddU32x4Reg, keys.packed_add_u32x4_reg?)),
         K::PackedSubI32x4 => Some((K::PackedSubI32x4Reg, keys.packed_sub_i32x4_reg?)),
         K::PackedMulI32x4 => Some((K::PackedMulI32x4Reg, keys.packed_mul_i32x4_reg?)),
@@ -2245,6 +2269,12 @@ fn packed_consumer_admits_aarch64_vector(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => {
                     SelectedInstructionKind::PackedSqrtF64x2
                 }
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
+                    SelectedInstructionKind::PackedConvertI32x4ToF32x4
+                }
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => {
+                    SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
+                }
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
                 | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => return false,
             };
@@ -2388,7 +2418,10 @@ fn emit_f32x8(
             let in_bytes = match operation {
                 Un::SplatF32x8 => 4,
                 Un::HsumF32x8 => 32,
-                Un::SqrtF32x4 | Un::SqrtF64x2 => unreachable!("handled by emit"),
+                Un::SqrtF32x4
+                | Un::SqrtF64x2
+                | Un::ConvertI32x4ToF32x4
+                | Un::ConvertF32x4ToI32x4Saturating => unreachable!("handled by emit"),
             };
             (result, vec![(arg, in_bytes, PackedFloatRole::FirstInput)])
         }

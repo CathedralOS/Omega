@@ -455,6 +455,16 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::SqrtF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,
             ),
+            PackedIntegerPrimitive::ConvertI32x4ToF32x4 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4,
+                )
+            }
+            PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating,
+                )
+            }
             PackedIntegerPrimitive::ShiftLeftI16x8 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::ShiftLeftI16x8 {
                     count: shift_count("vpsllw")?,

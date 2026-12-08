@@ -143,6 +143,31 @@ public machine sqrt(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
     from_halves(@o0, @o1)
 }
 
+public machine from_i32x8(input: @|simd|::Lanes<i32, 8>) -> |simd|::Lanes<f32, 8> {
+    let lo: |simd|::Lanes<i32, 4> = |simd|::Lanes {
+        values: [input.values[0], input.values[1], input.values[2], input.values[3]]
+    };
+    let hi: |simd|::Lanes<i32, 4> = |simd|::Lanes {
+        values: [input.values[4], input.values[5], input.values[6], input.values[7]]
+    };
+    let o0: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@lo);
+    let o1: |simd|::Lanes<f32, 4> = |f32x4|::from_i32x4(@hi);
+    from_halves(@o0, @o1)
+}
+
+public machine to_i32x8_saturating(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<i32, 8> {
+    let l0: |simd|::Lanes<f32, 4> = low(input);
+    let l1: |simd|::Lanes<f32, 4> = high(input);
+    let o0: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@l0);
+    let o1: |simd|::Lanes<i32, 4> = |f32x4|::to_i32x4_saturating(@l1);
+    |simd|::Lanes {
+        values: [
+            o0.values[0], o0.values[1], o0.values[2], o0.values[3],
+            o1.values[0], o1.values[1], o1.values[2], o1.values[3]
+        ]
+    }
+}
+
 public machine neg(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
     let l0: |simd|::Lanes<f32, 4> = low(input);
     let l1: |simd|::Lanes<f32, 4> = high(input);

@@ -1332,12 +1332,14 @@ public const SIMD_PK_VPABSB: u64                      = 123;
 public const SIMD_PK_VPABSD: u64                      = 124;
 public const SIMD_PK_VPSLLDQ: u64                     = 125;
 public const SIMD_PK_VPSRLDQ: u64                     = 126;
+public const SIMD_PK_VCVTDQ2PS: u64                   = 127;
+public const SIMD_PK_VCVTTPS2DQ: u64                  = 128;
 
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
     transition pk {
         8 -> 1, 16 -> 1, 17 -> 1, 28 -> 1, 29 -> 1, 30 -> 1, 31 -> 1, 32 -> 1, 42 -> 1, 44 -> 1, 45 -> 1,
-        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1, 66 -> 1, 110 -> 1, 111 -> 1, 123 -> 1, 124 -> 1,
+        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1, 66 -> 1, 110 -> 1, 111 -> 1, 123 -> 1, 124 -> 1, 127 -> 1, 128 -> 1,
         56 -> 2, 57 -> 2, 58 -> 2,
         62 -> 2, 63 -> 2, 64 -> 2, 65 -> 2, 67 -> 2, 68 -> 2, 69 -> 2, 70 -> 2,
         71 -> 2, 72 -> 2, 73 -> 2, 74 -> 2, 75 -> 2,

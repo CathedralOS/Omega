@@ -1704,6 +1704,8 @@ fn spec(
         | Kind::PackedAbsI32x4
         | Kind::PackedSqrtF32x4
         | Kind::PackedSqrtF64x2
+        | Kind::PackedConvertI32x4ToF32x4
+        | Kind::PackedConvertF32x4ToI32x4Saturating
         | Kind::PackedWidenU8x8ToI16x8
         | Kind::PackedNarrowI16x8ToU8x8Saturating
         | Kind::PackedLoadI16x4ZeroExtend
@@ -1715,6 +1717,14 @@ fn spec(
                 Kind::PackedAbsI32x4 => (Family::PackedAbsI32x4, XMM0, UNARY_16_16),
                 Kind::PackedSqrtF32x4 => (Family::PackedSqrtF32x4, XMM0, UNARY_16_16),
                 Kind::PackedSqrtF64x2 => (Family::PackedSqrtF64x2, XMM0, UNARY_16_16),
+                Kind::PackedConvertI32x4ToF32x4 => {
+                    (Family::PackedConvertI32x4ToF32x4, XMM0, UNARY_16_16)
+                }
+                Kind::PackedConvertF32x4ToI32x4Saturating => (
+                    Family::PackedConvertF32x4ToI32x4Saturating,
+                    &["xmm0", "xmm1", "xmm2", "xmm3"][..],
+                    UNARY_16_16,
+                ),
                 Kind::PackedWidenU8x8ToI16x8 => (
                     Family::PackedWidenU8x8ToI16x8,
                     XMM01,
@@ -1828,6 +1838,32 @@ fn spec(
                         source_xmm: 0,
                     },
                 ],
+                Kind::PackedConvertI32x4ToF32x4 => vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::Vcvtdq2ps {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                Kind::PackedConvertF32x4ToI32x4Saturating => {
+                    let mut ops = vec![Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    }];
+                    ops.extend(width_changes::saturating_f32x4_to_i32x4_insns(1));
+                    ops.push(Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 1,
+                    });
+                    ops
+                }
                 Kind::PackedWidenU8x8ToI16x8 => vec![
                     Insn::LoadQuad {
                         destination_xmm: 0,
@@ -2630,6 +2666,7 @@ fn spec(
         | Kind::PackedAbsI32x4Reg
         | Kind::PackedSqrtF32x4Reg
         | Kind::PackedSqrtF64x2Reg
+        | Kind::PackedConvertI32x4ToF32x4Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
@@ -2670,6 +2707,7 @@ fn spec(
                 Kind::PackedAbsI32x4Reg => Family::PackedAbsI32x4Reg,
                 Kind::PackedSqrtF32x4Reg => Family::PackedSqrtF32x4Reg,
                 Kind::PackedSqrtF64x2Reg => Family::PackedSqrtF64x2Reg,
+                Kind::PackedConvertI32x4ToF32x4Reg => Family::PackedConvertI32x4ToF32x4Reg,
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
                     Family::PackedShiftRightArithmeticI16x8Reg
                 }
@@ -2719,6 +2757,10 @@ fn spec(
                     source_xmm: s,
                 },
                 Kind::PackedSqrtF64x2Reg => Insn::Vsqrtpd {
+                    destination_xmm: d,
+                    source_xmm: s,
+                },
+                Kind::PackedConvertI32x4ToF32x4Reg => Insn::Vcvtdq2ps {
                     destination_xmm: d,
                     source_xmm: s,
                 },
@@ -2783,6 +2825,31 @@ fn spec(
                 },
             };
             Ok(pure_spec(vec![insn], operands, 1))
+        }
+        Kind::PackedConvertF32x4ToI32x4SaturatingReg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedConvertF32x4ToI32x4SaturatingReg,
+            )?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(12);
+            if s != 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: s,
+                });
+            }
+            insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(d));
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
         }
         Kind::PackedCopy128Reg => {
             check_alt(physical, alternative, Family::PackedCopy128Reg)?;

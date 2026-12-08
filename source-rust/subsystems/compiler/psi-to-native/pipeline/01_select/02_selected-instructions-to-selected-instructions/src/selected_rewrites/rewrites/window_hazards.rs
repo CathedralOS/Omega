@@ -314,6 +314,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedAbsI32x4
         | PackedSqrtF32x4
         | PackedSqrtF64x2
+        | PackedConvertI32x4ToF32x4
+        | PackedConvertF32x4ToI32x4Saturating
         | PackedAddU32x4
         | PackedUdotU8x16ToU32x4
         | PackedBitXorU64x2

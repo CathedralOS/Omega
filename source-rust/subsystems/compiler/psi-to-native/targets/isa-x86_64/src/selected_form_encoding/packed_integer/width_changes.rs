@@ -1,6 +1,68 @@
 use super::super::request_validation::byte_loop_registers;
 use super::*;
 
+pub(super) fn saturating_f32x4_to_i32x4_insns(dst_xmm: u8) -> Vec<Insn> {
+    vec![
+        Insn::Vcvttps2dq {
+            destination_xmm: 1,
+            source_xmm: 0,
+        },
+        Insn::Vcmpps {
+            destination_xmm: 2,
+            left_xmm: 0,
+            right_xmm: 0,
+            predicate: 0,
+        },
+        Insn::Vpand {
+            destination_xmm: 1,
+            left_xmm: 1,
+            right_xmm: 2,
+        },
+        // 0x4f00_0000 (2^31 as f32) = 0x7f00_0000 - 0x3000_0000.
+        Insn::Vpcmpeqd {
+            destination_xmm: 2,
+            left_xmm: 2,
+            right_xmm: 2,
+        },
+        Insn::VpsrldImm {
+            destination_xmm: 3,
+            source_xmm: 2,
+            count: 30,
+        },
+        Insn::VpslldImm {
+            destination_xmm: 3,
+            source_xmm: 3,
+            count: 28,
+        },
+        Insn::VpsrldImm {
+            destination_xmm: 2,
+            source_xmm: 2,
+            count: 25,
+        },
+        Insn::VpslldImm {
+            destination_xmm: 2,
+            source_xmm: 2,
+            count: 24,
+        },
+        Insn::Vpsubd {
+            destination_xmm: 2,
+            left_xmm: 2,
+            right_xmm: 3,
+        },
+        Insn::Vcmpps {
+            destination_xmm: 2,
+            left_xmm: 2,
+            right_xmm: 0,
+            predicate: 2,
+        },
+        Insn::Vpxor {
+            destination_xmm: dst_xmm,
+            left_xmm: 1,
+            right_xmm: 2,
+        },
+    ]
+}
+
 #[derive(Clone, Copy)]
 enum Unary {
     Widen,

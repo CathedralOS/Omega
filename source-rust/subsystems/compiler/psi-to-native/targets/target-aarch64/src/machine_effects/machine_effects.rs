@@ -338,6 +338,8 @@ fn declaration(
                 | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
+                | MachineSemanticKind::PackedConvertI32x4ToF32x4
+                | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
@@ -499,6 +501,8 @@ fn declaration(
                 | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
+                | MachineSemanticKind::PackedConvertI32x4ToF32x4
+                | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
@@ -1134,6 +1138,8 @@ fn encoded_effects(
         | S::PackedAbsI32x4Reg
         | S::PackedSqrtF32x4Reg
         | S::PackedSqrtF64x2Reg
+        | S::PackedConvertI32x4ToF32x4Reg
+        | S::PackedConvertF32x4ToI32x4SaturatingReg
         | S::PackedShiftRightArithmeticI32x4Reg
         | S::PackedRoundingShiftRightArithmeticI32x4Reg
         | S::PackedShiftLeftU32x4Reg
@@ -1335,6 +1341,8 @@ fn encoded_effects(
         | S::PackedAbsI32x4
         | S::PackedSqrtF32x4
         | S::PackedSqrtF64x2
+        | S::PackedConvertI32x4ToF32x4
+        | S::PackedConvertF32x4ToI32x4Saturating
         | S::PackedShiftRightArithmeticI16x8
         | S::PackedShiftRightArithmeticI32x4
         | S::PackedRoundingShiftRightArithmeticI32x4
@@ -1642,6 +1650,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
         | MachineSemanticKind::PackedSqrtF64x2
+        | MachineSemanticKind::PackedConvertI32x4ToF32x4
+        | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
         | MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4

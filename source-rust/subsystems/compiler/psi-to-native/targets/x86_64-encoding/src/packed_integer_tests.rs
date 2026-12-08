@@ -1,0 +1,1205 @@
+use super::Instruction::*;
+use super::*;
+
+#[test]
+fn sse2_encodes_unaligned_addresses_and_register_extensions() {
+    for (instruction, expected) in [
+        (
+            LoadUnaligned {
+                destination_xmm: 0,
+                base: 0,
+            },
+            &[0xf3, 0x0f, 0x6f, 0x00][..],
+        ),
+        (
+            LoadUnaligned {
+                destination_xmm: 15,
+                base: 12,
+            },
+            &[0xf3, 0x45, 0x0f, 0x6f, 0x3c, 0x24],
+        ),
+        (
+            StoreUnaligned {
+                base: 13,
+                source_xmm: 0,
+            },
+            &[0xf3, 0x41, 0x0f, 0x7f, 0x45, 0],
+        ),
+        (
+            AddWords {
+                destination_xmm: 3,
+                source_xmm: 11,
+            },
+            &[0x66, 0x41, 0x0f, 0xfd, 0xdb],
+        ),
+        (
+            LoadDword {
+                destination_xmm: 0,
+                base: 12,
+            },
+            &[0x66, 0x41, 0x0f, 0x6e, 0x04, 0x24],
+        ),
+        (
+            StoreDword {
+                base: 13,
+                source_xmm: 9,
+            },
+            &[0x66, 0x45, 0x0f, 0x7e, 0x4d, 0x00],
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+        for length in 0..bytes.len() {
+            assert!(Instruction::decode(&bytes[..length]).is_none());
+        }
+    }
+}
+
+#[test]
+fn each_register_and_base_round_trips_without_aliasing() {
+    for first in 0..16 {
+        for second in 0..16 {
+            for instruction in [
+                LoadUnaligned {
+                    destination_xmm: first,
+                    base: second,
+                },
+                StoreUnaligned {
+                    base: second,
+                    source_xmm: first,
+                },
+                AddWords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                SubWords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                MulLowWords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                AddBytes {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                MinWordsSigned {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                CompareGreaterWordsSigned {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                BitwiseAndPacked {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                BitwiseAndNotPacked {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                AbsWordsSigned {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                UnpackLowBytes {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                UnpackLowWords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                UnpackLowDoublewords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                UnpackHighDoublewords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                UnpackLowQuadwords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                UnpackHighQuadwords {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                XorPacked {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                PackUnsignedSaturatingWordsToBytes {
+                    destination_xmm: first,
+                    source_xmm: second,
+                },
+                LoadQuad {
+                    destination_xmm: first,
+                    base: second,
+                },
+                StoreQuad {
+                    base: second,
+                    source_xmm: first,
+                },
+                LoadDword {
+                    destination_xmm: first,
+                    base: second,
+                },
+                StoreDword {
+                    base: second,
+                    source_xmm: first,
+                },
+                ShiftRightArithmeticWords {
+                    xmm: first,
+                    count: second & 15,
+                },
+                ExtractWord {
+                    destination_gpr: first,
+                    source_xmm: second,
+                    lane: first & 7,
+                },
+                InsertWord {
+                    destination_xmm: first,
+                    source_gpr: second,
+                    lane: second & 7,
+                },
+            ] {
+                let mut bytes = Vec::new();
+                instruction.encode(&mut bytes).unwrap();
+                bytes.push(0xcc);
+                assert_eq!(
+                    Instruction::decode(&bytes),
+                    Some((instruction, &[0xcc][..]))
+                );
+            }
+        }
+    }
+    for invalid in [
+        ShiftRightArithmeticWords { xmm: 0, count: 16 },
+        ExtractWord {
+            destination_gpr: 0,
+            source_xmm: 0,
+            lane: 8,
+        },
+        InsertWord {
+            destination_xmm: 0,
+            source_gpr: 0,
+            lane: 8,
+        },
+    ] {
+        let mut bytes = vec![0xcc];
+        assert_eq!(invalid.encode(&mut bytes), None);
+        assert_eq!(bytes, [0xcc]);
+    }
+    let mut bytes = vec![0xcc];
+    assert_eq!(
+        AddWords {
+            destination_xmm: 16,
+            source_xmm: 0
+        }
+        .encode(&mut bytes),
+        None
+    );
+    assert_eq!(bytes, [0xcc]);
+}
+
+#[test]
+fn vex_encodes_ffmpeg_matching_bytes_and_round_trips_all_registers_and_displacements() {
+    for (instruction, expected) in [
+        (
+            VmovqLoad {
+                destination_xmm: 0,
+                base: 2,
+                disp: 0,
+            },
+            &[0xc5, 0xfa, 0x7e, 0x02][..],
+        ),
+        (
+            VpsrawImm {
+                destination_xmm: 4,
+                source_xmm: 1,
+                count: 1,
+            },
+            &[0xc5, 0xd9, 0x71, 0xe1, 0x01],
+        ),
+        (
+            Vpaddw {
+                destination_xmm: 3,
+                left_xmm: 2,
+                right_xmm: 0,
+            },
+            &[0xc5, 0xe9, 0xfd, 0xd8],
+        ),
+        (
+            Vpxor {
+                destination_xmm: 6,
+                left_xmm: 6,
+                right_xmm: 6,
+            },
+            &[0xc5, 0xc9, 0xef, 0xf6],
+        ),
+        (
+            VmovdLoad {
+                destination_xmm: 5,
+                base: 1,
+                disp: 0,
+            },
+            &[0xc5, 0xf9, 0x6e, 0x29],
+        ),
+        (
+            VmovdStore {
+                base: 1,
+                disp: 0,
+                source_xmm: 5,
+            },
+            &[0xc5, 0xf9, 0x7e, 0x29],
+        ),
+    ] {
+        let mut bytes = Vec::new();
+        instruction.encode(&mut bytes).unwrap();
+        assert_eq!(bytes, expected, "{instruction:?}");
+        assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+    }
+
+    for r0 in 0..16 {
+        for r1 in 0..16 {
+            for disp in [0, 8, -128, 127, 128, 0x1000] {
+                for instruction in [
+                    VmovdquLoad {
+                        destination_xmm: r0,
+                        base: r1,
+                        disp,
+                    },
+                    VmovdquStore {
+                        base: r1,
+                        disp,
+                        source_xmm: r0,
+                    },
+                    VmovqLoad {
+                        destination_xmm: r0,
+                        base: r1,
+                        disp,
+                    },
+                    VmovqStore {
+                        base: r1,
+                        disp,
+                        source_xmm: r0,
+                    },
+                    VmovdLoad {
+                        destination_xmm: r0,
+                        base: r1,
+                        disp,
+                    },
+                    VmovdStore {
+                        base: r1,
+                        disp,
+                        source_xmm: r0,
+                    },
+                ] {
+                    let mut bytes = Vec::new();
+                    instruction.encode(&mut bytes).unwrap();
+                    bytes.push(0xcc);
+                    assert_eq!(
+                        Instruction::decode(&bytes),
+                        Some((instruction, &[0xcc][..])),
+                        "{instruction:?}"
+                    );
+                }
+            }
+            for instruction in [
+                VmovqFromGpr {
+                    destination_xmm: r0,
+                    source_gpr: r1,
+                },
+                VmovqToGpr {
+                    destination_gpr: r1,
+                    source_xmm: r0,
+                },
+                Vpextrq {
+                    destination_gpr: r1,
+                    source_xmm: r0,
+                    lane: 1,
+                },
+                Vpinsrq {
+                    destination_xmm: r0,
+                    source_xmm: (r0 + 1) & 15,
+                    source_gpr: r1,
+                    lane: 1,
+                },
+                Vpxor {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 ^ r1) & 15,
+                },
+                Vpaddw {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 3) & 15,
+                },
+                Vpsubw {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 5) & 15,
+                },
+                Vpmullw {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 5) & 15,
+                },
+                Vpaddb {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 6) & 15,
+                },
+                Vpminsw {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 7) & 15,
+                },
+                Vpcmpgtw {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                },
+                Vpand {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 9) & 15,
+                },
+                Vpandn {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 10) & 15,
+                },
+                Vpabsw {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vpabsb {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vpabsd {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vfmadd231pd {
+                    destination_xmm: r0,
+                    a_xmm: r1,
+                    b_xmm: (r0 + 3) & 15,
+                },
+                Vfmadd132pd {
+                    destination_xmm: r0,
+                    c_xmm: r1,
+                    b_xmm: (r0 + 3) & 15,
+                },
+                VpsrawImm {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                    count: (r0 + r1) & 15,
+                },
+                Vpunpcklwd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 1) & 15,
+                },
+                Vpunpckhwd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 1) & 15,
+                },
+                Vpunpckldq {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 2) & 15,
+                },
+                Vpunpckhdq {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 3) & 15,
+                },
+                Vpunpcklqdq {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 4) & 15,
+                },
+                Vpunpckhqdq {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 5) & 15,
+                },
+                Vpmovzxbw {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vpackuswb {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: r1,
+                },
+            ] {
+                let mut bytes = Vec::new();
+                instruction.encode(&mut bytes).unwrap();
+                bytes.push(0xcc);
+                assert_eq!(
+                    Instruction::decode(&bytes),
+                    Some((instruction, &[0xcc][..])),
+                    "{instruction:?}"
+                );
+            }
+        }
+    }
+    for (sse2, vex) in [
+        (
+            UnpackHighWords {
+                destination_xmm: 2,
+                source_xmm: 9,
+            },
+            Vpunpckhwd {
+                destination_xmm: 2,
+                left_xmm: 5,
+                right_xmm: 9,
+            },
+        ),
+        (
+            UnpackHighWords {
+                destination_xmm: 9,
+                source_xmm: 2,
+            },
+            Vpunpckhwd {
+                destination_xmm: 9,
+                left_xmm: 2,
+                right_xmm: 4,
+            },
+        ),
+    ] {
+        for bytes_target in [encode_check(sse2), encode_check(vex)] {
+            assert!(!bytes_target.is_empty());
+        }
+    }
+}
+
+#[test]
+fn widening_packing_and_signed_shift_match_gnu_assembler() {
+    assert_eq!(
+        encode_check(Vpmovsxwd {
+            destination_xmm: 9,
+            source_xmm: 10
+        }),
+        [0xc4, 0x42, 0x79, 0x23, 0xca]
+    );
+    assert_eq!(
+        encode_check(Vpackssdw {
+            destination_xmm: 8,
+            left_xmm: 9,
+            right_xmm: 10
+        }),
+        [0xc4, 0x41, 0x31, 0x6b, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpsradImm {
+            destination_xmm: 9,
+            source_xmm: 10,
+            count: 31
+        }),
+        [0xc4, 0xc1, 0x31, 0x72, 0xe2, 0x1f]
+    );
+}
+
+#[test]
+fn byte_shuffle_registers_match_the_vex_encoding() {
+    assert_eq!(
+        encode_check(Vpshufb {
+            destination_xmm: 8,
+            left_xmm: 9,
+            right_xmm: 10
+        }),
+        [0xc4, 0x42, 0x31, 0x00, 0xc2]
+    );
+}
+
+#[test]
+fn byte_compare_movemask_and_store_dword_round_trip() {
+    use Instruction::*;
+    assert_eq!(
+        encode_check(CompareEqualBytes {
+            destination_xmm: 0,
+            source_xmm: 1,
+        }),
+        [0x66, 0x0f, 0x74, 0xc1]
+    );
+    assert_eq!(
+        encode_check(CompareGreaterBytesSigned {
+            destination_xmm: 0,
+            source_xmm: 1,
+        }),
+        [0x66, 0x0f, 0x64, 0xc1]
+    );
+    assert_eq!(
+        encode_check(MoveMaskBytes {
+            destination_gpr: 0,
+            source_xmm: 0,
+        }),
+        [0x66, 0x0f, 0xd7, 0xc0]
+    );
+    assert_eq!(
+        encode_check(MoveMaskBytes {
+            destination_gpr: 8,
+            source_xmm: 0,
+        }),
+        [0x66, 0x44, 0x0f, 0xd7, 0xc0]
+    );
+    assert_eq!(
+        encode_check(StoreDwordFromGpr {
+            base: 6, // rsi
+            source_gpr: 0,
+        }),
+        [0x89, 0x06]
+    );
+    assert_eq!(
+        encode_check(StoreDwordFromGpr {
+            base: 4, // rsp needs SIB
+            source_gpr: 0,
+        }),
+        [0x89, 0x04, 0x24]
+    );
+    assert_eq!(
+        encode_check(StoreDwordFromGpr {
+            base: 5, // rbp needs disp8=0
+            source_gpr: 8,
+        }),
+        [0x44, 0x89, 0x45, 0x00]
+    );
+    assert_eq!(
+        encode_check(Vpcmpeqb {
+            destination_xmm: 0,
+            left_xmm: 1,
+            right_xmm: 2,
+        }),
+        [0xc5, 0xf1, 0x74, 0xc2]
+    );
+    assert_eq!(
+        encode_check(Vpcmpgtb {
+            destination_xmm: 0,
+            left_xmm: 1,
+            right_xmm: 2,
+        }),
+        [0xc5, 0xf1, 0x64, 0xc2]
+    );
+    for r0 in 0..16u8 {
+        for r1 in [0u8, 4, 5, 7, 8, 12, 13, 15] {
+            for instruction in [
+                CompareEqualBytes {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                CompareGreaterBytesSigned {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                MoveMaskBytes {
+                    destination_gpr: r0,
+                    source_xmm: r1,
+                },
+                StoreDwordFromGpr {
+                    base: r1,
+                    source_gpr: r0,
+                },
+                Vpcmpeqb {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 3) & 15,
+                },
+                Vpcmpgtb {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 5) & 15,
+                },
+                SubBytes {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                MinBytesUnsigned {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                MaxBytesUnsigned {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                CompareEqualDoublewords {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                CompareGreaterDoublewordsSigned {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vpsubb {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 3) & 15,
+                },
+                Vpminub {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 5) & 15,
+                },
+                Vpmaxub {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 7) & 15,
+                },
+                Vpcmpeqd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 9) & 15,
+                },
+                Vpcmpgtd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 11) & 15,
+                },
+                Vdivps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 1) & 15,
+                },
+                Vaddpd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 2) & 15,
+                },
+                Vsubpd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 4) & 15,
+                },
+                Vmulpd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 6) & 15,
+                },
+                Vdivpd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                },
+                Vcmpps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    predicate: 0,
+                },
+                Vcmpps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    predicate: 1,
+                },
+                Vcmpps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    predicate: 2,
+                },
+                Vcmppd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    predicate: 0,
+                },
+                Vcmppd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    predicate: 1,
+                },
+                Vcmppd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    predicate: 2,
+                },
+                Vsqrtps {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vsqrtpd {
+                    destination_xmm: r0,
+                    source_xmm: (r1 + 3) & 15,
+                },
+                Vcvtdq2ps {
+                    destination_xmm: r0,
+                    source_xmm: r1,
+                },
+                Vcvttps2dq {
+                    destination_xmm: r0,
+                    source_xmm: (r1 + 5) & 15,
+                },
+            ] {
+                let mut bytes = Vec::new();
+                instruction.encode(&mut bytes).unwrap();
+                bytes.push(0xcc);
+                assert_eq!(
+                    Instruction::decode(&bytes),
+                    Some((instruction, &[0xcc][..])),
+                    "{instruction:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        encode_check(Vcvtdq2ps {
+            destination_xmm: 0,
+            source_xmm: 0,
+        }),
+        [0xc5, 0xf8, 0x5b, 0xc0]
+    );
+    assert_eq!(
+        encode_check(Vcvttps2dq {
+            destination_xmm: 1,
+            source_xmm: 0,
+        }),
+        [0xc5, 0xfa, 0x5b, 0xc8]
+    );
+    assert_eq!(
+        encode_check(Vcvtdq2ps {
+            destination_xmm: 8,
+            source_xmm: 9,
+        }),
+        [0xc4, 0x41, 0x78, 0x5b, 0xc1]
+    );
+    assert_eq!(
+        encode_check(Vcvttps2dq {
+            destination_xmm: 8,
+            source_xmm: 9,
+        }),
+        [0xc4, 0x41, 0x7a, 0x5b, 0xc1]
+    );
+}
+
+#[test]
+fn u32x4_shift_and_or_instructions_round_trip() {
+    assert_eq!(
+        encode_check(BitwiseOrPacked {
+            destination_xmm: 0,
+            source_xmm: 1,
+        }),
+        [0x66, 0x0f, 0xeb, 0xc1]
+    );
+    assert_eq!(
+        encode_check(ShiftLeftDoublewords { xmm: 0, count: 0 }),
+        [0x66, 0x0f, 0x72, 0xf0, 0x00]
+    );
+    assert_eq!(
+        encode_check(ShiftLeftDoublewords { xmm: 0, count: 31 }),
+        [0x66, 0x0f, 0x72, 0xf0, 0x1f]
+    );
+    assert_eq!(
+        encode_check(ShiftRightLogicalDoublewords { xmm: 0, count: 0 }),
+        [0x66, 0x0f, 0x72, 0xd0, 0x00]
+    );
+    assert_eq!(
+        encode_check(ShiftRightLogicalDoublewords { xmm: 0, count: 31 }),
+        [0x66, 0x0f, 0x72, 0xd0, 0x1f]
+    );
+    assert_eq!(
+        encode_check(Vpor {
+            destination_xmm: 0,
+            left_xmm: 1,
+            right_xmm: 2,
+        }),
+        [0xc5, 0xf1, 0xeb, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpslldImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 0,
+        }),
+        [0xc5, 0xf9, 0x72, 0xf1, 0x00]
+    );
+    assert_eq!(
+        encode_check(VpslldImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 31,
+        }),
+        [0xc5, 0xf9, 0x72, 0xf1, 0x1f]
+    );
+    assert_eq!(
+        encode_check(VpsrldImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 0,
+        }),
+        [0xc5, 0xf9, 0x72, 0xd1, 0x00]
+    );
+    assert_eq!(
+        encode_check(VpsrldImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 31,
+        }),
+        [0xc5, 0xf9, 0x72, 0xd1, 0x1f]
+    );
+    assert_eq!(
+        encode_check(ShiftRightLogicalWords { xmm: 0, count: 15 }),
+        [0x66, 0x0f, 0x71, 0xd0, 0x0f]
+    );
+    assert_eq!(
+        encode_check(ShiftLeftQuadwords { xmm: 0, count: 40 }),
+        [0x66, 0x0f, 0x73, 0xf0, 0x28]
+    );
+    assert_eq!(
+        encode_check(ShiftRightLogicalQuadwords { xmm: 0, count: 63 }),
+        [0x66, 0x0f, 0x73, 0xd0, 0x3f]
+    );
+    assert_eq!(
+        encode_check(VpsrlwImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 15,
+        }),
+        [0xc5, 0xf9, 0x71, 0xd1, 0x0f]
+    );
+    assert_eq!(
+        encode_check(VpsllqImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 40,
+        }),
+        [0xc5, 0xf9, 0x73, 0xf1, 0x28]
+    );
+    assert_eq!(
+        encode_check(VpsrlqImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 63,
+        }),
+        [0xc5, 0xf9, 0x73, 0xd1, 0x3f]
+    );
+    for invalid in [
+        ShiftLeftDoublewords { xmm: 0, count: 32 },
+        ShiftRightLogicalDoublewords { xmm: 0, count: 32 },
+        ShiftRightLogicalWords { xmm: 0, count: 16 },
+        ShiftLeftQuadwords { xmm: 0, count: 64 },
+        ShiftRightLogicalQuadwords { xmm: 0, count: 64 },
+        VpslldImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 32,
+        },
+        VpsrldImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 32,
+        },
+        VpsrlwImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 16,
+        },
+        VpsllqImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 64,
+        },
+        VpsrlqImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 64,
+        },
+    ] {
+        let mut out = Vec::new();
+        assert!(invalid.encode(&mut out).is_none(), "{invalid:?}");
+        assert!(out.is_empty());
+    }
+    assert_eq!(
+        encode_check(AddDoublewords {
+            destination_xmm: 0,
+            source_xmm: 1,
+        }),
+        [0x66, 0x0f, 0xfe, 0xc1]
+    );
+    assert_eq!(
+        encode_check(Vpaddd {
+            destination_xmm: 0,
+            left_xmm: 1,
+            right_xmm: 2,
+        }),
+        [0xc5, 0xf1, 0xfe, 0xc2]
+    );
+    for r0 in 0..16u8 {
+        for r1 in [0u8, 1, 7, 8, 15] {
+            for count in [0u8, 7, 18, 31] {
+                for instruction in [
+                    AddDoublewords {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    BitwiseOrPacked {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    ShiftLeftDoublewords { xmm: r0, count },
+                    ShiftRightLogicalDoublewords { xmm: r0, count },
+                    Vpaddd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 3) & 15,
+                    },
+                    Vpor {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 3) & 15,
+                    },
+                    VpslldImm {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                        count,
+                    },
+                    VpsrldImm {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                        count,
+                    },
+                ] {
+                    let mut bytes = Vec::new();
+                    instruction.encode(&mut bytes).unwrap();
+                    bytes.push(0xcc);
+                    assert_eq!(
+                        Instruction::decode(&bytes),
+                        Some((instruction, &[0xcc][..])),
+                        "{instruction:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vex256_and_vzeroupper_round_trip() {
+    use Instruction::*;
+    assert_eq!(encode_check(Vzeroupper), [0xc5, 0xf8, 0x77]);
+    assert_eq!(
+        encode_check(VaddpsYmm {
+            destination_ymm: 0,
+            left_ymm: 1,
+            right_ymm: 2,
+        }),
+        [0xc5, 0xf4, 0x58, 0xc2]
+    );
+    assert_eq!(
+        encode_check(Vfmadd231psYmm {
+            destination_ymm: 0,
+            a_ymm: 1,
+            b_ymm: 2,
+        }),
+        [0xc4, 0xe2, 0x75, 0xb8, 0xc2]
+    );
+    assert_eq!(
+        encode_check(Vextractf128Hi {
+            destination_xmm: 1,
+            source_ymm: 0,
+        }),
+        [0xc4, 0xe3, 0x7d, 0x19, 0xc1, 0x01]
+    );
+    assert_eq!(
+        encode_check(VbroadcastssYmm {
+            destination_ymm: 0,
+            source_xmm: 1,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x18, 0xc1]
+    );
+    assert_eq!(
+        encode_check(Vhaddps {
+            destination_xmm: 0,
+            left_xmm: 0,
+            right_xmm: 0,
+        }),
+        [0xc5, 0xfb, 0x7c, 0xc0]
+    );
+    for r0 in [0u8, 1, 7, 8, 12, 15] {
+        for r1 in [0u8, 4, 5, 7, 8, 12, 13, 15] {
+            let r2 = (r0 + 5) & 15;
+            for instruction in [
+                VmovapsYmmReg {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                },
+                VbroadcastssYmm {
+                    destination_ymm: r0,
+                    source_xmm: r1,
+                },
+                VaddpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VsubpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VmulpsYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                Vfmadd231psYmm {
+                    destination_ymm: r0,
+                    a_ymm: r1,
+                    b_ymm: r2,
+                },
+                Vextractf128Hi {
+                    destination_xmm: r0,
+                    source_ymm: r1,
+                },
+                Vhaddps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: r2,
+                },
+            ] {
+                let mut bytes = Vec::new();
+                instruction.encode(&mut bytes).unwrap();
+                bytes.push(0xcc);
+                assert_eq!(
+                    Instruction::decode(&bytes),
+                    Some((instruction, &[0xcc][..])),
+                    "{instruction:?}"
+                );
+            }
+            for disp in [0i32, 32, -128, 127, 128, 1024, -4096] {
+                for instruction in [
+                    VmovupsYmmLoad {
+                        destination_ymm: r0,
+                        base: r1,
+                        disp,
+                    },
+                    VmovupsYmmStore {
+                        base: r1,
+                        disp,
+                        source_ymm: r0,
+                    },
+                ] {
+                    let mut bytes = Vec::new();
+                    instruction.encode(&mut bytes).unwrap();
+                    assert!(
+                        (4..=10).contains(&bytes.len()),
+                        "len {} for {instruction:?}",
+                        bytes.len()
+                    );
+                    bytes.push(0xcc);
+                    assert_eq!(
+                        Instruction::decode(&bytes),
+                        Some((instruction, &[0xcc][..])),
+                        "{instruction:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn byte_unpack_byte_shifts_word_extract_insert_and_movabs_round_trip() {
+    for r0 in [0_u8, 7, 8, 15] {
+        for r1 in [0_u8, 5, 11, 14] {
+            for r2 in [0_u8, 4, 12, 15] {
+                for instruction in [
+                    Vpunpcklbw {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: r2,
+                    },
+                    Vpunpckhbw {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: r2,
+                    },
+                    VpslldqImm {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                        count: 5,
+                    },
+                    VpsrldqImm {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                        count: 11,
+                    },
+                    Vpextrw {
+                        destination_gpr: r0,
+                        source_xmm: r1,
+                        lane: 6,
+                    },
+                    Vpinsrw {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                        source_gpr: r2,
+                        lane: 7,
+                    },
+                    MovabsGprImm64 {
+                        destination_gpr: r0,
+                        immediate: 0x0e0b_0805_020f_0c09,
+                    },
+                ] {
+                    let mut bytes = Vec::new();
+                    instruction.encode(&mut bytes).unwrap();
+                    bytes.push(0xcc);
+                    assert_eq!(
+                        Instruction::decode(&bytes),
+                        Some((instruction, &[0xcc][..])),
+                        "{instruction:?}"
+                    );
+                }
+            }
+        }
+    }
+    for invalid in [
+        VpslldqImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 16,
+        },
+        VpsrldqImm {
+            destination_xmm: 0,
+            source_xmm: 1,
+            count: 16,
+        },
+        Vpextrw {
+            destination_gpr: 0,
+            source_xmm: 1,
+            lane: 8,
+        },
+        Vpinsrw {
+            destination_xmm: 0,
+            source_xmm: 1,
+            source_gpr: 2,
+            lane: 8,
+        },
+        MovabsGprImm64 {
+            destination_gpr: 16,
+            immediate: 0,
+        },
+    ] {
+        let mut bytes = Vec::new();
+        assert_eq!(invalid.encode(&mut bytes), None);
+        assert!(bytes.is_empty());
+    }
+}
+
+fn encode_check(instruction: Instruction) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    instruction.encode(&mut bytes).unwrap();
+    assert_eq!(Instruction::decode(&bytes), Some((instruction, &[][..])));
+    bytes
+}

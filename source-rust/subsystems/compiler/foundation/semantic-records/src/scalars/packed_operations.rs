@@ -113,6 +113,8 @@ pub enum PackedFloatUnaryOperation {
     HsumF32x8,
     SqrtF32x4,
     SqrtF64x2,
+    ConvertI32x4ToF32x4,
+    ConvertF32x4ToI32x4Saturating,
 }
 
 /// Binary packed IEEE-754 binary32 and binary64 operations.

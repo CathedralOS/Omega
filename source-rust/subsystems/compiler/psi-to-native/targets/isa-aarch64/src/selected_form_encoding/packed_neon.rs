@@ -47,6 +47,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsI32x4
             | Kind::PackedSqrtF32x4
             | Kind::PackedSqrtF64x2
+            | Kind::PackedConvertI32x4ToF32x4
+            | Kind::PackedConvertF32x4ToI32x4Saturating
             | Kind::PackedShiftLeftI16x8 { .. }
             | Kind::PackedShiftRightLogicalI16x8 { .. }
             | Kind::PackedShiftLeftU64x2 { .. }
@@ -168,6 +170,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsI32x4Reg
             | Kind::PackedSqrtF32x4Reg
             | Kind::PackedSqrtF64x2Reg
+            | Kind::PackedConvertI32x4ToF32x4Reg
+            | Kind::PackedConvertF32x4ToI32x4SaturatingReg
             | Kind::PackedShiftLeftI16x8Reg { .. }
             | Kind::PackedShiftRightLogicalI16x8Reg { .. }
             | Kind::PackedShiftLeftU64x2Reg { .. }
@@ -983,6 +987,8 @@ fn encode(
         | Kind::PackedAbsI32x4
         | Kind::PackedSqrtF32x4
         | Kind::PackedSqrtF64x2
+        | Kind::PackedConvertI32x4ToF32x4
+        | Kind::PackedConvertF32x4ToI32x4Saturating
         | Kind::PackedShiftRightArithmeticI16x8 { .. }
         | Kind::PackedWidenU8x8ToI16x8
         | Kind::PackedNarrowI16x8ToU8x8Saturating
@@ -1029,6 +1035,20 @@ fn encode(
                 ),
                 Kind::PackedSqrtF64x2 => (
                     Fam::PackedSqrtF64x2,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedConvertI32x4ToF32x4 => (
+                    Fam::PackedConvertI32x4ToF32x4,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedConvertF32x4ToI32x4Saturating => (
+                    Fam::PackedConvertF32x4ToI32x4Saturating,
                     MemEff::PackedUnary16To16BytesV1 {
                         source_pointer_operand: 0,
                         destination_pointer_operand: 1,
@@ -1170,6 +1190,18 @@ fn encode(
                 Kind::PackedSqrtF64x2 => words.extend([
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x6ee1_f800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedConvertI32x4ToF32x4 => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    // scvtf v0.4s, v0.4s
+                    0x4e21_d800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedConvertF32x4ToI32x4Saturating => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    // fcvtzs v0.4s, v0.4s
+                    0x4ea1_b800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
                 Kind::PackedShiftRightArithmeticI16x8 { count } => {
@@ -2275,6 +2307,8 @@ fn encode(
         | Kind::PackedAbsI32x4Reg
         | Kind::PackedSqrtF32x4Reg
         | Kind::PackedSqrtF64x2Reg
+        | Kind::PackedConvertI32x4ToF32x4Reg
+        | Kind::PackedConvertF32x4ToI32x4SaturatingReg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
@@ -2296,6 +2330,10 @@ fn encode(
                 Kind::PackedAbsI32x4Reg => Fam::PackedAbsI32x4Reg,
                 Kind::PackedSqrtF32x4Reg => Fam::PackedSqrtF32x4Reg,
                 Kind::PackedSqrtF64x2Reg => Fam::PackedSqrtF64x2Reg,
+                Kind::PackedConvertI32x4ToF32x4Reg => Fam::PackedConvertI32x4ToF32x4Reg,
+                Kind::PackedConvertF32x4ToI32x4SaturatingReg => {
+                    Fam::PackedConvertF32x4ToI32x4SaturatingReg
+                }
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
                     Fam::PackedShiftRightArithmeticI16x8Reg
                 }
@@ -2338,6 +2376,10 @@ fn encode(
                 Kind::PackedAbsI32x4Reg => neon_rr(0x4ea0_b800, d, s),
                 Kind::PackedSqrtF32x4Reg => neon_rr(0x6ea1_f800, d, s),
                 Kind::PackedSqrtF64x2Reg => neon_rr(0x6ee1_f800, d, s),
+                // scvtf v(d).4s, v(s).4s
+                Kind::PackedConvertI32x4ToF32x4Reg => neon_rr(0x4e21_d800, d, s),
+                // fcvtzs v(d).4s, v(s).4s
+                Kind::PackedConvertF32x4ToI32x4SaturatingReg => neon_rr(0x4ea1_b800, d, s),
                 Kind::PackedShiftRightArithmeticI16x8Reg { count } => {
                     if count >= 16 {
                         return Err(Error::EncodedFormMismatch);
