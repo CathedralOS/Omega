@@ -4890,14 +4890,6 @@ machine emit_branch_plan(
     }
 }
 
-// OP_JUMP with fallthrough elision!
-machine emit_jump_plan(out: @mutable OutputBuffer, cur_blk: u64, target_blk: u64) -> bool terminates? {
-    transition cur_blk < 256 && target_blk == cur_blk + 1 {
-        true -> true, // 0-byte fallthrough!
-        _ -> emit_jump(out, target_blk)
-    }
-}
-
 // Register-aware OP_RETURN
 machine emit_return_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ret_v: u64, abi: u8, sret_save_off: u64, cs_base_off: u64) -> bool terminates? {
     let rty: u16 = match ir.ret_type > |fir|::TY_QUAL_BASE || ir.ret_type == |fir|::TY_U32_WRAP || ir.ret_type == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ir.ret_type), _ -> ir.ret_type };
@@ -4907,6 +4899,25 @@ machine emit_return_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan:
         aggregate_carrier(rty) -> (emit_callee_saved_x64(plan, cs_base_off, true, out) && emit_return(prog, ir, out, vb, ret_v, abi, sret_save_off)),
         is_fp && |ra|::get_val_reg(plan, ret_v) != |ra|::REG_NONE -> (x64_movq_gpr_xmm(out, 0, |ra|::get_val_reg(plan, ret_v)) && emit_epilogue_plan(plan, cs_base_off, out)),
         _ -> (x64_load_val_gpr(ir, plan, out, vb, ret_v, 0) && emit_epilogue_plan(plan, cs_base_off, out))
+    }
+}
+
+// OP_JUMP with fallthrough elision and leaf return tail-duplication (#10192).
+machine emit_jump_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, cur_blk: u64, target_blk: u64, abi: u8, sret_save_off: u64, cs_base_off: u64) -> bool terminates? {
+    transition cur_blk < 256 && target_blk == cur_blk + 1 {
+        true -> true, // 0-byte fallthrough!
+        _ -> try_leaf_ret(prog, ir, plan, out, vb, target_blk, abi, sret_save_off, cs_base_off)
+    }
+    machine try_leaf_ret(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, target_blk: u64, abi: u8, sret_save_off: u64, cs_base_off: u64) -> bool terminates? {
+        let ret_idx: u64 = |ra|::leaf_return_trampoline_inst(ir, plan, target_blk);
+        transition ret_idx > 0 && ret_idx < |fir|::MAX_INSTS {
+            true -> do_lr(prog, ir, plan, out, vb, ret_idx, abi, sret_save_off, cs_base_off),
+            _ -> emit_jump(out, target_blk)
+        }
+    }
+    machine do_lr(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ret_idx: u64, abi: u8, sret_save_off: u64, cs_base_off: u64) -> bool
+    requires ret_idx < |fir|::MAX_INSTS terminates? {
+        emit_return_plan(prog, ir, plan, out, vb, ir.insts[ret_idx].arg0, abi, sret_save_off, cs_base_off)
     }
 }
 
@@ -7068,7 +7079,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             9  -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 148, true), // OP_CMP_EQ
             10 -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 149, true), // OP_CMP_NEQ
             11 -> emit_branch_plan(prog, ir, plan, out, vb, cur_blk, ins.arg0, ins.arg1, ins.imm), // OP_BRANCH
-            12 -> emit_jump_plan(out, cur_blk, ins.arg0),                                           // OP_JUMP
+            12 -> emit_jump_plan(prog, ir, plan, out, vb, cur_blk, ins.arg0, abi, sret_save_off, cs_base_off), // OP_JUMP
             13 -> emit_call_plan(prog, ir, plan, vb, ins, abi, call_sret_off, out),                 // OP_CALL
             14 -> emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_READ
             15 -> emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_WRITE

@@ -1591,7 +1591,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         8  -> emit_cmp(ir, plan, pc, inst, match |fir|::is_signed_type(inst.type_id) { true -> COND_LE, _ -> COND_LS }, out),
         9  -> emit_cmp(ir, plan, pc, inst, COND_EQ, out),
         10 -> emit_cmp(ir, plan, pc, inst, COND_NE, out),
-        12 -> emit_jmp(cur_blk, inst, out),           // OP_JUMP
+        12 -> emit_jmp(ir, plan, pc, cs_base, cur_blk, inst, out), // OP_JUMP
         11 -> emit_br(ir, plan, pc, cur_blk, inst, out), // OP_BRANCH
         13 -> emit_call(ir, plan, pc, inst, out),     // OP_CALL
         6  -> emit_ret(ir, plan, pc, cs_base, inst, out), // OP_RETURN
@@ -2309,10 +2309,21 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                 && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
         }
     }
-    machine emit_jmp(cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    machine emit_jmp(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, cur_blk: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition cur_blk < 255 && inst.arg0 == cur_blk + 1 {
             true -> true, // 0-byte fallthrough!
-            _ -> do_j(inst.arg0, out)
+            _ -> try_lr_a64(ir, plan, pc, cs_base, inst.arg0, out)
+        }
+        machine try_lr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let ret_idx: u64 = |ra|::leaf_return_trampoline_inst(ir, plan, tgt);
+            transition ret_idx > 0 && ret_idx < |fir|::MAX_INSTS {
+                true -> do_lr_a64(ir, plan, pc, cs_base, ret_idx, out),
+                _ -> do_j(tgt, out)
+            }
+        }
+        machine do_lr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, cs_base: u64, ret_idx: u64, out: @mutable |emit|::OutputBuffer) -> bool
+        requires ret_idx < |fir|::MAX_INSTS terminates? {
+            emit_ret(ir, plan, pc, cs_base, ir.insts[ret_idx], out)
         }
         machine do_j(tgt: u64, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
             let p: u64 = out.len;
