@@ -15,7 +15,6 @@
 //! match with each kernel-computed recursor type. `reduce_recursor` performs
 //! 1-step iota-reduction during weak-head normalization.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::conversion::{Budget, weak_head_normalize};
@@ -91,7 +90,7 @@ fn levels_match_identity(levels: &[Level], arity: u32) -> bool {
 fn contains_any_inductive(arena: &TermArena, root: TermHandle, base: u32, num_mutual: u32) -> bool {
     let end = base.saturating_add(num_mutual);
     let mut pending = vec![root];
-    let mut seen = HashSet::new();
+    let mut seen = crate::substitution::FastHashSet::default();
     while let Some(term) = pending.pop() {
         if !seen.insert(term) {
             continue;

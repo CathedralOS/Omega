@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -1577,7 +1576,7 @@ impl TermArena {
             return false;
         }
         let mut pending = vec![(left, right)];
-        let mut complete = HashSet::new();
+        let mut complete = crate::substitution::FastHashSet::default();
         while let Some((l, r)) = pending.pop() {
             if l == r || !complete.insert((l, r)) {
                 continue;
@@ -1619,8 +1618,8 @@ impl TermArena {
             return source == shifted;
         }
         let mut pending = vec![(false, (source, shifted, 0u32))];
-        let mut active = HashSet::new();
-        let mut complete = HashSet::new();
+        let mut active = crate::substitution::FastHashSet::default();
+        let mut complete = crate::substitution::FastHashSet::default();
         while let Some((finish, pair)) = pending.pop() {
             if finish {
                 active.remove(&(pair.0, pair.1));
