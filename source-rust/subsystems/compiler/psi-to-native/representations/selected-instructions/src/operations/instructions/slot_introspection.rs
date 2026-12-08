@@ -455,6 +455,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::ExactMultiplyI64 { .. }
         | SelectedInstructionKind::ExactAddI64Immediate { .. }
         | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+        | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
         | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
