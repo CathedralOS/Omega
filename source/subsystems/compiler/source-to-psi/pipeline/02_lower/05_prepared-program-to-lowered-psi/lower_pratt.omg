@@ -279,6 +279,84 @@ requires i < 4087 terminates? {
     }
 }
 
+machine slice_place_from_val(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
+    transition vid > 0 && vid < |fir|::MAX_VALS {
+        true -> lookup_def(ir, vid),
+        _ -> 0
+    }
+    machine lookup_def(ir: @|fir|::FlatIR, vid: u64) -> u64
+    requires vid < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[vid].def_inst;
+        transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
+            true -> extract(ir, di),
+            _ -> 0
+        }
+    }
+    machine extract(ir: @|fir|::FlatIR, di: u64) -> u64
+    requires di < |fir|::MAX_INSTS terminates? {
+        let op: u8 = ir.insts[di].op;
+        match {
+            op == |fir|::OP_READ || op == |fir|::OP_MOVE -> ir.insts[di].arg0,
+            op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE -> ir.insts[di].arg1,
+            _ -> 0
+        }
+    }
+}
+
+public machine lower_byte_obs_word_call(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, word_op: u8, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+    let is_store: bool = word_op == 3 || word_op == 4;
+    let word_ty: u16 = match word_op == 1 || word_op == 3 { true -> |fir|::TY_U32, _ -> |fir|::TY_U64 };
+    let sl: |lcor|::ExprResult = |lidx|::lower_slice_arg(src, prog, ts, arg_i, |fir|::TY_U8, is_store, base, ir);
+    let spid: u64 = match sl.val_id > 0 && sl.type_id == |fir|::TY_SLICE {
+        true -> slice_place_from_val(ir, sl.val_id),
+        _ -> 0
+    };
+    let sp_ok: bool = spid > 0 && spid <= ir.place_count && spid < |fir|::MAX_PLACES
+        && |fir|::strip_domains(prog, ir.places[spid].type_id) == |fir|::TY_SLICE
+        && ir.places[spid].elem_type == |fir|::TY_U8
+        && (!is_store || ir.places[spid].mutable_flag == 1);
+    transition sp_ok && sl.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, sl.next_tok) == |lex|::TOK_COMMA {
+        true -> lower_off(src, prog, ts, sl.next_tok + 1, spid, is_store, word_ty, pos, base, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 165, pos)
+    }
+    machine lower_off(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, off_i: u64, spid: u64, is_store: bool, word_ty: u16, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let off: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, off_i, base, |fir|::TY_U64, ir);
+        let off_ok: bool = off.val_id > 0 && |fir|::strip_domains(prog, off.type_id) == |fir|::TY_U64 && off.next_tok < |lex|::TOK_LAST;
+        transition {
+            off_ok && !is_store && |lcor|::tok_kind(ts, off.next_tok) == |lex|::TOK_RPAREN
+                -> finish_load(spid, off.val_id, off.next_tok + 1, word_ty, expected_ty, pos, ir),
+            off_ok && is_store && |lcor|::tok_kind(ts, off.next_tok) == |lex|::TOK_COMMA
+                -> lower_val(src, prog, ts, off.next_tok + 1, spid, off.val_id, word_ty, expected_ty, pos, base, ir),
+            _ -> |lcor|::err_expr_d(ir, 165, pos)
+        }
+    }
+    machine finish_load(spid: u64, off_v: u64, end_tok: u64, word_ty: u16, expected_ty: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let ok_ty: bool = expected_ty == |fir|::TY_NONE || expected_ty == word_ty;
+        let vid: u64 = match ok_ty {
+            true -> |lcor|::emit_val_inst_local(|fir|::OP_SLICE_READ, word_ty, spid, off_v, 0, pos, ir),
+            _ -> 0
+        };
+        transition vid > 0 {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: word_ty, next_tok: end_tok },
+            _ -> |lcor|::err_expr_d(ir, 165, pos)
+        }
+    }
+    machine lower_val(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, val_i: u64, spid: u64, off_v: u64, word_ty: u16, expected_ty: u16, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let val: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, val_i, base, word_ty, ir);
+        let ok_ty: bool = expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_UNIT;
+        let ok_v: bool = ok_ty && val.val_id > 0 && |fir|::strip_domains(prog, val.type_id) == word_ty
+            && val.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, val.next_tok) == |lex|::TOK_RPAREN;
+        let iid: u64 = match ok_v {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SLICE_WRITE, type_id: word_ty, dst: spid, arg0: off_v, arg1: val.val_id, imm: 0, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition iid > 0 {
+            true -> |lcor|::ExprResult { val_id: 1, type_id: |fir|::TY_UNIT, next_tok: val.next_tok + 1 },
+            _ -> |lcor|::err_expr_d(ir, 165, pos)
+        }
+    }
+}
+
 // Qualified `|alias|::name`, `|alias|::callee(args...)`, or `|alias|::callee::<...>(args...)` atom lowerer.
 public machine lower_qualified_atom(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, i: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
 requires i < 4089 terminates? {
@@ -1050,12 +1128,17 @@ requires i < 4089 terminates? {
             true -> |lcor|::bobs_bit_of(src, n_s, n_l),
             _ -> 0
         };
+        let bobs_word: u8 = match is_bobs_mod && bobs_bit == 0 {
+            true -> |lcor|::bobs_word_op_of(src, n_s, n_l),
+            _ -> 0
+        };
         let callee_id: u64 = match is_bobs_mod {
             true -> 0,
             _ -> |lcor|::lookup_qualified_decl(src, prog, cur_fid, a_s, a_l, n_s, n_l, |arena|::DECL_MACHINE)
         };
         transition {
             bobs_bit > 0 -> lower_byte_obs_call(src, prog, ts, arg_i, bobs_bit, pos, base, expected_ty, ir),
+            bobs_word > 0 -> lower_byte_obs_word_call(src, prog, ts, arg_i, bobs_word, pos, base, expected_ty, ir),
             is_bobs_mod -> |lcor|::err_expr_d(ir, 142, pos),
             callee_id > 0 && callee_id < |arena|::MAX_DECLS -> dispatch_q_call(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir),
             _ -> |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, callee_id, pos, base, expected_ty, ir)

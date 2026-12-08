@@ -850,6 +850,16 @@ public machine bobs_bit_of(src: @[u8], ns: u64, nl: u64) -> u8 terminates? {
     }
 }
 
+public machine bobs_word_op_of(src: @[u8], ns: u64, nl: u64) -> u8 terminates? {
+    transition {
+        span_eq(src, ns, nl, "load_u32_le") -> 1,
+        span_eq(src, ns, nl, "load_u64_le") -> 2,
+        span_eq(src, ns, nl, "store_u32_le") -> 3,
+        span_eq(src, ns, nl, "store_u64_le") -> 4,
+        _ -> 0
+    }
+}
+
 
 public data ContractBooleanGroup [copy] {
     conjunction: u64;

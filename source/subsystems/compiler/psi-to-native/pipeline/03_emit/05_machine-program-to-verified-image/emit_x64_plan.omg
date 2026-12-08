@@ -1052,7 +1052,12 @@ public machine emit_slice_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
     }
     machine do_sr_sib(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, slice_p: u64, idx_v: u64, ety: u16) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, idx_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
-        let sib: u8 = |xops|::sib_rcx_byte(2, |fir|::scalar_byte_size(ety));
+        let elem_ty: u16 = ir.places[slice_p].elem_type;
+        let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+            true -> |fir|::scalar_byte_size(elem_ty),
+            _ -> |fir|::scalar_byte_size(ety)
+        };
+        let sib: u8 = |xops|::sib_rcx_byte(2, stride);
         |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::place_off(ir, slice_p))        // mov rcx, [slice_p]
             && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 139) && |xops|::push_u8(out, 17) // 48 8B 11: mov rdx, [rcx]
             && |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::val_off(vb, idx_v))     // mov rcx, [idx]
@@ -1127,7 +1132,12 @@ public machine emit_slice_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
     }
     machine do_sw_sib(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, slice_p: u64, idx_v: u64, val_v: u64, ety: u16) -> bool
     requires vb <= 16777216, idx_v <= |fir|::MAX_VALS, val_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
-        let sib: u8 = |xops|::sib_rcx_byte(2, |fir|::scalar_byte_size(ety));
+        let elem_ty: u16 = ir.places[slice_p].elem_type;
+        let stride: u64 = match elem_ty != |fir|::TY_NONE && !|fir|::is_data_type(elem_ty) {
+            true -> |fir|::scalar_byte_size(elem_ty),
+            _ -> |fir|::scalar_byte_size(ety)
+        };
+        let sib: u8 = |xops|::sib_rcx_byte(2, stride);
         |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::place_off(ir, slice_p))        // mov rcx, [slice_p]
             && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 139) && |xops|::push_u8(out, 17) // 48 8B 11: mov rdx, [rcx]
             && |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::val_off(vb, idx_v))     // mov rcx, [idx]

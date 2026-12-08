@@ -1814,6 +1814,84 @@ public machine has_rel_lt(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64
     }
 }
 
+// Prove `embed(idx_v) + width <= embed(len_v)` for `width in 1..=8` without overflow.
+public machine has_rel_add_le(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64) -> bool
+requires width >= 1, width <= 8 terminates? {
+    transition width == 1 {
+        true -> has_rel_lt(ir, cs, idx_v, len_v),
+        _ -> check_wide(ir, cs, idx_v, width, len_v)
+    }
+    machine check_wide(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64) -> bool
+    requires width >= 2, width <= 8 terminates? {
+        let num_ok: bool = idx_v > 0 && idx_v < |fir|::MAX_VALS && len_v > 0 && len_v < |fir|::MAX_VALS
+            && cs.val_known[idx_v] == 1 && cs.val_known[len_v] == 1
+            && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo_neg[len_v] == 0
+            && cs.val_lo[len_v] >= width && cs.val_hi[idx_v] <= cs.val_lo[len_v] - width;
+        transition num_ok {
+            true -> true,
+            _ -> check_decomp(ir, cs, idx_v, width, len_v)
+        }
+    }
+    machine check_decomp(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64) -> bool
+    requires width >= 2, width <= 8 terminates? {
+        let qi: DecomposedOff = decompose_add_const(ir, cs, idx_v);
+        let ql: DecomposedOff = decompose_add_const(ir, cs, len_v);
+        let qi_w: |cint|::SmOpt = |cint|::sm_add_checked(qi.off, |cint|::SmInt { neg: 0, mag: width });
+        let qi_wm1: |cint|::SmOpt = |cint|::sm_add_checked(qi.off, |cint|::SmInt { neg: 0, mag: width - 1 });
+        let direct: bool = qi_w.ok && same_val_cs(ir, cs, qi.base, ql.base) && |cint|::sm_le(qi_w.val, ql.off);
+        transition direct {
+            true -> true,
+            _ -> scan_le_w(ir, cs, idx_v, width, len_v, qi, qi_w, qi_wm1, 0)
+        }
+    }
+    machine scan_le_w(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64, qi: DecomposedOff, qi_w: |cint|::SmOpt, qi_wm1: |cint|::SmOpt, k: u64) -> bool
+    requires width >= 2, width <= 8 terminates? {
+        transition k < cs.rel_le_count && k < 32 {
+            true -> step_le_w(ir, cs, idx_v, width, len_v, qi, qi_w, qi_wm1, k),
+            _ -> scan_lt_w(ir, cs, idx_v, width, len_v, qi, qi_wm1, 0)
+        }
+    }
+    machine step_le_w(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64, qi: DecomposedOff, qi_w: |cint|::SmOpt, qi_wm1: |cint|::SmOpt, k: u64) -> bool
+    requires k < 32, width >= 2, width <= 8 terminates? {
+        let lhs: u64 = cs.rel_le_lhs[k];
+        let rhs: u64 = cs.rel_le_rhs[k];
+        let la: DecomposedOff = match lhs > 0 && qi_w.ok {
+            true -> decompose_add_const(ir, cs, lhs),
+            _ -> DecomposedOff { base: 0, off: |cint|::SmInt { neg: 0, mag: 0 } }
+        };
+        let lhs_ok: bool = lhs > 0 && rhs > 0 && qi_w.ok
+            && same_val_cs(ir, cs, la.base, qi.base) && |cint|::sm_le(qi_w.val, la.off);
+        let rhs_ok: bool = lhs_ok && (same_val_cs(ir, cs, rhs, len_v) || (cs.rel_le_count > 0 && has_rel_le_fast(ir, cs, rhs, len_v)));
+        transition rhs_ok {
+            true -> true,
+            _ -> scan_le_w(ir, cs, idx_v, width, len_v, qi, qi_w, qi_wm1, k + 1)
+        }
+    }
+    machine scan_lt_w(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64, qi: DecomposedOff, qi_wm1: |cint|::SmOpt, k: u64) -> bool
+    requires width >= 2, width <= 8 terminates? {
+        transition k < cs.rel_count && k < 32 {
+            true -> step_lt_w(ir, cs, idx_v, width, len_v, qi, qi_wm1, k),
+            _ -> db_prove_diff(ir, cs, idx_v, len_v, |cint|::SmInt { neg: 1, mag: width })
+        }
+    }
+    machine step_lt_w(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, idx_v: u64, width: u64, len_v: u64, qi: DecomposedOff, qi_wm1: |cint|::SmOpt, k: u64) -> bool
+    requires k < 32, width >= 2, width <= 8 terminates? {
+        let lhs: u64 = cs.rel_lhs[k];
+        let rhs: u64 = cs.rel_rhs[k];
+        let la: DecomposedOff = match lhs > 0 && qi_wm1.ok {
+            true -> decompose_add_const(ir, cs, lhs),
+            _ -> DecomposedOff { base: 0, off: |cint|::SmInt { neg: 0, mag: 0 } }
+        };
+        let lhs_ok: bool = lhs > 0 && rhs > 0 && qi_wm1.ok
+            && same_val_cs(ir, cs, la.base, qi.base) && |cint|::sm_le(qi_wm1.val, la.off);
+        let rhs_ok: bool = lhs_ok && (same_val_cs(ir, cs, rhs, len_v) || (cs.rel_le_count > 0 && has_rel_le_fast(ir, cs, rhs, len_v)));
+        transition rhs_ok {
+            true -> true,
+            _ -> scan_lt_w(ir, cs, idx_v, width, len_v, qi, qi_wm1, k + 1)
+        }
+    }
+}
+
 // Recover a moved/released loan ID for post-call INST_CONTRACT_OBSERVATION OP_DEREF_READs.
 public machine find_post_call_obs_loan(ir: @|fir|::FlatIR, idx: u64, pid: u64, cs: @|cst|::CheckState) -> u64 terminates? {
     let obs: bool = idx > 1 && idx < 1024 && (ir.inst_flags[idx] & |fir|::INST_CONTRACT_OBSERVATION) != 0;
