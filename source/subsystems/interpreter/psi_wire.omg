@@ -608,10 +608,28 @@ requires st.frame_depth >= 1, st.frame_depth <= |pw_cod|::PSI_MAX_FRAMES termina
     machine do_owned_act(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64) -> |pw_cod|::StepRes
     requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
         let sub_tag: u64 = (m.op_imm[oidx] >> 8) & 255;
+        let plan: u8 = (m.op_imm[oidx] & 255) as u8;
         transition {
-            sub_tag == 0 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_PARKED, exit_code: m.op_arg0[oidx] },
-            sub_tag == 1 || sub_tag > 5 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
+            sub_tag == |fir|::ACT_OP_PARK -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_PARKED, exit_code: m.op_arg0[oidx] },
+            sub_tag == |fir|::ACT_OP_UNASSIGNED || sub_tag > 5 -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
+            sub_tag == |fir|::ACT_OP_PREPARE -> do_act_prep(m, st, f, oidx, plan),
+            sub_tag == |fir|::ACT_OP_STEP_FIXED || sub_tag == |fir|::ACT_OP_STEP_SPLIT -> do_act_step(m, st, f, oidx, sub_tag, plan),
             _ -> do_act_set(m, st, f, oidx)
+        }
+    }
+    machine do_act_prep(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64, plan: u8) -> |pw_cod|::StepRes
+    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+        let act_id: u64 = |pw_cod|::psi_act_prepare(@mutable st.act_pool, m.op_arg0[oidx], plan, 0);
+        |pw_cod|::set_val(st, f, m.op_dst[oidx], act_id);
+        |pw_cod|::StepRes { status: 0, exit_code: 0 }
+    }
+    machine do_act_step(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64, sub_tag: u64, plan: u8) -> |pw_cod|::StepRes
+    requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? {
+        let plan_ok: bool = (sub_tag == |fir|::ACT_OP_STEP_FIXED && plan == |arena|::ACT_PLAN_FIXED)
+            || (sub_tag == |fir|::ACT_OP_STEP_SPLIT && plan == |arena|::ACT_PLAN_SPLIT);
+        transition plan_ok {
+            true -> do_act_set(m, st, f, oidx),
+            _ -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 }
         }
     }
     machine do_act_set(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, oidx: u64) -> |pw_cod|::StepRes

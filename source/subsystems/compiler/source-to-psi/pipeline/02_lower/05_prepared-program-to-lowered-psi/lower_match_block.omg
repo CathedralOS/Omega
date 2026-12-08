@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/const_patterns.omg as cpat;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
@@ -309,6 +310,7 @@ requires i < 4088 terminates? {
                 k == |lex|::TOK_MATCH && c < 4088 && |llfp|::is_stmt_match_tok(ts, c)
                     -> nb_match(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
                 c < 4094 && ((k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, c))
+                    || (k == |lex|::TOK_IDENT && c < 4091 && k1 == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, c + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, c + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, c + 3) == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, c + 2))
                     || (k == |lex|::TOK_PIPE && c < 4088 && |llfp|::is_qual_stmt_call_tok(ts, c)))
                     -> nb_call(src, prog, mono, prov, ts, c, base, res_ty, pos, ir),
                 _ -> nb_tail(src, prog, mono, prov, ts, c, base, res_ty, pos, ir)
@@ -535,6 +537,7 @@ requires i < 4088 terminates? {
                         k == |lex|::TOK_IDENT && cur < 4093 && k1 == |lex|::TOK_EQ -> ma_asgn(src, prog, mono, prov, ts, cur, base, pos, ir),
                         k == |lex|::TOK_IDENT && cur < 4091 && k1 == |lex|::TOK_DOT && |llfp|::is_field_assign_tok(ts, cur) -> ma_fasgn(src, prog, mono, prov, ts, cur, base, pos, ir),
                         cur < 4094 && ((k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, cur))
+                            || (k == |lex|::TOK_IDENT && cur < 4091 && k1 == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, cur + 2))
                             || (k == |lex|::TOK_PIPE && cur < 4088 && |llfp|::is_qual_stmt_call_tok(ts, cur))) -> ma_call(src, prog, mono, prov, ts, cur, base, pos, ir),
                         _ -> 0
                     }
@@ -961,6 +964,7 @@ requires lb_i < 4094 terminates? {
         transition {
             kind == |lex|::TOK_BLOCKS && (next == |lex|::TOK_QUESTION || next == |lex|::TOK_IDENT || next == |lex|::TOK_PIPE || next == |lex|::TOK_LPAREN) -> true,
             kind == |lex|::TOK_PIPE && cur < 4088 -> |llfp|::is_qual_stmt_call_tok(ts, cur),
+            kind == |lex|::TOK_IDENT && cur < 4091 && next == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN -> |llfp|::is_stmt_call_tok(ts, cur + 2),
             kind == |lex|::TOK_IDENT && next == |lex|::TOK_LPAREN -> |llfp|::is_stmt_call_tok(ts, cur),
             kind == |lex|::TOK_IDENT && cur < 4093 && next == |lex|::TOK_DOT -> |llfp|::field_call_statement(ts, cur + 1),
             _ -> false
@@ -2375,7 +2379,7 @@ machine finish_match_arm_body(
             _ -> match res_p == 0 {
                 true -> match d_did > 0 && d_did < |arena|::MAX_DECLS {
                     true -> alloc_data_res(src, prog, eff_ty, d_did, pos, ir),
-                    _ -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: eff_ty, elem_type: res_elem, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, pos)
+                    _ -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |lcor|::type_copy_kind(prog, eff_ty), lifetime_origin: 0, type_id: eff_ty, elem_type: res_elem, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, pos)
                 },
                 _ -> res_p
             }
@@ -2621,7 +2625,7 @@ public machine lower_one_match_arm(
         let after_v: u64 = match is_q { true -> cur + 7, _ -> cur + 3 };
         let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, sum_did, |lcor|::tok_abs_start(ts, v_tok, base), |lcor|::tok_len(ts, v_tok));
         let tv: u64 = match (named_did == sum_did || (sum_did < |arena|::MAX_DECLS && prog.decls[sum_did].mono_origin_decl == named_did)) && vi.found {
-            true -> |lcor|::emit_val_inst(|fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, vi.tag as u64, pos, ir),
+            true -> |lcor|::emit_val_inst(|fir|::OP_CONST_INT, match subj_pid == 0 { true -> subj.type_id, _ -> |fir|::TY_U8 }, 0, 0, vi.tag as u64, pos, ir),
             _ -> 0
         };
         let cv: u64 = match tv > 0 { true -> |lcor|::emit_val_inst(|fir|::OP_CMP_EQ, |fir|::TY_BOOL, subj.val_id, tv, 0, pos, ir), _ -> 0 };
@@ -2757,7 +2761,8 @@ requires k < 16, cur < 4093 terminates? {
     machine eval_bf(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, expr_i: u64, k: u64, m_slot: u64, arg_vals: @mutable [u64; 16], arg_offs: @mutable [u64; 16], pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires k < 16, m_slot < |arena|::MAX_MEMBERS terminates? {
         let m: |ptab|::Member = prog.members[m_slot];
-        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, expr_i, base, m.type_id, ir);
+        let exp_ty: u16 = |lcor|::arena_tid_to_ir_tid(prog, m.type_id);
+        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, expr_i, base, exp_ty, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
@@ -2786,7 +2791,8 @@ machine lower_sum_paren_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, 
     machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, vi: |lcor|::VariantInfo, k: u64, m_slot: u64, arg_vals: @mutable [u64; 16], arg_offs: @mutable [u64; 16], pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64
     requires k < 16, m_slot < |arena|::MAX_MEMBERS terminates? {
         let m: |ptab|::Member = prog.members[m_slot];
-        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, m.type_id, ir);
+        let exp_ty: u16 = |lcor|::arena_tid_to_ir_tid(prog, m.type_id);
+        let e: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur, base, exp_ty, ir);
         let next_i: u64 = match e.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, e.next_tok) == |lex|::TOK_COMMA { true -> e.next_tok + 1, _ -> e.next_tok };
         arg_vals[k] = e.val_id;
         arg_offs[k] = m.byte_offset;
@@ -2806,15 +2812,25 @@ machine lower_sum_paren_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, 
 }
 
 // Standalone strictly 2-state helper: lower named sum variant payload `Sum::V { f: e1, ... };`.
-machine lower_sum_brace_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, start_i: u64, pid: u64, vi: |lcor|::VariantInfo, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+machine lower_sum_brace_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, start_i: u64, pid: u64, sum_ty: u16, vi: |lcor|::VariantInfo, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
     mutable arg_vals: [u64; 16];
     mutable arg_offs: [u64; 16];
-    walk(src, prog, mono, prov, ts, start_i, pid, vi, 0, @mutable arg_vals, @mutable arg_offs, pos, base, ir)
+    let o_scan: |ro|::RecordOmissionScan = |ro|::scan_record_omission(ts, start_i);
+    let zii_ok: bool = match o_scan.ok && o_scan.has_dot2 {
+        true -> sum_ty != |fir|::TY_NONE && |ro|::emit_record_zero_init(sum_ty, pid, pos, ir),
+        _ -> o_scan.ok
+    };
+    transition zii_ok {
+        true -> walk(src, prog, mono, prov, ts, start_i, pid, vi, 0, @mutable arg_vals, @mutable arg_offs, pos, base, ir),
+        _ -> |lcor|::fail_zero_d(ir, 190, pos)
+    }
 
     machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, cur: u64, pid: u64, vi: |lcor|::VariantInfo, k: u64, arg_vals: @mutable [u64; 16], arg_offs: @mutable [u64; 16], pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
         transition {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RBRACE && k == vi.field_count && cur < 4094 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_SEMI
                 -> commit_mc(cur + 2, pid, arg_vals, arg_offs, vi.field_count, vi.tag, pos, ir),
+            cur < 4093 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_DOT2 && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_RBRACE && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_SEMI && k <= vi.field_count && k <= 16
+                -> commit_mc(cur + 3, pid, arg_vals, arg_offs, k, vi.tag, pos, ir),
             k < vi.field_count && k < 16 && cur < 4093
                 -> step(src, prog, mono, prov, ts, cur, pid, vi, k, arg_vals, arg_offs, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 190, pos)
@@ -2829,8 +2845,8 @@ machine lower_sum_brace_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, 
         }
     }
     machine commit_mc(next_i: u64, pid: u64, arg_vals: @[u64; 16], arg_offs: @[u64; 16], fc: u64, tag: u8, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
-        let first_ca: u64 = |lcor|::commit_call_args_with_offs(arg_vals, arg_offs, fc, pos, ir);
-        let iid: u64 = match first_ca > 0 {
+        let first_ca: u64 = match fc > 0 { true -> |lcor|::commit_call_args_with_offs(arg_vals, arg_offs, fc, pos, ir), _ -> 0 };
+        let iid: u64 = match fc == 0 || first_ca > 0 {
             true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_CASE, type_id: |fir|::TY_U8, dst: pid, arg0: first_ca, arg1: fc, imm: tag as u64, src_tok: pos }, pos),
             _ -> 0
         };
@@ -2850,13 +2866,14 @@ public machine lower_sum_init(src: @[u8], prog: @mutable |pops|::ProgramArena, m
     requires v_i < 4093 terminates? {
         let vi: |lcor|::VariantInfo = |lcor|::find_sum_variant(src, prog, did, |lcor|::tok_abs_start(ts, v_i, base), |lcor|::tok_len(ts, v_i));
         let k_after: u16 = |lcor|::tok_kind(ts, v_i + 1);
+        let sum_ty: u16 = match did < |arena|::MAX_DECLS { true -> |fir|::TY_DATA_BASE + (did as u16), _ -> |fir|::TY_NONE };
         transition {
             !vi.found -> |lcor|::fail_zero_d(ir, 191, pos),
             vi.field_count == 0 && k_after == |lex|::TOK_SEMI -> emit_mc(v_i + 2, pid, vi.tag, pos, ir),
             vi.field_count > 0 && vi.field_count <= 16 && k_after == |lex|::TOK_LPAREN
                 -> lower_sum_paren_fields(src, prog, mono, prov, ts, v_i + 2, pid, vi, pos, base, ir),
             vi.field_count > 0 && vi.field_count <= 16 && k_after == |lex|::TOK_LBRACE
-                -> lower_sum_brace_fields(src, prog, mono, prov, ts, v_i + 2, pid, vi, pos, base, ir),
+                -> lower_sum_brace_fields(src, prog, mono, prov, ts, v_i + 2, pid, sum_ty, vi, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 191, pos)
         }
     }

@@ -353,9 +353,14 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                     let can_read_place_ty: bool = op == 2 || op == 51 || op == 16 || op == 54;
                     match t1 >= |fir|::TY_QUAL_BASE && t1 < |fir|::TY_LAYOUT_BASE && can_read_place_ty && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_PLACES {
                         true -> {
-                            let pt_raw: u16 = match op == 16 || op == 54 { true -> ir.places[inst.arg0].elem_type, _ -> ir.places[inst.arg0].type_id };
+                            let pt_raw: u16 = match {
+                                op == 16 && (inst.imm & 1048575) == 0 -> ir.places[inst.arg0].elem_type,
+                                op == 54 -> ir.places[inst.arg0].elem_type,
+                                op == 2 || op == 51 -> ir.places[inst.arg0].type_id,
+                                _ -> 0
+                            };
                             let pt: u16 = |pw_cod|::strip_ir_domains(prog, pt_raw);
-                            match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) { true -> pt, _ -> t1 }
+                            match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) && !|fir|::is_data_type(pt) && !|fir|::is_borrow_type(pt) { true -> pt, _ -> t1 }
                         },
                         _ -> t1
                     }
@@ -429,7 +434,7 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
         transition {
             ptag == |pw_cod|::P_OP_CALL || ptag == |pw_cod|::P_OP_CALL_UNIT || ptag == |pw_cod|::P_OP_CALL_MACHINE -> copy_cargs(ir, m, oslot, inst.arg1, call_nargs, false),
             (ptag == |pw_cod|::P_OP_MAKE_CASE || ptag == |pw_cod|::P_OP_MAKE_RECORD) && inst.arg1 > 0 -> copy_cargs(ir, m, oslot, inst.arg0, inst.arg1, true),
-            ptag == |pw_cod|::P_OP_ATOMIC_ACCESS && ((eff_imm >> 8) & 255) >= 5 -> copy_cargs(ir, m, oslot, inst.arg1, 2, false),
+            ptag == |pw_cod|::P_OP_ATOMIC_ACCESS && ((eff_imm >> 8) & 15) >= 5 -> copy_cargs(ir, m, oslot, inst.arg1, 2, false),
             _ -> true
         }
         machine pack_op43(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, inst: |fir|::Inst) -> u64 terminates? {
@@ -524,8 +529,7 @@ public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|:
                 72 -> a0_is_bor_ptr | (2u64 << 8) | inst.imm,
                 73 -> a0_is_bor_ptr | (4u64 << 8) | inst.imm,
                 74 -> {
-                    let ckind: u64 = (inst.imm >> 8) & 255;
-                    let ev: u64 = match ckind == 0 || ckind == 2 { true -> 5, _ -> 6 };
+                    let ev: u64 = 5;
                     let fail_o: u64 = (inst.imm >> 4) & 15;
                     let succ_o: u64 = inst.imm & 255;
                     let ord_bits: u64 = match succ_o == 255 {
@@ -1756,6 +1760,7 @@ public machine psi_exec_init_host(
 ) -> bool terminates? {
     st.frame_depth = 0;
     |pw_cod|::reset_shapes(st, 0);
+    |pw_cod|::reset_act_pool(@mutable st.act_pool);
     st.work_budget = budget;
     st.steps = 0;
     transition m.ok && m.entry_machine_id > 0 {

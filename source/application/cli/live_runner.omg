@@ -866,7 +866,7 @@ reaches |process_authority|::StandardOutput
                 eff_dmask, plan.has_max_psi_out, plan.max_psi_output_bytes, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> |lr_pol|::os_handle_check_loaded(
-                path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, pol, ts, prog
+                path, src, bld_efid, bld_ens, bld_enl, pol, ts, prog
             ),
             plan.cmd == |cli_spec|::SCMD_RUN -> blocks? |lr_stm|::os_handle_run_loaded(
                 path, av, plan, src, req_efid, req_ens, req_enl, budget, pol, ts, prog

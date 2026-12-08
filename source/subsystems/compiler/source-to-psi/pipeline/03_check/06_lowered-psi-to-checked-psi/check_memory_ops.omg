@@ -10,7 +10,8 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 
 machine atomic_type_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
-    let bty: u16 = |fir|::strip_domains(prog, ty);
+    let eff: u16 = match |fir|::is_atomic_type(ty) { true -> |fir|::atomic_resident_ty(prog, ty), _ -> ty };
+    let bty: u16 = |fir|::strip_domains(prog, eff);
     transition |fir|::is_data_type(bty) {
         true -> read_d_sz(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_byte_size(bty)
@@ -21,7 +22,8 @@ machine atomic_type_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates
 }
 
 machine atomic_type_align(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
-    let bty: u16 = |fir|::strip_domains(prog, ty);
+    let eff: u16 = match |fir|::is_atomic_type(ty) { true -> |fir|::atomic_resident_ty(prog, ty), _ -> ty };
+    let bty: u16 = |fir|::strip_domains(prog, eff);
     transition |fir|::is_data_type(bty) {
         true -> read_d_al(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_align(bty)
@@ -32,7 +34,8 @@ machine atomic_type_align(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminate
 }
 
 machine atomic_type_copy_kind(prog: @|pops|::ProgramArena, ty: u16) -> u8 terminates? {
-    let bty: u16 = |fir|::strip_domains(prog, ty);
+    let eff: u16 = match |fir|::is_atomic_type(ty) { true -> |fir|::atomic_resident_ty(prog, ty), _ -> ty };
+    let bty: u16 = |fir|::strip_domains(prog, eff);
     transition |fir|::is_data_type(bty) {
         true -> read_d_ck(prog, |fir|::data_decl_id(bty)),
         _ -> |arena|::COPY_COPY
@@ -56,6 +59,47 @@ machine atomic_ord_valid(op: u8, imm: u64) -> bool terminates? {
         75 -> (succ <= 4 && rmw_op <= 4 && (imm & 255) != 255), // OP_ATOMIC_RMW
         76 -> (ord == 1 || ord == 2 || ord == 3), // OP_ATOMIC_FENCE: Receive | Publish | ReceivePublish
         _  -> false
+    }
+}
+
+machine check_atomic_rmw_dom(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, need_m: u64) -> bool terminates? {
+    transition idx < |fir|::MAX_INSTS {
+        true -> walk_bits(prog, ir, idx, need_m, 4),
+        _ -> false
+    }
+    machine walk_bits(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, need_m: u64, bit: u64) -> bool
+    requires idx < |fir|::MAX_INSTS terminates? {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> step_bit(prog, ir, idx, need_m, bit),
+            _ -> true
+        }
+    }
+    machine step_bit(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, need_m: u64, bit: u64) -> bool
+    requires idx < |fir|::MAX_INSTS, bit >= 4, bit < 64 terminates? {
+        let active: bool = (need_m & |arena|::bit_u64(bit as u8)) != 0;
+        let has_pred: bool = active && prog.domains[bit].pred_len > 0;
+        let ok: bool = !has_pred || has_domain_assert(ir, idx + 1, bit);
+        transition ok {
+            true -> walk_bits(prog, ir, idx, need_m, bit + 1),
+            _ -> false
+        }
+    }
+    machine has_domain_assert(ir: @|fir|::FlatIR, k: u64, bit: u64) -> bool terminates? {
+        transition k <= ir.inst_count && k < |fir|::MAX_INSTS {
+            true -> chk_k(ir, k, bit),
+            _ -> false
+        }
+    }
+    machine chk_k(ir: @|fir|::FlatIR, k: u64, bit: u64) -> bool
+    requires k < |fir|::MAX_INSTS terminates? {
+        let ki: |fir|::Inst = ir.insts[k];
+        let erased: bool = (ir.inst_flags[k] & |fir|::INST_ERASED) != 0;
+        let is_term: bool = ki.op == |fir|::OP_BRANCH || ki.op == |fir|::OP_JUMP || ki.op == |fir|::OP_RETURN || ki.op == |fir|::OP_UNREACHABLE;
+        transition {
+            erased && ki.op == |fir|::OP_DOMAIN_ASSERT && (ki.imm & 63) == bit -> true,
+            is_term -> false,
+            _ -> has_domain_assert(ir, k + 1, bit)
+        }
     }
 }
 
@@ -100,22 +144,46 @@ public machine check_atomic_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
                 }
             }
         };
+        let need_m: u64 = |fir|::type_domain_mask(prog, ins.type_id) & (~7u64);
+        let dom_val_ok: bool = need_m == 0 || check_atomic_dom_arg(prog, ir, ins, idx, need_m);
         transition {
             !|cown|::check_rw_access_policy(prog, ir.decl_id, subj_ty, want_rd, want_wr) -> |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             !atomic_ord_valid(ins.op, ins.imm) -> |cint|::reject(cs, |cst|::CHK_ATOMIC_INVALID_ORD, idx, ins.src_tok),
             !width_ok || !mult_ok -> |cint|::reject(cs, |cst|::CHK_ATOMIC_MULTIPLICITY, idx, ins.src_tok),
-            true -> finish_atomic(ins, cs)
+            !dom_val_ok -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
+            true -> finish_atomic(prog, ins, cs)
         }
     }
-    machine finish_atomic(ins: |fir|::Inst, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    machine check_atomic_dom_arg(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, need_m: u64) -> bool terminates? {
+        transition {
+            ins.op == |fir|::OP_ATOMIC_STORE || ins.op == |fir|::OP_ATOMIC_SWAP -> {
+                ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS
+                && (|fir|::type_domain_mask(prog, ir.vals[ins.arg1].type_id) & need_m) == need_m
+            },
+            ins.op == |fir|::OP_ATOMIC_CAS -> check_cas_des(prog, ir, ins.arg1, need_m),
+            ins.op == |fir|::OP_ATOMIC_RMW -> check_atomic_rmw_dom(prog, ir, idx, need_m),
+            _ -> true
+        }
+        machine check_cas_des(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ca: u64, need_m: u64) -> bool terminates? {
+            transition ca > 0 && ca < 511 {
+                true -> {
+                    let des_v: u64 = ir.call_args[ca + 1];
+                    des_v > 0 && des_v < |fir|::MAX_VALS
+                        && (|fir|::type_domain_mask(prog, ir.vals[des_v].type_id) & need_m) == need_m
+                },
+                _ -> false
+            }
+        }
+    }
+    machine finish_atomic(prog: @|pops|::ProgramArena, ins: |fir|::Inst, cs: @mutable |cst|::CheckState) -> bool terminates? {
         transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
-            true -> set_dst(ins, ins.dst, cs),
+            true -> set_dst(prog, ins, ins.dst, cs),
             _ -> true
         }
     }
-    machine set_dst(ins: |fir|::Inst, dst: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine set_dst(prog: @|pops|::ProgramArena, ins: |fir|::Inst, dst: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS terminates? {
-        let out_ty: u16 = match ins.op == |fir|::OP_ATOMIC_CAS { true -> |fir|::TY_U8, _ -> ins.type_id };
+        let out_ty: u16 = ins.type_id;
         let is_agg: bool = |fir|::is_data_type(out_ty);
         match is_agg {
             true -> {
@@ -126,7 +194,7 @@ public machine check_atomic_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
                 cs.val_known[dst] = 1;
                 true
             },
-            _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min(out_ty), |cint|::carrier_max_sm(out_ty), cs)
+            _ -> |cint|::set_val_bounds(dst, |cint|::carrier_min_p(prog, out_ty), |cint|::carrier_max_sm_p(prog, out_ty), cs)
         }
     }
 }

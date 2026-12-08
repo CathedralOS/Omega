@@ -717,7 +717,7 @@ public machine os_handle_check_loaded(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl(src, ts, prog, @pol.prov, @mutable ef, @mutable ir, @mutable cs);
+        let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl_entry(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @pol.prov, @mutable ef, @mutable ir, @mutable cs);
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
@@ -2007,22 +2007,51 @@ machine resolve_decl_sym(src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|:
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
         let nh: u64 = |arena|::fnv1a_span(src, d.name_start, d.name_len);
+        let sat_ph: u64 = match d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS {
+            true -> sat_parent_hash(src, prog.decls[d.parent_decl]),
+            _ -> 0
+        };
         transition {
             d.file_id <= 1 -> |lr_hlp|::stream_sym_intern(link, cur_pkg, cur_fhash, |lr_hlp|::comp_parent_hash(src, prog, did, 0), nh),
-            d.file_id < |arena|::MAX_FILES -> res_xf(src, prog, sidx, d.file_id, nh, link),
+            d.file_id < |arena|::MAX_FILES -> res_xf(src, prog, sidx, d.file_id, sat_ph, nh, link),
             _ -> { link.ok = false; 0 }
         }
     }
-    machine res_xf(src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, fid: u64, nh: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
+    machine sat_parent_hash(src: @[u8], pd: |ptab|::Decl) -> u64 terminates? {
+        match pd.kind == |arena|::DECL_SATISFIES {
+            true -> match pd.name_len > 0 { true -> |arena|::fnv1a_span(src, pd.name_start, pd.name_len), _ -> pd.name_start },
+            _ -> 0
+        }
+    }
+    machine res_xf(src: @[u8], prog: @|pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, fid: u64, sat_ph: u64, nh: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
     requires fid < |arena|::MAX_FILES terminates? {
         let sf: |ptab|::SourceFile = prog.files[fid];
         let fp_pkg: u16 = prog.mods.file_pkg_id[fid];
         let fp_hash: u32 = |arena|::fnv1a_span32(src, sf.path_start, sf.path_len);
-        let slot1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
-        transition slot1 > 0 && slot1 < 8192 {
-            true -> intern_slot(sidx, slot1, link),
-            _ -> |lr_hlp|::stream_sym_intern(link, fp_pkg, fp_hash, 0, nh)
+        let sat_slot: u64 = match sat_ph != 0 {
+            true -> |arena|::stream_decl_lookup(sidx, fp_pkg, 0, sat_ph, |arena|::DECL_SATISFIES, false),
+            _ -> 0
+        };
+        let slot1: u64 = match sat_slot == 0 {
+            true -> {
+                let s1: u64 = |arena|::stream_decl_lookup(sidx, fp_pkg, fp_hash, nh, |arena|::DECL_MACHINE, false);
+                match s1 == 0 && fp_pkg == |arena|::PKG_OMEGA && prog.file_count >= 1 && sf.path_len > 0 {
+                    true -> |arena|::stream_decl_lookup(sidx, fp_pkg, |arena|::omega_rel_fhash32(src, prog, 1, sf.path_start, sf.path_len), nh, |arena|::DECL_MACHINE, false),
+                    _ -> s1
+                }
+            },
+            _ -> 0
+        };
+        transition {
+            sat_slot > 0 && sat_slot < 8192 -> intern_sat_slot(sidx, sat_slot, sat_ph, nh, link),
+            slot1 > 0 && slot1 < 8192 -> intern_slot(sidx, slot1, link),
+            _ -> |lr_hlp|::stream_sym_intern(link, fp_pkg, fp_hash, sat_ph, nh)
         }
+    }
+    machine intern_sat_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, sat_ph: u64, nh: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
+    requires slot < 8192 terminates? {
+        let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
+        |lr_hlp|::stream_sym_intern(link, e.pkg_id, e.file_path_hash, sat_ph, nh)
     }
     machine intern_slot(sidx: @|pops|::StreamDeclIndex, slot: u64, link: @mutable |pl_pool|::StreamLinkView) -> u32
     requires slot < 8192 terminates? {

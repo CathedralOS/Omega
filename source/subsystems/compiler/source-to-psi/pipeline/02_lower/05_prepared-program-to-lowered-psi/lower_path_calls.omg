@@ -178,6 +178,7 @@ public machine lower_path_call(
         _ -> 0
     };
     let use_user_con: bool = (is_con_w || is_con_r) && is_user_console_call(src, prog, prov, ts, con_bnd_did, op_s, op_l, arg_i, slot_arg_hash);
+    let is_act_claim: bool = |lcor|::span_eq(src, base_s, base_l, "ActivationClaim");
     let akind: u8 = |lcor|::match_atomic_kind(src, base_s, base_l);
     transition {
         is_pe -> lower_process_exit_call(src, prog, mono, prov, ts, arg_i, pos, base, ir),
@@ -189,6 +190,7 @@ public machine lower_path_call(
         is_simd -> |llfp|::lower_simd_path_call(src, prog, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         is_f32 -> lower_float_op_call(src, prog, ts, |fir|::TY_F32, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         is_f64 -> lower_float_op_call(src, prog, ts, |fir|::TY_F64, op_s, op_l, arg_i, pos, base, expected_ty, ir),
+        is_act_claim -> lower_act_claim_call(src, prog, mono, prov, ts, op_s, op_l, arg_i, pos, base, expected_ty, ir),
         akind > 0 -> |llfp|::lower_atomic_path_call(src, ts, akind, arg_i, pos, base, expected_ty, ir),
         _ -> lower_normal(src, prog, mono, prov, ts, base_s, base_l, op_s, op_l, arg_i, slot_arg_hash, pos, base, expected_ty, ir)
     }
@@ -547,12 +549,68 @@ public machine lower_path_call(
             is_acc_tr -> |lcst|::lower_layout_acc_tf(src, prog, mono, prov, ts, arg_i, 0, 0, op_s, op_l, pos, base, expected_ty, ir),
             tgt.kind == 1 -> do_call1(src, prog, mono, prov, ts, arg_i, tgt, pos, base, expected_ty, ir),
             tgt.kind == 2 && arg_i < |lex|::TOK_CAP -> |llfp|::lower_io_call(src, ts, arg_i, tgt.callee_id, pos, base, expected_ty, ir),
-            _ -> |lcor|::err_expr_d(ir, 156, pos)
+            _ -> |lcor|::err_expr_d(ir, match mono.err_code != 0 { true -> mono.err_code, _ -> 156 }, pos)
         }
     }
     machine do_call1(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, tgt: |lcor|::PathCallTarget, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
         let res: |lcor|::ExprResult = |lcal|::lower_call_by_id_ex(src, prog, mono, prov, ts, arg_i, tgt.callee_id, tgt.contract_id, tgt.allow_bnd, pos, base, expected_ty, ir);
         |lcor|::stamp_inst_invoke(ir, res.val_id, tgt.invoke_bit);
         res
+    }
+}
+
+machine lower_act_claim_call(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    op_s: u64,
+    op_l: u64,
+    arg_i: u64,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult terminates? {
+    transition {
+        |lcor|::span_eq(src, op_s, op_l, "bytes") -> do_bytes(src, prog, mono, prov, ts, arg_i, pos, base, ir),
+        |lcor|::span_eq(src, op_s, op_l, "release") -> do_release(src, prog, mono, prov, ts, arg_i, pos, base, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 157, pos)
+    }
+
+    machine find_claim_src_place(ir: @|fir|::FlatIR, vid: u64) -> u64 terminates? {
+        let di: u64 = match vid > 0 && vid < |fir|::MAX_VALS { true -> ir.vals[vid].def_inst, _ -> 0 };
+        let ins: |fir|::Inst = match di > 0 && di < |fir|::MAX_INSTS { true -> ir.insts[di], _ -> |fir|::Inst { op: 0, type_id: 0, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 } };
+        transition ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_READ {
+            true -> ins.arg0,
+            _ -> 0
+        }
+    }
+
+    machine do_bytes(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let a: |lcor|::ExprResult = |lcal|::lower_one_simple_arg(src, prog, mono, prov, ts, arg_i, |lcor|::ParamTypeInfo { type_id: |fir|::TY_BORROW_MUT, elem_type: |fir|::TY_U8, is_mut: 1 }, base, ir);
+        let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
+        let br_p: u64 = match ok_rp { true -> |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_BORROW_MUT, elem_type: |fir|::TY_U8, name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1 }, pos), _ -> 0 };
+        let st_i: u64 = match br_p > 0 { true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BORROW_MUT, dst: br_p, arg0: a.val_id, arg1: 0, imm: 0, src_tok: pos }, pos), _ -> 0 };
+        let sl_v: u64 = match st_i > 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_DEREF_READ, |fir|::TY_SLICE, br_p, 0, 0, pos, ir), _ -> 0 };
+        match sl_v > 0 && sl_v < |fir|::MAX_VALS { true -> { ir.val_elem_types[sl_v] = |fir|::TY_U8; }, _ -> {} };
+        transition sl_v > 0 {
+            true -> |lcor|::ExprResult { val_id: sl_v, type_id: |fir|::TY_SLICE, next_tok: a.next_tok + 1 },
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        }
+    }
+
+    machine do_release(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let a: |lcor|::ExprResult = |lcal|::lower_one_simple_arg(src, prog, mono, prov, ts, arg_i, |llfp|::stub_arg_pti(ts, arg_i), base, ir);
+        let ok_rp: bool = a.val_id > 0 && a.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
+        let src_p: u64 = match ok_rp { true -> find_claim_src_place(ir, a.val_id), _ -> 0 };
+        let rel_i: u64 = match src_p > 0 { true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_RELEASE, type_id: |fir|::TY_UNIT, dst: 0, arg0: src_p, arg1: 0, imm: 0, src_tok: pos }, pos), _ -> 0 };
+        let _u: u16 = expected_ty;
+        let uv: u64 = match rel_i > 0 { true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_UNIT, 0, 0, 0, pos, ir), _ -> 0 };
+        transition uv > 0 {
+            true -> |lcor|::ExprResult { val_id: uv, type_id: |fir|::TY_UNIT, next_tok: a.next_tok + 1 },
+            _ -> |lcor|::err_expr_d(ir, 157, pos)
+        }
     }
 }

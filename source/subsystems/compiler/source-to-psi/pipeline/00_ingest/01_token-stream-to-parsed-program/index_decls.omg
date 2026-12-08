@@ -564,8 +564,12 @@ requires data_idx < 4093 terminates? {
 
     machine push_d(next_i: u64, flags: u8, n_s: u64, n_l: u64, first_m: u64, m_cnt: u64, fc_s: u64, fc_n: u64, flt: u64, ltc: u64, fgp: u64, gpc: u64, prog: @mutable |pops|::ProgramArena) -> u64
     requires m_cnt <= |arena|::MAX_MEMBERS terminates? {
+        let init_ck: u8 = match (flags & |arena|::FLAG_LINEAR) != 0 {
+            true -> |arena|::COPY_LINEAR,
+            _ -> match (flags & |arena|::FLAG_COPY) != 0 { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE }
+        };
         let d: |ptab|::Decl = |ptab|::Decl {
-            kind: |arena|::DECL_DATA, flags: flags, copy_kind: |arena|::COPY_AFFINE, ret_lifetime_origin: 0,
+            kind: |arena|::DECL_DATA, flags: flags, copy_kind: init_ck, ret_lifetime_origin: 0,
             file_id: 0, parent_decl: 0,
             name_start: n_s, name_len: n_l,
             body_start: 0, body_len: 0,
@@ -578,8 +582,8 @@ requires data_idx < 4093 terminates? {
             first_gparam: fgp, gparam_count: gpc,
             alias_type_start: 0, alias_type_len: 0,
             mono_origin_decl: 0, mono_id: 0,
-            byte_size: 0,
-            align: 1,
+            byte_size: match (flags & |arena|::FLAG_BOUNDARY_OP) != 0 && m_cnt == 0 { true -> 16, _ -> 0 },
+            align: match (flags & |arena|::FLAG_BOUNDARY_OP) != 0 && m_cnt == 0 { true -> 8, _ -> 1 },
             const_val: 0
         };
         transition |arena|::push_decl(prog, d, n_s) {
@@ -596,10 +600,31 @@ requires dom_idx < 4091 terminates? {
     let gp_res: |icor|::GParamScanResult = |ilay|::scan_gparams(src, ts, dom_idx + 1, prog);
     let c_idx: u64 = gp_res.next_tok;
     let next_fl: u8 = match gp_res.has_non_lt != 0 { true -> flags | |arena|::FLAG_GENERIC_TEMPLATE, _ -> flags };
-    transition c_idx > 0 && c_idx < 4091 {
+    let next_i: u64 = match c_idx > 0 && c_idx < 4091 {
         true -> scan_carrier(src, ts, c_idx, dom_idx, next_fl, prog),
         _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, dom_idx))
-    }
+    };
+    let did: u64 = prog.decl_count;
+    match next_i > 0 && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DOMAIN {
+        true -> {
+            match gp_res.lt_count > 0 {
+                true -> {
+                    prog.decls[did].first_lifetime = gp_res.first_lt;
+                    prog.decls[did].lifetime_count = gp_res.lt_count;
+                },
+                _ -> {}
+            };
+            match gp_res.gp_count > 0 {
+                true -> {
+                    prog.decls[did].first_gparam = gp_res.first_gp;
+                    prog.decls[did].gparam_count = gp_res.gp_count;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    next_i
 
     machine scan_carrier(src: @[u8], ts: @|lex|::TokenStream, c_idx: u64, dom_idx: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
     requires c_idx < 4091 terminates? {
@@ -614,7 +639,7 @@ requires dom_idx < 4091 terminates? {
                 -> scan_qual_carrier(src, ts, c_idx, c_idx + 4, dom_idx, flags, prog),
             k == |lex|::TOK_IDENT && |icor|::tok_kind(ts, c_idx + 1) == |lex|::TOK_COLON2 && |icor|::tok_kind(ts, c_idx + 2) == |lex|::TOK_IDENT
                 -> walk_path(src, ts, c_idx + 2, |icor|::tok_start(ts, c_idx), ts.tokens[c_idx].len, |icor|::tok_start(ts, c_idx + 2), 0, 0, flags, prog),
-            k == |lex|::TOK_IDENT && |icor|::tok_kind(ts, c_idx + 1) == |lex|::TOK_LT
+            k == |lex|::TOK_IDENT && |icor|::tok_kind(ts, c_idx + 1) == |lex|::TOK_LT && c_idx < 4090
                 -> skip_carrier_args(src, ts, |icor|::tok_start(ts, c_idx), ts.tokens[c_idx].len, c_idx + 2, 1, dom_idx, flags, prog),
             _ -> |icor|::fail_zero(prog, |icor|::tok_start(ts, dom_idx))
         }
@@ -651,7 +676,6 @@ requires dom_idx < 4091 terminates? {
     requires cc_i < 4093 terminates? {
         walk_path(src, ts, cc_i + 1, c_s, c_l, |icor|::tok_start(ts, cc_i + 1), 0, 0, flags, prog)
     }
-
     machine scan_bracket_carrier(src: @[u8], ts: @|lex|::TokenStream, c_start: u64, cur: u64, depth: u64, dom_idx: u64, flags: u8, prog: @mutable |pops|::ProgramArena) -> u64
     requires c_start < 4091 terminates? {
         let k: u16 = |icor|::tok_kind(ts, cur);
@@ -1938,12 +1962,15 @@ machine resolve_domain_carrier_ty(src: @[u8], prog: @mutable |pops|::ProgramAren
         }
     }
     machine check_qual_carrier(src: @[u8], prog: @mutable |pops|::ProgramArena, afid: u64, qn: |ptab|::QualNameSpan) -> u16 terminates? {
+        let na: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, qn.name_s, qn.name_l);
+        let ns: u64 = match na.name_l > 0 { true -> na.name_s, _ -> qn.name_s };
+        let nl: u64 = match na.name_l > 0 { true -> na.name_l, _ -> qn.name_l };
         let did: u64 = match afid > 0 {
-            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_DATA),
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, ns, nl, |arena|::DECL_DATA),
             _ -> 0
         };
         let adid: u64 = match did == 0 && afid > 0 {
-            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_ALIAS),
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, ns, nl, |arena|::DECL_ALIAS),
             _ -> 0
         };
         transition {
@@ -1953,7 +1980,10 @@ machine resolve_domain_carrier_ty(src: @[u8], prog: @mutable |pops|::ProgramAren
         }
     }
     machine check_unqual_carrier(src: @[u8], prog: @mutable |pops|::ProgramArena, cs: u64, cl: u64) -> u16 terminates? {
-        let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, cs, cl);
+        let na: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, cs, cl);
+        let ns: u64 = match na.name_l > 0 { true -> na.name_s, _ -> cs };
+        let nl: u64 = match na.name_l > 0 { true -> na.name_l, _ -> cl };
+        let did: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, ns, nl);
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> (|fir|::TY_DATA_BASE + (did as u16)),
             _ -> |ityp|::resolve_base_tid(src, prog, cs, cl, 0)

@@ -1111,12 +1111,12 @@ machine test_g11_iter2_aggregates(
     ok_adj && ok_df && ok_sa && ok_big
 }
 
-machine test_g11_iter2_ops_and_bounds(
+machine test_g11_iter2_ops_and_bounds_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> u64 terminates? {
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -1221,7 +1221,19 @@ machine test_g11_iter2_ops_and_bounds(
     let r_bve: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
     let ok_bve: bool = r_bve.outcome == |psi|::PSI_OUTCOME_RETURNED && r_bve.exit_code == 2;
 
-    ok_sig_pos && ok_div_neg && ok_cas6 && ok_bx_oob && ok_bi_oob && ok_esub_oob && ok_ewl_oob && ok_ews_oob && ok_eir_oob && ok_bve
+    transition {
+        !ok_sig_pos -> 150,
+        !ok_div_neg -> 151,
+        !ok_cas6 -> 152,
+        !ok_bx_oob -> 153,
+        !ok_bi_oob -> 154,
+        !ok_esub_oob -> 155,
+        !ok_ewl_oob -> 156,
+        !ok_ews_oob -> 157,
+        !ok_eir_oob -> 158,
+        !ok_bve -> 159,
+        _ -> 0
+    }
 }
 
 machine test_g11_iter3_parity(
@@ -1451,20 +1463,46 @@ machine test_g11_iter4_parity(
     ok_shr && ok_shr_oob && ok_c150 && ok_b35 && ok_wid && ok_ap_dir
 }
 
-machine test_group11_psi_parity_ops(
+machine test_group11_psi_parity_ops_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
-    test_g11_e2e_sources(ts, prog, ir, cs)
-        && test_g11_wire_bounds_and_fail_closed(prog, ir, cs)
-        && test_g11_track_ac_wire_exec(prog)
-        && test_g11_iter2_aggregates(ts, prog, ir, cs)
-        && test_g11_iter2_ops_and_bounds(ts, prog, ir, cs)
-        && test_g11_iter3_parity(ts, prog, ir, cs)
-        && test_g11_iter3_parity_b(ts, prog, ir, cs)
-        && test_g11_iter4_parity(ts, prog, ir, cs)
+) -> u64 terminates? {
+    let d115: u64 = test_g11_iter2_ops_and_bounds_diag(ts, prog, ir, cs);
+    transition {
+        !test_g11_e2e_sources(ts, prog, ir, cs) -> 111,
+        !test_g11_wire_bounds_and_fail_closed(prog, ir, cs) -> 112,
+        !test_g11_track_ac_wire_exec(prog) -> 113,
+        !test_g11_iter2_aggregates(ts, prog, ir, cs) -> 114,
+        d115 != 0 -> d115,
+        !test_g11_iter3_parity(ts, prog, ir, cs) -> 116,
+        !test_g11_iter3_parity_b(ts, prog, ir, cs) -> 117,
+        !test_g11_iter4_parity(ts, prog, ir, cs) -> 118,
+        _ -> 0
+    }
+}
+
+public machine run_all_diag(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> u64 terminates? {
+    transition {
+        !test_group1_psi_header_roundtrip(ts, prog, ir, cs) -> 1,
+        !test_group2_psi_tags_trailing(ts, prog, ir, cs) -> 2,
+        !test_group3_psi_limits(ts, prog, ir, cs) -> 3,
+        !test_group4_psi_interpreter(ts, prog, ir, cs) -> 4,
+        !test_group5_arm64_emit_fixups(ts, prog, ir, cs, out) -> 5,
+        !test_group6_linux_arm64_elf(ts, prog, ir, cs, out) -> 6,
+        !test_group7_macos_arm64_macho(ts, prog, ir, cs, out) -> 7,
+        !test_group8_windows_arm64_pe(ts, prog, ir, cs, out) -> 8,
+        !test_group9_build_and_cli(ts, prog, ir, cs, out) -> 9,
+        !test_group10_arm64_atomics(prog, ir, cs, out) -> 10,
+        _ -> test_group11_psi_parity_ops_diag(ts, prog, ir, cs)
+    }
 }
 
 public machine run_all(
@@ -1474,15 +1512,5 @@ public machine run_all(
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
-    test_group1_psi_header_roundtrip(ts, prog, ir, cs)
-        && test_group2_psi_tags_trailing(ts, prog, ir, cs)
-        && test_group3_psi_limits(ts, prog, ir, cs)
-        && test_group4_psi_interpreter(ts, prog, ir, cs)
-        && test_group5_arm64_emit_fixups(ts, prog, ir, cs, out)
-        && test_group6_linux_arm64_elf(ts, prog, ir, cs, out)
-        && test_group7_macos_arm64_macho(ts, prog, ir, cs, out)
-        && test_group8_windows_arm64_pe(ts, prog, ir, cs, out)
-        && test_group9_build_and_cli(ts, prog, ir, cs, out)
-        && test_group10_arm64_atomics(prog, ir, cs, out)
-        && test_group11_psi_parity_ops(ts, prog, ir, cs)
+    run_all_diag(ts, prog, ir, cs, out) == 0
 }

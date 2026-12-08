@@ -143,22 +143,55 @@ public machine resolve_base_type_in_file(src: @[u8], prog: @|pops|::ProgramArena
         _ -> check_named(src, prog, fid, start, len)
     }
     machine check_named(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, start: u64, len: u64) -> u16 terminates? {
-        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
-        let did: u64 = match qn.is_qual {
+        let end_p: u64 = match len <= src.length && start <= src.length - len { true -> start + len, _ -> src.length };
+        let lt_p: u64 = find_lt_span(src, start, end_p);
+        let has_lt: bool = lt_p < end_p;
+        let base_end: u64 = match has_lt { true -> trim_lt_base_end(src, start, lt_p), _ -> end_p };
+        let eff_len: u64 = match base_end > start { true -> base_end - start, _ -> 0 };
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, start, eff_len);
+        let raw_did: u64 = match qn.is_qual {
             true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_DATA),
-            _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_DATA, false, start, len)
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_DATA, false, start, eff_len)
         };
-        let cdid: u64 = match did == 0 {
+        let did: u64 = match raw_did > 0 && (!has_lt || |mcor|::count_non_lt_gparams(prog, raw_did) == 0) {
+            true -> raw_did,
+            _ -> 0
+        };
+        let raw_cdid: u64 = match raw_did == 0 {
             true -> match qn.is_qual {
                 true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_CALLABLE_ALIAS),
-                _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_CALLABLE_ALIAS, false, start, len)
+                _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_CALLABLE_ALIAS, false, start, eff_len)
             },
             _ -> 0
         };
+        let cdid: u64 = match raw_cdid > 0 && (!has_lt || |mcor|::count_non_lt_gparams(prog, raw_cdid) == 0) {
+            true -> raw_cdid,
+            _ -> 0
+        };
         transition {
-            did > 0 && did < |arena|::MAX_DECLS -> (|fir|::TY_DATA_BASE + (did as u16)),
+            did > 0 && did < |arena|::MAX_DECLS -> match |mono|::is_omega_never_decl(src, prog, did) {
+                true -> |fir|::TY_NEVER,
+                _ -> (|fir|::TY_DATA_BASE + (did as u16))
+            },
             cdid > 0 && cdid < |arena|::MAX_DECLS -> (|fir|::TY_CALLABLE_BASE + (cdid as u16)),
             _ -> |fir|::TY_NONE
+        }
+        machine find_lt_span(src: @[u8], s: u64, e: u64) -> u64 terminates? {
+            walk(src, s, e)
+            machine walk(src: @[u8], i: u64, e: u64) -> u64 terminates? {
+                transition i < e && i < src.length {
+                    true -> match src[i] == 60 { true -> i, _ -> walk(src, i + 1, e) },
+                    _ -> e
+                }
+            }
+        }
+        machine trim_lt_base_end(src: @[u8], s: u64, lt_p: u64) -> u64 terminates? {
+            let t0: u64 = trim_span_ws_end(src, s, lt_p);
+            let t1: u64 = match t0 >= 2 && t0 - 2 >= s && t0 <= src.length && src[t0 - 1] == 58 && src[t0 - 2] == 58 {
+                true -> trim_span_ws_end(src, s, t0 - 2),
+                _ -> t0
+            };
+            t1
         }
     }
 }
@@ -263,6 +296,8 @@ public machine type_copy_kind(prog: @|pops|::ProgramArena, ty: u16) -> u8 termin
     let has_cl: bool = |fir|::type_cleanup_decl(prog, ty) != 0;
     transition {
         |fir|::is_data_type(bty) -> data_ck(prog, |fir|::data_decl_id(bty)),
+        |fir|::is_atomic_type(bty) -> |arena|::COPY_AFFINE,
+        |fir|::is_layout_storage_type(bty) -> |arena|::COPY_AFFINE,
         has_cl -> |arena|::COPY_AFFINE,
         bty == |fir|::TY_BORROW_MUT || bty == |fir|::TY_BORROW_WRITE -> |arena|::COPY_AFFINE,
         _ -> |arena|::COPY_COPY
@@ -1945,6 +1980,7 @@ requires et_idx < |arena|::MAX_TYPES terminates? {
         4 -> match (ete.flags & |arena|::TYF_WRITE) != 0 { true -> |fir|::TY_BORROW_WRITE, _ -> match (ete.flags & |arena|::TYF_MUT) != 0 { true -> |fir|::TY_BORROW_MUT, _ -> |fir|::TY_BORROW } },
         10 -> match et_idx < |arena|::MAX_TYPES { true -> (|fir|::TY_LAYOUT_BASE + (et_idx as u16)), _ -> |fir|::TY_NONE },
         19 -> match ete.decl_id < 65536 { true -> ete.decl_id as u16, _ -> |fir|::TY_NONE },
+        17 -> (|fir|::TY_ATOMIC_BASE + (et_idx as u16)),
         1 -> match ete.elem_ty != 0 {
             true -> ete.elem_ty,
             _ -> match is_signed_or_flt {
@@ -2834,6 +2870,7 @@ public machine arena_tid_to_ir_tid(prog: @|pops|::ProgramArena, tid: u16) -> u16
             is_d -> ((|fir|::TY_DATA_BASE as u64) + te.decl_id) as u16,
             te.kind == |arena|::TYK_ARRAY -> |fir|::TY_ARRAY,
             te.kind == |arena|::TYK_SLICE -> |fir|::TY_SLICE,
+            te.kind == |arena|::TYK_BORROW -> resolve_type_entry_to_fir(prog, idx),
             _ -> tid
         }
     }
@@ -2968,5 +3005,95 @@ public data ConstPsiState {
     budget: u64;
     err_kind: u8;
     ok: bool;
+}
+
+public machine emit_join_val(res_ty: u16, res_p: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    let ck: u8 = match res_p > 0 && res_p < |fir|::MAX_PLACES {
+        true -> ir.places[res_p].copy_kind,
+        _ -> |arena|::COPY_COPY
+    };
+    let do_move: bool = ir.erased_mode == 0 && ck != |arena|::COPY_COPY;
+    let op: u8 = match do_move { true -> |fir|::OP_MOVE, _ -> |fir|::OP_READ };
+    let a1: u64 = match do_move { true -> |fir|::FIELD_WHOLE, _ -> 0 };
+    emit_val_inst(op, res_ty, res_p, a1, 0, pos, ir)
+}
+
+public machine prog_ty_size(prog: @|pops|::ProgramArena, bty: u16) -> u64 terminates? {
+    transition {
+        |fir|::is_simd_type(bty) -> |fir|::simd_byte_size(prog, bty),
+        |fir|::is_atomic_type(bty) -> at_sz(prog, |fir|::atomic_type_tid(bty)),
+        |fir|::is_layout_storage_type(bty) -> ls_sz(prog, |fir|::layout_storage_tid(bty)),
+        _ -> |fir|::scalar_byte_size(bty)
+    }
+    machine at_sz(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> read_at(prog, tid),
+            _ -> 8
+        }
+        machine read_at(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? {
+            let sz: u64 = prog.types[tid].byte_size;
+            match sz > 0 { true -> sz, _ -> |fir|::scalar_byte_size(|fir|::strip_domains(prog, prog.types[tid].elem_ty)) }
+        }
+    }
+    machine ls_sz(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> prog.types[tid].byte_size, _ -> 8 }
+    }
+}
+
+public machine prog_ty_align(prog: @|pops|::ProgramArena, bty: u16) -> u64 terminates? {
+    transition {
+        |fir|::is_simd_type(bty) -> 16,
+        |fir|::is_atomic_type(bty) -> at_al(prog, |fir|::atomic_type_tid(bty)),
+        |fir|::is_layout_storage_type(bty) -> ls_al(prog, |fir|::layout_storage_tid(bty)),
+        _ -> |fir|::scalar_align(bty)
+    }
+    machine at_al(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES {
+            true -> read_al(prog, tid),
+            _ -> 8
+        }
+        machine read_al(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? {
+            let al: u64 = prog.types[tid].align;
+            match al > 0 { true -> al, _ -> |fir|::scalar_align(|fir|::strip_domains(prog, prog.types[tid].elem_ty)) }
+        }
+    }
+    machine ls_al(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> prog.types[tid].align, _ -> 8 }
+    }
+}
+
+public machine arr_elem_sz_simple(prog: @|pops|::ProgramArena, ety: u16) -> u64 terminates? {
+    let b: u16 = |fir|::strip_domains(prog, ety);
+    transition {
+        |fir|::is_layout_storage_type(b) -> {
+            let ltid: u64 = |fir|::layout_storage_tid(b);
+            match ltid > 0 && ltid < |arena|::MAX_TYPES && prog.types[ltid].byte_size > 0 { true -> prog.types[ltid].byte_size, _ -> 64 }
+        },
+        |fir|::is_data_type(b) -> {
+            let did: u64 = |fir|::data_decl_id(b);
+            match did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].byte_size > 0 { true -> prog.decls[did].byte_size, _ -> 8 }
+        },
+        b == |fir|::TY_SLICE || |fir|::is_simd_type(b) -> 16,
+        _ -> |fir|::scalar_byte_size(b)
+    }
+}
+
+public machine emit_flat_2d_idx(i_v: u64, j_v: u64, mul_k: u64, scale_j: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+    let kv: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, mul_k, pos, ir);
+    let row_off: u64 = match kv > 0 {
+        true -> emit_val_inst_local(|fir|::OP_MUL_TRAP, |fir|::TY_U64, i_v, kv, 0, pos, ir),
+        _ -> 0
+    };
+    let scaled_j: u64 = match scale_j > 1 {
+        true -> {
+            let sv: u64 = emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, scale_j, pos, ir);
+            match sv > 0 { true -> emit_val_inst_local(|fir|::OP_MUL_TRAP, |fir|::TY_U64, j_v, sv, 0, pos, ir), _ -> 0 }
+        },
+        _ -> j_v
+    };
+    match row_off > 0 && scaled_j > 0 {
+        true -> emit_val_inst_local(|fir|::OP_ADD_TRAP, |fir|::TY_U64, row_off, scaled_j, 0, pos, ir),
+        _ -> 0
+    }
 }
 

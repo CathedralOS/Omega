@@ -1815,10 +1815,15 @@ public machine emit_atomic_cas(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
                 }
             }
         };
-        // sete al (0F 94 C0); movzx eax, al (0F B6 C0); mov [rbp - dst_off], rax
+        // Zero-extend 8/16-bit prior in al/ax; 32-bit cmpxchg zero-extends eax; 64-bit is in rax; mov [rbp - dst_off], rax
         ok_c
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 148) && |xops|::push_u8(out, 192)
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192)
+            && match sz == 1 {
+                true -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192)), // movzx eax, al
+                _ -> match sz == 2 {
+                    true -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 192)), // movzx eax, ax
+                    _ -> true
+                }
+            }
             && |xops|::emit_rbp_byte(out, 137, dst_off)
     }
 }

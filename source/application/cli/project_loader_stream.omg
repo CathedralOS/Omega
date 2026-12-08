@@ -933,6 +933,8 @@ requires owner < |pl_pool|::MAX_LOADED_FILES, size <= |pl_pool|::STREAM_WIN_CAP 
                     true -> |pl_pool|::find_loaded_file_slice(pool, child, @path[0..n]), false -> 0
                 };
                 targets.public_only[i] = child != pkg;
+                targets.is_foundation[i] = child == |arena|::PKG_OMEGA && n == 34
+                    && |index|::span_eq_lit(@path[0..n], 0, n, "language/core/proof/foundation.omg");
                 resolve(pool, program, owner, targets, i + 1)
             },
             false -> {}

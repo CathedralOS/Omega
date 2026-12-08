@@ -670,6 +670,11 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
     machine commit_dfw(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, vid: u64, lid: u64, f_idx: u64, mask: u64, is_agg: bool, cs: @mutable |cst|::CheckState) -> bool
     requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS, f_idx < 256 terminates? {
         |crel|::invalidate_rel_place_field(ir, pid, f_idx, cs);
+        cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let base: u64 = |cint|::place_slot(ir, pid);
         let fc: u64 = ir.places[pid].field_count;
         match base > 0 && base < |fir|::MAX_PLACES && fc <= 16 && (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) == 0 && f_idx < fc && base + f_idx < |fir|::MAX_PLACES {
@@ -677,7 +682,10 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
                 |cplc|::store_scalar_bounds(base + f_idx, vid, cs);
                 cs.place_live[base + f_idx] = 1;
             },
-            _ -> {}
+            _ -> match base > 0 && base < 128 {
+                true -> { cs.place_key[base] = |cown|::fresh_val_key(cs); },
+                _ -> {}
+            }
         };
         let tgt_m: u64 = |cown|::target_fields_mask(prog, ir, pid);
         match f_idx < 63 {
@@ -750,15 +758,29 @@ public machine check_deref_field_write_inst(prog: @|pops|::ProgramArena, ir: @|f
     }
     machine inv_root(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, lid: u64, f_idx: u64, cs: @mutable |cst|::CheckState)
     requires lid < 32 terminates? {
-        let root: u64 = cs.loan_root[lid] as u64;
-        match root > 0 && root != pid {
-            true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, f_idx, cs),
-            _ -> {}
-        };
+        walk_chain(prog, ir, pid, lid, f_idx, 0, cs);
+        machine walk_chain(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, cur_lid: u64, cur_fidx: u64, steps: u64, cs: @mutable |cst|::CheckState) terminates? {
+            transition cur_lid > 0 && cur_lid < 32 && steps < 32 {
+                true -> step_chain(prog, ir, pid, cur_lid, cur_fidx, steps, cs),
+                _ -> {}
+            }
+        }
+        machine step_chain(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, cur_lid: u64, cur_fidx: u64, steps: u64, cs: @mutable |cst|::CheckState)
+        requires cur_lid < 32, steps < 32 terminates? {
+            let root: u64 = cs.loan_root[cur_lid] as u64;
+            let rfidx: u64 = cs.loan_root_fidx[cur_lid] as u64;
+            let eff_f: u64 = match rfidx < 65535 { true -> rfidx, _ -> cur_fidx };
+            match root > 0 && root != pid {
+                true -> |cown|::invalidate_root_field_facts_p(prog, ir, root, eff_f, cs),
+                _ -> {}
+            };
+            let par: u64 = cs.loan_parent[cur_lid] as u64;
+            walk_chain(prog, ir, pid, par, eff_f, steps + 1, cs);
+        }
     }
 }
 
-public machine check_make_case_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+public machine check_make_case_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let pid: u64 = ins.dst;
     let first_a: u64 = ins.arg0;
     let fc: u64 = ins.arg1;
@@ -766,18 +788,24 @@ public machine check_make_case_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
     transition pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && tag < 64
         && (fc == 0 || (first_a > 0 && first_a < 128 && fc < 64 && first_a + fc <= 128 && |ccal|::check_call_args_loop(ir, first_a, fc, cs)))
     {
-        true -> commit(ir, ins, idx, pid, tag, cs),
+        true -> commit(prog, ir, ins, idx, pid, tag, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine commit(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine commit(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
     requires pid < |fir|::MAX_PLACES, tag < 64 terminates? {
         let slot: u64 = |cint|::place_slot(ir, pid);
         transition slot > 0 && slot < |fir|::MAX_PLACES {
-            true -> write_mc(pid, slot, tag, cs),
+            true -> {
+                match ins.arg1 == 1 && ins.arg0 > 0 && ins.arg0 < 128 {
+                    true -> |cplc|::propagate_act_claim_store(ir, pid, ir.call_args[ins.arg0], cs),
+                    _ -> {}
+                };
+                write_mc(prog, ir, pid, slot, tag, cs)
+            },
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
-    machine write_mc(pid: u64, slot: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine write_mc(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, slot: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
     requires pid < |fir|::MAX_PLACES, slot < |fir|::MAX_PLACES, tag < 64 terminates? {
         cs.place_live[slot] = 1;
         cs.place_key[slot] = |cown|::fresh_val_key(cs);
@@ -785,6 +813,10 @@ public machine check_make_case_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u
         cs.place_state[pid] = |cst|::PSTATE_INIT;
         cs.place_init_mask[pid] = 1;
         cs.place_case[pid] = |cst|::CaseValue { identity: 0, mask: 1u64 << tag };
+        cs.place_linear_mask[pid] = match |cown|::sum_var_linear_mask(prog, ir.places[pid].type_id, tag) != 0 {
+            true -> 9223372036854775808u64,
+            _ -> 0
+        };
         true
     }
 }
@@ -808,7 +840,9 @@ public machine check_get_tag_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         |cint|::remember_case(pid, dst, cs);
         cs.val_tag_place[dst] = pid;
-        let tm: u64 = cs.place_case[pid].mask;
+        let place_cv: |cst|::CaseValue = cs.place_case[pid];
+        let known_m: u64 = |cint|::known_tags(cs, place_cv, 1, |cint|::possible_tags(place_cv.mask));
+        let tm: u64 = match known_m == |cint|::U64_MAX { true -> place_cv.mask, false -> known_m };
         let is_single: bool = tm > 0 && (tm & (tm - 1)) == 0;
         transition is_single {
             true -> set_exact_tag(dst, find_single_bit(tm, 0), cs),
@@ -828,26 +862,38 @@ public machine check_get_tag_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64
     }
 }
 
-public machine check_case_payload_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+public machine check_case_payload_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let dst: u64 = ins.dst;
     let pid: u64 = ins.arg0;
     let tag: u64 = ins.arg1;
     transition dst > 0 && dst < |fir|::MAX_VALS && pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && tag < 64 {
-        true -> verify(ir, ins, idx, dst, pid, tag, cs),
+        true -> verify(prog, ir, ins, idx, dst, pid, tag, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
-    machine verify(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine verify(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, dst: u64, pid: u64, tag: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES, tag < 64 terminates? {
         let same_sum: bool = |fir|::is_data_type(ins.type_id) && ins.type_id == ir.places[pid].type_id;
         let place: |cst|::CaseValue = cs.place_case[pid];
         let requested: u64 = 1u64 << tag;
-        transition place.mask == requested || |cint|::known_tags(cs, place, 1, |cint|::possible_tags(place.mask)) == requested {
-            true -> commit_cp(ins, dst, pid, same_sum, cs),
-            _ -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok)
+        let tag_ok: bool = place.mask == requested || |cint|::known_tags(cs, place, 1, |cint|::possible_tags(place.mask)) == requested;
+        let f_idx: u64 = |cown|::sum_var_field_idx_by_off(prog, ir.places[pid].type_id, tag, ins.imm);
+        let var_lin: u64 = |cown|::sum_var_linear_mask(prog, ir.places[pid].type_id, tag);
+        let cur_lin: u64 = match cs.place_linear_mask[pid] == 9223372036854775808u64 {
+            true -> var_lin,
+            _ -> cs.place_linear_mask[pid]
+        };
+        let f_bit: u64 = match f_idx < 32 { true -> (1u64 << f_idx), _ -> 0 };
+        let f_is_lin: bool = (var_lin & f_bit) != 0;
+        let lin_ok: bool = !f_is_lin || (cur_lin & f_bit) != 0;
+        transition {
+            !tag_ok -> |cint|::reject(cs, |cst|::CHK_WRONG_TAG, idx, ins.src_tok),
+            !lin_ok -> |cint|::reject(cs, |cst|::CHK_USE_AFTER_MOVE, idx, ins.src_tok),
+            _ -> commit_cp(ins, dst, pid, same_sum, cur_lin & (~f_bit), cs)
         }
     }
-    machine commit_cp(ins: |fir|::Inst, dst: u64, pid: u64, same_sum: bool, cs: @mutable |cst|::CheckState) -> bool
+    machine commit_cp(ins: |fir|::Inst, dst: u64, pid: u64, same_sum: bool, next_lin: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+        cs.place_linear_mask[pid] = next_lin;
         match same_sum {
             true -> { cs.struct_subterm_of[dst] = pid as u16; cs.has_subterm = 1; },
             _ -> {}

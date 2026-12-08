@@ -284,6 +284,8 @@ reaches |process_authority|::StandardOutput
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         mutable psi_buf: |pw_cod|::PsiBuffer;
+        ts.ok = true;
+        ts.err_pos = 0;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -568,6 +570,8 @@ reaches |process_authority|::StandardOutput
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         mutable psi_buf: |pw_cod|::PsiBuffer;
+        ts.ok = true;
+        ts.err_pos = 0;
         ir.ok = true;
         ir.err_kind = 0;
         ir.err_pos = 0;
@@ -1527,7 +1531,7 @@ reaches |process_authority|::StandardOutput
     mutable dummy_p: [u32; 1];
     mutable dummy_t: [u32; 1];
     let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
-    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
+    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0 || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
     let dis_opt: bool = plan.disable_optimization || plan.floor_only;
     let ok: bool = match use_pol {
         true -> blocks? stream_project_passes_pol(
@@ -1717,7 +1721,7 @@ reaches |fsauth|::FilesystemContentRead
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
-    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
+    let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0 || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
     transition use_pol {
         true -> blocks? stream_project_passes_pol(
             pool, sidx, @pol.prov, pol.excl_svc_mask, pol.excl_std_mask, @pol.excl_targets, |loader|::STREAM_MODE_BUILD, eff_target, disable_opt,
@@ -2019,7 +2023,7 @@ reaches |process_authority|::StandardOutput
         mutable ef: |sa_cor|::ExclFacts;
         ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
         cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-        let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl(src, ts, prog, @pol.prov, @mutable ef, ir, cs);
+        let ok0: bool = |cli|::cli_check_loaded_prog_prov_excl_entry(src, entry_fid, entry_name_s, entry_name_l, ts, prog, @pol.prov, @mutable ef, ir, cs);
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
@@ -2086,7 +2090,7 @@ reaches |process_authority|::StandardOutput
         mutable dummy_p: [u32; 1];
         mutable dummy_t: [u32; 1];
         let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
-        let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
+        let use_pol: bool = pol.prov.admitted_unsafe_mask != 0 || pol.prov.count > 0 || pol.prov.task_runtime_plan_mask != 0 || pol.prov.wcsu_limit_bytes != 0 || pol.prov.task_runtime_authority_domain != 0 || pol.prov.task_runtime_wcsu_limit != 0 || pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 || pol.excl_targets.count > 0 || need_unsafe_stream;
         let ok: bool = match use_pol {
             true -> blocks? stream_project_passes_pol(
                 pool, sidx, @pol.prov, pol.excl_svc_mask, pol.excl_std_mask, @pol.excl_targets, |loader|::STREAM_MODE_CHECK, |cli|::TGT_WINDOWS_X86_64, false,

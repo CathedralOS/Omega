@@ -872,9 +872,11 @@ machine private_progress(
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
         let body: bool = selects_body(prog, did, project);
-        let entry: bool = body && match project {
+        let entry: bool = body && match project && enl > 0 {
             true -> decl_matches_entry(src, d, efid, ens, enl),
-            _ -> is_main_decl_name(src, d.name_start, d.name_len)
+            _ -> (efid == 0 || d.file_id == efid) && d.param_count == 0
+                && (is_entry_start_decl_name(src, d.name_start, d.name_len)
+                    || is_main_decl_name(src, d.name_start, d.name_len))
         };
         let next_root: u64 = match { !entry -> root, root == 0 -> did, _ -> |arena|::MAX_DECLS };
         let valid: bool = !body || (lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir)

@@ -735,14 +735,21 @@ public machine verify_direct_excl_and_unsafe(
     entry_name_s: u64,
     entry_name_l: u64
 ) -> u8 terminates? {
-    let rc_excl: u8 = match pol.excl_svc_mask != 0 || pol.excl_std_mask != 0 {
+    let std_mask: u64 = match ef.any_unbound {
+        true -> pol.excl_std_mask | 9223372036854775808u64,
+        _ -> pol.excl_std_mask
+    };
+    let rc_excl: u8 = match pol.excl_svc_mask != 0 || std_mask != 0 {
         true -> |cli|::verify_excluded_services_closure_with_facts_ex(
-            src, prog, @pol.prov, ef, true, entry_fid, entry_name_s, entry_name_l, pol.excl_svc_mask, pol.excl_std_mask
+            src, prog, @pol.prov, ef, true, entry_fid, entry_name_s, entry_name_l, pol.excl_svc_mask, std_mask
         ),
         _ -> 0
     };
     transition rc_excl != 0 {
-        true -> |arena|::CHK_BEHAVIOR_EXCLUDED,
+        true -> match rc_excl == |arena|::CHK_BOUNDARY_UNBOUND {
+            true -> |arena|::CHK_BOUNDARY_UNBOUND,
+            _ -> |arena|::CHK_BEHAVIOR_EXCLUDED
+        },
         _ -> check_unsafe(src, prog, pol, ef, entry_fid, entry_name_s, entry_name_l)
     }
     machine check_unsafe(

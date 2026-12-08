@@ -91,50 +91,78 @@ machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
 }
 
 // OP_MAKE_CASE: mov byte ptr [rbp - base], tag (C6 85 disp32 imm8) + store payload fields at [rbp - (base - f_off)].
-machine emit_make_case(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, pid: u64, first_a: u64, fc: u64, tag: u64) -> bool terminates? {
+machine emit_make_case(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, pid: u64, first_a: u64, fc: u64, tag: u64) -> bool terminates? {
     transition vb <= 16777216 && pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES && tag < 64
         && (fc == 0 || (first_a > 0 && first_a < 512 && fc < 128 && first_a + fc <= 512))
     {
-        true -> do_mc(ir, plan, out, vb, pid, first_a, fc, tag as u8),
+        true -> do_mc(prog, ir, plan, out, vb, pid, first_a, fc, tag as u8),
         _ -> false
     }
-    machine do_mc(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, pid: u64, first_a: u64, fc: u64, tag: u8) -> bool
+    machine do_mc(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, pid: u64, first_a: u64, fc: u64, tag: u8) -> bool
     requires vb <= 16777216, pid < |fir|::MAX_PLACES terminates? {
         let base: u64 = |xops|::place_off(ir, pid);
         transition base > 0 && base <= 33554432 {
-            true -> write_tag(ir, plan, out, vb, base, first_a, fc, tag),
+            true -> write_tag(prog, ir, plan, out, vb, base, first_a, fc, tag),
             _ -> false
         }
     }
-    machine write_tag(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, fc: u64, tag: u8) -> bool
+    machine write_tag(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, fc: u64, tag: u8) -> bool
     requires vb <= 16777216, base <= 33554432 terminates? {
         let ok_t: bool = |xops|::push_u8(out, 198) && |xops|::push_u8(out, 133) && |xops|::push_u32_le(out, |xops|::neg_disp32(base as u32)) && |xops|::push_u8(out, tag);
         transition ok_t {
-            true -> walk(ir, plan, out, vb, base, first_a, 0, fc),
+            true -> walk(prog, ir, plan, out, vb, base, first_a, 0, fc),
             _ -> false
         }
     }
-    machine walk(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, fc: u64) -> bool
+    machine walk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, fc: u64) -> bool
     requires vb <= 16777216, base <= 33554432 terminates? {
         transition k < fc && first_a < 512 && k < 128 && first_a + k < 512 {
-            true -> step(ir, plan, out, vb, base, first_a, k, first_a + k, fc),
+            true -> step(prog, ir, plan, out, vb, base, first_a, k, first_a + k, fc),
             _ -> (k >= fc)
         }
     }
-    machine step(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, slot: u64, fc: u64) -> bool
+    machine step(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, slot: u64, fc: u64) -> bool
     requires vb <= 16777216, base <= 33554432, k < 128, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
         let f_off: u64 = ir.call_arg_offs[slot];
         transition vid > 0 && vid < |fir|::MAX_VALS && f_off < base {
-            true -> store_one(ir, plan, out, vb, base, first_a, k, fc, vid, base - f_off),
+            true -> store_one(prog, ir, plan, out, vb, base, first_a, k, fc, vid, base - f_off),
             _ -> false
         }
     }
-    machine store_one(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, fc: u64, vid: u64, eff_off: u64) -> bool
-    requires vb <= 16777216, base <= 33554432, k < 128, vid < |fir|::MAX_VALS terminates? {
+    machine store_one(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, base: u64, first_a: u64, k: u64, fc: u64, vid: u64, eff_off: u64) -> bool
+    requires vb <= 16777216, base <= 33554432, eff_off > 0, eff_off <= 33554432, k < 128, vid < |fir|::MAX_VALS terminates? {
         let ty: u16 = ir.vals[vid].type_id;
-        transition |xpln|::x64_load_val_gpr(ir, plan, out, vb, vid, 0) && |xops|::emit_rbp_store_typed(out, eff_off, ty) {
-            true -> walk(ir, plan, out, vb, base, first_a, k + 1, fc),
+        let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
+            true -> |fir|::strip_domains(prog, ty),
+            _ -> ty
+        };
+        let sdi: u64 = ir.vals[vid].def_inst;
+        let is_pk_v: bool = sdi > 0 && sdi < |fir|::MAX_INSTS && ir.insts[sdi].op == |fir|::OP_SIMD_PACKED && (ir.insts[sdi].imm & 255) != 59;
+        let is_agg_f: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
+        let fsz: u64 = match {
+            |fir|::is_data_type(bty) -> |xops|::type_byte_size(prog, bty),
+            bty == |fir|::TY_SLICE -> 16,
+            bty == |fir|::TY_ARRAY -> |xpln|::arr_val_byte_size(prog, ir, vid),
+            _ -> 0
+        };
+        let ok_st: bool = match |fir|::is_simd_type(bty) || is_pk_v {
+            true -> (|xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::val_off(plan, vb, vid)) && |xops|::emit_xmm0_rbp_movdqu(out, 127, eff_off)),
+            _ -> match is_agg_f {
+                true -> match fsz == 0 {
+                    true -> true,
+                    _ -> match ir.vals[vid].kind == |fir|::VAL_CONST_INT {
+                        true -> (|xops|::emit_rbp_rex_byte(out, 76, 141, 157, eff_off) && |xops|::emit_mem_zero(out, fsz)),
+                        _ -> (|xops|::emit_rbp_rex_byte(out, 76, 139, 149, |xops|::val_off(plan, vb, vid))
+                            && |xops|::emit_rbp_rex_byte(out, 76, 141, 157, eff_off)
+                            && |xops|::emit_mem_copy(out, fsz))
+                    }
+                },
+                _ -> (|xpln|::x64_load_val_gpr(ir, plan, out, vb, vid, 0) && |xops|::emit_rbp_store_typed(out, eff_off, bty))
+            }
+        };
+        transition ok_st {
+            true -> walk(prog, ir, plan, out, vb, base, first_a, k + 1, fc),
             _ -> false
         }
     }
@@ -2162,7 +2190,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             41 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 49, 6, true, false), // OP_BIT_XOR
             42 -> |xpln|::emit_slice_write(prog, ir, out, plan, vb, ins), // OP_SLICE_WRITE
             43 -> emit_make_subslice(prog, ir, plan, out, vb, ins), // OP_MAKE_SUBSLICE
-            44 -> emit_make_case(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
+            44 -> emit_make_case(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
             45 -> |xpln|::emit_get_tag(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm), // OP_GET_TAG
             46 -> |xpln|::emit_case_payload(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_CASE_PAYLOAD
             47 -> |xops|::emit_unreachable(out), // OP_UNREACHABLE

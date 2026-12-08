@@ -16,7 +16,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 
 public const EVAL_MAX_FNS: u64    = 16;
-public const EVAL_MEM_BYTES: u64  = 32768;
+public const EVAL_MEM_BYTES: u64  = 131072;
 public const EVAL_MAX_STEPS: u64  = 20000;
 public const EVAL_MAX_FRAMES: u64 = 16;
 
@@ -205,7 +205,7 @@ data EvalFrame [copy] {
 }
 
 data PlanVm {
-    mem: [u8; 32768];
+    mem: [u8; 131072];
     mem_top: u64;
     reg: [u64; 2048];
     reg_top: u64;
@@ -1171,7 +1171,19 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
             42 -> { let sa: u64 = read_pa(vm, pb, ins.dst); let dp: u64 = mem_read_u64(vm, sa, 8, false); let sz42: u64 = match ins.type_id == |fir|::TY_NONE { true -> 1, _ -> |fir|::scalar_byte_size(ins.type_id) }; mem_write_u64(vm, vm_add_off(dp, a0v), a1v, sz42); walk(src, prog, pool, vm) }, // OP_SLICE_WRITE
             44 -> { exec_make_case(prog, pool, vm, fr, f_ca, ins); walk(src, prog, pool, vm) }, // OP_MAKE_CASE
             45 -> { let pa: u64 = read_pa(vm, pb, ins.arg0); let ta: u64 = match ins.imm != 0 { true -> mem_read_u64(vm, pa, 8, false), _ -> pa }; let tv45: u64 = mem_read_u64(vm, ta, 1, false); set_reg(vm, rb, ins.dst, tv45); walk(src, prog, pool, vm) }, // OP_GET_TAG
-            46 -> { let pa: u64 = read_pa(vm, pb, ins.arg0); let cv46: u64 = mem_read_u64(vm, vm_add_off(pa, ins.imm), 8, false); set_reg(vm, rb, ins.dst, cv46); walk(src, prog, pool, vm) }, // OP_CASE_PAYLOAD
+            46 -> {
+                let pl46: |fir|::Place = get_place(pool, f_pl, ins.arg0);
+                let pb46: u16 = |fir|::strip_domains(prog, pl46.type_id);
+                let pa46: u64 = read_pa(vm, pb, ins.arg0);
+                let base46: u64 = match |fir|::is_borrow_type(pb46) { true -> mem_read_u64(vm, pa46, 8, false), _ -> pa46 };
+                let faddr46: u64 = vm_add_off(base46, ins.imm);
+                let cv46: u64 = match vm_is_agg_ty(prog, ins.type_id, 0, 1) {
+                    true -> faddr46,
+                    _ -> mem_read_u64(vm, faddr46, vm_type_size(prog, ins.type_id, 0, 1), false)
+                };
+                set_reg(vm, rb, ins.dst, cv46);
+                walk(src, prog, pool, vm)
+            }, // OP_CASE_PAYLOAD
             47 -> fail_vm(vm, 202), // OP_UNREACHABLE
             48 -> walk(src, prog, pool, vm), // OP_ASSUME
             49 -> walk(src, prog, pool, vm), // OP_ASSERT_REQ
@@ -1493,6 +1505,21 @@ machine run_vm(src: @[u8], prog: @|pops|::ProgramArena, pool: @EvalIrPool, vm: @
     }
 }
 
+machine build_type_schema_in_vm(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable PlanVm, tdid: u64) -> u64 terminates? {
+    let tys_did: u64 = find_data_decl_pat(src, prog, "TypeSchema");
+    let tys_sz: u64 = match tys_did > 0 && tys_did < |arena|::MAX_DECLS && prog.decls[tys_did].byte_size >= 16 { true -> prog.decls[tys_did].byte_size, _ -> 16 };
+    let addr: u64 = mem_alloc(vm, tys_sz, 8);
+    match addr > 0 && tdid > 0 && tdid < |arena|::MAX_DECLS {
+        true -> {
+            let dptr: u64 = mem_alloc(vm, 64, 8);
+            mem_write_u64(vm, addr, dptr, 8);
+            mem_write_u64(vm, vm_add_off(addr, 8), 64, 8);
+            addr
+        },
+        _ -> addr
+    }
+}
+
 // Construct Schema (or TypeSchema when Schema is absent) for `target_did` inside `vm.mem`.
 machine build_schema_in_vm(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable PlanVm, target_did: u64) -> u64 terminates? {
     let ts_did: u64 = find_data_decl_pat(src, prog, "Schema");
@@ -1508,20 +1535,6 @@ machine build_schema_in_vm(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable
             }
         },
         _ -> build_type_schema_in_vm(src, prog, vm, target_did)
-    }
-    machine build_type_schema_in_vm(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable PlanVm, tdid: u64) -> u64 terminates? {
-        let tys_did: u64 = find_data_decl_pat(src, prog, "TypeSchema");
-        let tys_sz: u64 = match tys_did > 0 && tys_did < |arena|::MAX_DECLS && prog.decls[tys_did].byte_size >= 16 { true -> prog.decls[tys_did].byte_size, _ -> 16 };
-        let addr: u64 = mem_alloc(vm, tys_sz, 8);
-        match addr > 0 && tdid > 0 && tdid < |arena|::MAX_DECLS {
-            true -> {
-                let dptr: u64 = mem_alloc(vm, 64, 8);
-                mem_write_u64(vm, addr, dptr, 8);
-                mem_write_u64(vm, vm_add_off(addr, 8), 64, 8);
-                addr
-            },
-            _ -> addr
-        }
     }
     machine fill_s(src: @[u8], prog: @|pops|::ProgramArena, vm: @mutable PlanVm, tdid: u64, ts_did: u64, sf_did: u64, sf_sz: u64, saddr: u64) -> u64
     requires tdid < |arena|::MAX_DECLS terminates? {
@@ -2008,7 +2021,7 @@ public machine eval_and_commit_access_plan(
         let fn_slot: u64 = find_fn_in_pool(pool, entry_fn_did);
         mutable vm: PlanVm;
         vm.ok = true;
-        let saddr: u64 = match tdid > 0 && tdid < |arena|::MAX_DECLS { true -> build_schema_in_vm(src, prog, @mutable vm, tdid), _ -> mem_alloc(@mutable vm, 64, 8) };
+        let saddr: u64 = build_type_schema_in_vm(src, prog, @mutable vm, tdid);
         let args: [u64; 1] = [saddr];
         let pushed: bool = fn_slot < 16 && saddr > 0
             && vm_push_frame(prog, pool, @mutable vm, fn_slot, @args[..], 1, 0, pool.fn_ret_type[fn_slot]);
@@ -2075,6 +2088,7 @@ public machine eval_and_commit_access_plan(
         transition ok_cr {
             true -> {
                 prog.access_policies.dirty = 1;
+                prog.access_policies.has_policy[dom_bit] = 2;
                 true
             },
             _ -> false

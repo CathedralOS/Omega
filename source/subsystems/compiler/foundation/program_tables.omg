@@ -1104,6 +1104,7 @@ public data ProviderTable {
     edge_dirty: u8;           // 1 if any edge_unsafe_mask slot was written
     entry_decl: u64;          // Selected ProgramEntry DECL_MACHINE DeclId
     active_target: u8;        // Current target ABI_WIN64 / ABI_SYSV64
+    allow_unbound: bool;      // Allow checking unbound boundary trait calls against declared contracts (`omega --check`)
     count: u64;               // Always <= 63
     err_code: u8;
     ok: bool;
@@ -1782,6 +1783,7 @@ public data StreamDeclSummary [copy] {
     name_hash: u64;       // 64-bit FNV-1a of declaration name.
     const_val: u64;       // Full 64-bit const_val (DECL_CONST), byte_size (DECL_DATA), or ret_sum_hi (DECL_MACHINE).
     ret_lo: u64;          // Cross-batch return summary lower bound magnitude (when ret_valid != 0).
+    ret_dom_hash: u64;    // 64-bit FNV-1a of return domain leaf name when `-> Type in Domain` (0 if none).
     file_path_hash: u32;  // Low 32 bits of FNV-1a of canonical relative file path.
     first_sub: u16;       // 0-based start in fields[] (DECL_DATA) or param_tys[] (DECL_MACHINE).
     sub_count: u16;       // Recorded field count (DECL_DATA) or param count (DECL_MACHINE).

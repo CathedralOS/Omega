@@ -109,9 +109,9 @@ machine dispatch_check_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins
         41 -> |cari|::check_bitwise_inst(prog, ins, idx, false, cs),       // OP_BIT_XOR
         42 -> |cdom|::check_slice_write_inst(prog, ir, ins, idx, cs),      // OP_SLICE_WRITE
         43 -> |cdom|::check_make_subslice_inst(prog, ir, ins, idx, cs),    // OP_MAKE_SUBSLICE
-        44 -> |cdom|::check_make_case_inst(ir, ins, idx, cs),              // OP_MAKE_CASE
+        44 -> |cdom|::check_make_case_inst(prog, ir, ins, idx, cs),              // OP_MAKE_CASE
         45 -> |cdom|::check_get_tag_inst(ir, ins, idx, cs),                // OP_GET_TAG
-        46 -> |cdom|::check_case_payload_inst(ir, ins, idx, cs),           // OP_CASE_PAYLOAD
+        46 -> |cdom|::check_case_payload_inst(prog, ir, ins, idx, cs),      // OP_CASE_PAYLOAD
         48 -> |cdom|::check_assume_inst(prog, ir, ins, idx, cs),                 // OP_ASSUME
         49 -> |cdom|::check_assert_inst(prog, ir, ins, idx, |cst|::CHK_CALL_PRECOND, cs), // OP_ASSERT_REQ
         50 -> |cdom|::check_assert_inst(prog, ir, ins, idx, |cst|::CHK_POSTCOND, cs),     // OP_ASSERT_ENS
@@ -457,8 +457,73 @@ machine check_linear_block(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, blk_
         |cdom|::BlockOutcome { ok: false, term_kind: |cdom|::TERM_FALLTHROUGH, cond_val: 0, true_blk: 0, false_blk: 0 }
     }
 
+    machine sum_mask_has_linear(prog: @|pops|::ProgramArena, ty: u16, mask: u64) -> bool terminates? {
+        let bty: u16 = |fir|::strip_domains(prog, ty);
+        let did: u64 = |fir|::data_decl_id(bty);
+        transition |fir|::is_data_type(bty) && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && mask != 0 {
+            true -> check_decl(prog, did, mask),
+            _ -> false
+        }
+        machine check_decl(prog: @|pops|::ProgramArena, did: u64, mask: u64) -> bool
+        requires did < |arena|::MAX_DECLS terminates? {
+            let d: |ptab|::Decl = prog.decls[did];
+            transition (d.flags & |arena|::FLAG_IS_SUM) != 0 {
+                true -> walk_v(prog, d.first_member, d.member_count, 0, mask),
+                _ -> (d.copy_kind == |arena|::COPY_LINEAR)
+            }
+        }
+        machine walk_v(prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, mask: u64) -> bool terminates? {
+            transition k < vc && fv < |arena|::MAX_VARIANTS && k < 64 && fv + k < |arena|::MAX_VARIANTS {
+                true -> step_v(prog, fv, vc, k, fv + k, mask),
+                _ -> false
+            }
+        }
+        machine step_v(prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, vslot: u64, mask: u64) -> bool
+        requires k < 64, vslot < |arena|::MAX_VARIANTS terminates? {
+            let v: |ptab|::Variant = prog.variants[vslot];
+            let bit: u64 = match v.tag < 64 { true -> (1u64 << (v.tag as u64)), _ -> 0 };
+            let active: bool = v.tag < 64 && (mask & bit) != 0 && v.field_count > 0;
+            transition active && var_has_lin(prog, v.first_field, v.field_count, 0) {
+                true -> true,
+                _ -> walk_v(prog, fv, vc, k + 1, mask)
+            }
+        }
+        machine var_has_lin(prog: @|pops|::ProgramArena, ff: u64, fc: u64, j: u64) -> bool terminates? {
+            transition j < fc && ff < |arena|::MAX_MEMBERS && j < 32 && ff + j < |arena|::MAX_MEMBERS {
+                true -> chk_m(prog, ff, fc, j, ff + j),
+                _ -> false
+            }
+        }
+        machine chk_m(prog: @|pops|::ProgramArena, ff: u64, fc: u64, j: u64, mslot: u64) -> bool
+        requires j < 32, mslot < |arena|::MAX_MEMBERS terminates? {
+            let t_lin: bool = |cown|::type_is_linear(prog, prog.members[mslot].type_id);
+            transition t_lin {
+                true -> true,
+                _ -> var_has_lin(prog, ff, fc, j + 1)
+            }
+        }
+    }
+
+    machine clear_nonlin_narrowed_sums(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState, p: u64) terminates? {
+        transition p <= ir.place_count && p < |fir|::MAX_PLACES {
+            true -> step_cn(prog, ir, cs, p),
+            _ -> {}
+        }
+        machine step_cn(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState, p: u64)
+        requires p < |fir|::MAX_PLACES terminates? {
+            match cs.place_linear_mask[p] != 0 && cs.place_case[p].mask != 0
+                && !sum_mask_has_linear(prog, ir.places[p].type_id, cs.place_case[p].mask)
+            {
+                true -> { cs.place_linear_mask[p] = 0; },
+                _ -> {}
+            };
+            clear_nonlin_narrowed_sums(prog, ir, cs, p + 1);
+        }
+    }
+
     machine start_b(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, blk_id: u64, cs: @mutable |cst|::CheckState) -> |cdom|::BlockOutcome
     requires blk_id < |fir|::MAX_BLOCKS terminates? {
+        match blk_id > 1 { true -> { clear_nonlin_narrowed_sums(prog, ir, cs, 1); }, _ -> {} };
         let b: |fir|::Block = ir.blocks[blk_id];
         transition b.first_inst <= 1024 && b.inst_count <= 1024 && b.first_inst + b.inst_count <= 1024 {
             true -> walk(prog, ir, b.first_inst, b.first_inst + b.inst_count, cs),

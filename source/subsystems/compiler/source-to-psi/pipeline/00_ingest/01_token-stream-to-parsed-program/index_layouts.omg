@@ -289,7 +289,7 @@ public machine resolve_field_tid(src: @[u8], prog: @mutable |pops|::ProgramArena
     requires start < src.length, len > 0, len <= src.length - start, start <= 1000000000, len <= 1000000000 terminates? {
         let last: u64 = start + (len - 1);
         let s1: u64 = start + 1;
-        transition st.depth < 8 && len > 3 && last < src.length && s1 <= last && src[last] == 93 {
+        transition st.depth < 8 && len >= 3 && last < src.length && s1 < last && src[last] == 93 {
             true -> peel_arr(src, prog, s1, last, max_did, st),
             _ -> finish_base(src, prog, start, len, max_did, st)
         }
@@ -310,8 +310,10 @@ public machine resolve_field_tid(src: @[u8], prog: @mutable |pops|::ProgramArena
         let ee: u64 = |icor|::trim_span_end(src, es, semi);
         let ns: u64 = match semi < inner_e { true -> |icor|::trim_span_start(src, semi + 1, inner_e), _ -> inner_e };
         let ne: u64 = |icor|::trim_span_end(src, ns, inner_e);
-        transition semi < inner_e && ee > es && ne > ns {
-            true -> push_arr(src, prog, es, ee - es, ns, ne - ns, max_did, st),
+        let d: u64 = st.depth;
+        transition {
+            semi < inner_e && ee > es && ne > ns -> push_arr(src, prog, es, ee - es, ns, ne - ns, max_did, st),
+            semi == inner_e && ee > es -> push_wrap(src, prog, es, ee - es, 2, 0, d, max_did, st),
             _ -> 0
         }
     }
@@ -976,6 +978,7 @@ requires i < |arena|::MAX_GPARAMS terminates? {
             tdid > 0 -> write_gp(prog, i, tdid, sp.args_s, sp.args_l),
             is_proof_ty -> write_proof_const_gp(prog, i),
             d_is_copy -> write_const_data_gp(prog, i, ddid),
+            ddid > 0 -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, s),
             cdid > 0 -> write_callable_gp(prog, i, cdid, sp.args_s, sp.args_l),
             owner_did > 0 && cc_p >= s && end_p >= 2 && cc_p <= end_p - 2 -> bind_owner_member_gp(src, prog, i, owner_did, cc_p + 2, end_p, stream_mode, s),
             is_qual_imp -> bind_qual_gp(src, prog, i, s, l, stream_mode),
@@ -1053,9 +1056,11 @@ requires i < |arena|::MAX_GPARAMS terminates? {
         requires i < |arena|::MAX_GPARAMS terminates? {
             let rsp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, rs, rl);
             let q_cd: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_CALLABLE_ALIAS);
-            let q_tr: u64 = match q_cd == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_TRAIT), _ -> 0 };
-            let q_bn: u64 = match q_cd == 0 && q_tr == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_BOUNDARY), _ -> 0 };
-            let cc_q: u64 = match q_cd == 0 && q_tr == 0 && q_bn == 0 { true -> find_colon2_gp(src, rs, rl), _ -> rs };
+            let q_dd: u64 = match q_cd == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_DATA), _ -> 0 };
+            let q_dd_copy: bool = q_dd > 0 && q_dd < |arena|::MAX_DECLS && prog.decls[q_dd].copy_kind == |arena|::COPY_COPY;
+            let q_tr: u64 = match q_cd == 0 && q_dd == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_TRAIT), _ -> 0 };
+            let q_bn: u64 = match q_cd == 0 && q_dd == 0 && q_tr == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_BOUNDARY), _ -> 0 };
+            let cc_q: u64 = match q_cd == 0 && q_dd == 0 && q_tr == 0 && q_bn == 0 { true -> find_colon2_gp(src, rs, rl), _ -> rs };
             let o_l: u64 = match cc_q > rs { true -> cc_q - rs, _ -> 0 };
             let qo_t: u64 = match o_l > 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rs, o_l, |arena|::DECL_TRAIT), _ -> 0 };
             let qo_b: u64 = match o_l > 0 && qo_t == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rs, o_l, |arena|::DECL_BOUNDARY), _ -> 0 };
@@ -1064,6 +1069,10 @@ requires i < |arena|::MAX_GPARAMS terminates? {
             let rend: u64 = match rs <= src.length && rl <= src.length - rs { true -> rs + rl, _ -> 0 };
             transition {
                 q_cd > 0 -> write_callable_gp(prog, i, q_cd, rsp.args_s, rsp.args_l),
+                q_dd > 0 -> match q_dd_copy {
+                    true -> write_const_data_gp(prog, i, q_dd),
+                    _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, err_pos)
+                },
                 tb > 0 -> write_gp(prog, i, tb, rsp.args_s, rsp.args_l),
                 qo > 0 && cc_q >= rs && rend >= 2 && cc_q <= rend - 2 -> bind_owner_member_gp(src, prog, i, qo, cc_q + 2, rend, stream_mode, err_pos),
                 stream_mode -> true,
@@ -1100,6 +1109,7 @@ requires i < |arena|::MAX_GPARAMS terminates? {
     machine write_const_data_gp(prog: @mutable |pops|::ProgramArena, i: u64, ddid: u64) -> bool
     requires i < |arena|::MAX_GPARAMS terminates? {
         prog.gparams[i].kind = |arena|::GPARAM_CONST;
+        prog.gparams[i].const_ty_id = match ddid > 0 && ddid < |arena|::MAX_DECLS { true -> (|fir|::TY_DATA_BASE + (ddid as u16)), _ -> 0 };
         prog.gparams[i].trait_decl_id = ddid;
         prog.gparams[i].trait_args_start = 0;
         prog.gparams[i].trait_args_len = 0;
@@ -2515,25 +2525,41 @@ public machine validate_stream_sat_sidx(src: @[u8], prog: @mutable |pops|::Progr
             },
             _ -> cur_pkg
         };
-        let fhash: u32 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
-            true -> {
-                let rel_s: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_start[imp], _ -> prog.imports[imp].path_start };
-                let rel_l: u64 = match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_len[imp], _ -> prog.imports[imp].path_len };
-                match rel_l > 0 && rel_s <= src.length && rel_l <= src.length - rel_s { true -> |arena|::fnv1a_span32(src, rel_s, rel_l), _ -> 0 }
-            },
+        let rel_s_chk: u64 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
+            true -> match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_start[imp], _ -> prog.imports[imp].path_start },
+            _ -> 0
+        };
+        let rel_l_chk: u64 = match imp > 0 && imp < |arena|::MAX_IMPORTS {
+            true -> match prog.mods.imp_rel_len[imp] > 0 { true -> prog.mods.imp_rel_len[imp], _ -> prog.imports[imp].path_len },
+            _ -> 0
+        };
+        let fhash: u32 = match imp > 0 && imp < |arena|::MAX_IMPORTS && rel_l_chk > 0 && rel_s_chk <= src.length && rel_l_chk <= src.length - rel_s_chk {
+            true -> |arena|::fnv1a_span32(src, rel_s_chk, rel_l_chk),
+            _ -> 0
+        };
+        let fhash2: u32 = match imp > 0 && imp < |arena|::MAX_IMPORTS && prog.mods.imp_root_len[imp] == 0 && cur_pkg == |arena|::PKG_OMEGA {
+            true -> |arena|::omega_rel_fhash32(src, prog, sd.file_id, rel_s_chk, rel_l_chk),
             _ -> 0
         };
         let ns: u64 = match qn.is_qual && qn.name_l > 0 { true -> qn.name_s, _ -> sp.name_s };
         let nl: u64 = match qn.is_qual && qn.name_l > 0 { true -> qn.name_l, _ -> sp.name_l };
         let nh: u64 = match nl > 0 { true -> |arena|::fnv1a_span(src, ns, nl), _ -> 0 };
         let alias_ok: bool = !qn.is_qual || imp > 0;
-        let t_eslot: u64 = match alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
+        let t_eslot0: u64 = match alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
             true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_TRAIT, false),
             _ -> 0
         };
-        let eslot: u64 = match alias_ok && t_eslot == 0 && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
+        let t_eslot: u64 = match t_eslot0 == 0 && fhash2 != 0 && alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
+            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_TRAIT, false),
+            _ -> t_eslot0
+        };
+        let b_eslot0: u64 = match alias_ok && t_eslot == 0 && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
             true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash, nh, |arena|::DECL_BOUNDARY, false),
             _ -> t_eslot
+        };
+        let eslot: u64 = match b_eslot0 == 0 && fhash2 != 0 && alias_ok && tgt_pkg != |arena|::PKG_INVALID && nh != 0 {
+            true -> |arena|::stream_decl_lookup(sidx, tgt_pkg, fhash2, nh, |arena|::DECL_BOUNDARY, false),
+            _ -> b_eslot0
         };
         transition eslot > 0 && eslot < 8192 {
             true -> chk_entry(src, prog, sidx, sat_did, eslot, sp.args_s, sp.args_l),

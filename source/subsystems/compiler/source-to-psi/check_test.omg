@@ -2615,6 +2615,94 @@ machine test_check_independent_contract_guards_neg(ts: @mutable |lex|::TokenStre
     ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8
 }
 
+machine test_check_m4_track_c_qualified_atomics_and_tasks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    // Positive 1: Generic const domain `AtMost<100>` on `Atomic<u32 in AtMost<100>>`, zero-init, store, fetch_and, swap, load.
+    let a_pos: @[u8] = "domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cell { value: Atomic<u32 in AtMost<100>>; } machine main() -> u32 { mutable cell: Cell; cell.value.store(99 as +AtMost<100>, NoOrdering); let p1: u32 in AtMost<100> = cell.value.fetch_and(15, NoOrdering); let p2: u32 in AtMost<100> = cell.value.swap(7 as +AtMost<100>, NoOrdering); let cur: u32 = cell.value.load(NoOrdering) as -AtMost<100>; (p1 as -AtMost<100>) + (p2 as -AtMost<100>) + cur }";
+    let ok_ap: bool = compile_and_check_mono(a_pos, ts, prog, mono, ir, cs);
+
+    // Negative 1: bare u32 passed to Atomic<u32 in AtMost<100>>::store without +AtMost<100> -> CHK_DOMAIN_MISMATCH.
+    let a_neg1: @[u8] = "domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cell { value: Atomic<u32 in AtMost<100>>; } machine main() { mutable cell: Cell; cell.value.store(7, NoOrdering); }";
+    let ok_an1: bool = !compile_and_check_mono(a_neg1, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_MISMATCH;
+
+    // Negative 2: fetch_add on Atomic<u32 in AtMost<100>> does not preserve AtMost<100> -> CHK_DOMAIN_PREDICATE.
+    let a_neg2: @[u8] = "domain<const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cell { value: Atomic<u32 in AtMost<100>>; } machine main() -> u32 { mutable cell: Cell; let p: u32 in AtMost<100> = cell.value.fetch_add(1, NoOrdering); p as -AtMost<100> }";
+    let ok_an2: bool = !compile_and_check_mono(a_neg2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    // Positive 3: `@Atomic<u32>` parameter swap/fetch_add/load.
+    let a_param: @[u8] = "machine bump(c: @Atomic<u32>) -> u32 { let old: u32 = c.swap(10, Publish); let old2: u32 = c.fetch_add(1, ReceivePublish); old +% old2 }";
+    let ok_param: bool = compile_and_check_mono(a_param, ts, prog, mono, ir, cs);
+
+    // Positive 4: Bounded Activation::try_claim + release + rejected branch.
+    let act_pos: @[u8] = "data Activation {} boundary data ActivationClaim [linear]; data ActivationClaimAttempt { case Established(claim: ActivationClaim); case Rejected; } machine main() -> u8 { match Activation::try_claim::<16>(4) { ActivationClaimAttempt::Established { claim } -> { ActivationClaim::release(claim); 1 }, ActivationClaimAttempt::Rejected -> 0 } }";
+    let ok_actp: bool = compile_and_check_mono(act_pos, ts, prog, mono, ir, cs);
+
+    // Negative 4: Unbound boundary trait call -> CHK_BOUNDARY_UNBOUND.
+    let bnd_neg: @[u8] = "boundary trait TaskRuntime { machine start<T>(a: u64) -> T reaches none; } machine main() -> u64 { TaskRuntime::start::<u64>(1) }";
+    mutable empty_prov: |ptab|::ProviderTable;
+    |pops|::reset_providers(@mutable empty_prov, 1);
+    let ok_bndn: bool = !compile_and_check_mono_prov(bnd_neg, true, false, @empty_prov, ts, prog, mono, ir, cs)
+        && mono.err_code == |arena|::CHK_BOUNDARY_UNBOUND;
+
+    ok_ap && ok_an1 && ok_an2 && ok_param && ok_actp && ok_bndn
+}
+
+machine test_check_m4_r2_regressions(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    // Item 2: Unclosed qualified atomic RMWs (`Below<7>.fetch_or(7)` and `ZeroOrK<3>.fetch_or(1)`) must fail closed.
+    let neg_below: @[u8] = "domain<const Bound: u32> u32::Below<Bound> requires self < Bound; data Cell { value: Atomic<u32 in Below<7>>; } machine main() -> u32 { mutable cell: Cell; let p: u32 in Below<7> = cell.value.fetch_or(7, NoOrdering); p as -Below<7> }";
+    let ok_below: bool = !compile_and_check_mono(neg_below, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    let neg_zok: @[u8] = "domain<const K: u32> u32::ZeroOrK<K> requires self == 0 || self == K; data Cell { value: Atomic<u32 in ZeroOrK<3>>; } machine main() -> u32 { mutable cell: Cell; let p: u32 in ZeroOrK<3> = cell.value.fetch_or(1, NoOrdering); p as -ZeroOrK<3> }";
+    let ok_zok: bool = !compile_and_check_mono(neg_zok, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_DOMAIN_PREDICATE;
+
+    // Item 4: Generic linear sum (`Outcome<Lin>`) and two-linear-field sum (`PairSum`).
+    let pos_lin_sum: @[u8] = "data Lin [linear] { v: u64; } data Outcome<T> { case Done(val: T); case Busy; } machine f(o: Outcome<Lin>) -> Lin { match o { Outcome::Done { val } -> val, Outcome::Busy -> Lin { v: 0 } } }";
+    let ok_ls_pos: bool = compile_and_check_mono(pos_lin_sum, ts, prog, mono, ir, cs);
+
+    let neg_lin_sum: @[u8] = "data Lin [linear] { v: u64; } data Outcome<T> { case Done(val: T); case Busy; } machine f(o: Outcome<Lin>) -> u64 { match o { Outcome::Done { val } -> 0, Outcome::Busy -> 0 } }";
+    let ok_ls_neg: bool = !compile_and_check_mono(neg_lin_sum, ts, prog, mono, ir, cs);
+
+    let neg_pair_sum: @[u8] = "data Lin [linear] { v: u64; } data PairSum { case Both(a: Lin, b: Lin); } machine f(p: PairSum) -> Lin { match p { PairSum::Both { a, b } -> a } }";
+    let ok_ps_neg: bool = !compile_and_check_mono(neg_pair_sum, ts, prog, mono, ir, cs);
+
+    // Item 5: `old(...)` pre-state invalidation across direct write and `@mutable` field borrow write.
+    let pos_old: @[u8] = "data S { x: u64; } machine inc(p: @mutable S) requires p.x < 1000 ensures p.x == old(p.x) + 1 { p.x = p.x + 1; }";
+    let ok_old_pos: bool = compile_and_check_mono(pos_old, ts, prog, mono, ir, cs);
+
+    let neg_old: @[u8] = "data S { x: u64; } machine bad(p: @mutable S) ensures p.x == old(p.x) { p.x = 7; }";
+    let ok_old_neg: bool = !compile_and_check_mono(neg_old, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
+
+    let neg_old_fb: @[u8] = "data S { x: u64; } machine bad2(p: @mutable S) ensures p.x == old(p.x) { let r: @mutable u64 = @mutable p.x; $r = 7; }";
+    let ok_old_fb: bool = !compile_and_check_mono(neg_old_fb, ts, prog, mono, ir, cs);
+
+    // Item 6: Affine const-parameter rejection (`CHK_TRAIT_IMPL_MISMATCH`).
+    let neg_const_lin: @[u8] = "data Lin [linear] { v: u64; } data Box<const K: Lin> { x: u64; } machine main() -> u64 { 0 }";
+    let ok_const_lin: bool = !compile_and_check_mono(neg_const_lin, ts, prog, mono, ir, cs);
+
+    // Item 7: `BoxSlice` sum with `@buf[..]` borrow.
+    let pos_box_sl: @[u8] = "data BoxSlice<'a> { case Slice(s: @'a [u8]); case Empty; } machine f() -> u64 { let buf: [u8; 4] = [1, 2, 3, 4]; let b: BoxSlice = BoxSlice::Slice(@buf[..]); match b { BoxSlice::Slice { s } -> s.length, BoxSlice::Empty -> 0 } }";
+    let ok_box_sl: bool = compile_and_check_mono(pos_box_sl, ts, prog, mono, ir, cs);
+
+    // Item 8: `private_progress` with `Atomic<u8>` + `(x & 255u64) as u8` cast.
+    let pos_p06d: @[u8] = "data Flag { cell: Atomic<u8>; } machine wait_flag(f: @Flag) -> u8 terminates? { let r: u64 = f.cell.load(Receive) as u64; let m: u8 = (r & 255u64) as u8; match m == 0 { true -> wait_flag(f), _ -> m } } machine main() -> u8 terminates? { mutable f: Flag; f.cell.store(1 as u8, Publish); wait_flag(@f) }";
+    let ok_p06d: bool = compile_and_check_mono(pos_p06d, ts, prog, mono, ir, cs);
+
+    ok_below && ok_zok && ok_ls_pos && ok_ls_neg && ok_ps_neg
+        && ok_old_pos && ok_old_neg && ok_old_fb
+        && ok_const_lin && ok_box_sl && ok_p06d
+}
+
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example(prog, ir, cs) -> 1,
@@ -2632,6 +2720,8 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_independent_contract_guards_pos(ts, prog, mono, ir, cs) -> 110,
         !test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs) -> 111,
         !test_check_m3_track_b_and_hooks(ts, prog, mono, ir, cs) -> 112,
+        !test_check_m4_track_c_qualified_atomics_and_tasks(ts, prog, mono, ir, cs) -> 113,
+        !test_check_m4_r2_regressions(ts, prog, mono, ir, cs) -> 114,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

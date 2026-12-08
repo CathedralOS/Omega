@@ -50,6 +50,8 @@ public data MonoTable {
     // Diagnostics:
     err_code: u8;              // CHK_* code on failure (0 = OK)
     err_pos: u64;
+    used_unbound_bnd: bool;
+    unbound_pos: u64;
     ok: bool;
 }
 
@@ -85,6 +87,8 @@ public machine reset_mono(mono: @mutable MonoTable) terminates? {
     mono.cur_depth = 0;
     mono.err_code = 0;
     mono.err_pos = 0;
+    mono.used_unbound_bnd = false;
+    mono.unbound_pos = 0;
     mono.ok = true;
     clear_dirty(mono, 0, dbc);
 
@@ -266,10 +270,17 @@ requires s <= e, e <= src.length terminates? {
 // --- Type multiplicity, size, align helpers (acyclic) ---
 
 public machine type_copy_kind(prog: @|pops|::ProgramArena, ty: u16) -> u8 terminates? {
+    let bty: u16 = |fir|::strip_domains(prog, ty);
     transition {
-        |fir|::is_data_type(ty) -> data_ck(prog, |fir|::data_decl_id(ty)),
-        ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_BORROW_WRITE || ty == |fir|::TY_ARRAY -> |arena|::COPY_AFFINE,
+        |fir|::is_atomic_type(bty) -> |arena|::COPY_AFFINE,
+        |fir|::is_layout_storage_type(bty) -> ls_ck(prog, |fir|::layout_storage_tid(bty)),
+        |fir|::is_data_type(bty) -> data_ck(prog, |fir|::data_decl_id(bty)),
+        bty == |fir|::TY_BORROW_MUT || bty == |fir|::TY_BORROW_WRITE || bty == |fir|::TY_ARRAY -> |arena|::COPY_AFFINE,
         _ -> |arena|::COPY_COPY
+    }
+    machine ls_ck(prog: @|pops|::ProgramArena, tid: u64) -> u8 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> read_ls(prog, tid), _ -> |arena|::COPY_AFFINE }
+        machine read_ls(prog: @|pops|::ProgramArena, tid: u64) -> u8 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].copy_kind }
     }
     machine data_ck(prog: @|pops|::ProgramArena, did: u64) -> u8 terminates? {
         transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
@@ -284,11 +295,19 @@ public machine type_copy_kind(prog: @|pops|::ProgramArena, ty: u16) -> u8 termin
 }
 
 machine scalar_or_data_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
+    let bty: u16 = |fir|::strip_domains(prog, ty);
     transition {
-        |fir|::is_data_type(ty) -> data_sz(prog, |fir|::data_decl_id(ty)),
-        ty == |fir|::TY_SLICE -> 16,
-        ty == |fir|::TY_UNIT || ty == |fir|::TY_NEVER || |fir|::is_math_type(ty) -> 0,
-        _ -> |fir|::scalar_byte_size(ty)
+        |fir|::is_atomic_type(bty) -> tid_sz(prog, |fir|::atomic_type_tid(bty)),
+        |fir|::is_layout_storage_type(bty) -> tid_sz(prog, |fir|::layout_storage_tid(bty)),
+        |fir|::is_simd_type(bty) -> |fir|::simd_byte_size(prog, bty),
+        |fir|::is_data_type(bty) -> data_sz(prog, |fir|::data_decl_id(bty)),
+        bty == |fir|::TY_SLICE -> 16,
+        bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER || |fir|::is_math_type(bty) -> 0,
+        _ -> |fir|::scalar_byte_size(bty)
+    }
+    machine tid_sz(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> r_t(prog, tid), _ -> 0 }
+        machine r_t(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].byte_size }
     }
     machine data_sz(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS { true -> r_sz(prog, did), _ -> 0 }
@@ -297,11 +316,22 @@ machine scalar_or_data_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 termina
 }
 
 machine scalar_or_data_align(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
+    let bty: u16 = |fir|::strip_domains(prog, ty);
     transition {
-        |fir|::is_data_type(ty) -> data_al(prog, |fir|::data_decl_id(ty)),
-        ty == |fir|::TY_SLICE -> 8,
-        ty == |fir|::TY_UNIT || ty == |fir|::TY_NEVER || |fir|::is_math_type(ty) -> 1,
-        _ -> |fir|::scalar_align(ty)
+        |fir|::is_atomic_type(bty) -> tid_al(prog, |fir|::atomic_type_tid(bty)),
+        |fir|::is_layout_storage_type(bty) -> tid_al(prog, |fir|::layout_storage_tid(bty)),
+        |fir|::is_simd_type(bty) -> |fir|::simd_byte_size(prog, bty),
+        |fir|::is_data_type(bty) -> data_al(prog, |fir|::data_decl_id(bty)),
+        bty == |fir|::TY_SLICE -> 8,
+        bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER || |fir|::is_math_type(bty) -> 1,
+        _ -> |fir|::scalar_align(bty)
+    }
+    machine tid_al(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
+        transition tid > 0 && tid < |arena|::MAX_TYPES { true -> r_a(prog, tid), _ -> 1 }
+        machine r_a(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? {
+            let a: u64 = prog.types[tid].align;
+            match a == 0 { true -> 1, _ -> a }
+        }
     }
     machine data_al(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS { true -> r_al(prog, did), _ -> 1 }
@@ -670,6 +700,110 @@ public machine eval_const_u64(src: @[u8], prog: @|pops|::ProgramArena, start: u6
     machine read_dc(prog: @|pops|::ProgramArena, cid: u64) -> ConstEvalRes
     requires cid < |arena|::MAX_DECLS terminates? {
         ConstEvalRes { ok: true, val: prog.decls[cid].const_val }
+    }
+}
+
+// Resolve unit enum-case const generic args (`|task|::ActivationStorage::Fixed` / `Split`) in addition to u64 consts.
+public machine eval_const_garg(src: @[u8], prog: @|pops|::ProgramArena, start: u64, len: u64, subst: @TypeSubst) -> ConstEvalRes terminates? {
+    let cu: ConstEvalRes = eval_const_u64(src, prog, start, len, subst);
+    transition cu.ok {
+        true -> cu,
+        _ -> try_enum_case(src, prog, start, len)
+    }
+    machine try_enum_case(src: @[u8], prog: @|pops|::ProgramArena, start: u64, len: u64) -> ConstEvalRes terminates? {
+        let ok0: bool = start <= src.length && len <= src.length - start && len >= 4;
+        let ts0: u64 = match ok0 { true -> trim_start(src, start, start + len), _ -> 0 };
+        let te0: u64 = match ok0 { true -> trim_end(src, start, start + len), _ -> 0 };
+        transition ok0 && ts0 <= te0 && te0 <= src.length {
+            true -> split_case(src, prog, ts0, te0),
+            _ -> ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+    machine split_case(src: @[u8], prog: @|pops|::ProgramArena, s: u64, e: u64) -> ConstEvalRes
+    requires s <= e, e <= src.length terminates? {
+        let sep: u64 = find_last_cc_mono(src, s, e, 0, e);
+        transition e >= 2 && sep > s && sep < e - 2 {
+            true -> lookup_sum_tag(src, prog, s, sep - s, sep + 2, e - (sep + 2)),
+            _ -> ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+    machine find_last_cc_mono(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
+    requires e <= src.length terminates? {
+        transition i < e && i + 1 < e {
+            true -> step_lcc(src, i, e, depth, best),
+            _ -> best
+        }
+    }
+    machine step_lcc(src: @[u8], i: u64, e: u64, depth: u64, best: u64) -> u64
+    requires i < e, e <= src.length, i + 1 < e terminates? {
+        let b: u8 = src[i];
+        transition {
+            b == 58 && src[i + 1] == 58 && depth == 0 -> find_last_cc_mono(src, i + 2, e, 0, i),
+            b == 60 && depth < 16 -> find_last_cc_mono(src, i + 1, e, depth + 1, best),
+            b == 62 && depth > 0 -> find_last_cc_mono(src, i + 1, e, depth - 1, best),
+            _ -> find_last_cc_mono(src, i + 1, e, depth, best)
+        }
+    }
+    machine lookup_sum_tag(src: @[u8], prog: @|pops|::ProgramArena, ty_s: u64, ty_l: u64, c_s: u64, c_l: u64) -> ConstEvalRes terminates? {
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, ty_s, ty_l);
+        let afid: u64 = prog.mods.active_fid;
+        let did0: u64 = match qn.is_qual {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_DATA),
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_DATA, false, ty_s, ty_l)
+        };
+        let did: u64 = match did0 == 0 && qn.is_qual {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, qn.name_s, qn.name_l),
+            _ -> did0
+        };
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> scan_variants(src, prog, did, c_s, c_l),
+            _ -> ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+    machine scan_variants(src: @[u8], prog: @|pops|::ProgramArena, did: u64, c_s: u64, c_l: u64) -> ConstEvalRes
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        transition (d.flags & |arena|::FLAG_IS_SUM) != 0 && d.first_member <= |arena|::MAX_VARIANTS && d.member_count <= 64 && d.first_member + d.member_count <= |arena|::MAX_VARIANTS {
+            true -> walk_v(src, prog, d.first_member, d.member_count, 0, c_s, c_l),
+            _ -> ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+    machine walk_v(src: @[u8], prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, c_s: u64, c_l: u64) -> ConstEvalRes
+    requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS terminates? {
+        transition k < vc && fv + k < |arena|::MAX_VARIANTS {
+            true -> step_v(src, prog, fv, vc, k, fv + k, c_s, c_l),
+            _ -> ConstEvalRes { ok: false, val: 0 }
+        }
+    }
+    machine step_v(src: @[u8], prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, slot: u64, c_s: u64, c_l: u64) -> ConstEvalRes
+    requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, k < vc, slot < |arena|::MAX_VARIANTS terminates? {
+        let v: |ptab|::Variant = prog.variants[slot];
+        transition v.field_count == 0 && spans_eq(src, v.name_start, v.name_len, c_s, c_l) {
+            true -> ConstEvalRes { ok: true, val: v.tag as u64 },
+            _ -> walk_v(src, prog, fv, vc, k + 1, c_s, c_l)
+        }
+    }
+}
+
+// Resolve a callable generic arg (`worker`, `|app|::worker`, or forwarded `W: CallableAlias` gparam).
+public machine lookup_callable_garg(src: @[u8], prog: @|pops|::ProgramArena, a_s: u64, a_l: u64, cur_subst: @TypeSubst) -> u64 terminates? {
+    let gidx: u64 = find_non_lt_gparam(src, prog, cur_subst.template_decl, |arena|::GPARAM_CALLABLE, a_s, a_l);
+    transition gidx > 0 && gidx <= (cur_subst.arg_count as u64) && gidx <= 16 {
+        true -> read_sub_c(cur_subst, gidx - 1),
+        _ -> lookup_mach_q(src, prog, a_s, a_l)
+    }
+    machine read_sub_c(sub: @TypeSubst, k: u64) -> u64 requires k < 16 terminates? { sub.arg_consts[k] }
+    machine lookup_mach_q(src: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64) -> u64 terminates? {
+        let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, s, l);
+        let afid: u64 = prog.mods.active_fid;
+        let mdid0: u64 = match qn.is_qual {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_MACHINE),
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_MACHINE, false, s, l)
+        };
+        match mdid0 == 0 && qn.is_qual {
+            true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_MACHINE, false, qn.name_s, qn.name_l),
+            _ -> mdid0
+        }
     }
 }
 
@@ -1159,6 +1293,8 @@ public const TFRM_ALIAS_POP: u8 = 3;   // Waiting for alias RHS ResolvedType; po
 public const TFRM_APP_ARGS: u8 = 4;    // Collecting generic args for target_did (u0=target_did, u1=cur_byte, u2=end_byte, u3=arg_idx, u4=want_cnt, u5=is_alias)
 public const TFRM_DATA_FIELDS: u8 = 5; // Instantiating fields of DECL_DATA (u0=template_did, u1=new_did, u2=new_mid, u3=field_idx, u4=first_new_m, u5=cur_off, u6=max_al, u7=flags_pack)
 public const TFRM_QUAL: u8 = 6;        // Waiting for base ResolvedType; u0=dom_s, u1=dom_end
+public const TFRM_ATOMIC: u8 = 7;      // Waiting for Atomic<T [in D]> inner ResolvedType
+public const TFRM_SUM_FIELDS: u8 = 8;  // Instantiating sum variants/fields (u0=tdid, u1=new_did, u2=new_mid, u3=vk, u4=nv_first, u5=fk, u6=v_first_m, u7=all_flags, v_off, v_al, v_msz, v_mal, v_flags)
 
 public data TypeFrame [copy] {
     kind: u8;
@@ -1170,7 +1306,14 @@ public data TypeFrame [copy] {
     u5: u64;
     u6: u64;
     u7: u64;
+    v_off: u64;
+    v_al: u64;
+    v_msz: u64;
+    v_mal: u64;
+    v_flags: u64;
+    saved_fid: u64;
     sub: TypeSubst;
+    out_sub: TypeSubst;
 }
 
 public data TypeWorkStack {
@@ -1331,7 +1474,8 @@ public machine resolve_fast_plain_data(src: @[u8], prog: @|pops|::ProgramArena, 
     machine read_d(prog: @|pops|::ProgramArena, did: u64) -> ResolvedType
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
-        transition (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0 {
+        let is_omega_pkg: bool = d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] == |arena|::PKG_OMEGA;
+        transition (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0 && !is_omega_pkg {
             true -> ResolvedType { type_id: |fir|::TY_DATA_BASE + (did as u16), elem_type: 0, array_len: 0, copy_kind: d.copy_kind, ok: true },
             _ -> ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false }
         }
@@ -1431,12 +1575,59 @@ requires cur <= end, end <= src.length terminates? {
 }
 
 // Standalone acyclic helper: resolve one domain atom & check carrier match -> ancestor_mask (0 on fail).
-machine resolve_one_qual_atom(src: @[u8], prog: @|pops|::ProgramArena, base_ty: u16, s: u64, l: u64) -> u64 terminates? {
-    let bit: u8 = |fir|::lookup_domain_bit(src, prog, base_ty, s, l);
+machine resolve_one_qual_atom(src: @[u8], prog: @mutable |pops|::ProgramArena, base_ty: u16, s: u64, l: u64, subst: @TypeSubst) -> u64 terminates? {
+    let raw_bit: u8 = |fir|::lookup_domain_bit(src, prog, base_ty, s, l);
+    let bit: u8 = match raw_bit >= 4 && |fir|::dom_decl_has_const_gparam(prog, raw_bit) {
+        true -> inst_const_dom(src, prog, raw_bit, s, l, subst),
+        _ -> raw_bit
+    };
     transition {
         bit == |arena|::DOM_BIT_FINITE -> match |fir|::is_float_type(base_ty) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
         bit > 0 && (bit as u64) < 64 -> check_b(prog, base_ty, bit as u64),
         _ -> 0
+    }
+    machine inst_const_dom(src: @[u8], prog: @mutable |pops|::ProgramArena, raw_bit: u8, s: u64, l: u64, subst: @TypeSubst) -> u8 terminates? {
+        let in_b: bool = s <= src.length && l <= src.length - s;
+        let end: u64 = match in_b { true -> s + l, _ -> s };
+        let ok_e: bool = in_b && s <= end && end <= src.length;
+        let lt: u64 = match ok_e { true -> find_last_lt(src, s, end), _ -> s };
+        transition ok_e && end >= 2 && lt >= s && lt < end - 1 && src[end - 1] == 62 {
+            true -> eval_arg(src, prog, raw_bit, lt + 1, end - 1, subst),
+            _ -> 0
+        }
+        machine find_last_lt(src: @[u8], s: u64, e: u64) -> u64
+        requires s <= e, e <= src.length terminates? {
+            let last_cc: u64 = find_sep(src, s, e, 0, s);
+            let p: u64 = find_top_byte(src, last_cc, e, 60);
+            p
+        }
+        machine find_sep(src: @[u8], i: u64, e: u64, d: u64, best: u64) -> u64
+        requires i <= e, e <= src.length terminates? {
+            transition i < e && i + 1 < e {
+                true -> step_sep(src, i, e, d, best),
+                _ -> best
+            }
+        }
+        machine step_sep(src: @[u8], i: u64, e: u64, d: u64, best: u64) -> u64
+        requires i < e, e <= src.length, i + 1 < e terminates? {
+            let b: u8 = src[i];
+            transition {
+                b == 58 && src[i + 1] == 58 && d == 0 -> find_sep(src, i + 2, e, 0, i + 2),
+                b == 60 && d < 16 -> find_sep(src, i + 1, e, d + 1, best),
+                b == 62 && d > 0 -> find_sep(src, i + 1, e, d - 1, best),
+                _ -> find_sep(src, i + 1, e, d, best)
+            }
+        }
+        machine eval_arg(src: @[u8], prog: @mutable |pops|::ProgramArena, raw_bit: u8, as0: u64, ae0: u64, subst: @TypeSubst) -> u8
+        requires as0 <= ae0, ae0 <= src.length terminates? {
+            let as1: u64 = trim_start(src, as0, ae0);
+            let ae1: u64 = trim_end(src, as1, ae0);
+            let cv: ConstEvalRes = match ae1 > as1 { true -> eval_const_garg(src, prog, as1, ae1 - as1, subst), _ -> ConstEvalRes { ok: false, val: 0 } };
+            transition cv.ok {
+                true -> |fir|::intern_instantiated_domain(prog, raw_bit, cv.val),
+                _ -> 0
+            }
+        }
     }
     machine check_b(prog: @|pops|::ProgramArena, base_ty: u16, bit: u64) -> u64
     requires bit < 64 terminates? {
@@ -1561,27 +1752,28 @@ public machine qualify_type_with_domains(
     mono: @mutable MonoTable,
     base_rt: ResolvedType,
     dom_s: u64,
-    dom_end: u64
+    dom_end: u64,
+    subst: @TypeSubst
 ) -> ResolvedType
 requires dom_s <= dom_end, dom_end <= src.length terminates? {
-    walk(src, prog, mono, base_rt, dom_s, dom_end, 0)
-    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable MonoTable, base_rt: ResolvedType, cur: u64, end: u64, acc: u64) -> ResolvedType
+    walk(src, prog, mono, base_rt, dom_s, dom_end, 0, subst)
+    machine walk(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable MonoTable, base_rt: ResolvedType, cur: u64, end: u64, acc: u64, subst: @TypeSubst) -> ResolvedType
     requires cur <= end, end <= src.length terminates? {
         let s: u64 = trim_start(src, cur, end);
         transition s < end {
-            true -> step(src, prog, mono, base_rt, s, end, acc),
+            true -> step(src, prog, mono, base_rt, s, end, acc, subst),
             _ -> finish(prog, mono, base_rt, acc, cur)
         }
     }
-    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable MonoTable, base_rt: ResolvedType, s: u64, end: u64, acc: u64) -> ResolvedType
+    machine step(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable MonoTable, base_rt: ResolvedType, s: u64, end: u64, acc: u64, subst: @TypeSubst) -> ResolvedType
     requires s < end, end <= src.length terminates? {
         let amp: u64 = find_amp_mono(src, s, end);
         let seg_e: u64 = trim_end(src, s, amp);
         let seg_l: u64 = match seg_e >= s { true -> seg_e - s, _ -> 0 };
-        let amask: u64 = resolve_one_qual_atom(src, prog, base_rt.type_id, s, seg_l);
+        let amask: u64 = resolve_one_qual_atom(src, prog, base_rt.type_id, s, seg_l, subst);
         let next_cur: u64 = match amp < end { true -> amp + 1, _ -> end };
         transition amask != 0 {
-            true -> walk(src, prog, mono, base_rt, next_cur, end, acc | amask),
+            true -> walk(src, prog, mono, base_rt, next_cur, end, acc | amask, subst),
             _ -> fail_q(mono, |arena|::CHK_DOMAIN_MISMATCH, s)
         }
     }

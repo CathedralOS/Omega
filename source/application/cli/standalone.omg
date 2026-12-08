@@ -137,16 +137,36 @@ requires k < 64 terminates? {
             $out_pos = match !slot_valid { true -> cfg.sel_slot_name_start[k], _ -> cfg.sel_impl_name_start[k] };
         },
         _ -> {
+            let tgt: u8 = cfg.sel_target[k];
+            let sns: u64 = cfg.sel_slot_name_start[k];
+            let snl: u64 = cfg.sel_slot_name_len[k];
+            let ins: u64 = cfg.sel_impl_name_start[k];
+            let inl: u64 = cfg.sel_impl_name_len[k];
+            let tm_bit: u8 = match {
+                |sa_cor|::span_eq(bsrc, sns, snl, "TaskRuntime") && |sa_cor|::span_eq(bsrc, ins, inl, "FixedTaskRuntime") -> 1,
+                |sa_cor|::span_eq(bsrc, sns, snl, "TaskRuntime") && |sa_cor|::span_eq(bsrc, ins, inl, "SplitTaskRuntime") -> 2,
+                |sa_cor|::span_eq(bsrc, sns, snl, "TaskRuntimeAuthorityIssuer") && |sa_cor|::span_eq(bsrc, ins, inl, "CheckedTaskRuntimeAuthorityIssuer") -> 4,
+                |sa_cor|::span_eq(bsrc, sns, snl, "TaskLifecycle") && |sa_cor|::span_eq(bsrc, ins, inl, "FixedTaskLifecycle") -> 8,
+                |sa_cor|::span_eq(bsrc, sns, snl, "TaskLifecycle") && |sa_cor|::span_eq(bsrc, ins, inl, "SplitTaskLifecycle") -> 16,
+                _ -> 0
+            };
             match slot_did > 0 && impl_did > 0 {
                 true -> {
-                    let tgt: u8 = cfg.sel_target[k];
                     let dup: bool = |sa_cor|::pol_has_prov_binding(prov, slot_did, tgt);
                     match !dup {
-                        true -> { let _ok: bool = |arena|::bind_provider(prov, slot_did, 0, tgt, |arena|::PROV_CHECKED, impl_did); },
+                        true -> {
+                            let _ok: bool = |arena|::bind_provider(prov, slot_did, 0, tgt, |arena|::PROV_CHECKED, impl_did);
+                            prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | tm_bit;
+                        },
                         _ -> {}
                     };
                 },
-                _ -> {}
+                _ -> {
+                    match !interp_skip && tm_bit != 0 {
+                        true -> { prov.task_runtime_plan_mask = prov.task_runtime_plan_mask | tm_bit; },
+                        _ -> {}
+                    };
+                }
             };
         }
     };
@@ -1201,10 +1221,12 @@ public machine verify_excluded_services_closure_with_facts_ex(
             true -> bnd_op_std_reach(psrc, prog, d.parent_decl, did),
             _ -> 0
         };
+        let bad_unb: bool = ((excl_std_mask >> 63) != 0) && ef.unbound_reach[did];
         let bad: bool = (((node_reach | bnd_reach) & excl_svc_mask) != 0)
             || (((node_std_reach | bnd_std_reach) & excl_std_mask) != 0);
-        transition bad {
-            true -> |arena|::CHK_BEHAVIOR_EXCLUDED,
+        transition {
+            bad_unb -> |arena|::CHK_BOUNDARY_UNBOUND,
+            bad -> |arena|::CHK_BEHAVIOR_EXCLUDED,
             _ -> {
                 match !use_ef {
                     true -> walk_csr(prog, prov, visited, queue, q_len, prog.term.cg_head[did] as u64, 0),
@@ -1342,8 +1364,223 @@ public machine verify_excluded_services_closure(
 
 // Check all non-template user-package machines in an already-indexed multi-file `ProgramArena`
 // under `prov`, recording pre-optimization `ExclFacts` for `Build::exclude_service`.
+machine copy_prov_for_check(src: @|ptab|::ProviderTable, dst: @mutable |ptab|::ProviderTable) terminates? {
+    copy_arrs(src, dst, 0);
+    dst.admitted_unsafe_mask = src.admitted_unsafe_mask;
+    dst.wcsu_limit_bytes = src.wcsu_limit_bytes;
+    dst.task_runtime_plan_mask = src.task_runtime_plan_mask;
+    dst.task_runtime_authority_domain = src.task_runtime_authority_domain;
+    dst.task_runtime_wcsu_limit = src.task_runtime_wcsu_limit;
+    dst.active_edge = src.active_edge;
+    dst.edge_dirty = src.edge_dirty;
+    dst.entry_decl = src.entry_decl;
+    dst.active_target = src.active_target;
+    dst.allow_unbound = true;
+    dst.count = src.count;
+    dst.err_code = src.err_code;
+    dst.ok = src.ok;
+
+    machine copy_arrs(src: @|ptab|::ProviderTable, dst: @mutable |ptab|::ProviderTable, i: u64) terminates? {
+        transition i < 64 {
+            true -> step(src, dst, i),
+            _ -> {}
+        }
+        machine step(src: @|ptab|::ProviderTable, dst: @mutable |ptab|::ProviderTable, i: u64)
+        requires i < 64 terminates? {
+            dst.slot_decl[i] = src.slot_decl[i];
+            dst.slot_arg_hash[i] = src.slot_arg_hash[i];
+            dst.target_id[i] = src.target_id[i];
+            dst.prov_kind[i] = src.prov_kind[i];
+            dst.prov_decl[i] = src.prov_decl[i];
+            dst.edge_unsafe_mask[i] = src.edge_unsafe_mask[i];
+            copy_arrs(src, dst, i + 1);
+        }
+    }
+}
+
+machine check_mk_ph(prog: @mutable |pops|::ProgramArena, ph_tid: u16) -> u16 terminates? {
+    transition ph_tid != 0 {
+        true -> ph_tid,
+        _ -> mk_ph(prog)
+    }
+    machine mk_ph(prog: @mutable |pops|::ProgramArena) -> u16 terminates? {
+        mutable d: |ptab|::Decl;
+        d.kind = |arena|::DECL_DATA;
+        d.copy_kind = |arena|::COPY_AFFINE;
+        d.byte_size = 8;
+        d.align = 8;
+        let pushed: bool = prog.decl_count < (|arena|::MAX_DECLS - 1) && |arena|::push_decl(prog, d, 0);
+        let ph_did: u64 = match pushed { true -> prog.decl_count, _ -> 0 };
+        let tid: u16 = match ph_did > 0 && ph_did < |arena|::MAX_DECLS {
+            true -> |arena|::intern_type(prog, |ptab|::TypeEntry {
+                kind: |arena|::TYK_RECORD, flags: 0, layout_flags: 0, copy_kind: |arena|::COPY_AFFINE,
+                lifetime_id: 0, elem_ty: 0, decl_id: ph_did, array_len: 0, bit_width: 0, byte_size: 8, align: 8
+            }),
+            _ -> 0
+        };
+        match tid > 0 && ph_did < |arena|::MAX_DECLS {
+            true -> ((|fir|::TY_DATA_BASE as u64) + ph_did) as u16,
+            _ -> 0
+        }
+    }
+}
+
+machine check_one_prog(
+    src: @[u8], prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, did: u64,
+    ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+) -> bool
+requires did < |arena|::MAX_DECLS terminates? {
+    let mid: u64 = prog.decls[did].mono_id;
+    let sub: |mcor|::TypeSubst = match mid > 0 {
+        true -> |mono|::load_subst(mt, mid),
+        _ -> |mono|::empty_subst()
+    };
+    mt.used_unbound_bnd = false;
+    mt.unbound_pos = 0;
+    let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
+        && |chk|::check_machine_prov(prog, prov, ir, cs);
+    match ok {
+        true -> {
+            record_excl_facts_from_ir(src, prog, ir, cs, did, ef);
+            match mt.used_unbound_bnd {
+                true -> { ef.unbound_reach[did] = true; ef.unbound_pos[did] = mt.unbound_pos; ef.any_unbound = true; ef.dirty = 1; },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    ok
+}
+
+machine check_tpl_is_inst(prog: @|pops|::ProgramArena, orig_tpl: u64, i: u64, dc: u64) -> bool terminates? {
+    transition i <= dc && i < |arena|::MAX_DECLS {
+        true -> chk(prog, orig_tpl, i, dc),
+        _ -> false
+    }
+    machine chk(prog: @|pops|::ProgramArena, orig_tpl: u64, i: u64, dc: u64) -> bool
+    requires i < |arena|::MAX_DECLS terminates? {
+        transition prog.decls[i].mono_origin_decl == orig_tpl {
+            true -> true,
+            _ -> check_tpl_is_inst(prog, orig_tpl, i + 1, dc)
+        }
+    }
+}
+
+machine check_tpl_needs_ph(prog: @|pops|::ProgramArena, did: u64, k: u64) -> bool
+requires did < |arena|::MAX_DECLS terminates? {
+    let d: |ptab|::Decl = prog.decls[did];
+    let fg: u64 = d.first_gparam;
+    let gc: u64 = d.gparam_count as u64;
+    transition k < gc && fg < |arena|::MAX_GPARAMS && k < 16 && fg + k < |arena|::MAX_GPARAMS {
+        true -> chk(prog, did, fg + k, k),
+        _ -> false
+    }
+    machine chk(prog: @|pops|::ProgramArena, did: u64, slot: u64, k: u64) -> bool
+    requires did < |arena|::MAX_DECLS, k < 16, slot < |arena|::MAX_GPARAMS terminates? {
+        let gp: |ptab|::GenericParam = prog.gparams[slot];
+        transition gp.kind == |arena|::GPARAM_TYPE && gp.prop_bound == 0 {
+            true -> true,
+            _ -> check_tpl_needs_ph(prog, did, k + 1)
+        }
+    }
+}
+
+machine check_tpl_build_sub(prog: @|pops|::ProgramArena, did: u64, ph_tid: u16, sub: @mutable |mcor|::TypeSubst, k: u64) -> bool
+requires did < |arena|::MAX_DECLS terminates? {
+    let d: |ptab|::Decl = prog.decls[did];
+    let fg: u64 = d.first_gparam;
+    let gc: u64 = d.gparam_count as u64;
+    transition k < gc && fg < |arena|::MAX_GPARAMS && k < 16 && fg + k < |arena|::MAX_GPARAMS {
+        true -> step(prog, did, ph_tid, sub, k, prog.gparams[fg + k]),
+        _ -> { (k == gc) && (sub.arg_count > 0) }
+    }
+    machine step(prog: @|pops|::ProgramArena, did: u64, ph_tid: u16, sub: @mutable |mcor|::TypeSubst, k: u64, gp: |ptab|::GenericParam) -> bool
+    requires did < |arena|::MAX_DECLS, k < 16 terminates? {
+        let idx: u64 = sub.arg_count as u64;
+        let is_cp: bool = (gp.prop_bound & |arena|::BOUND_COPY) != 0;
+        let eff_ty: u16 = match is_cp { true -> |fir|::TY_U64, _ -> ph_tid };
+        let ok_ty: bool = gp.kind == |arena|::GPARAM_TYPE && idx < 16 && (gp.prop_bound == 0 || is_cp) && eff_ty != 0;
+        transition {
+            gp.kind == |arena|::GPARAM_LIFETIME -> check_tpl_build_sub(prog, did, ph_tid, sub, k + 1),
+            ok_ty -> {
+                sub.arg_kinds[idx] = |arena|::GPARAM_TYPE;
+                sub.arg_types[idx] = eff_ty;
+                sub.arg_count = (idx + 1) as u8;
+                check_tpl_build_sub(prog, did, ph_tid, sub, k + 1)
+            },
+            _ -> false
+        }
+    }
+}
+
+machine check_uninst_user_tpls(
+    src: @[u8], ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena, prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+    did: u64, lim: u64, ph_tid: u16, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    transition did <= lim && did < |arena|::MAX_DECLS {
+        true -> step_tpl(src, ts, prog, prov, ef, mt, did, lim, ph_tid, ir, cs),
+        _ -> true
+    }
+    machine step_tpl(
+        src: @[u8], ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena, prov: @|ptab|::ProviderTable,
+        ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        did: u64, lim: u64, ph_tid: u16, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        let par: u64 = d.parent_decl;
+        let par_tpl: bool = par > 0 && par < |arena|::MAX_DECLS && (prog.decls[par].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && prog.decls[par].mono_origin_decl == 0;
+        let dc: u64 = prog.decl_count;
+        let is_user_m: bool = d.kind == |arena|::DECL_MACHINE
+            && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+            && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
+            && d.mono_origin_decl == 0
+            && d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA
+            && !par_tpl
+            && !check_tpl_is_inst(prog, did, 1, dc);
+        let next_ph: u16 = match is_user_m && ph_tid == 0 && check_tpl_needs_ph(prog, did, 0) {
+            true -> check_mk_ph(prog, ph_tid),
+            _ -> ph_tid
+        };
+        mutable sub: |mcor|::TypeSubst = |mono|::empty_subst();
+        sub.template_decl = did;
+        let can_check: bool = is_user_m && check_tpl_build_sub(prog, did, next_ph, @mutable sub, 0);
+        let cdid: u64 = match can_check {
+            true -> |mono|::instantiate_decl(src, prog, mt, did, @sub, 0),
+            _ -> 0
+        };
+        let ok: bool = match can_check {
+            true -> cdid > 0 && cdid < |arena|::MAX_DECLS && check_one_prog(src, prog, mt, prov, ef, cdid, ts, ir, cs),
+            _ -> true
+        };
+        transition ok {
+            true -> check_uninst_user_tpls(src, ts, prog, prov, ef, mt, did + 1, lim, next_ph, ir, cs),
+            _ -> false
+        }
+    }
+}
+
 public machine cli_check_loaded_prog_prov_excl(
     src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
+    ef: @mutable |sa_cor|::ExclFacts,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    cli_check_loaded_prog_prov_excl_entry(src, 0, 0, 0, ts, prog, prov, ef, ir, cs)
+}
+
+public machine cli_check_loaded_prog_prov_excl_entry(
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     prov: @|ptab|::ProviderTable,
@@ -1354,9 +1591,14 @@ public machine cli_check_loaded_prog_prov_excl(
     |sa_cor|::reset_excl_facts(ef);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, 0, 0, 0, true, ts, prog, ir, cs);
-    let ok: bool = match ok_pp && prov.ok {
-        true -> walk(src, ts, prog, prov, ef, @mutable mt, 1, ir, cs),
+    mutable check_prov: |ptab|::ProviderTable;
+    copy_prov_for_check(prov, @mutable check_prov);
+    let orig_dc: u64 = prog.decl_count;
+    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(src, 0, 0, 0, true, ts, prog, @check_prov, ir, cs);
+    let ok0: bool = match ok_pp && prov.ok {
+        true -> walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, ir, cs)
+            && check_uninst_user_tpls(src, ts, prog, @check_prov, ef, @mutable mt, 1, orig_dc, 0, ir, cs)
+            && |chk|::verify_program_termination(prog, cs),
         _ -> match !prov.ok {
             true -> {
                 cs.ok = false;
@@ -1366,6 +1608,15 @@ public machine cli_check_loaded_prog_prov_excl(
             _ -> false
         }
     };
+    let unb_rc: u8 = match ok0 && ef.any_unbound {
+        true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, entry_fid, entry_name_s, entry_name_l, 0, 9223372036854775808u64),
+        _ -> 0
+    };
+    match unb_rc != 0 {
+        true -> { cs.ok = false; cs.err_kind = unb_rc; },
+        _ -> {}
+    };
+    let ok: bool = ok0 && unb_rc == 0;
     prog.private_progress_checked = false;
     ok
 
@@ -1373,45 +1624,26 @@ public machine cli_check_loaded_prog_prov_excl(
         src: @[u8], ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena, prov: @|ptab|::ProviderTable,
         ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
-        did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+        did: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool terminates? {
-        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, ts, prog, prov, ef, mt, did, ir, cs),
-            _ -> |chk|::verify_program_termination(prog, cs)
+        transition did <= lim && did < |arena|::MAX_DECLS {
+            true -> step(src, ts, prog, prov, ef, mt, did, lim, ir, cs),
+            _ -> true
         }
     }
     machine step(
         src: @[u8], ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena, prov: @|ptab|::ProviderTable,
         ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
-        did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
+        did: u64, lim: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let ok: bool = !|driver|::selects_body(prog, did, true)
-            || check_one(src, prog, mt, prov, ef, did, ts, ir, cs);
+            || check_one_prog(src, prog, mt, prov, ef, did, ts, ir, cs);
         transition ok {
-            true -> walk(src, ts, prog, prov, ef, mt, did + 1, ir, cs),
+            true -> walk(src, ts, prog, prov, ef, mt, did + 1, lim, ir, cs),
             _ -> false
         }
-    }
-    machine check_one(
-        src: @[u8], prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable,
-        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, did: u64,
-        ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
-    ) -> bool
-    requires did < |arena|::MAX_DECLS terminates? {
-        let mid: u64 = prog.decls[did].mono_id;
-        let sub: |mcor|::TypeSubst = match mid > 0 {
-            true -> |mono|::load_subst(mt, mid),
-            _ -> |mono|::empty_subst()
-        };
-        let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mt, prov, did, @sub, 0, ts, ir)
-            && |chk|::check_machine_prov(prog, prov, ir, cs);
-        match ok {
-            true -> record_excl_facts_from_ir(src, prog, ir, cs, did, ef),
-            _ -> {}
-        };
-        ok
     }
 }
 
@@ -1529,6 +1761,68 @@ requires did < |arena|::MAX_DECLS terminates? {
     }
 }
 
+machine cli_mark_needed_callees(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    emitted: @[bool; 4096],
+    needed: @mutable [bool; 4096]
+) terminates? {
+    walk(prog, ir, emitted, needed, 1)
+    machine walk(
+        prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
+        emitted: @[bool; 4096], needed: @mutable [bool; 4096], idx: u64
+    ) terminates? {
+        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+            true -> step(prog, ir, emitted, needed, idx),
+            _ -> {}
+        }
+    }
+    machine step(
+        prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
+        emitted: @[bool; 4096], needed: @mutable [bool; 4096], idx: u64
+    )
+    requires idx < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[idx];
+        let td: u64 = match ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_SELECT_MACHINE {
+            true -> ins.arg0,
+            _ -> 0
+        };
+        match td > 0 && td < |arena|::MAX_DECLS && td <= prog.decl_count {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[td];
+                match d.kind == |arena|::DECL_MACHINE
+                    && (d.flags & |arena|::FLAG_HAS_BODY) != 0
+                    && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
+                    && !emitted[td] {
+                    true -> { needed[td] = true; },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        };
+        walk(prog, ir, emitted, needed, idx + 1)
+    }
+}
+
+machine cli_find_next_needed(
+    prog: @|pops|::ProgramArena,
+    emitted: @[bool; 4096],
+    needed: @[bool; 4096],
+    did: u64
+) -> u64 terminates? {
+    transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> chk(prog, emitted, needed, did),
+        _ -> 0
+    }
+    machine chk(prog: @|pops|::ProgramArena, emitted: @[bool; 4096], needed: @[bool; 4096], did: u64) -> u64
+    requires did < |arena|::MAX_DECLS terminates? {
+        transition needed[did] && !emitted[did] {
+            true -> did,
+            _ -> cli_find_next_needed(prog, emitted, needed, did + 1)
+        }
+    }
+}
+
 // Lower, check, optionally optimize (`psi_opt` with per-pass disable mask), and encode `.psi` wire bytes for an already-indexed `ProgramArena` under `prov`.
 public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     src: @[u8],
@@ -1549,9 +1843,13 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     |psi|::reset_psi_module(psi_mod);
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs);
+    mutable check_prov: |ptab|::ProviderTable;
+    copy_prov_for_check(prov, @mutable check_prov);
+    mutable emitted: [bool; 4096];
+    mutable needed: [bool; 4096];
+    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, @check_prov, ir, cs);
     let result: bool = match ok_pp && prov.ok {
-        true -> walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, prov, ef, @mutable mt, 1, 0, ir, cs, psi_mod, psi_buf),
+        true -> walk(src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, ts, prog, prov, @check_prov, ef, @mutable mt, @mutable emitted, @mutable needed, 1, 0, ir, cs, psi_mod, psi_buf),
         _ -> {
             match !prov.ok {
                 true -> {
@@ -1568,34 +1866,116 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, ef, mt, did, main_id, ir, cs, psi_mod, psi_buf),
-            _ -> match |chk|::verify_program_termination(prog, cs) {
-                true -> finish_encode(prog, main_id, psi_mod, psi_buf), false -> false
-            }
+            true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, psi_mod, psi_buf),
+            _ -> drain_needed(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, psi_mod, psi_buf, 0)
+        }
+    }
+    machine drain_needed(
+        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
+        main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, steps: u64
+    ) -> bool terminates? {
+        let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
+        transition {
+            nd == 0 -> emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, 1, main_id, ir, cs, psi_mod, psi_buf),
+            nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS -> step_need(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, nd, ir, cs, psi_mod, psi_buf, steps),
+            _ -> false
+        }
+    }
+    machine emit_sorted(
+        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @[bool; 4096], did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool terminates? {
+        transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> step_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did, main_id, ir, cs, psi_mod, psi_buf),
+            _ -> finish_check_encode(src, efid, ens, enl, prog, prov, ef, main_id, cs, psi_mod, psi_buf)
+        }
+    }
+    machine step_sorted(
+        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @[bool; 4096], did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let do_emit: bool = emitted[did] && !ef.unbound_reach[did];
+        let ok: bool = match do_emit {
+            true -> optimize_body_with_mask_prov_excl(src, prog, mt, check_prov, ef, did, ts, ir, cs, disable_opt_mask)
+                && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
+            _ -> true
+        };
+        transition ok {
+            true -> emit_sorted(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, did + 1, main_id, ir, cs, psi_mod, psi_buf),
+            _ -> false
+        }
+    }
+    machine step_need(
+        src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
+        main_id: u64, nd: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, steps: u64
+    ) -> bool
+    requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS terminates? {
+        emitted[nd] = true;
+        let ok: bool = lower_opt_append(src, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, psi_mod);
+        transition ok {
+            true -> drain_needed(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, psi_mod, psi_buf, steps + 1),
+            _ -> false
+        }
+    }
+    machine finish_check_encode(
+        src: @[u8], efid: u64, ens: u64, enl: u64, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, ef: @|sa_cor|::ExclFacts, main_id: u64,
+        cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
+    ) -> bool terminates? {
+        let term_ok: bool = |chk|::verify_program_termination(prog, cs);
+        let unb_rc: u8 = match term_ok {
+            true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, efid, ens, enl, 0, 9223372036854775808u64),
+            _ -> 0
+        };
+        match unb_rc != 0 {
+            true -> { cs.ok = false; cs.err_kind = unb_rc; },
+            _ -> {}
+        };
+        transition term_ok && unb_rc == 0 {
+            true -> finish_encode(prog, main_id, psi_mod, psi_buf),
+            _ -> false
         }
     }
     machine step(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true);
-        let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
+        let is_m: bool = |driver|::selects_body(prog, did, true) && !emitted[did];
+        let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
+        match is_m { true -> { emitted[did] = true; }, _ -> {} };
         let ok: bool = match is_m {
-            true -> lower_opt_append(src, disable_opt_mask, ts, prog, prov, ef, mt, did, ir, cs, psi_mod),
+            true -> lower_opt_append(src, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, psi_mod),
             _ -> true
         };
         transition ok {
-            true -> walk(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, ef, mt, did + 1, next_main, ir, cs, psi_mod, psi_buf),
+            true -> walk(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did + 1, next_main, ir, cs, psi_mod, psi_buf),
             _ -> false
         }
     }
@@ -1603,12 +1983,18 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         src: @[u8], disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mcor|::MonoTable, did: u64,
+        mt: @mutable |mcor|::MonoTable, emitted: @[bool; 4096], needed: @mutable [bool; 4096], did: u64,
         ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod)
+        let ok: bool = optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask);
+        let unb: bool = ok && mt.used_unbound_bnd;
+        match unb {
+            true -> { ef.unbound_reach[did] = true; ef.unbound_pos[did] = mt.unbound_pos; ef.any_unbound = true; ef.dirty = 1; },
+            _ -> match ok { true -> cli_mark_needed_callees(prog, ir, emitted, needed), _ -> {} }
+        };
+        ok && (unb || true)
     }
     machine finish_encode(
         prog: @|pops|::ProgramArena, main_id: u64,
@@ -1700,13 +2086,17 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     |fir|::set_flat_ir_addr_bytes(ir, |sa_cor|::target_addr_bytes(target));
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs);
+    mutable check_prov: |ptab|::ProviderTable;
+    copy_prov_for_check(prov, @mutable check_prov);
+    mutable emitted: [bool; 4096];
+    mutable needed: [bool; 4096];
+    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, @check_prov, ir, cs);
     let result: u64 = match {
         |sa_cor|::target_is_wasm(target) && ok_pp && prov.ok -> cli_build_loaded_wasm_outbuf(
             src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask,
             ts, prog, prov, ef, @mutable mt, ir, cs, out
         ),
-        target >= 1 && target <= 6 && ok_pp && prov.ok -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, @mutable mt, 1, 0, ir, cs, out),
+        target >= 1 && target <= 6 && ok_pp && prov.ok -> walk(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, @check_prov, ef, @mutable mt, @mutable emitted, @mutable needed, 1, 0, ir, cs, out),
         _ -> {
             match !prov.ok {
                 true -> {
@@ -1724,34 +2114,85 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> step(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, ef, mt, did, main_id, ir, cs, out),
-            _ -> match |chk|::verify_program_termination(prog, cs) {
-                true -> |native|::finish_program(target, main_id, out), false -> 0
-            }
+            true -> step(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did, main_id, ir, cs, out),
+            _ -> drain_needed(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, out, 0)
+        }
+    }
+    machine drain_needed(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
+        main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        out: @mutable |obuf|::OutputBuffer, steps: u64
+    ) -> u64 terminates? {
+        let nd: u64 = cli_find_next_needed(prog, emitted, needed, 1);
+        transition {
+            nd == 0 -> finish_build_check(src, efid, ens, enl, target, prog, prov, ef, main_id, cs, out),
+            nd < |arena|::MAX_DECLS && steps < |arena|::MAX_DECLS -> step_need(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, nd, ir, cs, out, steps),
+            _ -> 0
+        }
+    }
+    machine step_need(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
+        main_id: u64, nd: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
+        out: @mutable |obuf|::OutputBuffer, steps: u64
+    ) -> u64
+    requires nd < |arena|::MAX_DECLS, steps < |arena|::MAX_DECLS terminates? {
+        emitted[nd] = true;
+        let ok: bool = emit_for_target(src, target, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, nd, ir, cs, out);
+        transition ok {
+            true -> drain_needed(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, main_id, ir, cs, out, steps + 1),
+            _ -> 0
+        }
+    }
+    machine finish_build_check(
+        src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, prog: @mutable |pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable, ef: @|sa_cor|::ExclFacts, main_id: u64,
+        cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer
+    ) -> u64 terminates? {
+        let term_ok: bool = |chk|::verify_program_termination(prog, cs);
+        let unb_rc: u8 = match term_ok {
+            true -> verify_excluded_services_closure_with_facts_ex(src, prog, prov, ef, true, efid, ens, enl, 0, 9223372036854775808u64),
+            _ -> 0
+        };
+        match unb_rc != 0 {
+            true -> { cs.ok = false; cs.err_kind = unb_rc; },
+            _ -> {}
+        };
+        transition term_ok && unb_rc == 0 {
+            true -> |native|::finish_program(target, main_id, out),
+            _ -> 0
         }
     }
     machine step(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable, check_prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @mutable [bool; 4096], needed: @mutable [bool; 4096],
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |ptab|::Decl = prog.decls[did];
-        let is_m: bool = |driver|::selects_body(prog, did, true);
-        let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
+        let is_m: bool = |driver|::selects_body(prog, did, true) && !emitted[did];
+        let next_main: u64 = match |driver|::selects_body(prog, did, true) && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
+        match is_m { true -> { emitted[did] = true; }, _ -> {} };
         let ok: bool = match is_m {
-            true -> emit_for_target(src, target, disable_opt_mask, ts, prog, prov, ef, mt, did, ir, cs, out),
+            true -> emit_for_target(src, target, disable_opt_mask, ts, prog, check_prov, ef, mt, emitted, needed, did, ir, cs, out),
             _ -> true
         };
         transition ok {
-            true -> walk(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, ef, mt, did + 1, next_main, ir, cs, out),
+            true -> walk(src, efid, ens, enl, target, disable_opt_mask, ts, prog, prov, check_prov, ef, mt, emitted, needed, did + 1, next_main, ir, cs, out),
             _ -> 0
         }
     }
@@ -1759,13 +2200,17 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
         src: @[u8], target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         prov: @|ptab|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
+        emitted: @[bool; 4096], needed: @mutable [bool; 4096],
         did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        transition optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask) {
-            true -> |native|::emit_body(target, prog, ir, cs, out),
-            _ -> false
-        }
+        let ok: bool = optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask);
+        let unb: bool = ok && mt.used_unbound_bnd;
+        match unb {
+            true -> { ef.unbound_reach[did] = true; ef.unbound_pos[did] = mt.unbound_pos; ef.any_unbound = true; ef.dirty = 1; },
+            _ -> match ok { true -> cli_mark_needed_callees(prog, ir, emitted, needed), _ -> {} }
+        };
+        ok && (unb || |native|::emit_body(target, prog, ir, cs, out))
     }
 }
 

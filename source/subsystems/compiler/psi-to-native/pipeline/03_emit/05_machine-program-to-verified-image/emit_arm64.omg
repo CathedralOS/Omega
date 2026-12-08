@@ -897,6 +897,13 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
         116 -> emit_m16_sel(pc, inst, out),     // OP_MACHINE_ADDR: adr x9, #0
         117 -> emit_m16_imm(pc, inst.dst, 64, out),       // OP_CODE_LAYOUT
         120 -> emit_m16_imm(pc, inst.dst, inst.imm, out), // OP_FIXED_ARR_LEN
+        121 -> emit_m16_imm(pc, inst.dst, inst.arg0, out), // OP_PARK
+        122 -> true,                                      // OP_TASK_START
+        123 -> emit_m16_imm(pc, inst.dst, inst.imm, out), // OP_TASK_CONTROL
+        124 -> {
+            let sub_tag: u64 = (inst.imm >> 8) & 255;
+            sub_tag != |fir|::ACT_OP_UNASSIGNED && sub_tag <= 5 && emit_m16_imm(pc, inst.dst, sub_tag, out)
+        },                                                // OP_ACT_OP
         125 -> emit_m17_claim_a64(inst.imm, out),         // OP_ACT_CLAIM: sub sp, sp, #aligned
         126 -> emit_m17_rel_a64(inst.imm, out),           // OP_ACT_RELEASE: add sp, sp, #aligned
         133 -> emit_m17_dmb_a64(inst.imm & 15, out),      // OP_DMA_BARRIER: dmb ishst/sy/ishld
@@ -1207,21 +1214,19 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
                 true -> enc_cmp(REG_X8, REG_X7),
                 _ -> enc_cmp_w(REG_X8, REG_X7)
             };
-            // .Lretry: ldaxr x8/w8, [x16]; cmp x8/w8, x7/w7; b.ne +5 (.Lfail);
+            // .Lretry: ldaxr x8/w8, [x16]; cmp x8/w8, x7/w7; b.ne +4 (.Lfail);
             //          stlxr w17, x6/w6, [x16]; cbnz w17, -4 (.Lretry);
-            //          movz x8, #1; b +3 (.Ldone);
-            // .Lfail:  clrex; movz x8, #0;
-            // .Ldone:  dmb ish
+            //          b +2 (.Ldone);
+            // .Lfail:  clrex;
+            // .Ldone:  dmb ish  (x8/w8 already holds prior loaded by ldaxr)
             ok_norm
                 && emit_word(out, enc_ldaxr(sc, REG_X8, REG_X16))
                 && emit_word(out, cmp_w)
-                && emit_word(out, enc_b_cond(COND_NE, 5))
+                && emit_word(out, enc_b_cond(COND_NE, 4))
                 && emit_word(out, enc_stlxr(sc, REG_X17, REG_X6, REG_X16))
                 && emit_word(out, enc_cbnz_w(REG_X17, 524284))
-                && emit_word(out, enc_movz(REG_X8, 1, 0))
-                && emit_word(out, enc_b(3))
+                && emit_word(out, enc_b(2))
                 && emit_word(out, enc_clrex())
-                && emit_word(out, enc_movz(REG_X8, 0, 0))
                 && emit_word(out, enc_dmb_ish())
                 && |enc|::a64_store_gpr_val(plan, pc, REG_X8, dst, out)
         }

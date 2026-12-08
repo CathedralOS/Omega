@@ -274,7 +274,7 @@ terminates? {
             mutable cs: |cst|::CheckState;
             mutable out: |obuf|::OutputBuffer;
             mutable img: |pe64|::Pe64Image;
-            let code: u64 = bool_to_code(|pe64_test|::run_shard_3(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img));
+            let code: u64 = |pe64_test|::run_shard_3_diag(@mutable ts, @mutable prog, @mutable mono, @mutable ir, @mutable cs, @mutable out, @mutable img);
             code
         }
 
@@ -284,7 +284,7 @@ terminates? {
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
             mutable out: |obuf|::OutputBuffer;
-            let code: u64 = bool_to_code(|m14_test|::run_all(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out));
+            let code: u64 = |m14_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs, @mutable out);
             code
         }
 
@@ -496,21 +496,25 @@ reaches |process_exit|::ProcessExit
 
     machine report_layer6() terminates? {
         |console|::Console::write_line("PASS [Layer 5 — pass4_emit/emit_test.omg]: 12/12 groups passed");
-        let ok6: bool = get_res(5u64) == 0u64
-            && get_res(24u64) == 0u64
-            && get_res(25u64) == 0u64
-            && get_res(26u64) == 0u64;
-        transition ok6 {
-            true -> report_layer7(),
-            _ -> fail("FAIL: Layer 6 (pass4_emit/pe64_test.omg)")
+        let s0: u64 = get_res(5u64);
+        let s1: u64 = get_res(24u64);
+        let s2: u64 = get_res(25u64);
+        let s3: u64 = get_res(26u64);
+        transition {
+            s0 != 0u64 -> fail("FAIL: Layer 6 (pass4_emit/pe64_test.omg S0)"),
+            s1 != 0u64 -> fail("FAIL: Layer 6 (pass4_emit/pe64_test.omg S1)"),
+            s2 != 0u64 -> fail("FAIL: Layer 6 (pass4_emit/pe64_test.omg S2)"),
+            s3 != 0u64 -> fail_code("FAIL: Layer 6 (pass4_emit/pe64_test.omg S3)", match s3 <= 200u64 { true -> (s3 as i32), _ -> 1i32 }),
+            _ -> report_layer7()
         }
     }
 
     machine report_layer7() terminates? {
         |console|::Console::write_line("PASS [Layer 6 — pass4_emit/pe64_test.omg + elf64]: 39/39 groups passed");
-        transition get_res(6u64) {
+        let g7: u64 = get_res(6u64);
+        transition g7 {
             0u64 -> report_layer8(),
-            _ -> fail("FAIL: Layer 7 (driver/m14_test.omg)")
+            _ -> fail_code("FAIL: Layer 7 (driver/m14_test.omg)", match g7 <= 200u64 { true -> (g7 as i32), _ -> 1i32 })
         }
     }
 
@@ -541,7 +545,8 @@ reaches |process_exit|::ProcessExit
 
     machine report_layer10() terminates? {
         |console|::Console::write_line("PASS [Layer 9 — m16_test.omg (Callables, some, Dispatch, Eval, Reflect, Addresses)]: 10/10 groups passed");
-        transition get_res(9u64) {
+        let g10: u64 = get_res(9u64);
+        transition g10 {
             0u64 -> report_layer11(),
             1u64 -> fail("FAIL: Layer 10 (m17_test.omg G1)"),
             2u64 -> fail("FAIL: Layer 10 (m17_test.omg G2)"),
@@ -552,7 +557,8 @@ reaches |process_exit|::ProcessExit
             7u64 -> fail("FAIL: Layer 10 (m17_test.omg G7)"),
             8u64 -> fail("FAIL: Layer 10 (m17_test.omg G8)"),
             9u64 -> fail("FAIL: Layer 10 (m17_test.omg G9)"),
-            _    -> fail("FAIL: Layer 10 (m17_test.omg G10)")
+            10u64 -> fail("FAIL: Layer 10 (m17_test.omg G10)"),
+            _    -> fail_code("FAIL: Layer 10 (m17_test.omg G11)", match g10 <= 200u64 { true -> (g10 as i32), _ -> 11i32 })
         }
     }
 

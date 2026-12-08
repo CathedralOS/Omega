@@ -336,12 +336,12 @@ machine lower_contract_cmp(
             transition {
                 array && matches && de.pred_len > 0 && de.parent_bit == 0 && de.is_alias == 0 && prog.access_policies.has_policy[bit as u64] == 0
                     && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start
-                    -> domain_predicate(src, prog, de, local, subject, raw_ty, next_i, pos, ir),
+                    -> domain_predicate(src, prog, de, bit as u64, local, subject, raw_ty, next_i, pos, ir),
                 carrier != |fir|::TY_NONE && matches && (|lcor|::is_int_type(|fir|::strip_domains(prog, raw_ty)) || is_record_carrier(prog, carrier))
                     && de.pred_len > 0 && de.parent_bit == 0 && de.is_alias == 0 && prog.access_policies.has_policy[bit as u64] == 0
                     && (carried & de.ancestor_mask) != de.ancestor_mask
                     && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start
-                    -> domain_predicate(src, prog, de, local, subject, raw_ty, next_i, pos, ir),
+                    -> domain_predicate(src, prog, de, bit as u64, local, subject, raw_ty, next_i, pos, ir),
                 carrier != |fir|::TY_NONE && matches -> true_result(next_i, pos, ir),
                 _ -> {
                     _ = |fir|::fail_ir_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, pos);
@@ -357,13 +357,13 @@ machine lower_contract_cmp(
             let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
             |lcor|::ExprResult { val_id: vid, type_id: |fir|::TY_BOOL, next_tok: next_i }
         }
-        machine domain_predicate(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, local: u64, subject: u64, raw_ty: u16, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+        machine domain_predicate(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, bit: u64, local: u64, subject: u64, raw_ty: u16, next_i: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
         requires de.pred_start <= src.length, de.pred_len <= src.length - de.pred_start terminates? {
             let self_vid: u64 = match local > 0 && local < 128 {
                 true -> |lcor|::emit_val_inst_local(|fir|::OP_READ, raw_ty, local, 0, 0, pos, ir),
                 _ -> subject
             };
-            let value: |lcor|::ExprResult = lower_predicate_membership(src, prog, de, self_vid, raw_ty, 0, pos, ir);
+            let value: |lcor|::ExprResult = lower_predicate_membership(src, prog, de, bit, self_vid, raw_ty, 0, pos, ir);
             |lcor|::ExprResult { val_id: value.val_id, type_id: value.type_id, next_tok: next_i }
         }
     }
@@ -472,7 +472,7 @@ machine lower_contract_cmp(
             requires did < |arena|::MAX_DECLS, value < |fir|::MAX_VALS terminates? {
                 let ty: u16 = ir.vals[value].type_id;
                 let base_ty: u16 = |fir|::strip_domains(prog, ty);
-                let copyable: bool = |fir|::data_decl_id(base_ty) == did && prog.decls[did].copy_kind == |arena|::COPY_COPY && |fir|::type_cleanup_decl(prog, ty) == 0;
+                let copyable: bool = |fir|::data_decl_id(base_ty) == did && prog.decls[did].copy_kind != |arena|::COPY_LINEAR && (prog.decls[did].copy_kind == |arena|::COPY_COPY || ir.erased_mode != 0) && |fir|::type_cleanup_decl(prog, ty) == 0;
                 let pid: u64 = match copyable {
                     true -> |fir|::push_place_erased(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, type_id: ty, copy_kind: |arena|::COPY_COPY, field_count: 1, .. }, pos),
                     false -> 0
@@ -622,12 +622,12 @@ machine lower_contract_arith_cmp(src: @[u8], prog: @|pops|::ProgramArena, ts: @|
 // Materialize a membership as a Boolean value for its surrounding contract.
 // Follow direct self-memberships by tail call; arithmetic atoms use the same
 // signed/unsigned comparison lowering as an explicitly written contract.
-public machine lower_predicate_membership(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, self_vid: u64, raw_ty: u16, seen: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+public machine lower_predicate_membership(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, bit: u64, self_vid: u64, raw_ty: u16, seen: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
     transition self_vid > 0 && (de.ancestor_mask & seen) == 0 && de.pred_len > 0 && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start {
-        true -> read_predicate(src, prog, de, self_vid, raw_ty, seen | de.ancestor_mask, pos, ir),
+        true -> read_predicate(src, prog, de, bit, self_vid, raw_ty, seen | de.ancestor_mask, pos, ir),
         _ -> |lcor|::err_expr_d(ir, 115, pos)
     }
-    machine read_predicate(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, self_vid: u64, raw_ty: u16, seen: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
+    machine read_predicate(src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, dom_bit: u64, self_vid: u64, raw_ty: u16, seen: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
     requires de.pred_start <= src.length, de.pred_len <= src.length - de.pred_start terminates? {
         mutable ts: |lex|::SmallTokenStream;
         let start: u64 = de.pred_start;
@@ -656,7 +656,7 @@ public machine lower_predicate_membership(src: @[u8], prog: @|pops|::ProgramAren
             },
             _ -> {
                 mutable groups: |lcor|::ContractBooleanGroups;
-                let result: |lcor|::ExprResult = predicate_atoms(src, prog, @ts, 1, start, de.decl_id, 0, self_vid, pos, @mutable groups, ir);
+                let result: |lcor|::ExprResult = predicate_atoms(src, prog, @ts, 1, start, de.decl_id, dom_bit, self_vid, pos, @mutable groups, ir);
                 match result.val_id > 0 && ts.count < |lex|::TOK_CAP && result.next_tok == ts.count + 1 {
                     true -> result,
                     _ -> |lcor|::err_expr_d(ir, 115, pos)
@@ -676,7 +676,7 @@ public machine lower_predicate_membership(src: @[u8], prog: @|pops|::ProgramAren
                         let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_BOOL, 0, 0, 1, pos, ir);
                         |lcor|::ExprResult { val_id: value, type_id: |fir|::TY_BOOL, next_tok: 0 }
                     },
-                    eligible -> lower_predicate_membership(src, prog, de, self_vid, raw_ty, seen, pos, ir),
+                    eligible -> lower_predicate_membership(src, prog, de, bit as u64, self_vid, raw_ty, seen, pos, ir),
                     _ -> |lcor|::err_expr_d(ir, 115, pos)
                 }
             },
@@ -1007,16 +1007,16 @@ public machine lower_contract_bool_expr(
 // Split a domain `requires` predicate into top-level `&&` conjuncts, emit each with
 // `emit_op` and `imm_val`, and record each conjunct's instruction range in `FlatIR`.
 machine emit_domain_conjuncts(
-    src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, emit_op: u8, imm_val: u64,
+    src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, dom_bit: u64, emit_op: u8, imm_val: u64,
     self_place: u64, self_ty: u16, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
 ) -> bool terminates? {
     transition de.pred_len > 0 && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start
         && de.decl_id > 0 && de.decl_id < |arena|::MAX_DECLS {
-        true -> run(src, prog, de, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ir),
+        true -> run(src, prog, de, dom_bit, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ir),
         _ -> |fir|::fail_ir_diag(ir, 119, err_pos)
     }
     machine run(
-        src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, emit_op: u8, imm_val: u64,
+        src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, dom_bit: u64, emit_op: u8, imm_val: u64,
         self_place: u64, self_ty: u16, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires de.pred_start <= src.length, de.pred_len <= src.length - de.pred_start, de.decl_id < |arena|::MAX_DECLS terminates? {
@@ -1025,25 +1025,25 @@ machine emit_domain_conjuncts(
         mutable pending: |lcor|::PendingContractTerms;
         let end: u64 = match cts.count < 128 { true -> cts.count + 1, _ -> 0 };
         transition lex_ok && end > 1 && end <= 128 {
-            true -> emit_terms(src, prog, de, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, @mutable cts, 1, end, @mutable pending, ir),
+            true -> emit_terms(src, prog, de, dom_bit, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, @mutable cts, 1, end, @mutable pending, ir),
             _ -> |fir|::fail_ir_diag(ir, 119, err_pos)
         }
     }
     machine emit_terms(
-        src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, emit_op: u8, imm_val: u64,
+        src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, dom_bit: u64, emit_op: u8, imm_val: u64,
         self_place: u64, self_ty: u16, self_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
         start: u64, end: u64, pending: @mutable |lcor|::PendingContractTerms, ir: @mutable |fir|::FlatIR
     ) -> bool requires start < end, end <= 128 terminates? {
         let split: u64 = |lcor|::find_contract_conjunct(ts, start, end);
         transition {
-            split == end && start + 1 < end - 1 -> emit_terms(src, prog, de, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, start + 1, end - 1, pending, ir),
+            split == end && start + 1 < end - 1 -> emit_terms(src, prog, de, dom_bit, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, start + 1, end - 1, pending, ir),
             split > start && split < end - 1 -> {
                 let count: u64 = pending.count;
                 transition count < 128 {
                     true -> {
                         pending.ranges[count] = |lcor|::ContractTermRange { start: split + 1, end: end };
                         pending.count = count + 1;
-                        emit_terms(src, prog, de, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, start, split, pending, ir)
+                        emit_terms(src, prog, de, dom_bit, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, start, split, pending, ir)
                     },
                     _ -> |fir|::fail_ir_diag(ir, 119, err_pos)
                 }
@@ -1058,7 +1058,7 @@ machine emit_domain_conjuncts(
                 let count: u64 = ts.count;
                 ts.count = end - 1;
                 let res: |lcor|::ExprResult = match sv > 0 {
-                    true -> lower_contract_bool_expr(src, prog, ts, start, de.pred_start, de.decl_id, 0, sv, ir),
+                    true -> lower_contract_bool_expr(src, prog, ts, start, de.pred_start, de.decl_id, dom_bit, sv, ir),
                     _ -> |lcor|::err_expr_d(ir, 119, err_pos)
                 };
                 ts.count = count;
@@ -1080,7 +1080,7 @@ machine emit_domain_conjuncts(
                     n <= 128 -> {
                         let term: |lcor|::ContractTermRange = pending.ranges[n - 1];
                         pending.count = n - 1;
-                        emit_pending(src, prog, de, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, term, pending, ir)
+                        emit_pending(src, prog, de, dom_bit, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, term, pending, ir)
                     },
                     _ -> |fir|::fail_ir_diag(ir, 119, err_pos)
                 }
@@ -1088,12 +1088,12 @@ machine emit_domain_conjuncts(
         }
     }
     machine emit_pending(
-        src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, emit_op: u8, imm_val: u64,
+        src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, dom_bit: u64, emit_op: u8, imm_val: u64,
         self_place: u64, self_ty: u16, self_vid: u64, err_pos: u64, ts: @mutable |lex|::SmallTokenStream,
         term: |lcor|::ContractTermRange, pending: @mutable |lcor|::PendingContractTerms, ir: @mutable |fir|::FlatIR
     ) -> bool terminates? {
         transition term.start < term.end && term.end <= 128 {
-            true -> emit_terms(src, prog, de, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, term.start, term.end, pending, ir),
+            true -> emit_terms(src, prog, de, dom_bit, emit_op, imm_val, self_place, self_ty, self_vid, err_pos, ts, term.start, term.end, pending, ir),
             _ -> |fir|::fail_ir_diag(ir, 119, err_pos)
         }
     }
@@ -1272,12 +1272,12 @@ machine emit_one_contract_imm(
                 && de.pred_start <= src.length && de.pred_len <= src.length - de.pred_start
                 && de.decl_id > 0 && de.decl_id < |arena|::MAX_DECLS;
             transition eligible {
-                true -> probe_conjunctive(src, prog, de, emit_op, self_place, raw_ty, self_vid, err_pos, ir),
+                true -> probe_conjunctive(src, prog, de, bit, emit_op, self_place, raw_ty, self_vid, err_pos, ir),
                 _ -> 0
             }
         }
         machine probe_conjunctive(
-            src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, emit_op: u8,
+            src: @[u8], prog: @|pops|::ProgramArena, de: |ptab|::DomainEntry, dom_bit: u64, emit_op: u8,
             self_place: u64, self_ty: u16, self_vid: u64, err_pos: u64, ir: @mutable |fir|::FlatIR
         ) -> u8 requires de.pred_start <= src.length, de.pred_len <= src.length - de.pred_start terminates? {
             mutable dts: |lex|::SmallTokenStream;
@@ -1285,7 +1285,7 @@ machine emit_one_contract_imm(
             let end: u64 = match dts.count < 128 { true -> dts.count + 1, _ -> 0 };
             let has_conj: bool = lex_ok && end > 1 && end <= 128 && |lcor|::find_contract_conjunct(@dts, 1, end) > 0;
             transition has_conj {
-                true -> match emit_domain_conjuncts(src, prog, de, emit_op, 0, self_place, self_ty, self_vid, err_pos, ir) {
+                true -> match emit_domain_conjuncts(src, prog, de, dom_bit, emit_op, 0, self_place, self_ty, self_vid, err_pos, ir) {
                     true -> 1,
                     _ -> 2
                 },
@@ -1354,7 +1354,7 @@ machine emit_one_domain_pred(
                 let old_em: u8 = ir.erased_mode;
                 ir.erased_mode = |fir|::INST_ERASED;
                 let emit_imm: u64 = match emit_op == |fir|::OP_ASSERT_REQ { true -> |fir|::EST_PROBE_CLAUSE, _ -> bit };
-                let ok: bool = emit_domain_conjuncts(src, prog, de, emit_op, emit_imm, 0, |fir|::TY_NONE, self_vid, err_pos, ir);
+                let ok: bool = emit_domain_conjuncts(src, prog, de, bit, emit_op, emit_imm, 0, |fir|::TY_NONE, self_vid, err_pos, ir);
                 ir.erased_mode = old_em;
                 ok
             },

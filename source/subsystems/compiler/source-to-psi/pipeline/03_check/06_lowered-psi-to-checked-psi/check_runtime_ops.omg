@@ -480,7 +480,7 @@ public machine check_m17_task_start(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
     machine plan_matches_table(prog: @|pops|::ProgramArena, wd: u64, plan: u8, i: u64) -> bool terminates? {
         transition i <= prog.act_plans.count && i < 64 {
             true -> step_pm(prog, wd, plan, i),
-            _ -> true
+            _ -> false
         }
     }
     machine step_pm(prog: @|pops|::ProgramArena, wd: u64, plan: u8, i: u64) -> bool
@@ -582,15 +582,15 @@ public machine check_m17_act_claim(ins: |fir|::Inst, idx: u64, cs: @mutable |cst
     transition {
         bound == 0 || bound > 1048576 || dst_p == 0 || dst_p >= 128 || dep >= 16 -> |cint|::reject(cs, |cst|::CHK_ACT_CLAIM_BOUND, idx, ins.src_tok),
         !comm_ok -> |cint|::reject(cs, |cst|::CHK_ACT_CLAIM_BOUND, idx, ins.src_tok),
-        _ -> push_cl(dst_p, bound, wcsu_lim, dep, idx, ins.src_tok, cs)
+        _ -> push_cl(dst_p, comm_v, bound, wcsu_lim, dep, idx, ins.src_tok, cs)
     }
-    machine push_cl(dst_p: u64, bound: u64, wcsu_lim: u64, dep: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine push_cl(dst_p: u64, comm_v: u64, bound: u64, wcsu_lim: u64, dep: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst_p < 128, dep < 16, bound <= 1048576 terminates? {
         let cur_sum: u64 = sum_live_bounds(cs, 0, dep, 0);
         let new_sum: u64 = cur_sum + bound;
         transition wcsu_lim > 0 && new_sum > wcsu_lim {
             true -> |cint|::reject(cs, |cst|::CHK_WCSU_EXCEEDED, idx, pos),
-            _ -> commit_cl(dst_p, bound, new_sum, dep, cs)
+            _ -> commit_cl(dst_p, comm_v, bound, new_sum, dep, cs)
         }
     }
     machine sum_live_bounds(cs: @|cst|::CheckState, i: u64, dep: u64, acc: u64) -> u64
@@ -616,10 +616,11 @@ public machine check_m17_act_claim(ins: |fir|::Inst, idx: u64, cs: @mutable |cst
         let nacc: u64 = acc + b;
         sum_live_bounds(cs, i + 1, dep, nacc)
     }
-    machine commit_cl(dst_p: u64, bound: u64, new_sum: u64, dep: u64, cs: @mutable |cst|::CheckState) -> bool
+    machine commit_cl(dst_p: u64, comm_v: u64, bound: u64, new_sum: u64, dep: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst_p < 128, dep < 16, bound <= 1048576 terminates? {
         cs.aux.m17_dirty = 1;
         cs.aux.act_claim_place[dep] = dst_p as u16;
+        cs.slice_len_val[dst_p] = comm_v;
         cs.aux.act_claim_bound[dep] = bound as u32;
         cs.aux.act_claim_depth = (dep + 1) as u8;
         match new_sum > (cs.aux.act_claim_wcsu as u64) && new_sum <= 4294967295 {

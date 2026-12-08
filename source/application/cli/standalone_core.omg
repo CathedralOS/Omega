@@ -176,12 +176,16 @@ public data ExclFacts {
     prov_edge_count: u64;
     prov_from: [u16; 1024];
     prov_to: [u16; 1024];
+    unbound_reach: [bool; 4096];
+    unbound_pos: [u64; 4096];
+    any_unbound: bool;
 }
 
 public machine reset_excl_facts(ef: @mutable ExclFacts) terminates? {
     let was_dirty: bool = ef.dirty != 0;
     ef.dirty = 0;
     ef.any_direct_std_reach = 0;
+    ef.any_unbound = false;
     ef.prov_edge_count = 0;
     match was_dirty {
         true -> zero_dr(ef, 0),
@@ -197,6 +201,8 @@ public machine reset_excl_facts(ef: @mutable ExclFacts) terminates? {
     requires i < |arena|::MAX_DECLS terminates? {
         ef.direct_reach[i] = 0;
         ef.direct_std_reach[i] = 0;
+        ef.unbound_reach[i] = false;
+        ef.unbound_pos[i] = 0;
         transition { _ -> zero_dr(ef, i + 1) }
     }
 }

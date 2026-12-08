@@ -1775,7 +1775,10 @@ public machine emit_m17_op(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegA
         121 -> emit_m17_imm(out, plan, vb, ins.dst, ins.arg0),      // OP_PARK (Fixed/Split crossing save)
         122 -> true,                                          // OP_TASK_START (descriptor handoff)
         123 -> emit_m17_imm(out, plan, vb, ins.dst, ins.imm),       // OP_TASK_CONTROL
-        124 -> emit_m17_imm(out, plan, vb, ins.dst, ins.imm >> 8),  // OP_ACT_OP
+        124 -> {
+            let sub_tag: u64 = (ins.imm >> 8) & 255;
+            sub_tag != |fir|::ACT_OP_UNASSIGNED && sub_tag <= 5 && emit_m17_imm(out, plan, vb, ins.dst, sub_tag)
+        },                                                    // OP_ACT_OP
         125 -> emit_act_claim_x64(out, ins.imm),              // OP_ACT_CLAIM: sub rsp, align16(bound)
         126 -> emit_act_rel_x64(out, ins.imm),                // OP_ACT_RELEASE: add rsp, align16(bound)
         127 -> true,                                          // OP_RUN_INIT (O(1) descriptor)
@@ -1998,6 +2001,7 @@ requires pid < |fir|::MAX_PLACES terminates? {
     let bty: u16 = |fir|::strip_domains(prog, raw_ty);
     transition {
         bty == |fir|::TY_ARRAY -> arr_sz(prog, p.elem_type, p.field_count),
+        |fir|::is_atomic_type(bty) -> ls_sz(prog, |fir|::atomic_type_tid(bty)),
         |fir|::is_layout_storage_type(bty) -> ls_sz(prog, |fir|::layout_storage_tid(bty)),
         |fir|::is_data_type(bty) -> data_sz(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_byte_size(bty)
@@ -2023,6 +2027,7 @@ requires pid < |fir|::MAX_PLACES terminates? {
     let bty: u16 = |fir|::strip_domains(prog, raw_ty);
     transition {
         bty == |fir|::TY_ARRAY -> |fir|::scalar_align(p.elem_type),
+        |fir|::is_atomic_type(bty) -> ls_al(prog, |fir|::atomic_type_tid(bty)),
         |fir|::is_layout_storage_type(bty) -> ls_al(prog, |fir|::layout_storage_tid(bty)),
         |fir|::is_data_type(bty) -> data_al(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_align(bty)

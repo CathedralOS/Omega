@@ -1102,17 +1102,23 @@ requires item_s < item_e, item_e <= src.length terminates? {
     }
 }
 
-machine mark_ok_range(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64, has_whole_ts: bool) -> bool
+machine mark_ok_range(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, fid: u64, old_imp: u64, old_decl: u64, has_whole_ts: bool, defer_cross: bool) -> bool
 requires old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
     |icor|::tag_file_entries(prog, fid, old_imp, old_decl);
     transition |ityp|::check_dup_file_imports(src, prog, old_imp)
         && index_new_decls(src, prog, old_decl + 1)
-        && resolve_layouts(src, prog)
-        && |idcl|::resolve_trait_refs(src, prog)
+        && (match defer_cross {
+            true -> resolve_layouts_ex(src, prog, true),
+            _ -> resolve_layouts(src, prog)
+        })
+        && (match defer_cross {
+            true -> |idcl|::resolve_trait_refs_stream(src, prog),
+            _ -> |idcl|::resolve_trait_refs(src, prog)
+        })
         && |ilay|::resolve_effects(src, prog)
         && |ilay|::resolve_proof_decls(src, prog)
         && |idcl|::resolve_domains(src, prog)
-        && |idcl|::validate_conformances(src, prog)
+        && (defer_cross || |idcl|::validate_conformances(src, prog))
         && |ityp|::resolve_named_ranks(src, prog, 1)
         && |idcl|::resolve_termination(src, ts, prog, has_whole_ts)
         && |ilay|::resolve_m16_decls(src, prog)
@@ -1160,6 +1166,7 @@ public machine finish_stream_file_batch_ex(
     |icor|::tag_file_entries(prog, fid, 0, 0);
     transition |ityp|::check_dup_file_imports(src, prog, 0)
         && index_batch_decls(src, prog, 1)
+        && resolve_layouts_ex(src, prog, true)
         && |idcl|::resolve_trait_refs_stream(src, prog)
         && |ilay|::resolve_effects(src, prog)
         && |ilay|::resolve_proof_decls(src, prog)
@@ -1189,45 +1196,68 @@ public machine finish_stream_file_batch_ex(
 }
 
 public machine scan_file_in_pkg(src: @[u8], pkg_id: u16, is_gen: u8, path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    scan_file_in_pkg_ex(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog, false)
+}
+
+public machine scan_file_in_pkg_deferred(src: @[u8], pkg_id: u16, is_gen: u8, path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    scan_file_in_pkg_ex(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog, true)
+}
+
+public machine finalize_project_refs(src: @[u8], prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    transition resolve_layouts(src, prog)
+        && |idcl|::resolve_trait_refs(src, prog)
+        && |ilay|::resolve_effects(src, prog)
+        && |ilay|::resolve_proof_decls(src, prog)
+        && |idcl|::resolve_domains(src, prog)
+        && |idcl|::validate_conformances(src, prog)
+        && |ityp|::resolve_named_ranks(src, prog, 1)
+        && |ilay|::resolve_m16_decls(src, prog)
+    {
+        true -> { prog.ok = true; true },
+        _ -> false
+    }
+}
+
+machine scan_file_in_pkg_ex(src: @[u8], pkg_id: u16, is_gen: u8, path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, defer_cross: bool) -> bool terminates? {
     let path_valid: bool = path_len == 0 || |arena|::is_logical_filename(src, path_start, path_len);
     let has_collision: bool = path_len > 0 && path_valid && |arena|::lookup_file_in_pkg(src, prog, pkg_id, path_start, path_len) > 0;
     transition {
         !path_valid -> |arena|::fail_program_kind(prog, |arena|::CHK_IMPORT_INVALID_PATH, path_start),
         has_collision -> |arena|::fail_program_kind(prog, |arena|::CHK_IMPORT_FILE_COLLISION, path_start),
-        src_start <= src.length && src_len <= src.length - src_start -> begin_scan(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog),
+        src_start <= src.length && src_len <= src.length - src_start -> begin_scan(src, pkg_id, is_gen, path_start, path_len, src_start, src_len, ts, prog, defer_cross),
         _ -> |arena|::fail_program(prog, src_start)
     }
 
-    machine begin_scan(src: @[u8], pkg_id: u16, is_gen: u8, path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    machine begin_scan(src: @[u8], pkg_id: u16, is_gen: u8, path_start: u64, path_len: u64, src_start: u64, src_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, defer_cross: bool) -> bool
     requires src_start <= src.length, src_len <= src.length - src_start terminates? {
         let fid: u64 = |arena|::push_file(prog, |ptab|::SourceFile { path_start: path_start, path_len: path_len, src_start: src_start, src_len: src_len }, src_start);
         |arena|::set_file_meta(prog, fid, pkg_id, is_gen);
         let old_imp: u64 = prog.import_count;
         let old_decl: u64 = prog.decl_count;
         transition fid > 0 && old_imp < |arena|::MAX_IMPORTS && old_decl < |arena|::MAX_DECLS {
-            true -> run_chunks(src, fid, src_start, src_start + src_len, old_imp, old_decl, ts, prog),
+            true -> run_chunks(src, fid, src_start, src_start + src_len, old_imp, old_decl, ts, prog, defer_cross),
             _ -> |arena|::fail_program(prog, src_start)
         }
     }
 
-    machine run_chunks(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    machine run_chunks(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, defer_cross: bool) -> bool
     requires end <= src.length, old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
         transition start <= end && end - start <= 4000 {
-            true -> run_whole(src, fid, start, end, old_imp, old_decl, ts, prog),
-            _ -> run_chunked(src, fid, start, end, old_imp, old_decl, ts, prog)
+            true -> run_whole(src, fid, start, end, old_imp, old_decl, ts, prog, defer_cross),
+            _ -> run_chunked(src, fid, start, end, old_imp, old_decl, ts, prog, defer_cross)
         }
     }
 
-    machine run_whole(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    machine run_whole(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, defer_cross: bool) -> bool
     requires start <= end, end <= src.length, old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
         let lex_ok: bool = |lex|::lex_slice(@src[start .. end], ts);
         transition lex_ok {
-            true -> index_whole(src, fid, start, old_imp, old_decl, ts, prog),
+            true -> index_whole(src, fid, start, old_imp, old_decl, ts, prog, defer_cross),
             _ -> |icor|::fail_lex_at(ts, prog, start)
         }
     }
 
-    machine index_whole(src: @[u8], fid: u64, start: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    machine index_whole(src: @[u8], fid: u64, start: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, defer_cross: bool) -> bool
     requires old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
         match start > 0 {
             true -> |icor|::shift_tokens(ts, start),
@@ -1235,17 +1265,17 @@ public machine scan_file_in_pkg(src: @[u8], pkg_id: u16, is_gen: u8, path_start:
         };
         let ok: bool = scan_declarations(src, ts, prog);
         let res: bool = match ok {
-            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, old_decl == 0),
+            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, old_decl == 0, defer_cross),
             _ -> false
         };
         |lex|::reset_tokens(ts);
         res
     }
 
-    machine run_chunked(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    machine run_chunked(src: @[u8], fid: u64, start: u64, end: u64, old_imp: u64, old_decl: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, defer_cross: bool) -> bool
     requires end <= src.length, old_imp < |arena|::MAX_IMPORTS, old_decl < |arena|::MAX_DECLS terminates? {
         transition chunk_loop(src, start, end, ts, prog) {
-            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, false),
+            true -> mark_ok_range(src, ts, prog, fid, old_imp, old_decl, false, defer_cross),
             _ -> false
         }
     }

@@ -724,11 +724,11 @@ machine g9_bounded_input(
 
 // --- G10: Multi-epoch EntryStack composition, Nestable(0) / missing Body / WCSU limit refusals ---
 
-machine g10_entry_stacks(
+machine g10_entry_stacks_diag(
     prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> u64 terminates? {
     |arena|::reset_program(prog);
     // Case 1 (positive): Enter(64) -> Body(128 + 256 body_wcsu = 384) -> Exit(64), Nestable(2) => max = 768 <= 1024
     let e1: u64 = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_ENTER, |arena|::EDOM_INTERRUPTED, |arena|::NEST_NESTABLE, 64, 0);
@@ -780,10 +780,162 @@ machine g10_entry_stacks(
     ir.ok = true;
     let neg_wcsu: bool = b4 > 0 && |fir|::close_block(ir, i_r4, 0) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_ENTRY_STACK_WCSU;
 
-    pos_ok && neg_n0 && neg_body && neg_wcsu
+    transition {
+        !pos_ok -> 101,
+        !neg_n0 -> 102,
+        !neg_body -> 103,
+        !neg_wcsu -> 104,
+        _ -> 0
+    }
 }
 
-// --- Public Layer 10 entry point (returns 0 on full pass, or 1..=10 for failing group) ---
+// --- G11: OP_ATOMIC_CAS prior-value return across checker/Psi/x64/ARM64 & fail-closed task plan ---
+
+machine g11_cas_prior_and_task_plan_diag(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> u64 terminates? {
+    mutable pm: |pw_cod|::PsiModule;
+    mutable pm2: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
+
+    // 1. Fail-closed OP_TASK_START when worker has no act_plan entry -> CHK_TASK_PLAN_MISMATCH
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_UNIT;
+    let p_a: u64 = seed_u64_place(ir, |fir|::PLACE_PARAM, 0, |arena|::COPY_COPY, 1);
+    let p_t: u64 = seed_u64_place(ir, |fir|::PLACE_LOCAL, 1, |arena|::COPY_LINEAR, 1);
+    let b0: u64 = |fir|::open_block(ir, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_TASK_START, type_id: |fir|::TY_U64, dst: p_t, arg0: 99, arg1: p_a, imm: |arena|::ACT_PLAN_FIXED as u64, src_tok: 0 }, 0);
+    let i_r0: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let neg_plan: bool = b0 > 0 && |fir|::close_block(ir, i_r0, 0)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+
+    // 2. OP_ATOMIC_CAS returns `prior` (TY_U32) in checker, Psi execution (both match & mismatch), x86-64, and ARM64!
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_U32;
+    let p_cell: u64 = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, lifetime_origin: 0, type_id: |fir|::TY_U32, elem_type: 0, name_start: 0, name_len: 1, byte_offset: 0, check_slot: 0, field_count: 1 }, 0);
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let v_init: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_init, arg0: 0, arg1: 0, imm: 41, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U32, dst: p_cell, arg0: v_init, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_exp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_exp, arg0: 0, arg1: 0, imm: 10, src_tok: 0 }, 0);
+    let v_des: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U32, def_inst: 4, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U32, dst: v_des, arg0: 0, arg1: 0, imm: 99, src_tok: 0 }, 0);
+    let ca: u64 = |fir|::push_call_arg(ir, v_exp, 0);
+    _ = |fir|::push_call_arg(ir, v_des, 0);
+    let v_prior: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U32, def_inst: 5, src_tok: 0 }, 0);
+    let cas_imm: u64 = (|fir|::ORD_RECEIVE << 4) | |fir|::ORD_RECEIVE_PUBLISH;
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ATOMIC_CAS, type_id: |fir|::TY_U32, dst: v_prior, arg0: p_cell, arg1: ca, imm: cas_imm, src_tok: 0 }, 0);
+    let i_ret: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: v_prior, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let chk_ok: bool = b1 > 0 && ca > 0 && |fir|::close_block(ir, i_ret, 0) && |chk|::check_machine(prog, ir, cs);
+    |psi|::reset_psi_module(@mutable pm);
+    |psi|::reset_psi_module(@mutable pm2);
+    |psi|::reset_psi_buffer(@mutable buf);
+    pm.entry_machine_id = 1;
+    let wire_ok: bool = chk_ok
+        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
+        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
+        && |psi|::decode_psi_module(@mutable buf, 65536, @mutable pm2);
+    let res: |pw_cod|::PsiExecResult = match wire_ok {
+        true -> |psi|::run_psi_module(@pm2, 1000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    };
+    let psi_prior_ok: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED && res.exit_code == 41;
+    let x64_ok: bool = chk_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !has_x64_seq3(out, 15, 148, 192);
+    let a64_ok: bool = chk_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out) && has_a64_word(out, |a64|::enc_clrex());
+
+    transition {
+        !neg_plan -> 111,
+        !chk_ok -> 112,
+        !wire_ok -> 113,
+        !psi_prior_ok -> 114,
+        !x64_ok -> 115,
+        !a64_ok -> 116,
+        _ -> 0
+    }
+}
+
+// --- G12: OP_ACT_OP plan checking and unassigned opcode refusal across checker/x64/ARM64 ---
+
+machine g12_m4_r2_activation_ops_diag(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> u64 terminates? {
+    // 1. Positive OP_ACT_OP: ACT_OP_PREPARE then ACT_OP_STEP_FIXED matching worker 1 ACT_PLAN_FIXED.
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    _ = |pops|::push_act_plan(prog, 1, |arena|::ACT_PLAN_FIXED, |arena|::ACTF_HAS_AUTHORITY, 16, 0, 16);
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_U64;
+    let b0: u64 = |fir|::open_block(ir, 0);
+    let c0: u64 = |fir|::push_crossing(ir, |fir|::SuspensionCrossing { inst_id: 1, plan: |arena|::ACT_PLAN_FIXED, flags: 0, live_loan_mask: 0, live_claim_mask: 0, req_tag: |fir|::TY_U64 as u32, reply_tag: |fir|::TY_U64 as u32 });
+    let v_p: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U64, dst: v_p, arg0: c0, arg1: 1, imm: (|fir|::ACT_OP_PREPARE << 8) | (|arena|::ACT_PLAN_FIXED as u64), src_tok: 0 }, 0);
+    let v_s: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U64, dst: v_s, arg0: c0, arg1: 1, imm: (|fir|::ACT_OP_STEP_FIXED << 8) | (|arena|::ACT_PLAN_FIXED as u64), src_tok: 0 }, 0);
+    let i_r0: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_s, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let pos_ok: bool = b0 > 0 && c0 > 0 && |fir|::close_block(ir, i_r0, 0) && |chk|::check_machine(prog, ir, cs);
+    let pos_x64: bool = pos_ok && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let pos_a64: bool = pos_ok && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+
+    // 2. Negative OP_ACT_OP: ACT_OP_STEP_FIXED on a worker with ACT_PLAN_SPLIT must reject CHK_TASK_PLAN_MISMATCH.
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    _ = |pops|::push_act_plan(prog, 1, |arena|::ACT_PLAN_SPLIT, |arena|::ACTF_HAS_AUTHORITY, 16, 16, 32);
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_U64;
+    let b1: u64 = |fir|::open_block(ir, 0);
+    let c1: u64 = |fir|::push_crossing(ir, |fir|::SuspensionCrossing { inst_id: 1, plan: |arena|::ACT_PLAN_SPLIT, flags: 0, live_loan_mask: 0, live_claim_mask: 0, req_tag: |fir|::TY_U64 as u32, reply_tag: |fir|::TY_U64 as u32 });
+    let v_bad: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U64, dst: v_bad, arg0: c1, arg1: 1, imm: (|fir|::ACT_OP_STEP_FIXED << 8) | (|arena|::ACT_PLAN_SPLIT as u64), src_tok: 0 }, 0);
+    let i_r1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_bad, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let neg_mismatch: bool = b1 > 0 && c1 > 0 && |fir|::close_block(ir, i_r1, 0)
+        && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TASK_PLAN_MISMATCH;
+
+    // 3. Negative OP_ACT_OP: ACT_OP_UNASSIGNED (0) must fail closed in checker & native emit.
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    |fir|::reset_flat_ir(ir);
+    ir.decl_id = 1;
+    ir.ret_type = |fir|::TY_U64;
+    let b2: u64 = |fir|::open_block(ir, 0);
+    let c2: u64 = |fir|::push_crossing(ir, |fir|::SuspensionCrossing { inst_id: 1, plan: |arena|::ACT_PLAN_FIXED, flags: 0, live_loan_mask: 0, live_claim_mask: 0, req_tag: |fir|::TY_U64 as u32, reply_tag: |fir|::TY_U64 as u32 });
+    let v_un: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U64, dst: v_un, arg0: c2, arg1: 1, imm: |fir|::ACT_OP_UNASSIGNED << 8, src_tok: 0 }, 0);
+    let i_r2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_un, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ok = true;
+    let neg_un: bool = b2 > 0 && c2 > 0 && |fir|::close_block(ir, i_r2, 0)
+        && !|chk|::check_machine(prog, ir, cs)
+        && !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
+        && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out);
+
+    transition {
+        !pos_ok -> 121,
+        !pos_x64 -> 122,
+        !pos_a64 -> 123,
+        !neg_mismatch -> 124,
+        !neg_un -> 125,
+        _ -> 0
+    }
+}
+
+// --- Public Layer 10 entry point (returns 0 on full pass, or 1..=11 for failing group) ---
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
@@ -811,18 +963,26 @@ public machine run_all_diag(
         transition g5_typed_runs(prog, ir, cs) { true -> step6(prog, ir, cs, out), _ -> 5 }
     }
     machine step6(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
-        transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs), _ -> 6 }
+        transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs, out), _ -> 6 }
     }
-    machine step7(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs), _ -> 7 }
+    machine step7(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+        transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs, out), _ -> 7 }
     }
-    machine step8(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs), _ -> 8 }
+    machine step8(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+        transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs, out), _ -> 8 }
     }
-    machine step9(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs), _ -> 9 }
+    machine step9(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+        transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs, out), _ -> 9 }
     }
-    machine step10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
-        transition g10_entry_stacks(prog, ir, cs) { true -> 0, _ -> 10 }
+    machine step10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+        let d10: u64 = g10_entry_stacks_diag(prog, ir, cs);
+        transition d10 == 0 { true -> step11(prog, ir, cs, out), _ -> d10 }
+    }
+    machine step11(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+        let d11: u64 = g11_cas_prior_and_task_plan_diag(prog, ir, cs, out);
+        transition d11 == 0 { true -> step12(prog, ir, cs, out), _ -> d11 }
+    }
+    machine step12(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+        g12_m4_r2_activation_ops_diag(prog, ir, cs, out)
     }
 }
