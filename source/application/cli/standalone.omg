@@ -1482,19 +1482,19 @@ requires did < |arena|::MAX_DECLS terminates? {
         mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
         let simd_disabled: bool = (disable_opt_mask & |popt|::OPT_SIMD_FUSION) != 0;
         match (eff_mask & |popt|::OPT_CFG_CLEANUP) != 0 {
-            true -> { |popt|::opt_pass_cfg_cleanup(ir, @mutable st); },
+            true -> { |popt|::opt_pass_cfg_cleanup_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..], @mutable cs.work_scratch.opt_reached[..]); },
             _ -> {}
         };
         match (eff_mask & |popt|::OPT_SCCP) != 0 {
-            true -> { |popt|::opt_pass_sccp(ir, @mutable st); },
+            true -> { |popt|::opt_pass_sccp_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]); },
             _ -> {}
         };
         match (eff_mask & |popt|::OPT_COPY_PROP) != 0 {
-            true -> { |popt|::opt_pass_copy_prop(ir, @mutable st); },
+            true -> { |popt|::opt_pass_copy_prop_buf(ir, @mutable st, @mutable cs.work_scratch.opt_alias[..], @mutable cs.work_scratch.opt_pv[..]); },
             _ -> {}
         };
         match (eff_mask & |popt|::OPT_GVN) != 0 {
-            true -> { |popt|::opt_pass_gvn(ir, @mutable st); },
+            true -> { |popt|::opt_pass_gvn_buf(ir, @mutable st, @mutable cs.work_scratch.opt_alias[..]); },
             _ -> {}
         };
         match !simd_disabled {
@@ -1502,7 +1502,7 @@ requires did < |arena|::MAX_DECLS terminates? {
             _ -> {}
         };
         match (eff_mask & |popt|::OPT_DEAD_PURE) != 0 {
-            true -> { |popt|::opt_pass_dead_pure(ir, @mutable st); },
+            true -> { |popt|::opt_pass_dead_pure_buf(ir, @mutable st, @mutable cs.work_scratch.opt_uses[..]); },
             _ -> {}
         };
         match (eff_mask & |popt|::OPT_PROOF_ELISION) != 0 {
@@ -1872,12 +1872,12 @@ requires did < |arena|::MAX_DECLS terminates? {
         let did16: u16 = (ir.decl_id & 65535) as u16;
         let _slot: u64 = |arena|::push_preopt_summary(prog, did16, pre_crashes, pre_reaches, 0, eff_mask, 1);
         mutable st: |popt|::PsiOptStats = |popt|::empty_opt_stats();
-        |popt|::opt_pass_cfg_cleanup(ir, @mutable st);
-        |popt|::opt_pass_sccp(ir, @mutable st);
-        |popt|::opt_pass_copy_prop(ir, @mutable st);
-        |popt|::opt_pass_gvn(ir, @mutable st);
+        |popt|::opt_pass_cfg_cleanup_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..], @mutable cs.work_scratch.opt_reached[..]);
+        |popt|::opt_pass_sccp_buf(ir, @mutable st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]);
+        |popt|::opt_pass_copy_prop_buf(ir, @mutable st, @mutable cs.work_scratch.opt_alias[..], @mutable cs.work_scratch.opt_pv[..]);
+        |popt|::opt_pass_gvn_buf(ir, @mutable st, @mutable cs.work_scratch.opt_alias[..]);
         |popt|::opt_pass_simd_fusion(ir, @mutable st);
-        |popt|::opt_pass_dead_pure(ir, @mutable st);
+        |popt|::opt_pass_dead_pure_buf(ir, @mutable st, @mutable cs.work_scratch.opt_uses[..]);
         |popt|::opt_pass_proof_elision(ir, cs, @mutable st);
         let post_ok: bool = |chk|::check_machine_prov(prog, prov, ir, cs);
         match post_ok {
