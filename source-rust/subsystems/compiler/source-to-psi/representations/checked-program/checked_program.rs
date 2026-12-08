@@ -2,7 +2,10 @@
 //! Stage 06 creates these records and Stage 07 publishes Psi from them.
 #![forbid(unsafe_code)]
 
-use checked_program_issuer::CheckerIssuer;
+#[path = "issuer/issuer.rs"]
+pub mod issuer;
+
+use crate::issuer::CheckerIssuer;
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
 use terminal_check_tables::compilation::CompilationForPublication;

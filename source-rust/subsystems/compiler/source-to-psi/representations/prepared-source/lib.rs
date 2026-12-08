@@ -3,11 +3,14 @@
 //! preparation algorithms remain in stage 04 and lowering reads only this product.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/issuer.rs"]
+pub mod issuer;
+
 mod constant_reads;
 mod values;
 pub use constant_reads::ConstantRead;
 use diagnostics::Diagnostic;
-use prepared_source_issuer::PreparationIssuer;
+use crate::issuer::PreparationIssuer;
 use symbols::SymbolHandle;
 use typed_trees::source_state::static_applications::StaticMachineApplicationHandle;
 use typed_trees::source_state::{self, FrozenTypedTrees, TypedTrees};
@@ -51,7 +54,7 @@ pub struct DomainSchema {
 ///
 /// ```
 /// use prepared_source::PreparedTypedTrees;
-/// use prepared_source_issuer::PREPARATION;
+/// use crate::issuer::PREPARATION;
 /// use typed_trees::source_state::TypedTrees;
 /// let prepared = PreparedTypedTrees::new(PREPARATION, TypedTrees::default(), &[], Vec::new(), Vec::new()).unwrap();
 /// assert!(std::sync::Arc::ptr_eq(prepared.trees(), prepared.clone().trees()));
@@ -144,7 +147,7 @@ impl PreparedTypedTrees {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prepared_source_issuer::PREPARATION;
+    use crate::issuer::PREPARATION;
     use symbols::SymbolHandle;
 
     #[test]

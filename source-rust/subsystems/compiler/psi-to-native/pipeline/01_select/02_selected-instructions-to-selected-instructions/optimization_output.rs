@@ -35,7 +35,7 @@ impl SelectedInstructionOptimizationOutput {
         };
         Self {
             program: selected_body::SelectedBody::new(
-                selected_body_issuer::SELECTED_BODY,
+                selected_body::issuer::SELECTED_BODY,
                 body,
                 parts,
             ),

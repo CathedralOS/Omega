@@ -11,7 +11,7 @@ use crate::source_state::TypedTrees;
 use diagnostics::Diagnostic;
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 use lowered_source_publication::{Compilation, LoweredSourcePublication, PublicationSource};
-use lowered_source_publication_issuer::LOWERING;
+use lowered_source_publication::issuer::LOWERING;
 use prepared_source::PreparedTypedTrees;
 use symbols::SymbolHandle;
 use terminal_check_tables::RootPurpose;

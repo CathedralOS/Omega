@@ -11,7 +11,6 @@ path = "lowered_source_publication.rs"
 # lowered program. These records name typed trees, so the lowered-form checker
 # must never link this crate: it reads only `terminal-check-tables`.
 [dependencies]
-lowered-source-publication-issuer = { path = "issuer" }
 prepared-source = { path = "../prepared-source" }
 typed-trees = { path = "../typed-trees" }
 source-declarations = { path = "../symbol-resolved-trees/declarations" }

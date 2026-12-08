@@ -30,14 +30,9 @@ pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects"
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
 const TARGET_BOUND_PROGRAM: &str = native!("/representations/target-bound-program");
 const BODY_PLAN: &str = native!("/representations/target-operations/body-plan");
-const PLAN_ISSUER: &str = native!("/representations/target-operations/body-plan/issuer");
 const SELECTION_BODY: &str = native!("/representations/selected-instructions/selection");
-const SELECTION_BODY_ISSUER: &str =
-    native!("/representations/selected-instructions/selection/issuer");
 const SELECTED_BODY: &str = native!("/representations/selected-instructions/published");
 const SELECTED_FACTS: &str = native!("/representations/selected-instructions/published/facts");
-const SELECTED_BODY_ISSUER: &str =
-    native!("/representations/selected-instructions/published/issuer");
 #[cfg(test)]
 const ENCODED_BODY: &str = native!("/representations/machine-code/encoded");
 #[cfg(test)]
@@ -130,48 +125,6 @@ pub(super) fn rules() -> Vec<Rule> {
         except_package: None,
         except_owners: vec![],
         allowed: vec![],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![PLAN_ISSUER],
-        reason: "only target lowering may issue a native body plan",
-        except_package: Some(BODY_PLAN),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: TARGET_LOWERING,
-            dependency: PLAN_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![SELECTION_BODY_ISSUER],
-        reason: "only instruction selection may issue a selected instruction body",
-        except_package: Some(SELECTION_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: INSTRUCTION_SELECTION,
-            dependency: SELECTION_BODY_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![SELECTED_BODY_ISSUER],
-        reason: "only selected optimization may issue the completed allocation input",
-        except_package: Some(SELECTED_BODY),
-        except_owners: vec![],
-        allowed: vec![
-            Allowance {
-                owner: stages[2],
-                dependency: SELECTED_BODY_ISSUER,
-            },
-            Allowance {
-                owner: SELECTED_FACTS,
-                dependency: SELECTED_BODY_ISSUER,
-            },
-        ],
     });
     rules.push(Rule {
         owners: vec![ANALYSES],
@@ -267,10 +220,6 @@ mod tests {
             (selection, lowering, Some("dev"), true),
             (selection, lowering, None, false),
             (selection, lowering, Some("build"), false),
-            (selection, PLAN_ISSUER, None, false),
-            (DRIVER, PLAN_ISSUER, None, false),
-            (lowering, PLAN_ISSUER, None, true),
-            (BODY_PLAN, PLAN_ISSUER, None, true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),
@@ -286,16 +235,11 @@ mod tests {
     }
 
     #[test]
-    fn selected_optimization_reads_the_selected_product_without_its_producer_or_issuer() {
+    fn selected_optimization_reads_the_selected_product_without_its_producer() {
         for (owner, dependency, permitted) in [
             (NATIVE_STAGES[2], SELECTION_BODY, true),
             (NATIVE_STAGES[2], INSTRUCTION_SELECTION, false),
-            (NATIVE_STAGES[2], SELECTION_BODY_ISSUER, false),
-            (DRIVER, SELECTION_BODY_ISSUER, false),
-            (ANALYSES, SELECTION_BODY_ISSUER, false),
             (ANALYSES, SELECTION_BODY, false),
-            (INSTRUCTION_SELECTION, SELECTION_BODY_ISSUER, true),
-            (SELECTION_BODY, SELECTION_BODY_ISSUER, true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),
@@ -311,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn allocation_reads_the_selected_product_without_its_producer_or_issuer() {
+    fn allocation_reads_the_selected_product_without_its_producer() {
         let stage_06_nested =
             native!("/pipeline/01_select/02_selected-instructions-to-selected-instructions/helper");
         for (owner, dependency, permitted) in [
@@ -319,15 +263,9 @@ mod tests {
             (NATIVE_STAGES[3], ANALYSES, true),
             (NATIVE_STAGES[3], NATIVE_STAGES[2], false),
             (NATIVE_STAGES[3], stage_06_nested, false),
-            (NATIVE_STAGES[3], SELECTED_BODY_ISSUER, false),
-            (DRIVER, SELECTED_BODY_ISSUER, false),
-            (ANALYSES, SELECTED_BODY_ISSUER, false),
             (ANALYSES, SELECTED_BODY, false),
             (ANALYSES, SELECTED_FACTS, true),
-            (SELECTED_FACTS, SELECTED_BODY_ISSUER, true),
             (SELECTED_FACTS, ANALYSES, false),
-            (NATIVE_STAGES[2], SELECTED_BODY_ISSUER, true),
-            (SELECTED_BODY, SELECTED_BODY_ISSUER, true),
             (SELECTED_BODY, ANALYSES, false),
         ] {
             let metadata = Metadata {

@@ -39,7 +39,7 @@ mod passes;
 
 use crate::source_state::TypedTrees;
 use diagnostics::{Diagnostic, PreparationRefusalKind};
-use prepared_source_issuer::PREPARATION;
+use prepared_source::issuer::PREPARATION;
 
 /// A provider whose bodies the selected target needs. A generic provider
 /// keeps its complete argument tuple in the typed source's application table.

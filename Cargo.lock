@@ -28,7 +28,6 @@ dependencies = [
  "language-core",
  "legalized-operations",
  "native-body-plan",
- "native-body-plan-issuer",
  "operation-evidence",
  "optimization-core",
  "optimization-unit",
@@ -433,7 +432,6 @@ checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 name = "checked-program"
 version = "0.1.0"
 dependencies = [
- "checked-program-issuer",
  "optimization",
  "semantic-vocabulary",
  "terminal-check-tables",
@@ -441,10 +439,6 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
 ]
-
-[[package]]
-name = "checked-program-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "checked-program-to-psi"
@@ -475,7 +469,6 @@ dependencies = [
  "service-surface",
  "source-admission",
  "source-declarations",
- "source-invocation-issuer",
  "source-lexer",
  "source-parser",
  "source-provenance",
@@ -1166,7 +1159,6 @@ dependencies = [
  "build-model",
  "bundled-declarations",
  "checked-program",
- "checked-program-issuer",
  "diagnostics",
  "language-core",
  "mathematical-kernel",
@@ -1212,7 +1204,6 @@ version = "0.1.0"
 dependencies = [
  "arena",
  "diagnostics",
- "lowered-source-publication-issuer",
  "numerics",
  "prepared-source",
  "semantic-vocabulary",
@@ -1224,10 +1215,6 @@ dependencies = [
  "terminal-psi",
  "typed-trees",
 ]
-
-[[package]]
-name = "lowered-source-publication-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "machine-code"
@@ -1375,14 +1362,9 @@ version = "0.1.0"
 dependencies = [
  "function-identity",
  "legalized-operations",
- "native-body-plan-issuer",
  "optimization-core",
  "target-vocabulary",
 ]
-
-[[package]]
-name = "native-body-plan-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "native-compiler"
@@ -1921,7 +1903,6 @@ dependencies = [
  "arena",
  "diagnostics",
  "numeric-literals",
- "prepared-source-issuer",
  "semantic-vocabulary",
  "source-admission",
  "source-provenance",
@@ -1929,10 +1910,6 @@ dependencies = [
  "symbols",
  "typed-trees",
 ]
-
-[[package]]
-name = "prepared-source-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "prepared-typed-trees-to-lowered-program"
@@ -1948,7 +1925,6 @@ dependencies = [
  "language-core",
  "layout-plans",
  "lowered-source-publication",
- "lowered-source-publication-issuer",
  "mathematical-kernel",
  "numeric-literals",
  "numerics",
@@ -2417,7 +2393,6 @@ name = "published-source-invocation"
 version = "0.1.0"
 dependencies = [
  "semantic-vocabulary",
- "source-invocation-issuer",
  "symbols",
  "terminal-codec",
  "typed-trees",
@@ -2601,7 +2576,6 @@ dependencies = [
  "register-environment",
  "register-homes",
  "register-model",
- "selected-body-issuer",
  "selected-instructions",
  "semantic-vocabulary",
 ]
@@ -2612,12 +2586,7 @@ version = "0.1.0"
 dependencies = [
  "physical-program",
  "selected-analysis-facts",
- "selected-body-issuer",
 ]
-
-[[package]]
-name = "selected-body-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "selected-form-encoding-to-resolved-layout"
@@ -2690,13 +2659,8 @@ dependencies = [
  "optimization-core",
  "physical-program",
  "register-environment",
- "selected-instruction-body-issuer",
  "selected-instructions",
 ]
-
-[[package]]
-name = "selected-instruction-body-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "selected-instructions"
@@ -2766,7 +2730,6 @@ dependencies = [
  "register-homes",
  "register-model",
  "selected-body",
- "selected-body-issuer",
  "selected-instruction-analyses",
  "selected-instruction-body",
  "selected-instructions",
@@ -3004,10 +2967,6 @@ dependencies = [
  "source-provenance",
  "source-text",
 ]
-
-[[package]]
-name = "source-invocation-issuer"
-version = "0.1.0"
 
 [[package]]
 name = "source-lexer"
@@ -3382,7 +3341,6 @@ dependencies = [
  "register-model",
  "runtime-abi",
  "selected-instruction-body",
- "selected-instruction-body-issuer",
  "selected-instructions",
  "semantic-vocabulary",
  "structural-storage",
@@ -3731,7 +3689,6 @@ dependencies = [
  "numeric-literals",
  "numerics",
  "prepared-source",
- "prepared-source-issuer",
  "record-storage",
  "semantic-vocabulary",
  "source-admission",

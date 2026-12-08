@@ -2,6 +2,9 @@
 //! private functions they reference together for instruction selection.
 #![forbid(unsafe_code)]
 
+#[path = "../issuer/src/lib.rs"]
+pub mod issuer;
+
 use target_vocabulary::publication::SemanticEmissionFacts;
 
 /// Only target lowering issues the instructions and obligations for a body together.
@@ -19,7 +22,7 @@ pub struct NativeBodyPlan {
 
 impl NativeBodyPlan {
     pub fn from_lowering(
-        _issuer: native_body_plan_issuer::LoweringIssuer,
+        _issuer: crate::issuer::LoweringIssuer,
         selection: legalized_operations::PreparedInstructionSelection,
         facts: SemanticEmissionFacts,
         private_references: Vec<function_identity::MachineFunctionIdentity>,

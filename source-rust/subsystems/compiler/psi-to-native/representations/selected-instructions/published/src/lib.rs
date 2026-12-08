@@ -1,6 +1,7 @@
 //! The completed selected-program handoff to register allocation.
 //! Shared analyses consume only its facts, without body publication metadata.
 #![forbid(unsafe_code)]
+pub use selected_analysis_facts::issuer;
 pub use selected_analysis_facts::{SelectedFacts, SelectedFactsParts};
 use std::sync::Arc;
 
@@ -17,7 +18,7 @@ pub struct SelectedBody {
 }
 impl SelectedBody {
     pub fn new(
-        issuer: selected_body_issuer::SelectedBodyIssuer,
+        issuer: selected_analysis_facts::issuer::SelectedBodyIssuer,
         body: Arc<physical_program::NativeBodyFacts>,
         facts: SelectedFactsParts,
     ) -> Self {
