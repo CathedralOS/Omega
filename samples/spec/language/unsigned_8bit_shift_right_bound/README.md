@@ -100,7 +100,7 @@ Each twin weakens the input bound so the shifted value can be `30u8`; checking t
   requires machine and state parameters carry `requires`, results carry `ensures`, and locals take their
   facts from initializers, guards and calls. This row is one customer group's nine-place transport and
   execution of that contract; the underlying numeric-policy realization is
-  `ARITHMETIC-POLICY-REALIZATION`.
+  `arithmetic policy realization`.
 - **Requirement established:** 8-bit unsigned integer logical right shift bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that shifting bounded `u8` value (`val >= 160u8 && val <= 160u8`) right by `2u32` bits establishes the interval `shifted >= 40u8 && shifted <= 40u8`, which proves that exact 8-bit subtraction `shifted - 40u8 == 0u8` is provably underflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -125,7 +125,7 @@ Full 8-layer specification and lowering evidence:
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
 The row itself is closed: its nine places and nine reject twins run, reject and are pinned
-above. Remaining open under `scalar range contracts` / `ARITHMETIC-POLICY-REALIZATION`: dynamic runtime shift counts requiring masking certificates, 128-bit wide shifts across register pairs, and vector SIMD packed logical right shifts.
+above. Remaining open under `scalar range contracts` / `arithmetic policy realization`: dynamic runtime shift counts requiring masking certificates, 128-bit wide shifts across register pairs, and vector SIMD packed logical right shifts.
 
 ## Build-owned target-body migration
 

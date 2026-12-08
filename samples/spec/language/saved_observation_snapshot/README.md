@@ -100,7 +100,7 @@ through a generic reference read and succeeds at a consuming contract for both
 endpoints; its [6, 9] twin rejects. Using that saved value in exact subtraction
 still refuses before Flow builds the completed read. The early bounds engine
 must consume the evidence without admitting unproved arithmetic; this remains
-under `ONE-INTEGER-BOUNDS-ENGINE`. Generic body-checking compositions,
+under `one integer bounds engine`. Generic body-checking compositions,
 byte-predicate observations and single-evaluation pattern destructuring also
 remain open. No completed parent outcome is claimed here.
 

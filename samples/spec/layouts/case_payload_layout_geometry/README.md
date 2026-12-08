@@ -60,7 +60,7 @@ comparison constant — selects the state.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `LAYOUT-PLANS` / `COUNT-ADDRESS-GEOMETRY` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `layout plans` / `count address geometry` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** Tagged `case` discriminant plus payload layout geometry proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that querying compile-time layout geometry (`size_of<Packet>() == 16u64`, `align_of<Packet>() == 8u64`) on a multi-variant sum type (`case Packet { Empty, Payload(u64) }`) establishes exact layout geometry and proves non-negativity for exact subtraction `size - (align * 2u64) == 0u64` across all nine standard places.
 
 `<place>/main.omg` and `<place>/invalid/main.omg` differ only in the payload
@@ -104,7 +104,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for 64-bit integer arithmetic and comparisons. Register homes and disjoint activation frames are allocated with entry prologues and restoration epilogues honoring the `StatePlan` frame ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open under LAYOUT-PLANS: dynamically sized slice payloads in case variants, recursive sum types with indirection layout policies, and custom discriminant niche packing optimizations.
+Remaining open under layout plans: dynamically sized slice payloads in case variants, recursive sum types with indirection layout policies, and custom discriminant niche packing optimizations.
 
 ## Build-owned target-body migration
 

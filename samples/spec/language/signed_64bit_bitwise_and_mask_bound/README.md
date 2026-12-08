@@ -69,7 +69,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `NUMERIC-VALUES` / `INTEGER-CERTIFICATES` / `conservation contract` (`TASKS.md`).
+- **Parent outcome:** `numeric values` / `integer certificates` / `conservation contract` (`TASKS.md`).
 - **Ticket:** `6353c824ab25419db47a93337863ee2b`.
 - **Requirement established:** Target-neutral compile-time 64-bit signed bitwise AND mask bounds analysis (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, bitwise AND (`&`) between a bounded 64-bit signed `i64` operand (`raw >= 112i64 && raw <= 127i64`) and mask constant `63i64` establishes the synthesized post-operation interval (`masked >= 48i64 && masked <= 63i64 ⊆ [40, 63]`), discharging exact 64-bit subtractions `63i64 - masked` and `masked - 40i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

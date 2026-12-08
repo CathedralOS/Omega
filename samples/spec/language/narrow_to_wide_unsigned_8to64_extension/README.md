@@ -2,7 +2,7 @@
 
 Fact: zero-extending a bounded 8-bit unsigned u8 value (narrow >= 50u8 && narrow <= 180u8) to u64 (narrow as u64) preserves the exact interval (wide >= 50u64 && wide <= 180u64), discharging exact 64-bit subtractions 180u64 - wide and wide - 50u64 across all nine places.
 
-Owning Task: `NUMERIC-SCALARS` / `conservation contract` (`TASKS.md`)
+Owning Task: `numeric scalars` / `conservation contract` (`TASKS.md`)
 Claim Ticket: `ce9e78fdc9b24a98a851e03e8abe7f62`
 
 Every positive place and reject twin tests unsigned zero extension from 8-bit `u8` to 64-bit `u64` (`narrow as u64`).

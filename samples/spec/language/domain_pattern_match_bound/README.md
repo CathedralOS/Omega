@@ -22,7 +22,7 @@ The [ordered-effects control](controls/ordered_effects/main.omg) evaluates a com
 
 ## Logical subject migration
 
-The same row also establishes **DOMAIN-DEFAULT-PREDICATE-UNIFICATION**'s
+The same row also establishes **domain default predicate unification**'s
 Rust producer's retirement of authored domain subject binders. `Cell::Ready` now states
 `requires self.value >= 73u64`; `self` names the exact selected value and
 creates no runtime receiver or authority. Each twin changes only the bound to

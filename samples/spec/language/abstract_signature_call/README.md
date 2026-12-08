@@ -345,7 +345,7 @@ machines and implementations remain lookup context rather than concrete work.
 Its corpus pins are `abstract_signature_call_applied_callback_nested_body_*`.
 
 Producer-bound runs and comparison records live under the existing
-`CHECKED-PACKAGE-REUSE` claim `46e8022fc1394040925f256c6a3ede16` and
+`checked package reuse` claim `46e8022fc1394040925f256c6a3ede16` and
 `build/checked-reuse-20261022/call-binding-*`. This repairs a current-main
 prerequisite; it does not close checked-package persistence or timing acceptance.
 

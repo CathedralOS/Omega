@@ -5,7 +5,7 @@ Fact: Adding two bounded signed i64 values (base >= 20i64 && base <= 40i64 and d
 Owning Task: `scalar range contracts` (`TASKS.md`): "machine/state parameters
 `requires`, results `ensures`, locals the facts from initializers, guards and calls" — this row
 is one customer group's nine-place transport and execution of that settled proposition-based
-scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy
+scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy
 realization.
 Claim Ticket: `734f3cb98864422f909a5528490239a2`
 

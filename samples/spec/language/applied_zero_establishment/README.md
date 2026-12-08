@@ -1,6 +1,6 @@
 # Exact applied zero establishment
 
-Owning task: **EXPLICIT-ENTRY-STORAGE** in [TASKS.md](../../../../../TASKS.md).
+Owning task: **explicit entry storage** in [TASKS.md](../../../../../TASKS.md).
 Requirement: an authored ordinary entry local must establish its complete
 instantiated default domain before borrowing or observing it. Retiring automatic
 entry contexts must not weaken invalid-initialization controls.

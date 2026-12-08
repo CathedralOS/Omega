@@ -2,7 +2,7 @@
 
 A copied first argument equal to 7 stays 7 when the second argument overwrites its former home with 9.
 
-Parent: **state-local value frontier**; prerequisite evidence for **CHECKED-PACKAGE-REUSE**. The first argument completes as 7, then `overwrite` stores 9 through the original home. The caller must establish `receive`'s explicit `requires first == 7` from that completed copy. `receive` transports its declared premise through `seven`'s entry contract, establishes its result as 7, and permits the caller's exact subtraction `observed - 7`. A runtime guard does not establish that fact.
+Parent: **state-local value frontier**; prerequisite evidence for **checked package reuse**. The first argument completes as 7, then `overwrite` stores 9 through the original home. The caller must establish `receive`'s explicit `requires first == 7` from that completed copy. `receive` transports its declared premise through `seven`'s entry contract, establishes its result as 7, and permits the caller's exact subtraction `observed - 7`. A runtime guard does not establish that fact.
 
 The nine places are [`local`](local/main.omg), [`field`](field/main.omg),
 [`parameter`](parameter/main.omg), [`call_result`](call_result/main.omg),

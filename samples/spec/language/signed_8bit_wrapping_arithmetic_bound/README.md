@@ -34,7 +34,7 @@ Positive versus twin `git diff` changes only the `lhs` operand bound (`lhs <= 80
 - **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state
   parameters `requires`, results `ensures`, locals the facts from initializers, guards and
   calls". This row is one customer group's nine-place transport and execution of that settled
-  proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying
+  proposition-based scalar range contract; `arithmetic policy realization` owns the underlying
   numeric-policy realization.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for
   8-bit signed wrapping (`i8 in Wrapping`) addition interval synthesis. Specifically, wrapping

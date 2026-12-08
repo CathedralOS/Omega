@@ -71,7 +71,7 @@ Measured on macOS arm64 with the factsr1 shared producer built from base `9d9ba4
 - **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state
   parameters `requires`, results `ensures`, locals the facts from initializers, guards and
   calls". This row is one customer group's nine-place transport and execution of that settled
-  proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying
+  proposition-based scalar range contract; `arithmetic policy realization` owns the underlying
   numeric-policy realization.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for signed `i64` exact subtraction interval synthesis and downstream contract discharge. Specifically, subtracting two bounded signed integers (`80i64 <= minuend <= 100i64` and `20i64 <= subtrahend <= 30i64`) statically establishes the difference interval `50i64 <= diff <= 80i64`, discharging a downstream callee requiring `50i64 <= diff <= 80i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

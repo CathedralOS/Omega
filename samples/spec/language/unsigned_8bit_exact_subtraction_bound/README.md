@@ -2,7 +2,7 @@
 
 Fact: 8-bit unsigned exact subtraction lhs - rhs with 100u8 <= lhs <= 180u8 and 20u8 <= rhs <= 40u8 establishes 60u8 <= diff <= 160u8 so 160u8 - diff and diff - 60u8 are safe.
 
-Owning Task: `scalar range contracts` (`TASKS.md`) -- machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls. This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy realization (the exact-arithmetic proof obligation).
+Owning Task: `scalar range contracts` (`TASKS.md`) -- machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls. This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy realization (the exact-arithmetic proof obligation).
 Claim Ticket: `f0025d87d56a491bb2e9053b38d46a7e` (owner `Jarod / factsr1-pins-fe`).
 
 Every place performs the same operation: subtract bounded 8-bit unsigned operands (`lhs in [100, 180]`, `rhs in [20, 40]`) via exact subtraction `lhs - rhs`, establishing the synthesized post-subtraction interval `diff in [60, 160]`, discharge both headroom subtraction `160u8 - diff` and margin subtraction `diff - 60u8`, verify `headroom + margin == 100u8`, and exit 0. Only the transport mechanism of the operands and subtraction computation changes across places.
@@ -59,7 +59,7 @@ recognizer.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `scalar range contracts` (`TASKS.md`); `ARITHMETIC-POLICY-REALIZATION` owns the numerical policy the exact-arithmetic obligation is realized under.
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`); `arithmetic policy realization` owns the numerical policy the exact-arithmetic obligation is realized under.
 - **Requirement established:** Target-neutral compile-time 8-bit unsigned exact subtraction bounds analysis (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, exact subtraction (`-`) on bounded 8-bit unsigned `u8` values (`lhs >= 100u8 && lhs <= 180u8`, `rhs >= 20u8 && rhs <= 40u8`) establishes the exact post-subtraction bound (`diff >= 60u8 && diff <= 160u8`), discharging exact 8-bit subtractions `160u8 - diff` and `diff - 60u8` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

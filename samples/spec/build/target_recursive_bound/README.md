@@ -40,7 +40,7 @@ The nine reject fixture families were renamed from the bare
 unchanged.
 
 On the fresh `e2a6d051c734` baseline, all nine positives rejected with the same
-NON-TAIL self-recursion diagnostic while target-neutral copies of the same
+non-tail self-recursion diagnostic while target-neutral copies of the same
 recursion checked: recursive-tail normalization ran before calls bound to the
 exact target-body declaration. The repair (`8fa2ea70ef0`, one normalization
 phase after final binding) is in this row's history; all nine places

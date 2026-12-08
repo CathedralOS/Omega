@@ -71,7 +71,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `TERMINAL-INTEGER-ARITHMETIC-INTERVALS` ([`TASKS.md`](../../../../../TASKS.md)).
+- **Parent outcome:** `terminal integer arithmetic intervals` ([`TASKS.md`](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place 64-bit unsigned (`u64`) bounded saturating multiplication ([numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)), product interval synthesis (`[50, 200]`), consuming exact subtractions (`200 - prod` and `prod - 50`), non-negative range verification, and native realization agreement.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

@@ -43,7 +43,7 @@ diagnostic.
   [proposition-based scalar range contract](wiki/spec/language/domains.md#declaration-and-membership),
   requires machine/state parameters carry `requires`, results carry `ensures`, and locals take their facts
   from initializers, guards and calls. This row is one customer group's nine-place transport and
-  execution of that contract; the underlying numeric-policy realization is `ARITHMETIC-POLICY-REALIZATION`.
+  execution of that contract; the underlying numeric-policy realization is `arithmetic policy realization`.
 - **Requirement established:** An 8-bit signed arithmetic right shift `val >> shift` of a
   single-valued bounded input (`val >= 100i8 && val <= 100i8`) by an exact shift count
   (`shift == 2u32`) establishes the exact shifted interval `[25, 25]`

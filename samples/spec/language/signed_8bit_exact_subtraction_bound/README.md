@@ -55,7 +55,7 @@ evaluates at the widened extreme (inputs 80,15 to 60,25), which is the fact's ow
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `NUMERIC-VALUES` / `INTEGER-CERTIFICATES` / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `numeric values` / `integer certificates` / `instruction selection` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** 8-bit signed integer exact subtraction bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that subtracting bounded `i8` inputs (`lhs >= 60i8 && lhs <= 100i8`, `rhs >= 10i8 && rhs <= 20i8`) establishes the exact post-subtraction interval `diff >= 40i8 && diff <= 90i8`, which proves that exact 8-bit signed subtractions `90i8 - diff` and `diff - 40i8` are provably overflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -79,7 +79,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA subtraction instructions: 8-bit `sub r8, r8` on `x86_64` and sign-extended 8-bit subtraction `sub w, w, w` on `arm64`. Register allocation assigns register homes and activation frames honoring the `StatePlan` ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open under NUMERIC-VALUES: dynamic runtime overflow trapping certificates for unbounded 8-bit subtraction, signed 8-bit saturating arithmetic intrinsics, and SIMD packed signed byte subtraction kernels.
+Remaining open under numeric values: dynamic runtime overflow trapping certificates for unbounded 8-bit subtraction, signed 8-bit saturating arithmetic intrinsics, and SIMD packed signed byte subtraction kernels.
 
 ## Build-owned target-body migration
 

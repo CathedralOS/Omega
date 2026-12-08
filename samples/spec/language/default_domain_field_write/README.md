@@ -3,7 +3,7 @@
 A field write that preserves `Interval`'s default domain keeps `self.hi <= 4`,
 so `4 - hi` is exact.
 
-Parent: `DOMAIN-DEFAULT-PREDICATE-UNIFICATION` in
+Parent: `domain default predicate unification` in
 [TASKS.md](../../../../../../TASKS.md). The same disjunction construction proves
 must hold again after a field store, or the later exact use must reject.
 

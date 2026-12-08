@@ -70,7 +70,7 @@ or `const RHS: i8 = 25` to `90`), which is the fact's own domain.
 - **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state
   parameters `requires`, results `ensures`, locals the facts from initializers, guards and
   calls". This row is one customer group's nine-place transport and execution of that settled
-  proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying
+  proposition-based scalar range contract; `arithmetic policy realization` owns the underlying
   numeric-policy realization.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 8-bit signed (`i8`) exact arithmetic bounds (`[numeric values](wiki/spec/language/numeric_values.md)`). Specifically, exact 8-bit signed addition of bounded inputs (`lhs >= 20i8 && lhs <= 45i8`, `rhs >= 15i8 && rhs <= 35i8`) statically establishes `sum >= 35i8 && sum <= 80i8`, discharging consuming 8-bit signed exact subtraction `80i8 - sum` without overflow across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

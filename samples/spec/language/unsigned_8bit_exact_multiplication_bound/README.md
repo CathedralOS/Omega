@@ -2,7 +2,7 @@
 
 Fact: an 8-bit unsigned u8 exact multiplication of bounded inputs (lhs >= 10u8 && lhs <= 15u8, rhs >= 8u8 && rhs <= 12u8) establishes prod >= 80u8 && prod <= 180u8 so exact 8-bit subtractions 180u8 - prod and prod - 80u8 are proved overflow-free across all nine places.
 
-Owning Task: `scalar range contracts` (`TASKS.md`) -- machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls. This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy realization (the exact-arithmetic proof obligation).
+Owning Task: `scalar range contracts` (`TASKS.md`) -- machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls. This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy realization (the exact-arithmetic proof obligation).
 Claim Ticket: `9d6d8beb2a2a421082d06bc344b27513` (owner `Jarod / factsr1-pins-fe`).
 
 Every positive place and reject twin tests computing exact multiplication on 8-bit unsigned `u8` values.

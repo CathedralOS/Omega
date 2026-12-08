@@ -72,7 +72,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `NUMERIC-VALUES` / `INTEGER-CERTIFICATES` / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `numeric values` / `integer certificates` / `instruction selection` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** 64-bit unsigned integer bitwise XOR arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)), verifying that bitwise XOR `raw ^ 15u64` on a bounded input (`raw = 59u64`) produces a bounded result `40u64 <= xored <= 63u64` (`59 ^ 15 == 52u64`), which proves that exact 64-bit unsigned subtractions `63u64 - xored` and `xored - 40u64` are provably underflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -96,7 +96,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA bitwise XOR instructions: 64-bit `xor r64, 15` on `x86_64` and `eor x0, x0, #15` on `arm64`. Register allocation assigns register homes and activation frames honoring the `StatePlan` ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open under NUMERIC-VALUES: dynamic runtime multi-word XOR masking, 128-bit wide bitwise XOR intrinsics, and SIMD packed XOR logic vectorization.
+Remaining open under numeric values: dynamic runtime multi-word XOR masking, 128-bit wide bitwise XOR intrinsics, and SIMD packed XOR logic vectorization.
 
 ## Build-owned target-body migration
 

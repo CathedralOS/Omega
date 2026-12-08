@@ -50,7 +50,7 @@ Check a twin with `omega --check samples/cli/facts/call_result_bound_discharge/i
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `ONE-INTEGER-BOUNDS-ENGINE` (`TASKS.md`)
+- **Parent outcome:** `one integer bounds engine` (`TASKS.md`)
 - **Requirement families:** `language-state-contracts-001`, `terminal-psi-fact-validity-001`, `terminal-psi-integer-certificates-001`
 - **Requirement established:** A callee's `requires` contract (`scale <= 5`) discharges on a static integer bound learned from another call's closed result (`opaque() -> 4u64`) across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places.
 
@@ -68,7 +68,7 @@ Check a twin with `omega --check samples/cli/facts/call_result_bound_discharge/i
 ### Verification Evidence
 
 - The exit oracle discriminates: corrupting the observed result in the `local` place (`transition r == 4` to `transition r == 5`) makes the project trap under both engines (`crash Trap`), producing exit code 255 against the authored 0.
-- Remaining open on `ONE-INTEGER-BOUNDS-ENGINE`: this row establishes the call-result discharge of a bounded integer obligation only. It does not establish bounds carried as borrowed projections, floating-point ranges, or generic instantiations.
+- Remaining open on `one integer bounds engine`: this row establishes the call-result discharge of a bounded integer obligation only. It does not establish bounds carried as borrowed projections, floating-point ranges, or generic instantiations.
 
 ## Pinned fixtures
 

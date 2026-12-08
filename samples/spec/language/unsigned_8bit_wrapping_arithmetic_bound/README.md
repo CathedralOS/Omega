@@ -102,7 +102,7 @@ Each twin widens the inputs so the wrapping sum can reach `105u8`; checking then
   requires machine and state parameters carry `requires`, results carry `ensures`, and locals take their
   facts from initializers, guards and calls. This row is one customer group's nine-place transport and
   execution of that contract; the underlying numeric-policy realization is
-  `ARITHMETIC-POLICY-REALIZATION`.
+  `arithmetic policy realization`.
 - **Requirement established:** 8-bit unsigned integer wrapping addition arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that wrapping addition `lhs + rhs` (denoted `lhs +% rhs`) on bounded `u8 in Wrapping` operands produces a bounded sum `50u8 <= sum <= 100u8`, which proves that exact 8-bit unsigned subtractions `100u8 - sum` and `sum - 50u8` are provably underflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -127,7 +127,7 @@ Full 8-layer specification and lowering evidence:
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
 The row itself is closed: its nine places and nine reject twins run, reject and are pinned
-above. Remaining open under `scalar range contracts` / `ARITHMETIC-POLICY-REALIZATION`: dynamic runtime modular arithmetic overflow trapping certificates, 16-bit to 64-bit multi-precision modular residue arithmetic, and SIMD packed modular arithmetic intrinsics.
+above. Remaining open under `scalar range contracts` / `arithmetic policy realization`: dynamic runtime modular arithmetic overflow trapping certificates, 16-bit to 64-bit multi-precision modular residue arithmetic, and SIMD packed modular arithmetic intrinsics.
 
 ## Build-owned target-body migration
 

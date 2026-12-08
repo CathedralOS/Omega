@@ -1,6 +1,6 @@
 # Double-indexed read-modify-write
 
-This existing row also exercises `CHECKER-CARRIES-OPERATION-DECISIONS`: checking
+This existing row also exercises `checker carries operation decisions`: checking
 publishes the primitive store carrier and exact nested index/receiving
 obligations; lowering and native realization preserve the borrowed storage.
 

@@ -2,7 +2,7 @@
 
 Fact: Initializing a destination storage slot through a write-only borrow (@write) establishes definite initialization and the post-write upper bound (written <= 95u64), discharging exact subtraction 95u64 - written across all nine places.
 
-Owning Task: `conservation contract` / `LAYOUT-PLANS` (`TASKS.md`)
+Owning Task: `conservation contract` / `layout plans` (`TASKS.md`)
 Claim Ticket: `0f97c9ed8ebe4f85a776303e1d14b298`
 
 ## Places

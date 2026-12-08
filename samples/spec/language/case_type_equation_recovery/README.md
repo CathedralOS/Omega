@@ -2,7 +2,7 @@
 
 Matching `Value::Integer` or `Value::Boolean` recovers `T == i32` or `T == bool` from the data's default domain, so the generic extractor `extract<T>(v: Value<T>) -> T` returns each payload as `T`, and the specialization for `Value<i32>` or `Value<bool>` keeps only the arm its instance admits.
 
-Owning task: **DOMAIN-DEFAULT-PREDICATE-UNIFICATION** in
+Owning task: **domain default predicate unification** in
 [TASKS.md](../../../../../TASKS.md). Exact requirement: a case match combines the
 selected case with the established default domain to recover its type equation,
 including when the result is checked against an enclosing generic return type

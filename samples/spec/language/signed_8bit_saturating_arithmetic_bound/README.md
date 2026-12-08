@@ -26,7 +26,7 @@ Run each place with `omega run <place>/main.omg`.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `scalar range contracts` ([TASKS.md](../../../../../TASKS.md)), the item the `signed_8bit_exact_arithmetic_bound` and `signed_8bit_wrapping_arithmetic_bound` siblings name; the earlier `NUMERIC-VALUES` / `INTEGER-CERTIFICATES` / `INSTRUCTION-SELECTION` names appear in no revision of the board.
+- **Parent outcome:** `scalar range contracts` ([TASKS.md](../../../../../TASKS.md)), the item the `signed_8bit_exact_arithmetic_bound` and `signed_8bit_wrapping_arithmetic_bound` siblings name; the earlier `numeric values` / `integer certificates` / `instruction selection` names appear in no revision of the board.
 - **Requirement established:** 8-bit signed integer saturating addition arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that saturating addition `lhs + rhs` (denoted `lhs +| rhs`) on bounded `i8 in Saturating` operands produces a bounded sum `50i8 <= sum <= 100i8`, which proves that exact 8-bit signed subtractions `100i8 - sum` and `sum - 50i8` are provably overflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:

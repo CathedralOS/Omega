@@ -69,7 +69,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for direct function calls to the settled provider entry, 64-bit subtraction (`sub`), and equality comparisons. Backend register allocation assigns register homes and disjoint stack activation frames, inserting entry prologues and restoration epilogues honoring the `StatePlan` frame ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Settled provider call targets and symbolic stack displacements resolve into concrete relocations. Branch offsets relax with offset reflow, machine-state footprint evidence validates, and direct PE/ELF/Mach-O images execute natively with Terminal Psi agreement (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across host targets.
 
-Remaining open under PROVIDER-SELECTION: multi-provider dynamically selected dispatch, boundary wire-compatibility assertions, and parameterized trait provider bindings.
+Remaining open under provider selection: multi-provider dynamically selected dispatch, boundary wire-compatibility assertions, and parameterized trait provider bindings.
 
 ## Build-owned target-body migration
 

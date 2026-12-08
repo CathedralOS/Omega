@@ -59,7 +59,7 @@ All 108 copied files compare identical to their sample sources.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** **ONE-INTEGER-BOUNDS-ENGINE** ([TASKS.md](../../../../../TASKS.md)) — this row is one client group's nine-place transport and execution of the shared carrier-aware bitwise provider's immutable unsigned AND (the item's `arithmetic/immutable_unsigned_mask_false_floor_rejected` guards the same bounds independently of formation and false bounds), with **ARITHMETIC-POLICY-REALIZATION** owning the underlying numeric-policy realization.
+- **Parent outcome:** **one integer bounds engine** ([TASKS.md](../../../../../TASKS.md)) — this row is one client group's nine-place transport and execution of the shared carrier-aware bitwise provider's immutable unsigned AND (the item's `arithmetic/immutable_unsigned_mask_false_floor_rejected` guards the same bounds independently of formation and false bounds), with **arithmetic policy realization** owning the underlying numeric-policy realization.
 - **Requirement established:** End-to-end nine-place bitwise mask range synthesis, modular arithmetic bound propagation, and exact integer arithmetic proof obligation discharge for unsigned scalar bitwise AND (`val & 63u64`).
 
 Full 8-layer specification and lowering evidence:
@@ -83,7 +83,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for 64-bit bitwise AND (`and`), 64-bit subtraction (`sub`), and equality comparisons. Backend register allocation assigns register homes and disjoint stack activation frames, inserting entry prologues and restoration epilogues honoring the `StatePlan` frame ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Symbolic stack displacements resolve into concrete offsets. Basic blocks and branch offsets relax with offset reflow, machine-state footprint evidence validates, and direct PE/ELF/Mach-O images execute natively with Terminal Psi agreement (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across host platforms.
 
-Remaining open under **ONE-INTEGER-BOUNDS-ENGINE**: non-power-of-two bitwise masks requiring multi-interval SMT reasoning, dynamic variable bitmask range propagation, and non-linear bitwise combinations; the native and combined golden rows are macOS arm64 legs, so Linux and Windows host agreement rests on the four-target `ProgramEntry` bindings and the shared Terminal Psi product rather than a replayed run on those hosts.
+Remaining open under **one integer bounds engine**: non-power-of-two bitwise masks requiring multi-interval SMT reasoning, dynamic variable bitmask range propagation, and non-linear bitwise combinations; the native and combined golden rows are macOS arm64 legs, so Linux and Windows host agreement rests on the four-target `ProgramEntry` bindings and the shared Terminal Psi product rather than a replayed run on those hosts.
 
 ## Build-owned target-body migration
 

@@ -57,7 +57,7 @@ in `call_result`, `other_state` and `other_machine`).
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `scalar range contracts` ([`TASKS.md`](../../../../../TASKS.md)): machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls. The prior `TERMINAL-INTEGER-ARITHMETIC-INTERVALS` name appears in no revision of the board. This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy realization.
+- **Parent outcome:** `scalar range contracts` ([`TASKS.md`](../../../../../TASKS.md)): machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls. The prior `terminal integer arithmetic intervals` name appears in no revision of the board. This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy realization.
 - **Requirement established:** End-to-end nine-place 8-bit unsigned (`u8`) bounded saturating addition, sum interval synthesis (`[50, 100]`), consuming exact subtractions (`100 - sum` and `sum - 50`), non-negative range verification, and native realization agreement.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**
