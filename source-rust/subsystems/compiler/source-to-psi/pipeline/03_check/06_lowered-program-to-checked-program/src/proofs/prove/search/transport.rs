@@ -34,6 +34,12 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
+        // After `prove_structural` fails on a `Conjunction`, every conjunct has
+        // already failed `prove_direct` (including `by_transport`), so denoting
+        // the whole conjunction cannot make it provable.
+        if matches!(goal, Proposition::Conjunction(_)) {
+            return None;
+        }
         self.transport_through(goal, false)
             .or_else(|| self.transport_through(goal, true))
             .or_else(|| self.landed_transport(goal, false))
@@ -186,6 +192,13 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         arrivals: bool,
     ) -> Option<ProofNode> {
+        let mode_bit = if arrivals { 2u8 } else { 1u8 };
+        if self
+            .in_transport_at
+            .is_some_and(|(depth, mask)| depth == self.active_goals.len() && (mask & mode_bit) != 0)
+        {
+            return None;
+        }
         if arrivals && self.arrival_equations.is_empty() {
             return None;
         }
@@ -244,13 +257,19 @@ impl<'a> Prover<'a> {
                     // and is not still a compound connective whose parts already
                     // tried transport individually in `prove_structural`.
                     .or_else(|| {
-                        (target != *goal
-                            && !matches!(
+                        if target == *goal
+                            || matches!(
                                 target,
                                 Proposition::Conjunction(_) | Proposition::Disjunction(_)
-                            ))
-                        .then(|| self.prove_direct_subgoal(&target).ok())
-                        .flatten()
+                            )
+                        {
+                            return None;
+                        }
+                        let saved = self.in_transport_at;
+                        self.in_transport_at = Some((self.active_goals.len() + 1, mode_bit));
+                        let res = self.prove_direct_subgoal(&target).ok();
+                        self.in_transport_at = saved;
+                        res
                     })?,
             )
         };

@@ -719,7 +719,7 @@ fn check_prepared_machine(
         });
         decided[index] = Some(verdict);
     }
-    if parallel_obligations.len() >= 64 && activity.has_constant_search_budget() {
+    if parallel_obligations.len() >= 8 && activity.has_constant_search_budget() {
         use rayon::prelude::*;
         let pool = super::knowledge_index::KnowledgeIndexPool::from_index(knowledge);
         let mut results: Vec<_> = parallel_obligations

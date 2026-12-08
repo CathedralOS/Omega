@@ -103,11 +103,13 @@ impl<'a> Storage<'a> {
                     if inventory.descriptors.is_empty() && inventory.unknown_contents.is_empty() {
                         continue;
                     }
-                    if let Some(regions) = terminal_semantics::borrowed_storage::call_write_regions(
-                        self.module,
-                        self.lowered,
-                        operation,
-                    )
+                    if let Some(regions) =
+                        terminal_semantics::borrowed_storage::call_write_regions_indexed(
+                            self.module,
+                            self.lowered,
+                            operation,
+                            self.type_index,
+                        )
                     .map_err(|detail| self.foreign(concerns, &detail))?
                     {
                         if regions.is_empty() {
@@ -296,8 +298,8 @@ impl<'a> Storage<'a> {
                         if is_inline {
                             if let Shape::Typed(backing_type) = self.shape(&place, concerns)?
                                 && let Some(carried) =
-                                    terminal_semantics::borrowed_storage::carried_writable_referents(
-                                        self.types,
+                                    terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
+                                        self.type_index,
                                         backing_type,
                                         StructuralAccess::MutableBorrow,
                                         write.may_upgrade,
@@ -665,8 +667,8 @@ impl<'a> Storage<'a> {
             return Ok(false);
         }
         Ok(
-            terminal_semantics::borrowed_storage::carried_writable_referents(
-                self.types,
+            terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
+                self.type_index,
                 element,
                 StructuralAccess::MutableBorrow,
                 may_upgrade,

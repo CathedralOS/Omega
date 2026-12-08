@@ -659,6 +659,12 @@ pub(crate) struct Prover<'a> {
     /// A split could not start because the obligation's combinations ran
     /// out. The refusal is then a resource diagnostic, not "no proof".
     case_combinations_exhausted: bool,
+    /// Bitmask of `transport_through` modes already applied at `transported_depth`
+    /// so `prove_direct_subgoal(&target)` does not redundantly re-denote `target`.
+    in_transport_at: Option<(usize, u8)>,
+    /// True when an earlier conjunct in a `Conjunction` spent case combinations
+    /// before a later conjunct exhausted the remaining budget.
+    conjunction_spent_combinations: bool,
     /// Whether the current `prove` subgoal (or a branch it spawned) hit
     /// case-combination exhaustion. Unlike the sticky `case_combinations_exhausted`
     /// flag, this is scoped per `prove` frame so an earlier exhausted split does
@@ -1290,6 +1296,8 @@ impl<'a> Prover<'a> {
             case_split: true,
             remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
             case_combinations_exhausted: false,
+            in_transport_at: None,
+            conjunction_spent_combinations: false,
             subgoal_case_exhausted: false,
             active_cuts: Vec::new(),
             initial_active_cuts: 0,
@@ -1673,8 +1681,9 @@ impl<'a> Prover<'a> {
         let refutes_local_premise = matches!(goal, Proposition::Falsehood)
             && !self.assumptions.local.is_empty()
             && !self.refuting;
-        let share_conjunction_split =
-            matches!(goal, Proposition::Conjunction(_)) && self.case_combinations_exhausted;
+        let share_conjunction_split = matches!(goal, Proposition::Conjunction(_))
+            && self.case_combinations_exhausted
+            && self.conjunction_spent_combinations;
         if direct.is_ok()
             || (!self.case_split && !refutes_local_premise)
             || (!share_conjunction_split
