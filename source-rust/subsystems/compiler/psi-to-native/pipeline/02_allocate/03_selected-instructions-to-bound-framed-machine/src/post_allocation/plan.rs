@@ -480,6 +480,51 @@ fn build_instruction(
             byte_offset,
         }),
         Kind::Store64 { slot, byte_offset } => Some(Address::Store64 { slot, byte_offset }),
+        Kind::Load8Frame { slot, byte_offset } => Some(Address::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 1,
+        }),
+        Kind::Load16Frame { slot, byte_offset } => Some(Address::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 2,
+        }),
+        Kind::Load32Frame { slot, byte_offset } => Some(Address::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 4,
+        }),
+        Kind::Load64Frame { slot, byte_offset } => Some(Address::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 8,
+        }),
+        Kind::PackedLoad128Frame { slot, byte_offset } => Some(Address::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 16,
+        }),
+        Kind::Store8Frame { slot, byte_offset } => Some(Address::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 1,
+        }),
+        Kind::Store16Frame { slot, byte_offset } => Some(Address::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 2,
+        }),
+        Kind::Store32Frame { slot, byte_offset } => Some(Address::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 4,
+        }),
+        Kind::PackedStore128Frame { slot, byte_offset } => Some(Address::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 16,
+        }),
         Kind::FrameAddress { slot, byte_offset } => {
             Some(Address::FrameAddress { slot, byte_offset })
         }

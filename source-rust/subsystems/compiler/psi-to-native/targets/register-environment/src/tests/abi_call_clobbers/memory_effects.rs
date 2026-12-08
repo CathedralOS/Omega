@@ -61,6 +61,21 @@ fn selected_memory_rules(
         (keys.load8_indexed, MachineSemanticKind::Load8Indexed),
         (keys.store_packed, MachineSemanticKind::StorePacked),
         (keys.store64, MachineSemanticKind::Store64),
+        (keys.load8_frame, MachineSemanticKind::Load8Frame),
+        (keys.load16_frame, MachineSemanticKind::Load16Frame),
+        (keys.load32_frame, MachineSemanticKind::Load32Frame),
+        (keys.load64_frame, MachineSemanticKind::Load64Frame),
+        (keys.store8_frame, MachineSemanticKind::Store8Frame),
+        (keys.store16_frame, MachineSemanticKind::Store16Frame),
+        (keys.store32_frame, MachineSemanticKind::Store32Frame),
+        (
+            keys.packed_load_128_frame,
+            MachineSemanticKind::PackedLoad128Frame,
+        ),
+        (
+            keys.packed_store_128_frame,
+            MachineSemanticKind::PackedStore128Frame,
+        ),
         (keys.frame_address, MachineSemanticKind::FrameAddress),
     ]
     .into_iter()
@@ -321,12 +336,39 @@ fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
             faulting: true,
             uses_stack_pointer: false,
         },
-        Store64 => MemoryContract {
+        Store64 | Store8Frame | Store16Frame | Store32Frame => MemoryContract {
             accesses: &[Use, Def],
             early_clobbers: &[1],
             reads: &[0],
             writes: &[1],
             memory: MachineMemoryEffect::WriteFrameStorageV1,
+            faulting: true,
+            uses_stack_pointer: true,
+        },
+        PackedStore128Frame => MemoryContract {
+            accesses: &[Use, Def],
+            early_clobbers: &[],
+            reads: &[0],
+            writes: &[1],
+            memory: MachineMemoryEffect::WriteFrameStorageV1,
+            faulting: true,
+            uses_stack_pointer: true,
+        },
+        Load8Frame | Load16Frame | Load32Frame | Load64Frame => MemoryContract {
+            accesses: &[Def],
+            early_clobbers: &[],
+            reads: &[],
+            writes: &[0],
+            memory: MachineMemoryEffect::ReadFrameStorageV1,
+            faulting: true,
+            uses_stack_pointer: true,
+        },
+        PackedLoad128Frame => MemoryContract {
+            accesses: &[Def, Def],
+            early_clobbers: &[],
+            reads: &[],
+            writes: &[0, 1],
+            memory: MachineMemoryEffect::ReadFrameStorageV1,
             faulting: true,
             uses_stack_pointer: true,
         },
@@ -423,6 +465,42 @@ fn expected_encoded_memory(
             stack_pointer,
             byte_count: 8,
         },
+        Store8Frame => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+            stack_pointer,
+            byte_count: 1,
+        },
+        Store16Frame => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+            stack_pointer,
+            byte_count: 2,
+        },
+        Store32Frame => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+            stack_pointer,
+            byte_count: 4,
+        },
+        PackedStore128Frame => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+            stack_pointer,
+            byte_count: 16,
+        },
+        Load8Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count: 1,
+        },
+        Load16Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count: 2,
+        },
+        Load32Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count: 4,
+        },
+        Load64Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count: 8,
+        },
+        PackedLoad128Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count: 16,
+        },
         AddressOffset | FrameAddress => MachineEncodedMemoryEffect::NoneV1,
         other => panic!("{other:?} is not a selected memory rule"),
     }
@@ -466,7 +544,10 @@ fn expected_size(
             StorePacked => resolved(24, 56),
             AddressOffset => resolved(4, 1_032),
             FrameAddress => resolved(4, 2_068),
-            Store64 => resolved(4, 2_072),
+            Store64 | Load8Frame | Load16Frame | Load32Frame | Load64Frame | Store8Frame
+            | Store16Frame | Store32Frame | PackedLoad128Frame | PackedStore128Frame => {
+                resolved(4, 2_072)
+            }
             Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | Load8
             | Load16 | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected memory rule"),
@@ -483,7 +564,11 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         // Both targets select the three scaled-index widths.
         assert_eq!(
             memory_rules.len(),
-            19,
+            if case.target.architecture == Architecture::Aarch64 {
+                28
+            } else {
+                19
+            },
             "{} selects an unexpected memory roster",
             case.convention
         );
@@ -558,7 +643,17 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                 );
                 assert!(operand.tied_to.is_none(), "{key:?}");
                 assert!(operand.fixed_view.is_none(), "{key:?}");
-                assert_eq!(operand.class, integer_class, "{key:?}");
+                let is_vector_operand = position == 0
+                    && matches!(
+                        semantic,
+                        MachineSemanticKind::PackedLoad128Frame
+                            | MachineSemanticKind::PackedStore128Frame
+                    );
+                if is_vector_operand {
+                    assert_ne!(operand.class, integer_class, "{key:?}");
+                } else {
+                    assert_eq!(operand.class, integer_class, "{key:?}");
+                }
             }
 
             assert_eq!(
@@ -713,12 +808,20 @@ fn every_selected_memory_rule_rejects_encoded_memory_forgery_on_every_target() {
                         count_operand: 0,
                     })
                 }
-                MachineEncodedMemoryEffect::WriteFrameStorageV1 { stack_pointer, .. } => {
-                    Some(MachineEncodedMemoryEffect::WriteFrameStorageV1 {
-                        stack_pointer,
-                        byte_count: 4,
-                    })
-                }
+                MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                    stack_pointer,
+                    byte_count,
+                } => Some(MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                    stack_pointer,
+                    byte_count: if byte_count == 4 { 8 } else { 4 },
+                }),
+                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                    stack_pointer,
+                    byte_count,
+                } => Some(MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                    stack_pointer,
+                    byte_count: if byte_count == 4 { 8 } else { 4 },
+                }),
                 _ => None,
             };
             if let Some(drifted) = drifted {

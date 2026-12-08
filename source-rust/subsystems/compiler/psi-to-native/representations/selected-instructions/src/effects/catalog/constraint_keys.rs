@@ -606,6 +606,15 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::BranchIfNonZeroI64 | MachineSemanticKind::BranchIfZeroI64 => {
                 return self.rows.branch_if_zero;
             }
+            MachineSemanticKind::Load8Frame => return self.rows.load8_frame,
+            MachineSemanticKind::Load16Frame => return self.rows.load16_frame,
+            MachineSemanticKind::Load32Frame => return self.rows.load32_frame,
+            MachineSemanticKind::Load64Frame => return self.rows.load64_frame,
+            MachineSemanticKind::Store8Frame => return self.rows.store8_frame,
+            MachineSemanticKind::Store16Frame => return self.rows.store16_frame,
+            MachineSemanticKind::Store32Frame => return self.rows.store32_frame,
+            MachineSemanticKind::PackedLoad128Frame => return self.rows.packed_load_128_frame,
+            MachineSemanticKind::PackedStore128Frame => return self.rows.packed_store_128_frame,
             MachineSemanticKind::CopyFloat64 => return self.rows.copy_float64,
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,

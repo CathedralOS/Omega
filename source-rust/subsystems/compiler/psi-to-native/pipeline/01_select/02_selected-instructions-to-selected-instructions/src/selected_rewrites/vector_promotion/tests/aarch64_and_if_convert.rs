@@ -1581,3 +1581,311 @@ fn licm_caps_cheap_address_offset_hoisting_under_high_gpr_pressure() {
         "AddressOffset must remain in loop body under high GPR pressure"
     );
 }
+#[test]
+fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_aarch64() {
+    use super::make_operands;
+    use register_model::RegisterConstraintKey;
+    use semantic_vocabulary::{OperationId, PlaceId};
+    use std::collections::{HashMap, HashSet};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let vec128 = env
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let u64_ty =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 type"));
+    let u128_ty =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).expect("u128 type"));
+    let slot = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+
+    let make_inst = |id: u32,
+                     kind: SelectedInstructionKind,
+                     key: RegisterConstraintKey,
+                     vregs: &[VirtualRegisterId]| {
+        let row = env.constraint(key).unwrap();
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, vregs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+
+    let insts = vec![
+        // 1. FrameAddress + Store(8) & Store(4) & Load64 & PackedLoad128 & PackedStore128 -> direct frame forms
+        make_inst(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[VirtualRegisterId(3)],
+        ),
+        make_inst(
+            1,
+            SelectedInstructionKind::Store {
+                byte_offset: 8,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[VirtualRegisterId(3), VirtualRegisterId(2)],
+        ),
+        make_inst(
+            2,
+            SelectedInstructionKind::Store {
+                byte_offset: 4,
+                byte_size: 4,
+            },
+            keys.store.unwrap(),
+            &[VirtualRegisterId(3), VirtualRegisterId(2)],
+        ),
+        make_inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            keys.load64.unwrap(),
+            &[VirtualRegisterId(3), VirtualRegisterId(4)],
+        ),
+        make_inst(
+            4,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+            keys.packed_load_128.unwrap(),
+            &[VirtualRegisterId(3), VirtualRegisterId(5)],
+        ),
+        make_inst(
+            5,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 32 },
+            keys.packed_store_128.unwrap(),
+            &[VirtualRegisterId(3), VirtualRegisterId(5)],
+        ),
+        // 2. AddressOffset + Load64 (aligned in-range -> folds; unaligned -> stays; out-of-range -> stays)
+        make_inst(
+            6,
+            SelectedInstructionKind::AddressOffset { byte_offset: 16 },
+            keys.address_offset.unwrap(),
+            &[VirtualRegisterId(0), VirtualRegisterId(6)],
+        ),
+        make_inst(
+            7,
+            SelectedInstructionKind::Load64 { byte_offset: 8 },
+            keys.load64.unwrap(),
+            &[VirtualRegisterId(6), VirtualRegisterId(7)],
+        ),
+        make_inst(
+            8,
+            SelectedInstructionKind::AddressOffset { byte_offset: 3 },
+            keys.address_offset.unwrap(),
+            &[VirtualRegisterId(0), VirtualRegisterId(8)],
+        ),
+        make_inst(
+            9,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            keys.load64.unwrap(),
+            &[VirtualRegisterId(8), VirtualRegisterId(9)],
+        ),
+        make_inst(
+            10,
+            SelectedInstructionKind::AddressOffset { byte_offset: 40000 },
+            keys.address_offset.unwrap(),
+            &[VirtualRegisterId(0), VirtualRegisterId(10)],
+        ),
+        make_inst(
+            11,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            keys.load64.unwrap(),
+            &[VirtualRegisterId(10), VirtualRegisterId(11)],
+        ),
+        // 3. ShiftLeftI64Immediate(2) + WrappingAddI64 + Load32 { byte_offset: 0 } -> Load32Indexed
+        make_inst(
+            12,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+            keys.copy_i64,
+            &[VirtualRegisterId(1), VirtualRegisterId(12)],
+        ),
+        make_inst(
+            13,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(12),
+                VirtualRegisterId(13),
+            ],
+        ),
+        make_inst(
+            14,
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            keys.load32.unwrap(),
+            &[VirtualRegisterId(13), VirtualRegisterId(14)],
+        ),
+        // Combine results so none of the loads are dead
+        make_inst(
+            15,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[
+                VirtualRegisterId(4),
+                VirtualRegisterId(7),
+                VirtualRegisterId(15),
+            ],
+        ),
+        make_inst(
+            16,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[
+                VirtualRegisterId(9),
+                VirtualRegisterId(11),
+                VirtualRegisterId(16),
+            ],
+        ),
+        make_inst(
+            17,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[
+                VirtualRegisterId(15),
+                VirtualRegisterId(16),
+                VirtualRegisterId(17),
+            ],
+        ),
+        make_inst(
+            18,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[
+                VirtualRegisterId(17),
+                VirtualRegisterId(14),
+                VirtualRegisterId(18),
+            ],
+        ),
+        make_inst(
+            19,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[VirtualRegisterId(0), VirtualRegisterId(18)],
+        ),
+    ];
+
+    let vregs: Vec<VirtualRegister> = (0..=18)
+        .map(|id| {
+            let is_vec = id == 5;
+            VirtualRegister {
+                id: VirtualRegisterId(id),
+                scalar_type: if is_vec { u128_ty } else { u64_ty },
+                class: if is_vec { vec128 } else { gpr },
+                origin: if id <= 2 {
+                    VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: id as usize,
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    }
+                } else {
+                    VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(id),
+                        source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                    }
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            }
+        })
+        .collect();
+
+    let mut func = base_function(
+        vec![selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 64,
+            alignment: 16,
+        }],
+        vregs,
+        insts,
+        SelectedInstructionId(20),
+        keys.return_unit,
+    );
+
+    let multi_def = super::collect_multi_def_vregs(&func);
+    let folded = super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut func, &env, &keys, gpr, &multi_def,
+    );
+    assert!(folded, "expected addressing modes to fold");
+
+    let slot_sizes: HashMap<LocalStorageSlotId, usize> = [(slot, 64)].into_iter().collect();
+    let empty_non_escaping = HashSet::new();
+    let empty_edge_reads = HashMap::new();
+    let empty_folded = HashSet::new();
+    let post_multi_def = super::collect_multi_def_vregs(&func);
+    super::dce_and_copy_prop(
+        &mut func,
+        &slot_sizes,
+        &empty_non_escaping,
+        &empty_edge_reads,
+        &post_multi_def,
+        &empty_folded,
+    );
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+
+    // FrameAddress must be completely eliminated by DCE after folding!
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::FrameAddress { .. })),
+        "dead FrameAddress must vanish after folding: {kinds:?}"
+    );
+    assert!(kinds.contains(&SelectedInstructionKind::Store64 {
+        slot: FrameStorageSlotId::Local(slot),
+        byte_offset: 8,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::Store32Frame {
+        slot: FrameStorageSlotId::Local(slot),
+        byte_offset: 4,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::Load64Frame {
+        slot: FrameStorageSlotId::Local(slot),
+        byte_offset: 8,
+    }));
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedLoad128Frame {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset: 16,
+        })
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedStore128Frame {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset: 32,
+        })
+    );
+
+    // Aligned in-range AddressOffset(16) + Load64(8) folded into Load64(24) and dead AddressOffset(16) removed.
+    assert!(kinds.contains(&SelectedInstructionKind::Load64 { byte_offset: 24 }));
+    assert!(!kinds.contains(&SelectedInstructionKind::AddressOffset { byte_offset: 16 }));
+    // Unaligned (3) and out-of-range (40000) AddressOffsets stay unfolded safely.
+    assert!(kinds.contains(&SelectedInstructionKind::AddressOffset { byte_offset: 3 }));
+    assert!(kinds.contains(&SelectedInstructionKind::AddressOffset { byte_offset: 40000 }));
+
+    // ShiftLeft(2) + WrappingAdd + Load32(0) folded into Load32Indexed and dead ShiftLeft removed.
+    assert!(kinds.contains(&SelectedInstructionKind::Load32Indexed));
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::ShiftLeftI64Immediate { .. })),
+        "dead ShiftLeftI64Immediate must vanish after folding to Load32Indexed: {kinds:?}"
+    );
+}

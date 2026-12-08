@@ -88,6 +88,15 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
             | Kind::Load32 { .. }
             | Kind::Load64 { .. }
             | Kind::Store64 { .. }
+            | Kind::Load8Frame { .. }
+            | Kind::Load16Frame { .. }
+            | Kind::Load32Frame { .. }
+            | Kind::Load64Frame { .. }
+            | Kind::Store8Frame { .. }
+            | Kind::Store16Frame { .. }
+            | Kind::Store32Frame { .. }
+            | Kind::PackedLoad128Frame { .. }
+            | Kind::PackedStore128Frame { .. }
             | Kind::AtomicAccess { .. }
             | Kind::ReturnUnit
             | Kind::ReturnScalar

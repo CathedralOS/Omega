@@ -322,10 +322,20 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::LoadPacked5
         | MachineSemanticKind::LoadPacked6
         | MachineSemanticKind::LoadPacked7 => crate::MachineMemoryEffect::ReadPointerV1,
-        MachineSemanticKind::Store64 | MachineSemanticKind::SaveFloatingControl => {
+        MachineSemanticKind::Store64
+        | MachineSemanticKind::Store8Frame
+        | MachineSemanticKind::Store16Frame
+        | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::PackedStore128Frame
+        | MachineSemanticKind::SaveFloatingControl => {
             crate::MachineMemoryEffect::WriteFrameStorageV1
         }
-        MachineSemanticKind::RestoreFloatingControl => ReadFrameStorageV1,
+        MachineSemanticKind::Load8Frame
+        | MachineSemanticKind::Load16Frame
+        | MachineSemanticKind::Load32Frame
+        | MachineSemanticKind::Load64Frame
+        | MachineSemanticKind::PackedLoad128Frame
+        | MachineSemanticKind::RestoreFloatingControl => ReadFrameStorageV1,
         MachineSemanticKind::Store | MachineSemanticKind::StorePacked => WritePointerV1,
         _ => crate::MachineMemoryEffect::NoneV1,
     };
@@ -524,6 +534,15 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Store
         | MachineSemanticKind::StorePacked
         | MachineSemanticKind::Store64
+        | MachineSemanticKind::Load8Frame
+        | MachineSemanticKind::Load16Frame
+        | MachineSemanticKind::Load32Frame
+        | MachineSemanticKind::Load64Frame
+        | MachineSemanticKind::Store8Frame
+        | MachineSemanticKind::Store16Frame
+        | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::PackedLoad128Frame
+        | MachineSemanticKind::PackedStore128Frame
         | MachineSemanticKind::SaveFloatingControl
         | MachineSemanticKind::RestoreFloatingControl => MayArchitecturalFaultV1,
         _ => crate::MachineTrapBehavior::NeverV1,

@@ -2952,3 +2952,177 @@ fn encodes_sqshrun_pair_and_unary_and_rejects_out_of_range_counts() {
         assert_eq!(&fused_out[8..], &expected_scalar(edge_hi, 5));
     }
 }
+
+#[test]
+fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits() {
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, MachineAlternativeFamily as Fam,
+        MachineAlternativeKey, SelectedInstructionKind as Kind,
+    };
+
+    let physical = crate::validated_aarch64_physical_register_model();
+    let x0 = physical.model().view_named("x0").expect("x0").id;
+    let x1 = physical.model().view_named("x1").expect("x1").id;
+    let q0 = physical.model().view_named("q0").expect("q0").id;
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+        operation: OperationId::new(104).unwrap(),
+        place: PlaceId::new(102).unwrap(),
+    });
+
+    // Aligned in-range offsets: single 4-byte [sp, #imm] word with Rn = 31 (sp).
+    let cases = [
+        (
+            Kind::Load8Frame {
+                slot,
+                byte_offset: 13,
+            },
+            Fam::Load8Frame,
+            vec![x0],
+            13_u32,
+            0x3940_0000_u32 | (13 << 10) | (31 << 5),
+        ),
+        (
+            Kind::Load16Frame {
+                slot,
+                byte_offset: 14,
+            },
+            Fam::Load16Frame,
+            vec![x0],
+            14,
+            0x7940_0000_u32 | ((14 / 2) << 10) | (31 << 5),
+        ),
+        (
+            Kind::Load32Frame {
+                slot,
+                byte_offset: 28,
+            },
+            Fam::Load32Frame,
+            vec![x0],
+            28,
+            0xb940_0000_u32 | ((28 / 4) << 10) | (31 << 5),
+        ),
+        (
+            Kind::Load64Frame {
+                slot,
+                byte_offset: 64,
+            },
+            Fam::Load64Frame,
+            vec![x0],
+            64,
+            0xf940_0000_u32 | ((64 / 8) << 10) | (31 << 5),
+        ),
+        (
+            Kind::Store8Frame {
+                slot,
+                byte_offset: 9,
+            },
+            Fam::Store8Frame,
+            vec![x0, x1],
+            9,
+            0x3900_0000_u32 | (9 << 10) | (31 << 5),
+        ),
+        (
+            Kind::Store16Frame {
+                slot,
+                byte_offset: 18,
+            },
+            Fam::Store16Frame,
+            vec![x0, x1],
+            18,
+            0x7900_0000_u32 | ((18 / 2) << 10) | (31 << 5),
+        ),
+        (
+            Kind::Store32Frame {
+                slot,
+                byte_offset: 36,
+            },
+            Fam::Store32Frame,
+            vec![x0, x1],
+            36,
+            0xb900_0000_u32 | ((36 / 4) << 10) | (31 << 5),
+        ),
+        (
+            Kind::PackedLoad128Frame {
+                slot,
+                byte_offset: 48,
+            },
+            Fam::PackedLoad128Frame,
+            vec![q0, x1],
+            48,
+            0x3dc0_0000_u32 | ((48 / 16) << 10) | (31 << 5),
+        ),
+        (
+            Kind::PackedStore128Frame {
+                slot,
+                byte_offset: 64,
+            },
+            Fam::PackedStore128Frame,
+            vec![q0, x1],
+            64,
+            0x3d80_0000_u32 | ((64 / 16) << 10) | (31 << 5),
+        ),
+    ];
+
+    for (kind, family, ops, disp, expected_word) in cases {
+        let alt = MachineAlternativeKey { family, variant: 0 };
+        let encoded = crate::encode_aarch64_selected_frame_form(physical, kind, alt, &ops, disp, 1)
+            .expect("encode frame load/store");
+        assert_eq!(
+            encoded.bytes,
+            expected_word.to_le_bytes().to_vec(),
+            "single [sp, #{disp}] word expected for {kind:?}"
+        );
+        crate::validate_aarch64_selected_frame_form(
+            physical,
+            kind,
+            alt,
+            &ops,
+            disp,
+            1,
+            &encoded.bytes,
+        )
+        .expect("validate frame load/store");
+    }
+
+    // Unaligned within 0..=255 uses single 4-byte unscaled ldur/stur [sp, #imm].
+    let unaligned = crate::encode_aarch64_selected_frame_form(
+        physical,
+        Kind::Load64Frame {
+            slot,
+            byte_offset: 5,
+        },
+        MachineAlternativeKey {
+            family: Fam::Load64Frame,
+            variant: 0,
+        },
+        &[x0],
+        5,
+        1,
+    )
+    .expect("unaligned ldur");
+    assert_eq!(
+        unaligned.bytes,
+        (0xf840_0000_u32 | (5 << 12) | (31 << 5))
+            .to_le_bytes()
+            .to_vec()
+    );
+
+    // Out-of-range aligned (> 4095 * 8) uses 2-word page-step + scaled ldr [x0, #rem].
+    let large_disp = 4096 * 8;
+    let large = crate::encode_aarch64_selected_frame_form(
+        physical,
+        Kind::Load64Frame {
+            slot,
+            byte_offset: large_disp,
+        },
+        MachineAlternativeKey {
+            family: Fam::Load64Frame,
+            variant: 0,
+        },
+        &[x0],
+        large_disp,
+        1,
+    )
+    .expect("large disp load64_frame");
+    assert_eq!(large.bytes.len(), 8);
+}

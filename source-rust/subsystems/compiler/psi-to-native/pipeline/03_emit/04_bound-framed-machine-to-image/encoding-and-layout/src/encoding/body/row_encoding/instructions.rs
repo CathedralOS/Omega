@@ -70,6 +70,15 @@ pub(super) fn encode_address_routed(
                         kind,
                         SelectedInstructionKind::FrameAddress { .. }
                             | SelectedInstructionKind::Store64 { .. }
+                            | SelectedInstructionKind::Load8Frame { .. }
+                            | SelectedInstructionKind::Load16Frame { .. }
+                            | SelectedInstructionKind::Load32Frame { .. }
+                            | SelectedInstructionKind::Load64Frame { .. }
+                            | SelectedInstructionKind::Store8Frame { .. }
+                            | SelectedInstructionKind::Store16Frame { .. }
+                            | SelectedInstructionKind::Store32Frame { .. }
+                            | SelectedInstructionKind::PackedLoad128Frame { .. }
+                            | SelectedInstructionKind::PackedStore128Frame { .. }
                     ) =>
                 {
                     encode_aarch64_selected_frame_form(

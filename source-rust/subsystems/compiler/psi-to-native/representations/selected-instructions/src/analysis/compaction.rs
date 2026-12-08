@@ -38,6 +38,42 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
                     slot: FrameStorageSlotId::Local(s),
                     ..
                 }
+                | SelectedInstructionKind::Load8Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Load16Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Load32Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Load64Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Store8Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Store16Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Store32Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::PackedLoad128Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
                 | SelectedInstructionKind::HostedReadByte { slot: s }
                 | SelectedInstructionKind::HostedWriteByteI32 { slot: s }
                 | SelectedInstructionKind::SaveFloatingControl { slot: s }

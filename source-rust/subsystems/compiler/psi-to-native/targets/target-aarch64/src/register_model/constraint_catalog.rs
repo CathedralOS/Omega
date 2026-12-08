@@ -1837,6 +1837,48 @@ pub fn aarch64_register_constraint_catalog(
             store_address,
         ],
     ));
+    for key in [
+        crate::AARCH64_LOAD8_FRAME,
+        crate::AARCH64_LOAD16_FRAME,
+        crate::AARCH64_LOAD32_FRAME,
+        crate::AARCH64_LOAD64_FRAME,
+    ] {
+        constraints.push(sp_use_row(
+            RegisterConstraintId(0),
+            key,
+            vec![allocatable(0, RegisterOperandAccess::Def, GPR64)],
+        ));
+    }
+    for key in [
+        crate::AARCH64_STORE8_FRAME,
+        crate::AARCH64_STORE16_FRAME,
+        crate::AARCH64_STORE32_FRAME,
+    ] {
+        constraints.push(sp_use_row(
+            RegisterConstraintId(0),
+            key,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, GPR64),
+                store_address,
+            ],
+        ));
+    }
+    constraints.push(sp_use_row(
+        RegisterConstraintId(0),
+        crate::AARCH64_PACKED_LOAD_128_FRAME,
+        vec![
+            allocatable(0, RegisterOperandAccess::Def, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, GPR64),
+        ],
+    ));
+    constraints.push(sp_use_row(
+        RegisterConstraintId(0),
+        crate::AARCH64_PACKED_STORE_128_FRAME,
+        vec![
+            allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+            allocatable(1, RegisterOperandAccess::Def, GPR64),
+        ],
+    ));
     constraints.push(sp_use_row(
         RegisterConstraintId(0),
         AARCH64_FRAME_ADDRESS,

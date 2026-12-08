@@ -590,6 +590,19 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::Load16Indexed => MachineSemanticKind::Load16Indexed,
         SelectedInstructionKind::Load32Indexed => MachineSemanticKind::Load32Indexed,
         SelectedInstructionKind::Load64Indexed => MachineSemanticKind::Load64Indexed,
+        SelectedInstructionKind::Load8Frame { .. } => MachineSemanticKind::Load8Frame,
+        SelectedInstructionKind::Load16Frame { .. } => MachineSemanticKind::Load16Frame,
+        SelectedInstructionKind::Load32Frame { .. } => MachineSemanticKind::Load32Frame,
+        SelectedInstructionKind::Load64Frame { .. } => MachineSemanticKind::Load64Frame,
+        SelectedInstructionKind::Store8Frame { .. } => MachineSemanticKind::Store8Frame,
+        SelectedInstructionKind::Store16Frame { .. } => MachineSemanticKind::Store16Frame,
+        SelectedInstructionKind::Store32Frame { .. } => MachineSemanticKind::Store32Frame,
+        SelectedInstructionKind::PackedLoad128Frame { .. } => {
+            MachineSemanticKind::PackedLoad128Frame
+        }
+        SelectedInstructionKind::PackedStore128Frame { .. } => {
+            MachineSemanticKind::PackedStore128Frame
+        }
         SelectedInstructionKind::PackedAddI16x8 => MachineSemanticKind::PackedAddI16x8,
         SelectedInstructionKind::PackedSubI16x8 => MachineSemanticKind::PackedSubI16x8,
         SelectedInstructionKind::PackedShuffleI16x8 { .. } => {

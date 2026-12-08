@@ -22,6 +22,11 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | Load16 { .. }
         | Load32 { .. }
         | Load64 { .. }
+        | Load8Frame { .. }
+        | Load16Frame { .. }
+        | Load32Frame { .. }
+        | Load64Frame { .. }
+        | PackedLoad128Frame { .. }
         | Load8Indexed
         | Load16Indexed
         | Load32Indexed

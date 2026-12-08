@@ -1296,7 +1296,11 @@ fn negative_escape_preserves_slot_when_address_reaches_call_or_unknown_read() {
     // and commits PackedStore128 instead of keeping deferred/BlockParameter state.
     assert_eq!(rewritten.plan.functions[0].local_storage_slots.len(), 1);
     assert!(
-        b0_kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }),
+        b0_kinds.iter().any(|k| matches!(
+            k,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+                | SelectedInstructionKind::PackedStore128Frame { byte_offset: 0, .. }
+        )),
         "kinds={b0_kinds:?}"
     );
     assert!(

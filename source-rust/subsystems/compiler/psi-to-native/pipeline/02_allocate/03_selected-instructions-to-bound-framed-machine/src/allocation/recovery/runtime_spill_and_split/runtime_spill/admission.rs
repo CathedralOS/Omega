@@ -41,10 +41,10 @@ pub(crate) fn fresh(next: &mut u32) -> Result<u32, RuntimeSpillError> {
 }
 
 pub(crate) struct Reload {
-    pub address_register: VirtualRegister,
+    pub address_register: Option<VirtualRegister>,
     pub carrier_register: Option<VirtualRegister>,
     pub reload_register: VirtualRegister,
-    pub address: SelectedInstruction,
+    pub address: Option<SelectedInstruction>,
     pub load: SelectedInstruction,
     pub convert: Option<SelectedInstruction>,
 }
@@ -53,14 +53,14 @@ impl Reload {
     pub(crate) fn into_streams(self) -> (Vec<VirtualRegister>, Vec<SelectedInstruction>) {
         (
             [
-                Some(self.address_register),
+                self.address_register,
                 self.carrier_register,
                 Some(self.reload_register),
             ]
             .into_iter()
             .flatten()
             .collect(),
-            [Some(self.address), Some(self.load), self.convert]
+            [self.address, Some(self.load), self.convert]
                 .into_iter()
                 .flatten()
                 .collect(),
@@ -76,14 +76,23 @@ pub(crate) fn reload(
     next_register: &mut u32,
 ) -> Result<Reload, RuntimeSpillError> {
     let conversion = admitted.bits_conversion;
-    let address_instruction = SelectedInstructionId(fresh(next_instruction)?);
+    let direct_frame_load = admitted.width == SpillWidth::Word && admitted.load.operands.len() == 1;
+    let address_instruction = if direct_frame_load {
+        None
+    } else {
+        Some(SelectedInstructionId(fresh(next_instruction)?))
+    };
     let load_instruction = SelectedInstructionId(fresh(next_instruction)?);
     let convert_instruction = if conversion.is_some() {
         Some(SelectedInstructionId(fresh(next_instruction)?))
     } else {
         None
     };
-    let address_register = VirtualRegisterId(fresh(next_register)?);
+    let address_register = if direct_frame_load {
+        None
+    } else {
+        Some(VirtualRegisterId(fresh(next_register)?))
+    };
     let carrier_id = if conversion.is_some() {
         Some(VirtualRegisterId(fresh(next_register)?))
     } else {
@@ -92,23 +101,51 @@ pub(crate) fn reload(
     let reload_register = VirtualRegisterId(fresh(next_register)?);
     let loaded = carrier_id.unwrap_or(reload_register);
     let restating = convert_instruction.unwrap_or(load_instruction);
-    // Both load rows define their result as operand 1.
-    let loaded_operand = admitted.load.operands[1].operand;
+    let loaded_operand = if direct_frame_load {
+        admitted.load.operands[0].operand
+    } else {
+        admitted.load.operands[1].operand
+    };
     let restated_operand = conversion.map_or(loaded_operand, |conversion| {
         conversion.from_bits.operands[1].operand
     });
+    let (load_kind, load_vregs): (SelectedInstructionKind, Vec<VirtualRegisterId>) =
+        if direct_frame_load {
+            (
+                SelectedInstructionKind::Load64Frame {
+                    slot: frame(slot),
+                    byte_offset: 0,
+                },
+                vec![loaded],
+            )
+        } else {
+            let addr_reg = address_register.expect("non-direct reload allocates address register");
+            (
+                match admitted.width {
+                    SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    SpillWidth::Packed128 => {
+                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
+                    }
+                    SpillWidth::Packed256 => {
+                        SelectedInstructionKind::PackedLoad256 { byte_offset: 0 }
+                    }
+                },
+                vec![addr_reg, loaded],
+            )
+        };
     Ok(Reload {
-        address_register: VirtualRegister {
-            id: address_register,
+        address_register: address_register.map(|id| VirtualRegister {
+            id,
             scalar_type: admitted.address_scalar_type,
             class: admitted.carrier_class,
             origin: VirtualRegisterOrigin::SpillAddress {
-                instruction: address_instruction,
+                instruction: address_instruction
+                    .expect("non-direct reload allocates address instruction"),
                 register,
             },
             definition_site: None,
             entry_fixed_view: None,
-        },
+        }),
         carrier_register: carrier_id.map(|id| VirtualRegister {
             id,
             scalar_type: admitted.address_scalar_type,
@@ -125,24 +162,22 @@ pub(crate) fn reload(
             definition_site: admitted.victim.definition_site,
             entry_fixed_view: None,
         },
-        address: crate::allocation::rewrites::instruction(
-            address_instruction,
-            SelectedInstructionKind::FrameAddress {
-                slot: frame(slot),
-                byte_offset: 0,
-            },
-            admitted.address,
-            &[address_register],
-        ),
+        address: address_instruction.map(|inst_id| {
+            crate::allocation::rewrites::instruction(
+                inst_id,
+                SelectedInstructionKind::FrameAddress {
+                    slot: frame(slot),
+                    byte_offset: 0,
+                },
+                admitted.address,
+                &[address_register.expect("non-direct reload allocates address register")],
+            )
+        }),
         load: crate::allocation::rewrites::instruction(
             load_instruction,
-            match admitted.width {
-                SpillWidth::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
-                SpillWidth::Packed128 => SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                SpillWidth::Packed256 => SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            },
+            load_kind,
             admitted.load,
-            &[address_register, loaded],
+            &load_vregs,
         ),
         convert: conversion.map(|conversion| {
             crate::allocation::rewrites::instruction(

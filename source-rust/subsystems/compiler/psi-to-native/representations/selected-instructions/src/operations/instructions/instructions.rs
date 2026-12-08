@@ -638,6 +638,42 @@ pub enum SelectedInstructionKind {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
     },
+    Load8Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    Load16Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    Load32Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    Load64Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    Store8Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    Store16Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    Store32Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedLoad128Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
+    PackedStore128Frame {
+        slot: crate::FrameStorageSlotId,
+        byte_offset: u32,
+    },
     FrameAddress {
         slot: crate::FrameStorageSlotId,
         byte_offset: u32,
@@ -1196,6 +1232,15 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Store { .. }
             | $crate::SelectedInstructionKind::AddressOffset { .. }
             | $crate::SelectedInstructionKind::Store64 { .. }
+            | $crate::SelectedInstructionKind::Load8Frame { .. }
+            | $crate::SelectedInstructionKind::Load16Frame { .. }
+            | $crate::SelectedInstructionKind::Load32Frame { .. }
+            | $crate::SelectedInstructionKind::Load64Frame { .. }
+            | $crate::SelectedInstructionKind::Store8Frame { .. }
+            | $crate::SelectedInstructionKind::Store16Frame { .. }
+            | $crate::SelectedInstructionKind::Store32Frame { .. }
+            | $crate::SelectedInstructionKind::PackedLoad128Frame { .. }
+            | $crate::SelectedInstructionKind::PackedStore128Frame { .. }
             | $crate::SelectedInstructionKind::HostedExitProcessI32
             | $crate::SelectedInstructionKind::HostedReadByte { .. }
             | $crate::SelectedInstructionKind::SaveFloatingControl { .. }
