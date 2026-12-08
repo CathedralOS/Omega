@@ -283,14 +283,15 @@ Both runs produced a refusal coordinate and zero tape bytes.
 
 ## Verify the Omega self-rebuild
 
-The full v1 request above has 2,082,125 bytes in its source buffer. The
-current [construction reader](../../../source/application/construction/input_reader.omg)
-refuses buffers above 131,072 bytes with exit 252. The [construction entry](../../../source/application/construction/main.omg)
-passes the selected entry file's interval to the Alpha compiler. Rebuilding
-the full package therefore requires both storage for its source and compilation
-across its unit boundaries. The [single-file self-rebuild](../../../source/application/construction/tests/alpha_self_rebuild.py)
-exercises three generations using `alpha_compiler.omg` and its authored Build.
-It fits the smaller input profile. The gate below uses the full frozen request.
+The [construction reader](../../../source/application/construction/input_reader.omg)
+streams and compacts the full multi-megabyte version-two construction packet,
+retaining all authored application units and dropping unreferenced library units
+before handing the compacted closure to the Alpha compiler in
+[main.omg](../../../source/application/construction/main.omg). The
+[self-rebuild test](../../../source/application/construction/tests/alpha_self_rebuild.py)
+exercises single-file, 6-unit, and full un-stubbed `product.bin` fixed points;
+the gate below runs the complete `D -> omega-1 -> omega-2 == omega-3` chain
+from the frozen repository commit.
 
 From the checkout that supplied `product.bin`, run the seed-built Epsilon
 constructor on the complete construction application. Supply a fresh output
@@ -301,6 +302,7 @@ Both subsequent compilations receive the same frozen bytes.
 
 ```sh
 python3 tests/bootstrap/independent/whole_rebuild.py \
+    --deployment-revision "$revision" \
     "$work/product.bin" "$work/omega" "$work/self-rebuild"
 ```
 
@@ -318,6 +320,36 @@ the preceding seed-construction record to establish its origin. To reuse a
 completed first generation, add `--reuse-tape PATH` and supply the matching
 `product.result.json` from `construct.py --epsilon-compiler` beside the input.
 A refusal leaves the recorded stages available for inspection.
+
+On macOS ARM64 (`Darwin arm64`, `alpha_arm64_macos` seed) at product revision
+`2e7be68b84d7bbcb42fd0db6b4cbc0078fb7dfb4`, `whole_rebuild.py --deployment-revision`
+verified the complete `D -> omega-1 -> omega-2 == omega-3` self-rebuild
+(`"verified": true`) on the 279-unit, 4-Build, 2,878,315-byte `product.bin`
+(SHA-256 `c2cc94dcda2dda1841cd0f4e7bb879e8038463d7d5d38f1b1342d3e4d171a929`,
+independently verified against Git by `deployment_origins.py`):
+
+- Native `omega.macho` (`116,997,104` bytes ad-hoc signed, SHA-256
+  `a9ab4e9099666d84341af07ab79bac00c5e18b5457bd5502699e7cabaebc1c72`; unsigned
+  `116,768,768` bytes, `dd6a6e39dede5baf0653af3be43fda3b579447954f2ae0d6ac779c968271c9ea`)
+  rejected a 1-byte-truncated input with `0003000000` and compiled the exact
+  `product.bin` into a 401,342-byte `omega-1.tape` (SHA-256
+  `cb2bfb4a6a2b57be9123ed803a1a2dd28bf202626043b83b4a016fab5d51e9ad`) in
+  3,459.61s.
+- Stamped onto `alpha_arm64_macos`, `omega-1` compiled the same frozen
+  `product.bin` in 3.58s into a 374,265-byte `omega-2.tape` (SHA-256
+  `3248cc76a4c0caceb6a569f7cba9a526d84aa99732fe997d06ce7ae5a02a96f0`).
+- Stamped onto `alpha_arm64_macos`, `omega-2` compiled the same frozen
+  `product.bin` in 3.07s into `omega-3.tape`, reproducing the exact same
+  374,265 bytes and SHA-256 `3248cc76a4c0caceb6a569f7cba9a526d84aa99732fe997d06ce7ae5a02a96f0`.
+- Both `omega-1` and `omega-2` passed all fresh controls (`42`, `43`, trailing
+  byte -> 253 with 0 bytes, wrong return type -> 249 with 0 bytes); `omega-2`
+  also passed all 16 `authored_build_sources.py` cases (matching Psi) and all
+  6 `alpha_self_rebuild.py` provider/domain cases.
+- Trust assumptions and limits: accelerated native macOS ARM64 compiled route
+  (`epsilon-compiler-p2` -> `delta` -> `live1` + ad-hoc `codesign` + host
+  Python framing) building the Alpha construction application; offline
+  interpreted cold reconstruction and full hosted CLI self-hosting remain open.
+  [macOS ARM64 observations](../../../wiki/development/bootstrap/macos-arm64.md)
 
 ## Parser storage for the 305-unit compiler
 
