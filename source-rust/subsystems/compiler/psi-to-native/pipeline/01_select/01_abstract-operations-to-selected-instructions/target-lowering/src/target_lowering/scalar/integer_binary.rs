@@ -1,5 +1,5 @@
 use super::{KnownInteger, KnownScalar};
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::{IntegerArithmetic, IntegerArithmeticOperator, IntegerOverflowPolicy};
 use semantic_vocabulary::{IntegerType, IntegerValue, ValueId};
@@ -66,51 +66,15 @@ pub(crate) fn lower_integer_binary(
 
 impl IntegerBinaryKind {
     fn mismatch(self, result: ValueId) -> LoweringError {
-        use IntegerArithmeticOperator as Operator;
-        use IntegerOverflowPolicy as Policy;
-        let arithmetic = match self {
+        let operation = match self {
             Self::BitwiseAnd | Self::BitwiseOr | Self::BitwiseXor => {
-                return LoweringError::IntegerBitwiseOperandTypeMismatch(result);
+                IntegerOperandMismatchKind::Bitwise
             }
-            Self::Arithmetic(arithmetic) => arithmetic,
+            Self::Arithmetic(arithmetic) => IntegerOperandMismatchKind::Arithmetic(arithmetic),
         };
-        match (arithmetic.policy(), arithmetic.operator()) {
-            (Policy::Wrapping | Policy::Exact, Operator::Add) => {
-                LoweringError::WrappingAddOperandTypeMismatch(result)
-            }
-            (Policy::Saturating, Operator::Add) => {
-                LoweringError::SaturatingAddOperandTypeMismatch(result)
-            }
-            (Policy::Wrapping | Policy::Exact, Operator::Subtract) => {
-                LoweringError::WrappingSubtractOperandTypeMismatch(result)
-            }
-            (Policy::Saturating, Operator::Subtract) => {
-                LoweringError::SaturatingSubtractOperandTypeMismatch(result)
-            }
-            (Policy::Wrapping | Policy::Exact, Operator::Multiply) => {
-                LoweringError::WrappingMultiplyOperandTypeMismatch(result)
-            }
-            (Policy::Saturating, Operator::Multiply) => {
-                LoweringError::SaturatingMultiplyOperandTypeMismatch(result)
-            }
-            (Policy::Exact, Operator::Divide) => {
-                LoweringError::ExactDivideOperandTypeMismatch(result)
-            }
-            (Policy::Exact, Operator::Remainder) => {
-                LoweringError::ExactRemainderOperandTypeMismatch(result)
-            }
-            (Policy::Wrapping, Operator::Divide) => {
-                LoweringError::WrappingDivideOperandTypeMismatch(result)
-            }
-            (Policy::Wrapping, Operator::Remainder) => {
-                LoweringError::WrappingRemainderOperandTypeMismatch(result)
-            }
-            (Policy::Saturating, Operator::Divide) => {
-                LoweringError::SaturatingDivideOperandTypeMismatch(result)
-            }
-            (Policy::Saturating, Operator::Remainder) => {
-                LoweringError::SaturatingRemainderOperandTypeMismatch(result)
-            }
+        LoweringError::IntegerOperandTypeMismatch {
+            operation,
+            value: result,
         }
     }
 

@@ -28,7 +28,10 @@ pub(crate) fn lower_integer_widen(
     else {
         return Err(LoweringError::UnsupportedOperationInUnitFunction(machine));
     };
-    let invalid = || LoweringError::IntegerWidenTypeMismatch(*result);
+    let invalid = || LoweringError::IntegerOperandTypeMismatch {
+        operation: crate::target_lowering::IntegerOperandMismatchKind::Widen,
+        value: *result,
+    };
     if nonreturning_boundary
         || types.closed_integer(*source_type).is_none()
         || types.closed_integer(*target_type).is_none()

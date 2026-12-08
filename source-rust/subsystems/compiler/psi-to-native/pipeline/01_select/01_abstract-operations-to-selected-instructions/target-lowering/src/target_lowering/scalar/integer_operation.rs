@@ -1,5 +1,5 @@
 use super::{IntegerBinaryKind, KnownInteger, KnownScalar, lower_integer_binary, lower_shift};
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use crate::target_lowering::scalar::expressions::insert_value;
 use abstract_operations::AbstractOperation;
@@ -64,7 +64,10 @@ pub(crate) fn try_lower_integer_operation(
                     value,
                 }) if operand_type == *scalar_type => value,
                 Some(_) => {
-                    return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                    return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    });
                 }
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
@@ -72,7 +75,10 @@ pub(crate) fn try_lower_integer_operation(
                 KnownInteger::Immediate(value) => KnownInteger::Immediate(
                     scalar_type
                         .bitwise_not(value)
-                        .ok_or(LoweringError::IntegerBitwiseOperandTypeMismatch(*result))?,
+                        .ok_or(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    })?,
                 ),
                 KnownInteger::Runtime(expression) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitwiseNot {
@@ -96,18 +102,27 @@ pub(crate) fn try_lower_integer_operation(
                     value,
                 }) if operand_type == *scalar_type => value,
                 Some(_) => {
-                    return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                    return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    });
                 }
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
                 KnownInteger::Immediate(IntegerValue::Unsigned(bits)) => {
                     let bits = u64::try_from(bits)
-                        .map_err(|_| LoweringError::IntegerBitwiseOperandTypeMismatch(*result))?;
+                        .map_err(|_| LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    })?;
                     if !scalar_type.is_computational()
                         || scalar_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
                     {
-                        return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                        return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    });
                     }
                     let folded = match (scalar_type.bits(), *bit_op) {
                         (Some(64), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
@@ -129,13 +144,19 @@ pub(crate) fn try_lower_integer_operation(
                             u64::from((bits as u32).swap_bytes())
                         }
                         _ => {
-                            return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                            return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    });
                         }
                     };
                     KnownInteger::Immediate(IntegerValue::Unsigned(u128::from(folded)))
                 }
                 KnownInteger::Immediate(_) => {
-                    return Err(LoweringError::IntegerBitwiseOperandTypeMismatch(*result));
+                    return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: IntegerOperandMismatchKind::Bitwise,
+                        value: *result,
+                    });
                 }
                 KnownInteger::Runtime(expression) => {
                     KnownInteger::Runtime(TargetIntegerExpression::BitOp {
@@ -161,14 +182,20 @@ pub(crate) fn try_lower_integer_operation(
                 }) if operand_type == *source_type && source_type.can_widen_to(*target_type) => {
                     value
                 }
-                Some(_) => return Err(LoweringError::IntegerWidenTypeMismatch(*result)),
+                Some(_) => return Err(LoweringError::IntegerOperandTypeMismatch {
+                    operation: IntegerOperandMismatchKind::Widen,
+                    value: *result,
+                }),
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = match operand_value {
                 KnownInteger::Immediate(value) => KnownInteger::Immediate(
                     source_type
                         .widen_value_to(*target_type, value)
-                        .ok_or(LoweringError::IntegerWidenTypeMismatch(*result))?,
+                        .ok_or(LoweringError::IntegerOperandTypeMismatch {
+                    operation: IntegerOperandMismatchKind::Widen,
+                    value: *result,
+                })?,
                 ),
                 KnownInteger::Runtime(expression) => {
                     KnownInteger::Runtime(TargetIntegerExpression::IntegerWiden {
@@ -197,7 +224,10 @@ pub(crate) fn try_lower_integer_operation(
                 {
                     value
                 }
-                Some(_) => return Err(LoweringError::IntegerExactCastTypeMismatch(*result)),
+                Some(_) => return Err(LoweringError::IntegerOperandTypeMismatch {
+                    operation: IntegerOperandMismatchKind::ExactCast,
+                    value: *result,
+                }),
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             let value = KnownInteger::Runtime(TargetIntegerExpression::IntegerExactCast {

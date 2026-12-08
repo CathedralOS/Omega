@@ -1,4 +1,4 @@
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation, AbstractOperationPlan};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
@@ -56,10 +56,11 @@ pub(crate) fn index(
                     _ => continue,
                 };
             let key = (function.machine, invocation_site, *boundary);
-            let invalid = || LoweringError::SelectedBoundaryCallEvidenceMismatch {
+            let invalid = || LoweringError::SelectedBoundaryCall {
                 machine: key.0,
                 operation: key.1,
                 boundary: key.2,
+                kind: SelectedBoundaryCallErrorKind::EvidenceMismatch,
             };
             let installed_call = installed.get(&key);
             let entry_call = input
@@ -107,10 +108,11 @@ pub(crate) fn index(
                 )
                 .is_some()
             {
-                return Err(LoweringError::DuplicateSelectedBoundaryCall {
+                return Err(LoweringError::SelectedBoundaryCall {
                     machine: key.0,
                     operation: key.1,
                     boundary: key.2,
+                    kind: SelectedBoundaryCallErrorKind::Duplicate,
                 });
             }
         }

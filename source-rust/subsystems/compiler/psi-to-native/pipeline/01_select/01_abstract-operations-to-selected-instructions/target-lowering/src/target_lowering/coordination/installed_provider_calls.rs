@@ -1,4 +1,4 @@
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use provider_admission::AdmittedProviderInstallation;
@@ -33,10 +33,11 @@ pub(crate) fn index_installed_provider_calls(
             installed.boundary,
         );
         if installed_by_call.insert(key, installed).is_some() {
-            return Err(LoweringError::DuplicateSelectedBoundaryCall {
+            return Err(LoweringError::SelectedBoundaryCall {
                 machine: key.0,
                 operation: key.1,
                 boundary: key.2,
+                kind: SelectedBoundaryCallErrorKind::Duplicate,
             });
         }
     }
@@ -105,10 +106,11 @@ pub(crate) fn validate_installed_provider_calls(
                 || installed.provider.boundary != key.2
                 || !plan.provider_candidates.contains(&installed.provider)
             {
-                return Err(LoweringError::SelectedBoundaryCallEvidenceMismatch {
+                return Err(LoweringError::SelectedBoundaryCall {
                     machine: key.0,
                     operation: key.1,
                     boundary: key.2,
+                    kind: SelectedBoundaryCallErrorKind::EvidenceMismatch,
                 });
             }
             continue;
@@ -122,10 +124,11 @@ pub(crate) fn validate_installed_provider_calls(
             ..
         }) = boundary_calls.get(key).copied()
         else {
-            return Err(LoweringError::UnknownSelectedBoundaryCall {
+            return Err(LoweringError::SelectedBoundaryCall {
                 machine: key.0,
                 operation: key.1,
                 boundary: key.2,
+                kind: SelectedBoundaryCallErrorKind::Unknown,
             });
         };
         let exact_result = match (result, &installed.result) {
@@ -178,10 +181,11 @@ pub(crate) fn validate_installed_provider_calls(
                 .iter()
                 .any(|candidate| candidate == &installed.provider)
         {
-            return Err(LoweringError::SelectedBoundaryCallEvidenceMismatch {
+            return Err(LoweringError::SelectedBoundaryCall {
                 machine: key.0,
                 operation: key.1,
                 boundary: key.2,
+                kind: SelectedBoundaryCallErrorKind::EvidenceMismatch,
             });
         }
     }
