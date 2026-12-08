@@ -1518,6 +1518,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ImageAddress { .. }
             | SelectedInstructionKind::AddressOffset { .. }
             | SelectedInstructionKind::ByteViewAddress
+            | SelectedInstructionKind::AddShiftedLeftI64 { .. }
             | SelectedInstructionKind::MaterializeI64 { .. }
             | SelectedInstructionKind::CopyI64
             | SelectedInstructionKind::Load8 { .. }
@@ -1818,6 +1819,7 @@ fn flush_merged_terminator_provenance(
 enum PureExpr {
     // Dominator-tree pure integer/address expressions (cleared at calls/clobbers):
     AddI64(VirtualRegisterId, VirtualRegisterId),
+    AddShiftedLeftI64(VirtualRegisterId, VirtualRegisterId, u8),
     AddI64Imm(VirtualRegisterId, u64),
     SubI64(VirtualRegisterId, VirtualRegisterId),
     SubI64Imm(VirtualRegisterId, u64),
@@ -2011,6 +2013,15 @@ fn pure_expr_of(
             let src = resolve(&inst.operands[0])?;
             let dst = def(&inst.operands[1])?;
             Some((PureExpr::ShlImm(src, shift), dst))
+        }
+        SelectedInstructionKind::AddShiftedLeftI64 { shift } => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let base = resolve(&inst.operands[0])?;
+            let index = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            Some((PureExpr::AddShiftedLeftI64(base, index, shift), dst))
         }
         SelectedInstructionKind::ShiftRightU64Immediate { shift } => {
             if inst.operands.len() != 2 {

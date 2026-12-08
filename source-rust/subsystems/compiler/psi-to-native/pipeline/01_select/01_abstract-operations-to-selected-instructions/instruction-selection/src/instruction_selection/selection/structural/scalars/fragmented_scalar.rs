@@ -113,13 +113,64 @@ pub(crate) fn shift(
     if count >= 64 {
         return Err(invalid());
     }
-    let count = constant(builder, row, place, count)?;
+    let output = transport_register(builder, place, 0)?;
     let kind = if left {
-        SelectedInstructionKind::WrappingShiftLeftI64
+        SelectedInstructionKind::ShiftLeftI64Immediate { shift: count as u8 }
     } else {
-        SelectedInstructionKind::WrappingShiftRightU64
+        SelectedInstructionKind::ShiftRightU64Immediate { shift: count as u8 }
     };
-    binary(builder, row, place, kind, input, count)
+    builder.emit(
+        kind,
+        builder.constraints.keys.copy_i64,
+        &[input, output],
+        provenance(row),
+    )?;
+    Ok(output)
+}
+
+pub(crate) fn mask_low_bits(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    place: PlaceId,
+    input: VirtualRegisterId,
+    width: u64,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    if width == 64 {
+        return Ok(input);
+    }
+    let max_mask_width = match builder.environment.target().architecture {
+        target::Architecture::Aarch64 => 63,
+        target::Architecture::X86_64 => 31,
+    };
+    let unary_kind = match width {
+        8 => Some(SelectedInstructionKind::ZeroExtendU8),
+        16 => Some(SelectedInstructionKind::ZeroExtendU16),
+        32 => Some(SelectedInstructionKind::ZeroExtendU32),
+        w if (1..=max_mask_width).contains(&w) => {
+            Some(SelectedInstructionKind::BitwiseAndI64Mask { width: w as u8 })
+        }
+        _ => None,
+    };
+    if let Some(kind) = unary_kind {
+        let output = transport_register(builder, place, 0)?;
+        builder.emit(
+            kind,
+            builder.constraints.keys.copy_i64,
+            &[input, output],
+            provenance(row),
+        )?;
+        return Ok(output);
+    }
+    let mask_bits = mask(width)?;
+    let mask_reg = constant(builder, row, place, mask_bits)?;
+    binary(
+        builder,
+        row,
+        place,
+        SelectedInstructionKind::BitwiseAndI64,
+        input,
+        mask_reg,
+    )
 }
 
 pub(crate) fn mask(width: u64) -> Result<u64, SelectedInstructionError> {
@@ -284,15 +335,7 @@ pub(crate) fn read_register(
             fragment.destination_lsb,
             false,
         )?;
-        let source_mask = constant(builder, row, place, mask(fragment.width)?)?;
-        let payload = binary(
-            builder,
-            row,
-            place,
-            SelectedInstructionKind::BitwiseAndI64,
-            payload,
-            source_mask,
-        )?;
+        let payload = mask_low_bits(builder, row, place, payload, fragment.width)?;
         let payload = shift(builder, row, place, payload, fragment.source_lsb, true)?;
         value = binary(
             builder,

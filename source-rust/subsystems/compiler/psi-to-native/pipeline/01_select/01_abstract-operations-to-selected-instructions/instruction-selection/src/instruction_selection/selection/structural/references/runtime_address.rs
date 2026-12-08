@@ -1,6 +1,6 @@
 use super::super::{
     Builder, IntegerSign, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccessRole, VirtualRegisterId, memory_at_origin, scale_by_stride,
+    SelectedMemoryAccessRole, VirtualRegisterId, add_scaled_stride, memory_at_origin,
     transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
@@ -186,10 +186,11 @@ pub(crate) fn scale_at_site(
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     for index in indices {
         let index_register = index_register(builder, place, byte_offset, index, &provenance)?;
-        let scaled = scale_by_stride(
+        address = add_scaled_stride(
             builder,
             place,
             byte_offset,
+            address,
             index_register,
             u64::from(index.stride),
             provenance.clone(),
@@ -199,18 +200,6 @@ pub(crate) fn scale_at_site(
                     ..provenance.as_data().clone()
                 },
             ),
-        )?;
-        if provenance.as_data().work.is_empty()
-            && let Some(cached) = builder.lookup_indexed_address(address, scaled)
-        {
-            address = cached;
-            continue;
-        }
-        let joined = transport_register(builder, place, byte_offset)?;
-        builder.emit_byte_view_address(
-            address,
-            scaled,
-            joined,
             SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     values: vec![index.operand.value],
@@ -219,8 +208,6 @@ pub(crate) fn scale_at_site(
                 },
             ),
         )?;
-        builder.record_indexed_address(address, scaled, joined);
-        address = joined;
     }
     Ok(address)
 }

@@ -611,6 +611,13 @@ pub enum SelectedInstructionKind {
         byte_offset: u32,
     },
     ByteViewAddress,
+    /// Add a left-shifted 64-bit register to a base register:
+    /// `destination = base.wrapping_add(index << shift)`.
+    /// On AArch64 (`shift` in `1..=63`) this encodes as `add Xd, Xn, Xm, lsl #shift`;
+    /// on x86-64 (`shift` in `1..=3`) as `lea rDst, [rBase + rIdx * (1 << shift)]`.
+    AddShiftedLeftI64 {
+        shift: u8,
+    },
     Load8Indexed,
     Load16Indexed,
     Load32Indexed,

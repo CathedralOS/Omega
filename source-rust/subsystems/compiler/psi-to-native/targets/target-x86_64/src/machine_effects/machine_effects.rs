@@ -206,6 +206,7 @@ fn declaration(
         | Semantic::SwapBytesU32
         | Semantic::BitwiseXorI64
         | Semantic::ByteViewAddress
+        | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64
         | Semantic::ExactAddI64 => {
             vec![always(size(semantic))?]
@@ -513,6 +514,7 @@ fn encoded_effects(
         | Semantic::ShiftRightI64Immediate
         | Semantic::BitwiseAndI64Mask => plain(vec![0], vec![1]),
         Semantic::ByteViewAddress
+        | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64
         | Semantic::ExactAddI64
         | Semantic::PackedFromGpr64Pair
@@ -996,9 +998,10 @@ fn size(semantic: Semantic) -> Size {
         Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
         Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),
         Semantic::LeadingZerosU32 => crate::encoder_resolved(13, Some(16)),
-        Semantic::ByteViewAddress | Semantic::WrappingAddI64 | Semantic::ExactAddI64 => {
-            crate::encoder_resolved(4, Some(5))
-        }
+        Semantic::ByteViewAddress
+        | Semantic::AddShiftedLeftI64
+        | Semantic::WrappingAddI64
+        | Semantic::ExactAddI64 => crate::encoder_resolved(4, Some(5)),
         Semantic::ExactAddI64Immediate => crate::encoder_resolved(4, Some(8)),
         Semantic::ExactSubtractI64Immediate => crate::encoder_resolved(4, Some(8)),
         Semantic::ShiftLeftI64Immediate

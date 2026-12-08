@@ -838,6 +838,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::LeadingZerosU64
             | MachineSemanticKind::LeadingZerosU32 => self.rows.extend_integer_word,
             MachineSemanticKind::ByteViewAddress
+            | MachineSemanticKind::AddShiftedLeftI64
             | MachineSemanticKind::ExactAddI64
             | MachineSemanticKind::WrappingAddI64 => self.rows.add_i64,
             MachineSemanticKind::BitwiseAndI64 => self.rows.subtract_i64,

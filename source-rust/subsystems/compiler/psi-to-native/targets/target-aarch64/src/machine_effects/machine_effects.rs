@@ -820,6 +820,7 @@ fn encoded_effects(
         | S::ExactDivideI64
         | S::ExactRemainderI64
         | S::ByteViewAddress
+        | S::AddShiftedLeftI64
         | S::BitwiseAndI64
         | S::BitwiseOrI64
         | S::BitwiseXorI64

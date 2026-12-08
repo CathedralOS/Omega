@@ -96,6 +96,29 @@ fn append_lea_reg(bytes: &mut Vec<u8>, left: u8, right: u8, dst: u8) {
     }
 }
 
+fn append_lea_scaled(
+    bytes: &mut Vec<u8>,
+    base: u8,
+    index: u8,
+    shift: u8,
+    dst: u8,
+) -> Result<(), Error> {
+    if !(1..=3).contains(&shift) || index == 4 {
+        return Err(Error::EncodedFormMismatch);
+    }
+    let disp0 = base & 7 == 5;
+    bytes.extend([
+        rex64(dst, index, base),
+        0x8d,
+        modrm(u8::from(disp0), dst, 4),
+        (shift << 6) | ((index & 7) << 3) | (base & 7),
+    ]);
+    if disp0 {
+        bytes.push(0);
+    }
+    Ok(())
+}
+
 fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, dst: u8, disp: i32) {
     let d8 = i8::try_from(disp).is_ok();
     let sib = base & 7 == 4;
@@ -501,6 +524,9 @@ pub(crate) fn encode_unchecked(
         Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
             append_lea_reg(&mut bytes, regs[0], regs[1], regs[2]);
         }
+        Kind::AddShiftedLeftI64 { shift } => {
+            append_lea_scaled(&mut bytes, regs[0], regs[1], shift, regs[2])?;
+        }
         Kind::ExactDivideU64 { .. } => {
             require_div_layout(regs)?;
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 6, regs[1])]);
@@ -832,9 +858,10 @@ pub(crate) fn footprint(
         Kind::CompareI64 => (vec![0, 1], vec![], true),
         Kind::ExactDivideU64 { .. } => (vec![0, 1, 3], vec![2], true),
         exact_wrapping_divrem_set_pattern!(..) => (vec![0, 1], vec![2, 3], true),
-        Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
-            (vec![0, 1], vec![2], false)
-        }
+        Kind::ByteViewAddress
+        | Kind::AddShiftedLeftI64 { .. }
+        | Kind::WrappingAddI64
+        | Kind::ExactAddI64 { .. } => (vec![0, 1], vec![2], false),
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
             (vec![], vec![2], true)
         }

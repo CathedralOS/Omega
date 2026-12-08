@@ -30,6 +30,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | FrameAddress { .. }
         | AddressOffset { .. }
         | ByteViewAddress
+        | AddShiftedLeftI64 { .. }
         | CopyI64
         | MaterializeI64 { .. }
         | CompareI64

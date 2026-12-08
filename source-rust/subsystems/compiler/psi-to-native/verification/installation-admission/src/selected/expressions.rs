@@ -388,6 +388,15 @@ impl<'a> Expressions<'a> {
             Kind::Load32 { byte_offset } => self.loaded(row, *byte_offset, 4)?,
             Kind::Load64 { byte_offset } => self.loaded(row, *byte_offset, 8)?,
             Kind::WrappingAddI64 | Kind::ByteViewAddress => self.binary(row, Binary::Add)?,
+            Kind::AddShiftedLeftI64 { shift } if (1..=63).contains(shift) => Expr::binary(
+                Binary::Add,
+                self.input(row, 0)?,
+                Expr::binary(
+                    Binary::Left,
+                    self.input(row, 1)?,
+                    Expr::constant(u64::from(*shift)),
+                ),
+            ),
             Kind::WrappingSubtractI64 => self.binary(row, Binary::Subtract)?,
             Kind::WrappingMultiplyI64 => self.binary(row, Binary::Multiply)?,
             Kind::BitwiseAndI64 => self.binary(row, Binary::And)?,
