@@ -551,6 +551,9 @@ mod tests {
             target::Architecture::X86_64 => vec![0xb8, 42, 0, 0, 0, 0xc3],
             // mov w0, #42 followed by ret
             target::Architecture::Aarch64 => vec![0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6],
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("PE tests only cover x86-64 and AArch64")
+            }
         };
         let size = text.len();
         let mut image = FinalImage::with_capacity(
@@ -631,6 +634,9 @@ mod tests {
                     0x00, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
                 ];
                 (bytes, 8usize, 8usize, 12usize)
+            }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("PE tests only cover x86-64 and AArch64")
             }
         };
         let mut data = vec![0u8; 32];
@@ -752,6 +758,9 @@ mod tests {
                         addend: 0,
                         byte_width: 4,
                     });
+            }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("PE tests only cover x86-64 and AArch64")
             }
         }
         (image, callback_sym, get_factory_sym, factory_sym)
@@ -905,6 +914,9 @@ mod tests {
             let text = match target.architecture {
                 target::Architecture::X86_64 => vec![0xc3],
                 target::Architecture::Aarch64 => vec![0xc0, 0x03, 0x5f, 0xd6],
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                    unreachable!("PE tests only cover x86-64 and AArch64")
+                }
             };
             let text_len = text.len();
             let mut image = FinalImage::with_capacity(

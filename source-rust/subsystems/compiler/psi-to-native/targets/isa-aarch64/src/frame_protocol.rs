@@ -123,12 +123,15 @@ enum SlotTransfer {
 }
 
 fn pairable_registers(first: Register, second: Register) -> bool {
-    // Only pair consecutive registers that both AArch64 signed-offset `stp`/`ldp`
-    // and Windows ARM64 `.xdata` (`save_regp`, `save_fplr`, `save_fregp`) encode
-    // directly within `[sp, #0..=504]`.
+    // Only pair registers that both AArch64 signed-offset `stp`/`ldp` and
+    // Windows ARM64 `.xdata` (`save_regp`, `save_lrpair`, `save_fplr`,
+    // `save_fregp`) encode directly within `[sp, #0..=504]`.
     matches!(
         (first, second),
         (Register::X(a @ 19..=27), Register::X(b)) if b == a + 1
+    ) || matches!(
+        (first, second),
+        (Register::X(a @ 19..=27), Register::X(30)) if (a - 19).is_multiple_of(2)
     ) || matches!((first, second), (Register::X(29), Register::X(30)))
         || matches!(
             (first, second),

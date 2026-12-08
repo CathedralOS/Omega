@@ -12,6 +12,9 @@ fn returning_image_for(target: NativeTarget) -> FinalImage {
     let text = match target.architecture {
         target::Architecture::X86_64 => vec![0xb8, 42, 0, 0, 0, 0xc3],
         target::Architecture::Aarch64 => vec![0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6],
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            unreachable!("PE tests only cover x86-64 and AArch64")
+        }
     };
     let mut image = FinalImage::with_capacity(
         target,

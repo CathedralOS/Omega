@@ -368,17 +368,14 @@ fn frame_past_sixteen_mebibytes_steps_its_release_and_slot_addresses() {
             .collect::<Vec<_>>()
     };
     let prologue = words(&prologue);
-    assert_eq!(
-        &prologue[..4],
-        &[0xd100_43ff, 0xf940_03ff, 0xf900_03f3, 0xf900_07fe]
-    );
+    assert_eq!(&prologue[..3], &[0xd100_43ff, 0xf940_03ff, 0xa900_7bf3]);
     assert!(
-        prologue[4..4_100]
+        prologue[3..4_099]
             .chunks(2)
             .all(|pair| pair == [0xd140_13ff, 0xf940_03ff])
     );
-    assert_eq!(&prologue[4_100..4_102], &[0xd100_43ff, 0xf940_03ff]);
-    assert_eq!(prologue.len(), 4_102);
+    assert_eq!(&prologue[4_099..4_101], &[0xd100_43ff, 0xf940_03ff]);
+    assert_eq!(prologue.len(), 4_101);
     assert_eq!(
         words(&epilogue),
         [
@@ -386,8 +383,7 @@ fn frame_past_sixteen_mebibytes_steps_its_release_and_slot_addresses() {
             0x917f_ffff,
             0x9140_0bff,
             0x9100_43ff,
-            0xf940_07fe,
-            0xf940_03f3,
+            0xa940_7bf3,
             0x9100_43ff,
         ]
     );
@@ -623,18 +619,63 @@ fn adjacent_consecutive_callee_saved_slots_encode_as_stp_and_ldp_pairs() {
 #[test]
 fn nonconsecutive_or_gapped_slots_stay_single_str_and_ldr() {
     let model = crate::validated_aarch64_physical_register_model();
-    let slots = [("x19", 0), ("x21", 8), ("x22", 24), ("d8", 32), ("d10", 40)].map(
-        |(name, offset_bytes)| {
-            frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
-        },
-    );
-    let encoded = encode_aapcs64_frame_protocol(model, 48, NO_PROBE, &slots).unwrap();
-    // 1 stack adjust + 5 individual saves = 24 bytes (none paired).
-    assert_eq!(encoded.prologue.len(), 24);
+    let slots = [
+        ("x19", 0),
+        ("x21", 8),
+        ("x22", 24),
+        ("x20", 32),
+        ("x30", 40),
+        ("d8", 48),
+        ("d10", 56),
+    ]
+    .map(|(name, offset_bytes)| {
+        frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
+    });
+    let encoded = encode_aapcs64_frame_protocol(model, 64, NO_PROBE, &slots).unwrap();
+    // 1 stack adjust + 7 individual saves = 32 bytes (none paired; x20+x30 is not save_lrpair).
+    assert_eq!(encoded.prologue.len(), 32);
     assert!(
         encoded
             .prologue_steps
             .iter()
             .all(|step| !matches!(step.effect, FrameProtocolEffect::RegisterPair { .. }))
+    );
+}
+
+#[test]
+fn odd_callee_saved_gpr_pairs_with_adjacent_link_register() {
+    let model = crate::validated_aarch64_physical_register_model();
+    let slots = [("x19", 0), ("x20", 8), ("x21", 16), ("x30", 24)].map(|(name, offset_bytes)| {
+        frame_slot(model.model().view_named(name).unwrap().id, offset_bytes, 8)
+    });
+    let encoded = encode_aapcs64_frame_protocol(model, 32, NO_PROBE, &slots).unwrap();
+    let expected_prologue: Vec<u8> = [
+        0xd100_83ff_u32, // sub sp, sp, #32
+        0xa900_53f3,     // stp x19, x20, [sp, #0]
+        0xa901_7bf5,     // stp x21, x30, [sp, #16]
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    let expected_epilogue: Vec<u8> = [
+        0xa941_7bf5_u32, // ldp x21, x30, [sp, #16]
+        0xa940_53f3,     // ldp x19, x20, [sp, #0]
+        0x9100_83ff,     // add sp, sp, #32
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    assert_eq!(encoded.prologue, expected_prologue);
+    assert_eq!(encoded.epilogue, expected_epilogue);
+    assert_eq!(
+        encoded.prologue_steps[2],
+        FrameProtocolStep {
+            end_offset: 12,
+            effect: FrameProtocolEffect::RegisterPair {
+                first: MachineRegister::Aarch64X(21),
+                second: MachineRegister::Aarch64X(30),
+                frame_offset_bytes: 16,
+            },
+        }
     );
 }
