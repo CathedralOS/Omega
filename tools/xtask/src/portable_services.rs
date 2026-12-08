@@ -539,12 +539,17 @@ fn opens_call(text: &str) -> bool {
 fn call_arguments_start(text: &str) -> Option<usize> {
     let trimmed = text.trim_start();
     let mut at = text.len() - trimmed.len();
-    if let Some(generic) = trimmed.strip_prefix('<') {
+    let generic_prefix = if let Some(rest) = trimmed.strip_prefix("::<") {
+        Some((3, rest))
+    } else {
+        trimmed.strip_prefix('<').map(|rest| (1, rest))
+    };
+    if let Some((prefix_len, generic)) = generic_prefix {
         let close = generic.find(['>', '(', ')'])?;
         if !generic[close..].starts_with('>') {
             return None;
         }
-        at += 1 + close + 1;
+        at += prefix_len + close + 1;
         at += text[at..].len() - text[at..].trim_start().len();
     }
     text[at..].starts_with('(').then_some(at + 1)
