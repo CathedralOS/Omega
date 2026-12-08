@@ -15,6 +15,7 @@ use diagnostics::Diagnostic;
 use semantic_vocabulary::source_selections::CompositionMode;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use target::TargetProfile;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 use terminal_semantics::callable_values::{
@@ -311,12 +312,11 @@ pub(super) fn query_checked_entry(
     implementations.dedup_by_key(|row| (row.boundary, row.machine));
 
     let analyses = terminal_semantics::synchronous_calls::call_analyses(module).map_err(|err| {
-        vec![
-            Diagnostic::error(format!(
-                "cannot analyze outgoing operations for `{entry_identity}`: {err}"
-            ))
-            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-        ]
+        OutgoingAnalysisError::AnalyzeOutgoing {
+            entry: &entry_identity,
+            err: &err,
+        }
+        .into_diagnostics()
     })?;
     let graph = analyses
         .calls()
@@ -326,22 +326,20 @@ pub(super) fn query_checked_entry(
                 .map(|row| (row.boundary, row.machine)),
         )
         .map_err(|err| {
-            vec![
-                Diagnostic::error(format!(
-                    "cannot build call graph for `{entry_identity}`: {err}"
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-            ]
+            OutgoingAnalysisError::BuildCallGraph {
+                entry: &entry_identity,
+                err: &err,
+            }
+            .into_diagnostics()
         })?;
     let scalar_roots = graph
         .scalar_evaluation_roots(&[entry_machine_id], Some(target.target_name()))
         .map_err(|err| {
-            vec![
-                Diagnostic::error(format!(
-                    "cannot determine scalar evaluation roots for `{entry_identity}`: {err}"
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-            ]
+            OutgoingAnalysisError::ScalarRoots {
+                entry: &entry_identity,
+                err: &err,
+            }
+            .into_diagnostics()
         })?;
 
     let mut roots = vec![entry_machine_id];
@@ -363,20 +361,18 @@ pub(super) fn query_checked_entry(
     let values = analyses
         .bound_callable_values(&implementations)
         .map_err(|err| {
-            vec![
-                Diagnostic::error(format!(
-                    "cannot resolve callable values for `{entry_identity}`: {err}"
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-            ]
+            OutgoingAnalysisError::ResolveCallableValues {
+                entry: &entry_identity,
+                err: &err,
+            }
+            .into_diagnostics()
         })?;
     let reached = reachable_callable_invocations(&values, roots).map_err(|err| {
-        vec![
-            Diagnostic::error(format!(
-                "cannot compute reachable invocations for `{entry_identity}`: {err}"
-            ))
-            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-        ]
+        OutgoingAnalysisError::ReachableInvocations {
+            entry: &entry_identity,
+            err: &err,
+        }
+        .into_diagnostics()
     })?;
 
     let mut operations: BoundaryTable<OutgoingBoundaryOperation> =
@@ -389,7 +385,7 @@ pub(super) fn query_checked_entry(
         let Some(boundary) = module.boundary_machine(boundary_id) else {
             gaps.insert(CoverageGap {
                 caller: caller.to_owned(),
-                target: format!("boundary:{}", boundary_id.get()),
+                target: Label::Boundary(boundary_id).to_string(),
                 reason: "reached boundary invocation has no declaration in Terminal Psi".to_owned(),
             });
             return;
@@ -434,20 +430,12 @@ pub(super) fn query_checked_entry(
             let ceiling_vec: Vec<String> = ceiling.iter().cloned().collect();
             assumptions.insert(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
-                detail: format!(
-                    "replaceable provider `{}` bounded by replacement contract",
-                    plan.provider_type
-                ),
+                detail: AssumptionDetail::ReplaceableProvider(&plan.provider_type).to_string(),
             });
             for assumption in verified.assumptions() {
-                let mut hex = String::with_capacity(64);
-                for byte in assumption {
-                    use std::fmt::Write as _;
-                    let _ = write!(hex, "{byte:02x}");
-                }
                 assumptions.insert(OutgoingOperationAssumption {
                     subject: boundary_identity.clone(),
-                    detail: format!("verified component assumption {hex}"),
+                    detail: AssumptionDetail::VerifiedComponent(assumption).to_string(),
                 });
             }
             (
@@ -499,16 +487,20 @@ pub(super) fn query_checked_entry(
                     let services = collect_declared_boundary_services(module, boundary);
                     assumptions.insert(OutgoingOperationAssumption {
                         subject: boundary_identity.clone(),
-                        detail: format!(
-                            "relies on admitted boundary contract for opaque {kind} ({detail})"
-                        ),
+                        detail: AssumptionDetail::OpaqueContract {
+                            kind: &kind,
+                            detail: &detail,
+                        }
+                        .to_string(),
                     });
                     gaps.insert(CoverageGap {
                         caller: caller.to_owned(),
                         target: boundary_identity.clone(),
-                        reason: format!(
-                            "opaque {kind} ({detail}) cannot be verified beyond its admitted boundary contract"
-                        ),
+                        reason: GapReason::OpaqueContract {
+                            kind: &kind,
+                            detail: &detail,
+                        }
+                        .to_string(),
                     });
                     (
                         OutgoingOperationBinding::OpaqueExternal { kind, detail },
@@ -521,9 +513,7 @@ pub(super) fn query_checked_entry(
             let ceiling_vec: Vec<String> = ceiling.iter().cloned().collect();
             assumptions.insert(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
-                detail: format!(
-                    "replaceable provider `{provider_identity}` bounded by replacement contract"
-                ),
+                detail: AssumptionDetail::ReplaceableProvider(provider_identity).to_string(),
             });
             (
                 OutgoingOperationBinding::Replaceable {
@@ -537,16 +527,20 @@ pub(super) fn query_checked_entry(
             let services = collect_declared_boundary_services(module, boundary);
             assumptions.insert(OutgoingOperationAssumption {
                 subject: boundary_identity.clone(),
-                detail: format!(
-                    "relies on admitted boundary contract for opaque {kind} ({detail})"
-                ),
+                detail: AssumptionDetail::OpaqueContract {
+                    kind: &kind,
+                    detail: &detail,
+                }
+                .to_string(),
             });
             gaps.insert(CoverageGap {
                 caller: caller.to_owned(),
                 target: boundary_identity.clone(),
-                reason: format!(
-                    "opaque {kind} ({detail}) cannot be verified beyond its admitted boundary contract"
-                ),
+                reason: GapReason::OpaqueContract {
+                    kind: &kind,
+                    detail: &detail,
+                }
+                .to_string(),
             });
             (
                 OutgoingOperationBinding::OpaqueExternal { kind, detail },
@@ -609,7 +603,7 @@ pub(super) fn query_checked_entry(
                 if invocation.invocation.boundary.is_none() {
                     gaps.insert(CoverageGap {
                         caller,
-                        target: format!("{:?}", invocation.invocation.site),
+                        target: Label::Debug(&invocation.invocation.site).to_string(),
                         reason: "opaque invocation without an admitted boundary contract"
                             .to_owned(),
                     });
@@ -619,7 +613,7 @@ pub(super) fn query_checked_entry(
                 for input in &possibilities.inputs {
                     gaps.insert(CoverageGap {
                         caller: caller.clone(),
-                        target: format!("callable-input:{:?}", input.parameter),
+                        target: Label::CallableInput(&input.parameter).to_string(),
                         reason: "callable value arrives from an unresolved formal parameter"
                             .to_owned(),
                     });
@@ -627,7 +621,7 @@ pub(super) fn query_checked_entry(
                 for ceiling in &possibilities.unresolved_ceilings {
                     gaps.insert(CoverageGap {
                         caller: caller.clone(),
-                        target: format!("callable-contract:{}", ceiling.get()),
+                        target: Label::CallableContract(ceiling.get()).to_string(),
                         reason: "callable value is bounded only by an unresolved contract ceiling"
                             .to_owned(),
                     });
@@ -665,14 +659,14 @@ pub(super) fn query_checked_entry(
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.insert((
                             service_direct_name(module, *service),
-                            format!("SegmentReload({kind:?})"),
+                            Label::WrappedDebug("SegmentReload", kind).to_string(),
                         ));
                     }
                     OperationKind::ReadSegmentSelector { service, register } => {
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.insert((
                             service_direct_name(module, *service),
-                            format!("SegmentRead({register:?})"),
+                            Label::WrappedDebug("SegmentRead", register).to_string(),
                         ));
                     }
                     OperationKind::ReadTaskRegister { service } => {
@@ -688,7 +682,7 @@ pub(super) fn query_checked_entry(
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.insert((
                             service_direct_name(module, *service),
-                            format!("GlobalDescriptorTable({operation:?})"),
+                            Label::WrappedDebug("GlobalDescriptorTable", operation).to_string(),
                         ));
                     }
                     OperationKind::RegisterAccess {
@@ -698,7 +692,7 @@ pub(super) fn query_checked_entry(
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.insert((
                             service_direct_name(module, *service),
-                            format!("{:?}", event.operation()),
+                            Label::Debug(&event.operation()).to_string(),
                         ));
                     }
                     _ => {}
@@ -724,7 +718,7 @@ pub(super) fn query_checked_entry(
                     collect_service_with_parents(module, service, &mut all_services);
                     register_accesses.insert((
                         service_direct_name(module, service),
-                        format!("PrivilegeExit({kind:?})"),
+                        Label::WrappedDebug("PrivilegeExit", &kind).to_string(),
                     ));
                 }
             }
@@ -783,13 +777,7 @@ fn resolve_entry_machine(
             if module.machine(id).is_some() {
                 Ok(id)
             } else {
-                Err(vec![
-                    Diagnostic::error(format!(
-                        "checked Product has no machine with ID {}",
-                        id.get()
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ])
+                Err(OutgoingAnalysisError::MissingMachineId(id).into_diagnostics())
             }
         }
         CheckedEntry::Named(name) => {
@@ -803,32 +791,18 @@ fn resolve_entry_machine(
                 return Ok(exact[0]);
             }
             if exact.len() > 1 {
-                return Err(vec![
-                    Diagnostic::error(format!(
-                        "entry name `{name}` matches multiple checked machines"
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]);
+                return Err(OutgoingAnalysisError::MultipleExactEntries(name).into_diagnostics());
             }
-            let suffix = format!("::{name}");
             let matched: Vec<MachineId> = module
                 .machines
                 .iter()
-                .filter(|machine| machine_name_matches_suffix(module, machine, &suffix))
+                .filter(|machine| machine_name_matches_suffix(module, machine, name))
                 .map(|machine| machine.id)
                 .collect();
             match matched.as_slice() {
                 [only] => Ok(*only),
-                [] => Err(vec![
-                    Diagnostic::error(format!("checked Product has no entry named `{name}`"))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]),
-                _ => Err(vec![
-                    Diagnostic::error(format!(
-                        "entry name `{name}` is ambiguous across multiple checked machines"
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]),
+                [] => Err(OutgoingAnalysisError::MissingNamedEntry(name).into_diagnostics()),
+                _ => Err(OutgoingAnalysisError::AmbiguousNamedEntry(name).into_diagnostics()),
             }
         }
     }
@@ -888,7 +862,7 @@ fn machine_name_matches_exact(
 fn machine_name_matches_suffix(
     module: &TerminalModule,
     machine: &TerminalMachine,
-    suffix: &str,
+    name: &str,
 ) -> bool {
     let Some(decl) = machine.contract.declaration.as_ref() else {
         return false;
@@ -898,12 +872,18 @@ fn machine_name_matches_suffix(
         .text(decl.state.identity())
         .and_then(extract_nominal_path)
         .is_some_and(|state| state == "entry" || state.ends_with("::entry"));
-    let entry_suffix = format!("{suffix}::entry");
     let matches_text = |text: &str| {
         let candidate = extract_nominal_path(text).unwrap_or(text.trim_matches('"'));
-        candidate == &suffix[2..]
-            || candidate.ends_with(suffix)
-            || candidate.ends_with(&entry_suffix)
+        let ends_with_scoped = |value: &str| {
+            value
+                .strip_suffix(name)
+                .is_some_and(|prefix| prefix.ends_with("::"))
+        };
+        candidate == name
+            || ends_with_scoped(candidate)
+            || candidate
+                .strip_suffix("::entry")
+                .is_some_and(ends_with_scoped)
     };
     module
         .identities
@@ -925,7 +905,7 @@ fn machine_label(module: &TerminalModule, id: MachineId) -> String {
         .machine(id)
         .and_then(|machine| machine_callable_name(module, machine))
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("machine:{}", id.get()))
+        .unwrap_or_else(|| Label::Machine(id).to_string())
 }
 
 fn resolve_adapter_machine(
@@ -991,7 +971,7 @@ fn service_direct_name(module: &TerminalModule, id: ServiceId) -> String {
         .service(id)
         .and_then(|decl| module.identities.text(decl.identity))
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("service:{}", id.get()))
+        .unwrap_or_else(|| Label::Service(id).to_string())
 }
 
 fn service_name_with_parents(module: &TerminalModule, id: ServiceId) -> Option<BTreeSet<String>> {
@@ -1026,15 +1006,15 @@ fn describe_evaluated_native_binding(binding: &EvaluatedNativeBinding) -> (Strin
     match binding {
         EvaluatedNativeBinding::Import(evaluated) => (
             "foreign import".to_owned(),
-            format!("{:?}", evaluated.locator()),
+            Label::Debug(evaluated.locator()).to_string(),
         ),
         EvaluatedNativeBinding::Syscall(evaluated) => (
             "syscall".to_owned(),
-            format!("number {}", evaluated.number()),
+            OpaqueDetail::SyscallNumber(evaluated.number()).to_string(),
         ),
         EvaluatedNativeBinding::FunctionField(evaluated) => (
             "function field".to_owned(),
-            format!("{:?}", evaluated.selector()),
+            Label::Debug(evaluated.selector()).to_string(),
         ),
     }
 }
@@ -1043,27 +1023,193 @@ fn describe_opaque_binding(binding: &ProviderBinding) -> (String, String) {
     match binding {
         ProviderBinding::Import { evaluated } => (
             "foreign import".to_owned(),
-            format!("{:?}", evaluated.locator()),
+            Label::Debug(evaluated.locator()).to_string(),
         ),
-        ProviderBinding::Syscall { number } => ("syscall".to_owned(), format!("number {number}")),
+        ProviderBinding::Syscall { number } => (
+            "syscall".to_owned(),
+            OpaqueDetail::SyscallNumber(*number).to_string(),
+        ),
         ProviderBinding::FunctionField { evaluated } => (
             "function field".to_owned(),
-            format!("{:?}", evaluated.selector()),
+            Label::Debug(evaluated.selector()).to_string(),
         ),
-        ProviderBinding::VtableSlot { index } => {
-            ("vtable slot".to_owned(), format!("slot {index}"))
-        }
-        ProviderBinding::VtableField { table, field, .. } => {
-            ("vtable field".to_owned(), format!("{table}::{field}"))
-        }
-        ProviderBinding::TableFunction { table, field, .. } => {
-            ("table function".to_owned(), format!("{table}::{field}"))
-        }
+        ProviderBinding::VtableSlot { index } => (
+            "vtable slot".to_owned(),
+            OpaqueDetail::VtableSlot(*index).to_string(),
+        ),
+        ProviderBinding::VtableField { table, field, .. } => (
+            "vtable field".to_owned(),
+            OpaqueDetail::Qualified { table, field }.to_string(),
+        ),
+        ProviderBinding::TableFunction { table, field, .. } => (
+            "table function".to_owned(),
+            OpaqueDetail::Qualified { table, field }.to_string(),
+        ),
         ProviderBinding::CompilerIntrinsic { machine } => {
             ("compiler intrinsic".to_owned(), machine.clone())
         }
         ProviderBinding::CheckedAdapter { .. } => {
             ("checked adapter".to_owned(), "unresolved".to_owned())
+        }
+    }
+}
+
+enum OutgoingAnalysisError<'a> {
+    AnalyzeOutgoing {
+        entry: &'a str,
+        err: &'a dyn fmt::Display,
+    },
+    BuildCallGraph {
+        entry: &'a str,
+        err: &'a dyn fmt::Display,
+    },
+    ScalarRoots {
+        entry: &'a str,
+        err: &'a dyn fmt::Display,
+    },
+    ResolveCallableValues {
+        entry: &'a str,
+        err: &'a dyn fmt::Display,
+    },
+    ReachableInvocations {
+        entry: &'a str,
+        err: &'a dyn fmt::Display,
+    },
+    MissingMachineId(MachineId),
+    MultipleExactEntries(&'a str),
+    MissingNamedEntry(&'a str),
+    AmbiguousNamedEntry(&'a str),
+}
+
+impl OutgoingAnalysisError<'_> {
+    fn into_diagnostics(self) -> Vec<Diagnostic> {
+        vec![
+            Diagnostic::error(self.to_string())
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
+    }
+}
+
+impl fmt::Display for OutgoingAnalysisError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AnalyzeOutgoing { entry, err } => {
+                write!(f, "cannot analyze outgoing operations for `{entry}`: {err}")
+            }
+            Self::BuildCallGraph { entry, err } => {
+                write!(f, "cannot build call graph for `{entry}`: {err}")
+            }
+            Self::ScalarRoots { entry, err } => {
+                write!(
+                    f,
+                    "cannot determine scalar evaluation roots for `{entry}`: {err}"
+                )
+            }
+            Self::ResolveCallableValues { entry, err } => {
+                write!(f, "cannot resolve callable values for `{entry}`: {err}")
+            }
+            Self::ReachableInvocations { entry, err } => {
+                write!(
+                    f,
+                    "cannot compute reachable invocations for `{entry}`: {err}"
+                )
+            }
+            Self::MissingMachineId(id) => {
+                write!(f, "checked Product has no machine with ID {}", id.get())
+            }
+            Self::MultipleExactEntries(name) => {
+                write!(f, "entry name `{name}` matches multiple checked machines")
+            }
+            Self::MissingNamedEntry(name) => {
+                write!(f, "checked Product has no entry named `{name}`")
+            }
+            Self::AmbiguousNamedEntry(name) => write!(
+                f,
+                "entry name `{name}` is ambiguous across multiple checked machines"
+            ),
+        }
+    }
+}
+
+enum AssumptionDetail<'a> {
+    ReplaceableProvider(&'a str),
+    VerifiedComponent(&'a [u8; 32]),
+    OpaqueContract { kind: &'a str, detail: &'a str },
+}
+
+impl fmt::Display for AssumptionDetail<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ReplaceableProvider(provider) => write!(
+                f,
+                "replaceable provider `{provider}` bounded by replacement contract"
+            ),
+            Self::VerifiedComponent(digest) => {
+                f.write_str("verified component assumption ")?;
+                for byte in *digest {
+                    write!(f, "{byte:02x}")?;
+                }
+                Ok(())
+            }
+            Self::OpaqueContract { kind, detail } => write!(
+                f,
+                "relies on admitted boundary contract for opaque {kind} ({detail})"
+            ),
+        }
+    }
+}
+
+enum GapReason<'a> {
+    OpaqueContract { kind: &'a str, detail: &'a str },
+}
+
+impl fmt::Display for GapReason<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OpaqueContract { kind, detail } => write!(
+                f,
+                "opaque {kind} ({detail}) cannot be verified beyond its admitted boundary contract"
+            ),
+        }
+    }
+}
+
+enum Label<'a> {
+    Boundary(BoundaryMachineId),
+    Machine(MachineId),
+    Service(ServiceId),
+    CallableInput(&'a dyn fmt::Debug),
+    CallableContract(u64),
+    Debug(&'a dyn fmt::Debug),
+    WrappedDebug(&'static str, &'a dyn fmt::Debug),
+}
+
+impl fmt::Display for Label<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Boundary(id) => write!(f, "boundary:{}", id.get()),
+            Self::Machine(id) => write!(f, "machine:{}", id.get()),
+            Self::Service(id) => write!(f, "service:{}", id.get()),
+            Self::CallableInput(parameter) => write!(f, "callable-input:{parameter:?}"),
+            Self::CallableContract(ceiling) => write!(f, "callable-contract:{ceiling}"),
+            Self::Debug(value) => write!(f, "{value:?}"),
+            Self::WrappedDebug(name, value) => write!(f, "{name}({value:?})"),
+        }
+    }
+}
+
+enum OpaqueDetail<'a> {
+    SyscallNumber(i64),
+    VtableSlot(i64),
+    Qualified { table: &'a str, field: &'a str },
+}
+
+impl fmt::Display for OpaqueDetail<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SyscallNumber(number) => write!(f, "number {number}"),
+            Self::VtableSlot(index) => write!(f, "slot {index}"),
+            Self::Qualified { table, field } => write!(f, "{table}::{field}"),
         }
     }
 }
