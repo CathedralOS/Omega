@@ -9,20 +9,20 @@ down the source tree first and then makes the published read-only storage base
 writable before removal.
 */
 
-use crate::PrimaryGitChoices;
-use crate::SourceResolver;
-use crate::error::SourceResolveError;
-use crate::git::cache::identity::git_cache_identity;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::test_system_git_executor;
-use crate::git::request::GitSourceRequest;
-use crate::git::resolution::resolve_git_source;
-use crate::limits::LocalSourceLimits;
-use crate::local::resolution_observations::ResolvedLocalSnapshot;
-use crate::local::resolve_local_source_snapshot;
-use crate::observations::resolved::ResolvedGitSource;
-use crate::snapshot::permissions::make_tree_owner_writable;
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::PrimaryGitChoices;
+use crate::source_acquisition::SourceResolver;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::cache::identity::git_cache_identity;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::test_system_git_executor;
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::git::resolution::resolve_git_source;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::local::resolution_observations::ResolvedLocalSnapshot;
+use crate::source_acquisition::local::resolve_local_source_snapshot;
+use crate::source_acquisition::observations::resolved::ResolvedGitSource;
+use crate::source_acquisition::snapshot::permissions::make_tree_owner_writable;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -301,7 +301,7 @@ pub(crate) fn first_regular_descendant(root: &Path) -> PathBuf {
 
 #[cfg(unix)]
 pub(crate) fn shell_command(script: &str) -> bounded_process::BoundedProcessPrepared {
-    use crate::git::execution::{ResolverExecutionBackend, ResolverExecutionPhase};
+    use crate::source_acquisition::git::execution::{ResolverExecutionBackend, ResolverExecutionPhase};
 
     let temporary_root = std::env::temp_dir()
         .canonicalize()

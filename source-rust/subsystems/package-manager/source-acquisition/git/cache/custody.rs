@@ -16,14 +16,14 @@ use cap_std::fs::{
     OpenOptions as CapabilityOpenOptions,
 };
 
-use crate::SourceResolveError;
-use crate::custody::platform::same_capability_file_identity;
-use crate::custody::tree::{CacheCustodyKind, open_cache_custody_directory};
-use crate::limits::{CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT};
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::platform::same_capability_file_identity;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, open_cache_custody_directory};
+use crate::source_acquisition::limits::{CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT};
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 
-use crate::error::cache_invalid;
+use crate::source_acquisition::error::cache_invalid;
 
 pub(super) fn open_retained_git_directory(
     parent: &CapabilityDirectory,

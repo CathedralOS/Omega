@@ -26,7 +26,7 @@ use crate::review::{
     PackagePolicyReplacementSite,
 };
 use package_compilation::build_execution::RestrictedBuildRequest;
-use source_acquisition::SourceLineage;
+use build_consent::source_acquisition::SourceLineage;
 use std::fmt::{self, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

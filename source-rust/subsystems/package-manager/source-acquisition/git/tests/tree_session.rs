@@ -6,8 +6,8 @@ use super::{
     create_git_source, create_private_dir_all, fixture_storage, local_git_request,
     make_tree_owner_writable, run_test_git, run_test_git_with_input, temp_root,
 };
-use crate::git::resolution::GitWorkspaceSession;
-use crate::{
+use crate::source_acquisition::git::resolution::GitWorkspaceSession;
+use crate::source_acquisition::{
     GitWorkspaceDeclarationLimits, LocalSourceLimits, SourceRelativePath, SourceResolveError,
     SourceResolver,
 };
@@ -230,9 +230,9 @@ fn staged_workspace_pins_catalog_and_materializes_only_selected_payloads() {
     let recorded = GitWorkspaceSession::open_at_revision(
         &fixture.storage,
         session.request(),
-        &crate::GitCommitId::parse_hex(session.commit()).unwrap(),
-        Some(&crate::GitTreeId::parse_hex(session.tree()).unwrap()),
-        crate::git::resolution::GitExactRevisionAcquisition::Offline,
+        &crate::source_acquisition::GitCommitId::parse_hex(session.commit()).unwrap(),
+        Some(&crate::source_acquisition::GitTreeId::parse_hex(session.tree()).unwrap()),
+        crate::source_acquisition::git::resolution::GitExactRevisionAcquisition::Offline,
         session.source_limits(),
         GitWorkspaceDeclarationLimits::new(4, 128, 512),
     )

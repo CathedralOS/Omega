@@ -1096,13 +1096,13 @@ pub(crate) fn validate_flow(
                     "activation-bearing result has no authenticated establishment or owned transport",
                 );
             }
-            let branch = resource_bounds::ActivationClaimBranch::trunk();
-            let demand = resource_bounds::compose_claim_bounds(
+            let branch = crate::resource_bounds::ActivationClaimBranch::trunk();
+            let demand = crate::resource_bounds::compose_claim_bounds(
                 state
                     .live
                     .iter()
                     .filter(|live| live.counts_demand)
-                    .map(|live| resource_bounds::ClaimBoundRow {
+                    .map(|live| crate::resource_bounds::ClaimBoundRow {
                         bound: Some(live.bound),
                         alignment: 1,
                         branch: &branch,

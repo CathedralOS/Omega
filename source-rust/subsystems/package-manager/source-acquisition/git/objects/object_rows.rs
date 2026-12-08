@@ -60,10 +60,10 @@ impl GitBlobBytes {
 }
 
 impl GitTreeEntry {
-    pub(crate) fn validate_blob_entry(&self) -> Result<(), crate::error::SourceResolveError> {
+    pub(crate) fn validate_blob_entry(&self) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
         if let GitTreeEntryKind::Gitlink = self.kind {
-            return Err(crate::error::SourceResolveError::GitSubmodulesUnsupported {
-                edges: vec![crate::error::GitSubmoduleEdge {
+            return Err(crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
+                edges: vec![crate::source_acquisition::error::GitSubmoduleEdge {
                     path: self.relative_path.clone(),
                     commit: Some(self.oid.clone()),
                 }],
@@ -72,15 +72,15 @@ impl GitTreeEntry {
         Ok(())
     }
 
-    pub(crate) fn validate_source_entry(&self) -> Result<(), crate::error::SourceResolveError> {
+    pub(crate) fn validate_source_entry(&self) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
         self.validate_blob_entry()?;
         if self
             .relative_bytes
             .split(|byte| *byte == b'/')
             .any(|component| component.eq_ignore_ascii_case(b".gitmodules"))
         {
-            return Err(crate::error::SourceResolveError::GitSubmodulesUnsupported {
-                edges: vec![crate::error::GitSubmoduleEdge {
+            return Err(crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
+                edges: vec![crate::source_acquisition::error::GitSubmoduleEdge {
                     path: self.relative_path.clone(),
                     commit: None,
                 }],

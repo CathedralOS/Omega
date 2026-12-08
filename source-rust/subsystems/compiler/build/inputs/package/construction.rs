@@ -228,7 +228,7 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::DependencyCycle { cycle });
         }
 
-        let mut filesystem = source_acquisition::capture::SourceFileSystem::default();
+        let mut filesystem = build_consent::source_acquisition::capture::SourceFileSystem::default();
         for (identity, record) in &canonical_packages {
             if let Some(tree) = &record.captured_source
                 && let Err(error) =
@@ -423,7 +423,7 @@ pub(super) fn append_overlapping_source_roots(
 
 fn acquired_tree(
     record: &PackageCompilationSourceRecord,
-) -> Option<&source_acquisition::capture::CapturedSourceTree> {
+) -> Option<&build_consent::source_acquisition::capture::CapturedSourceTree> {
     record
         .preparing_source
         .as_ref()
@@ -432,9 +432,9 @@ fn acquired_tree(
 }
 
 fn compatible_nested_capture(
-    parent: &source_acquisition::capture::CapturedSourceTree,
+    parent: &build_consent::source_acquisition::capture::CapturedSourceTree,
     relative: &Path,
-    child: &source_acquisition::capture::CapturedSourceTree,
+    child: &build_consent::source_acquisition::capture::CapturedSourceTree,
 ) -> bool {
     // A scoped parent can omit the child's directory entirely. Its inventory then
     // owns no part of the child's capture. A file or symlink on the way to the
@@ -446,7 +446,7 @@ fn compatible_nested_capture(
     {
         if !matches!(
             node,
-            source_acquisition::capture::CapturedSourceNode::Directory
+            build_consent::source_acquisition::capture::CapturedSourceNode::Directory
         ) {
             return false;
         }
@@ -462,7 +462,7 @@ fn compatible_nested_capture(
     for (path, node) in parent.entries().filter_map(|(path, node)| {
         let member = path.strip_prefix(relative).ok()?;
         let first = member.components().next()?;
-        (!source_acquisition::capture::local_package_root_excludes(first.as_os_str()))
+        (!build_consent::source_acquisition::capture::local_package_root_excludes(first.as_os_str()))
             .then_some((member, node))
     }) {
         let Some((child_path, child_node)) = child_entries.next() else {
@@ -470,8 +470,8 @@ fn compatible_nested_capture(
         };
         let same_node = match (node, child_node) {
             (
-                source_acquisition::capture::CapturedSourceNode::Symlink { target: a },
-                source_acquisition::capture::CapturedSourceNode::Symlink { target: b },
+                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target: a },
+                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target: b },
             ) => a.as_os_str() == b.as_os_str(),
             _ => node == child_node,
         };
@@ -511,7 +511,7 @@ mod tests {
 
     #[test]
     fn nested_captures_accept_disjoint_inventories_and_require_matching_shared_contents() {
-        use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+        use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 
         let capture = |rows: &[(&str, CapturedSourceNode)]| {
             CapturedSourceTree::new(

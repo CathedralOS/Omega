@@ -2,16 +2,16 @@
 // framed metadata records (`git_cache_metadata`) binding `GIT_CACHE_POLICY`,
 // canonical locator URL, requested revision, and execution transport tag.
 
-use crate::git::request::GitExecutionTransport;
-use crate::identity::digest::{append_framed_bytes, format_sha256};
-use crate::limits::GIT_CACHE_POLICY;
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::identity::digest::{append_framed_bytes, format_sha256};
+use crate::source_acquisition::limits::GIT_CACHE_POLICY;
 
 pub(crate) fn git_cache_identity(
     url: &str,
     requested_rev: &str,
     execution_transport: GitExecutionTransport,
 ) -> String {
-    let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(b"");
+    let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
     hasher.bytes(GIT_CACHE_POLICY);
     hasher.bytes(url.as_bytes());
     hasher.bytes(requested_rev.as_bytes());

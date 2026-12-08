@@ -2,6 +2,8 @@
 
 mod block;
 mod calls;
+#[path = "effect-contracts/effect_contracts.rs"]
+pub mod effect_contracts;
 mod machine;
 mod operation;
 mod operations;

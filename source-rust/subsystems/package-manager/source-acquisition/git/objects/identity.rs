@@ -1,9 +1,9 @@
 // Git object-ID parsing (`SHA-1` 40-hex and `SHA-256` 64-hex) and collision-
 // checked object hashing (`sha1_checked` for SHA-1, `sha2` for SHA-256).
 
-use crate::error::SourceResolveError;
-use crate::identity::GitObjectIdAlgorithm;
-use crate::identity::digest::format_hex;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::identity::GitObjectIdAlgorithm;
+use crate::source_acquisition::identity::digest::format_hex;
 use sha1_checked::Sha1 as CheckedSha1;
 use sha2::{Digest, Sha256};
 
@@ -90,9 +90,9 @@ pub(super) fn decode_git_object_id(
     }
     let mut bytes = Vec::with_capacity(oid.len() / 2);
     for pair in oid.as_bytes().as_chunks::<2>().0 {
-        let high = crate::identity::hex_value(pair[0])
+        let high = crate::source_acquisition::identity::hex_value(pair[0])
             .ok_or_else(|| git_object_invalid(oid, "object ID contains a non-hexadecimal digit"))?;
-        let low = crate::identity::hex_value(pair[1])
+        let low = crate::source_acquisition::identity::hex_value(pair[1])
             .ok_or_else(|| git_object_invalid(oid, "object ID contains a non-hexadecimal digit"))?;
         bytes.push((high << 4) | low);
     }

@@ -820,7 +820,7 @@ fn code_layout_selected_machine_agrees_native_and_retained_psi() {
         !layouts.is_empty(),
         "code_layout::<selected<u64, 7>>() must retain attributed native regions"
     );
-    let psi = retained_image_runtime::execute(
+    let psi = terminal_runtime::retained_image::execute(
         terminal_runtime::TerminalRuntimeRequest {
             entry: None,
             filesystem: Default::default(),

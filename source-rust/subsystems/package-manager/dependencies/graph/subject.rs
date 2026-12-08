@@ -28,7 +28,7 @@ pub(crate) use usage::CanonicalSourceClosureSubjectRecoveryUsage;
 
 use std::fmt;
 
-use source_acquisition::{ExternalSourceContext, SourceLineage, SourceRelativePath};
+use build_consent::source_acquisition::{ExternalSourceContext, SourceLineage, SourceRelativePath};
 use target::TargetProfile;
 
 use super::ResolvedSourceIdentity;
@@ -146,7 +146,7 @@ impl CanonicalSourceClosureSubject {
 pub(crate) enum CatalogObserver {
     Workspace {
         lineage: SourceLineage,
-        resolution: source_acquisition::ImmutableSourceResolution,
+        resolution: build_consent::source_acquisition::ImmutableSourceResolution,
     },
     Member {
         source: ResolvedSourceIdentity,
@@ -174,7 +174,7 @@ impl CatalogObserver {
             Self::Workspace { lineage, .. } => lineage,
         }
     }
-    pub(crate) fn resolution(&self) -> &source_acquisition::ImmutableSourceResolution {
+    pub(crate) fn resolution(&self) -> &build_consent::source_acquisition::ImmutableSourceResolution {
         match self {
             Self::Member { source, .. } => source.resolution(),
             Self::Workspace { resolution, .. } => resolution,
@@ -348,9 +348,9 @@ impl CanonicalSourceClosureSubjectLimits {
     }
 }
 
-fn hex_length(algorithm: source_acquisition::GitObjectIdAlgorithm) -> usize {
+fn hex_length(algorithm: build_consent::source_acquisition::GitObjectIdAlgorithm) -> usize {
     match algorithm {
-        source_acquisition::GitObjectIdAlgorithm::Sha1 => 40,
-        source_acquisition::GitObjectIdAlgorithm::Sha256 => 64,
+        build_consent::source_acquisition::GitObjectIdAlgorithm::Sha1 => 40,
+        build_consent::source_acquisition::GitObjectIdAlgorithm::Sha256 => 64,
     }
 }

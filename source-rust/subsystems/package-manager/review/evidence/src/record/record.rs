@@ -181,12 +181,12 @@ pub(crate) mod signatures;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyCapabilityFlow {
     pub(crate) capability: PackageReviewNominalIdentity,
-    pub(crate) kind: psi_effect_contracts::CapabilityFlowKind,
+    pub(crate) kind: terminal_psi::effect_contracts::CapabilityFlowKind,
 }
 
 impl PackagePolicyCapabilityFlow {
     field_projection_accessors!(borrowed capability: &PackageReviewNominalIdentity);
-    field_projection_accessors!(copied kind: psi_effect_contracts::CapabilityFlowKind);
+    field_projection_accessors!(copied kind: terminal_psi::effect_contracts::CapabilityFlowKind);
     pub(crate) fn compare_canonical(&self, other: &Self) -> std::cmp::Ordering {
         self.capability
             .cmp(&other.capability)
@@ -194,11 +194,11 @@ impl PackagePolicyCapabilityFlow {
     }
     fn kind_tag(&self) -> u8 {
         match self.kind {
-            psi_effect_contracts::CapabilityFlowKind::Uses => 0,
-            psi_effect_contracts::CapabilityFlowKind::Returns => 1,
-            psi_effect_contracts::CapabilityFlowKind::Acquires => 2,
-            psi_effect_contracts::CapabilityFlowKind::Stores => 3,
-            psi_effect_contracts::CapabilityFlowKind::Derives => 4,
+            terminal_psi::effect_contracts::CapabilityFlowKind::Uses => 0,
+            terminal_psi::effect_contracts::CapabilityFlowKind::Returns => 1,
+            terminal_psi::effect_contracts::CapabilityFlowKind::Acquires => 2,
+            terminal_psi::effect_contracts::CapabilityFlowKind::Stores => 3,
+            terminal_psi::effect_contracts::CapabilityFlowKind::Derives => 4,
         }
     }
 }

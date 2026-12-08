@@ -8,8 +8,8 @@ use super::{
 use crate::declarations::PackageName;
 use crate::resolution::graph::PackageRootSourceRequest;
 use package_compilation::toolchain_library;
-use source_acquisition::local::resolution_observations::CapturedLocalSource;
-use source_acquisition::{
+use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
+use build_consent::source_acquisition::{
     ImmutableSourceResolution, LocalSourceLimits, SourceContentDigest, SourceLineage,
     SourceRelativePath,
 };
@@ -121,7 +121,7 @@ impl BuildSourceAcquisitions<'_> {
             .capture
             .workspace_member(
                 Path::new(directory.as_str()),
-                &source_acquisition::SourceCaptureRequest::entire_tree(),
+                &build_consent::source_acquisition::SourceCaptureRequest::entire_tree(),
             )
             .map_err(|error| {
                 format!("cannot acquire bundled package {}: {error}", name.as_str())

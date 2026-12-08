@@ -15,7 +15,7 @@ use package_compilation::build_execution::{
 };
 use package_compilation::{PackageBuildHandoff, PackageSourceConsumptionCommitment};
 use review_evidence::record::{PackagePolicyBaseline, PackagePolicyRow};
-use source_acquisition::ImmutableSourceResolution;
+use build_consent::source_acquisition::ImmutableSourceResolution;
 
 use review_evidence::record::SemanticBindingReviewCandidate;
 

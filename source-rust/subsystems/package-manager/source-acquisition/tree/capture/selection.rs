@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::selection::{SourceCaptureObligation, SourceCaptureRequest, SourceSelectionError};
+use crate::source_acquisition::selection::{SourceCaptureObligation, SourceCaptureRequest, SourceSelectionError};
 use cap_std::fs::Dir as CapabilityDirectory;
 
 use super::traversal::{
@@ -21,10 +21,10 @@ use super::traversal::{
     excluded_from_capture, open_verified_child, push_entry, read_and_validate_symlink_target,
 };
 use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePolicy};
-use crate::SourceResolveError;
-use crate::error::{local_source_changed, too_many_bytes, too_many_files};
-use crate::limits::{LocalSourceLimits, SOURCE_BYTE_ABSOLUTE_LIMIT};
-use crate::tree::filesystem::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::error::{local_source_changed, too_many_bytes, too_many_files};
+use crate::source_acquisition::limits::{LocalSourceLimits, SOURCE_BYTE_ABSOLUTE_LIMIT};
+use crate::source_acquisition::tree::filesystem::{
     FILE_READ_BUFFER_BYTES, IoResultAt, io_error, read_capability_file_observed,
 };
 
@@ -736,7 +736,7 @@ fn process_child(
                     relative_bytes: canonical_relative_path_bytes(&item.relative_path),
                     relative_path: item.relative_path,
                     kind: SourceEntryKind::Symlink {
-                        target_bytes: crate::tree::filesystem::raw_os_bytes(target.as_os_str()),
+                        target_bytes: crate::source_acquisition::tree::filesystem::raw_os_bytes(target.as_os_str()),
                     },
                 });
                 Ok(())
@@ -815,7 +815,7 @@ fn native_capture_path_is_canonical(path: &[u8]) -> bool {
                 .any(|component| component.is_empty() || matches!(component, b"." | b".."))
     }
     #[cfg(not(unix))]
-    crate::selection::canonical_filesystem_metadata_path_is_canonical(path, false)
+    crate::source_acquisition::selection::canonical_filesystem_metadata_path_is_canonical(path, false)
 }
 
 #[cfg(unix)]
@@ -839,12 +839,12 @@ fn source_path(bytes: &[u8], root: &Path) -> Result<PathBuf, SourceResolveError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::selection::SourceCaptureObligation;
-    use crate::tree::capture::traversal::verify_captured_tree;
-    use crate::tree::filesystem::open_canonical_source_root;
+    use crate::source_acquisition::selection::SourceCaptureObligation;
+    use crate::source_acquisition::tree::capture::traversal::verify_captured_tree;
+    use crate::source_acquisition::tree::filesystem::open_canonical_source_root;
 
     fn observed_selection(name: &str) -> (PathBuf, CapabilityDirectory, CapturedTreeObservations) {
-        let root = crate::test_support::temp_root(name);
+        let root = crate::source_acquisition::test_support::temp_root(name);
         std::fs::create_dir_all(root.join("private")).unwrap();
         std::fs::write(root.join("private/main.omg"), "selected source").unwrap();
         std::fs::write(root.join("private/unselected.txt"), "outside capture").unwrap();

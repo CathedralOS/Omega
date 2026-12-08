@@ -23,14 +23,14 @@ pub(crate) struct SourceStorage {
     // A successor can execute under its predecessor's completed Product owner.
     pub(crate) build_owner: Option<PackageKeyIdentity>,
     pub(crate) entry: Option<crate::source::entry::NamedSource>,
-    pub filesystem: source_acquisition::capture::SourceFileSystem, // Captured virtual source filesystem.
+    pub filesystem: build_consent::source_acquisition::capture::SourceFileSystem, // Captured virtual source filesystem.
     pub source_roots: Arena<SourceRoots>, // Per-source parsed root `ItemHandle` lists.
     pub sources: SourceMap,               // Active `SourceMap` selection cohort.
     pub syntax_trees: SourceSyntax,       // Parsed syntax forest for the active cohort.
     pub resolved_imports: Vec<super::ResolvedSourceImport>, // Discovered imports resolved to paths.
     pub(super) default_package_root: PathBuf, // Root directory of the primary package or standalone project.
     default_package_identity: Option<PackageKeyIdentity>, // Bound `PackageKeyIdentity` (`None` while an anonymous Build is unbound).
-    anonymous_capture: Option<std::sync::Arc<source_acquisition::capture::CapturedSourceTree>>, // Original root capture retained through named and completed source joins.
+    anonymous_capture: Option<std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>, // Original root capture retained through named and completed source joins.
     pub(crate) unbound_acquisition: Option<crate::CapturedLocalSource>,
     core_capture: Option<crate::CapturedLocalSource>, // Exact core input shared by Build imports, Product typing and owner derivation.
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
@@ -41,7 +41,7 @@ pub(crate) struct SourceStorage {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub(crate) struct RegisteredPackageRoot {
     pub(crate) root: PathBuf,
-    local_lineage: Option<source_acquisition::ExternalLocalLineage>,
+    local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     pub(crate) identity: Option<PackageKeyIdentity>,
     /// Files actually selected for Build execution. Exclude these from implicit Product discovery.
     pub(crate) build_files: std::collections::BTreeSet<PathBuf>,
@@ -156,7 +156,7 @@ impl SourceStorage {
                 ]);
             }
         }
-        let mut supplier_filesystem = source_acquisition::capture::SourceFileSystem::new();
+        let mut supplier_filesystem = build_consent::source_acquisition::capture::SourceFileSystem::new();
         supplier_filesystem
             .add_capture(root.clone(), capture.tree().clone())
             .map_err(|error| {
@@ -670,7 +670,7 @@ impl SourceStorage {
         default_package_root: PathBuf,
         default_package_identity: PackageKeyIdentity,
         core_root: PathBuf,
-        filesystem: source_acquisition::capture::SourceFileSystem,
+        filesystem: build_consent::source_acquisition::capture::SourceFileSystem,
     ) -> Self {
         Self {
             default_package_root: filesystem
@@ -708,7 +708,7 @@ impl SourceStorage {
     pub(super) fn admit_captured_installed_root(
         &mut self,
         root: &Path,
-        tree: std::sync::Arc<source_acquisition::capture::CapturedSourceTree>,
+        tree: std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
         kind: InstalledSourceKind,
     ) -> Result<PathBuf, Vec<Diagnostic>> {
         let refuse = |error| {
@@ -773,9 +773,9 @@ impl SourceStorage {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         };
-        let capture = source_acquisition::local::operations::capture_local_source_input(
+        let capture = build_consent::source_acquisition::local::operations::capture_local_source_input(
             root,
-            source_acquisition::LocalSourceLimits::default(),
+            build_consent::source_acquisition::LocalSourceLimits::default(),
         )
         .map_err(|error| refuse(error.to_string()))?;
         let canonical = capture.canonical_live_root();
@@ -1170,7 +1170,7 @@ mod tests {
                 core.parent().unwrap().join("capture-admission-consumer"),
                 semantic_vocabulary::PackageKeyIdentity::from_digest([31; 32]).unwrap(),
                 core.clone(),
-                source_acquisition::capture::SourceFileSystem::new(),
+                build_consent::source_acquisition::capture::SourceFileSystem::new(),
             );
             let mut catalogue =
                 source_compiler::representations::source_inputs::SourceCatalogue::default();
@@ -1216,7 +1216,7 @@ mod tests {
 
     #[test]
     fn issued_contract_files_keep_their_role_without_loading_unimported_siblings() {
-        use source_acquisition::capture::{
+        use build_consent::source_acquisition::capture::{
             CapturedSourceNode, CapturedSourceTree, SourceFileSystem,
         };
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("contract-test-capture");
@@ -1278,7 +1278,7 @@ mod tests {
     #[test]
     fn product_join_retains_closed_contract_capture_and_refuses_owner_shadowing() {
         use crate::{BuildDeclarationKind, PackageCompilationInputs, PackageSourceBinding};
-        use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+        use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("contract-join-capture");
         let application = base.join("application");
         let contract = base.join("system");
@@ -1409,7 +1409,7 @@ mod tests {
             base.join("application"),
             semantic_vocabulary::PackageKeyIdentity::from_digest([29; 32]).unwrap(),
             core,
-            source_acquisition::capture::SourceFileSystem::new(),
+            build_consent::source_acquisition::capture::SourceFileSystem::new(),
         );
         assert_eq!(
             implicit,

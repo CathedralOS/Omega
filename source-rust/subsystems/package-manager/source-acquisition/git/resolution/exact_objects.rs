@@ -1,12 +1,12 @@
 //! Check the selected commit and its tree in the retained repository before deciding whether to fetch.
 
-use crate::error::SourceResolveError;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::objects::authentication::authenticate_git_commit;
-use crate::git::objects::{ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object};
-use crate::identity::GitObjectIdAlgorithm;
-use crate::limits::{GIT_CONFIG_SHA1, GIT_CONFIG_SHA256, LocalSourceLimits};
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::objects::authentication::authenticate_git_commit;
+use crate::source_acquisition::git::objects::{ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object};
+use crate::source_acquisition::identity::GitObjectIdAlgorithm;
+use crate::source_acquisition::limits::{GIT_CONFIG_SHA1, GIT_CONFIG_SHA256, LocalSourceLimits};
 
 use super::exact_revision::GitExactRevisionAcquisition;
 use super::selection::ExactGitRevision;

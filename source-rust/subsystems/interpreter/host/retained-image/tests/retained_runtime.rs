@@ -105,7 +105,7 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
     other_image.artifact = &other;
     other_image.provisions = None;
     assert!(matches!(
-        retained_image_runtime::execute(other_image, report.retained_native_artifact()),
+        terminal_runtime::retained_image::execute(other_image, report.retained_native_artifact()),
         Err(TerminalRuntimeError::InvalidProvision(
             "native layout inspection names another artifact or target"
         ))
@@ -121,7 +121,7 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
     let mut wrong_image_target = request(wrong_target);
     wrong_image_target.provisions = None;
     assert!(matches!(
-        retained_image_runtime::execute(wrong_image_target, Some(native)),
+        terminal_runtime::retained_image::execute(wrong_image_target, Some(native)),
         Err(TerminalRuntimeError::InvalidProvision(
             "native layout inspection names another artifact or target"
         ))
@@ -133,8 +133,8 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
     )
     .unwrap();
     let published =
-        retained_image_runtime::execute(request(profile.target_name()), Some(native)).unwrap();
-    let published_sliced = retained_image_runtime::execute_sliced(
+        terminal_runtime::retained_image::execute(request(profile.target_name()), Some(native)).unwrap();
+    let published_sliced = terminal_runtime::retained_image::execute_sliced(
         request(profile.target_name()),
         Some(native),
         std::num::NonZeroU64::new(1).unwrap(),

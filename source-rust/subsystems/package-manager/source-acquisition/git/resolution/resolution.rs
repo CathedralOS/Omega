@@ -27,18 +27,18 @@ historical object for cache corruption.
 
 use super::request::GitSourceRequest;
 #[cfg(test)]
-use crate::SourceResolver;
-use crate::error::SourceResolveError;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::executable::selection::PrimaryGitSelection;
-use crate::git::objects::inspect_git_tree;
-use crate::git::snapshot::resolve_git_snapshot;
-use crate::git::workspace::GitWorkspaceProjectionCustody;
-use crate::limits::LocalSourceLimits;
-use crate::observations::resolved::ResolvedGitSource;
-use crate::storage::RetainedStorageLane;
-use crate::tree::ResolvedLocalSource;
+use crate::source_acquisition::SourceResolver;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::executable::selection::PrimaryGitSelection;
+use crate::source_acquisition::git::objects::inspect_git_tree;
+use crate::source_acquisition::git::snapshot::resolve_git_snapshot;
+use crate::source_acquisition::git::workspace::GitWorkspaceProjectionCustody;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::observations::resolved::ResolvedGitSource;
+use crate::source_acquisition::storage::RetainedStorageLane;
+use crate::source_acquisition::tree::ResolvedLocalSource;
 use acquisition::resolve_whole_git_source_from_retained_lanes;
 pub use exact_revision::{GitExactRevisionAcquisition, resolve_git_source_at_revision_in_lane};
 pub use pinned_source::resolve_git_source_from_pin_in_lane;

@@ -10,7 +10,7 @@ use super::{Error, Limits};
 use crate::declarations::BuildDeclarationKind;
 use crate::declarations::dependencies::read::PackageSelection;
 use crate::resolution::source::PackageSourceNavigation;
-use source_acquisition::ExternalSourceContext;
+use build_consent::source_acquisition::ExternalSourceContext;
 
 pub(super) fn write_root(
     writer: &mut Writer,

@@ -29,25 +29,25 @@ mod tests;
 
 pub use recovery::recover_cached_local_source_in_lane;
 
-use crate::selection::{SourceCaptureObligation, SourceCaptureRequest};
+use crate::source_acquisition::selection::{SourceCaptureObligation, SourceCaptureRequest};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::SourceResolveError;
+use crate::source_acquisition::SourceResolveError;
 #[cfg(test)]
-use crate::SourceResolver;
-use crate::custody::tree::CacheCustodyKind;
-use crate::error::local_snapshot_invalid;
-use crate::identity::SourceContentDigest;
-use crate::limits::LocalSourceLimits;
-use crate::snapshot::permissions::verify_open_snapshot_tree_modes;
-use crate::storage::RetainedStorageLane;
+use crate::source_acquisition::SourceResolver;
+use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::error::local_snapshot_invalid;
+use crate::source_acquisition::identity::SourceContentDigest;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::snapshot::permissions::verify_open_snapshot_tree_modes;
+use crate::source_acquisition::storage::RetainedStorageLane;
 
-use crate::tree::capture::{
+use crate::source_acquisition::tree::capture::{
     CapturedLocalEntryKind, SourceTreePolicy, capture_local_source,
     capture_local_source_from_open_root, capture_selected_local_source,
 };
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 use resolution_observations::{
     CapturedLocalSource, ResolvedLocalSnapshot, ResolvedLocalSource, VerifiedPackageSourceEntry,
     VerifiedPackageSourceEntryKind,
@@ -86,23 +86,23 @@ pub fn capture_selected_local_source_input(
     let mut entries = Vec::with_capacity(captured.entries.len());
     for entry in captured.entries {
         let node = match entry.kind {
-            CapturedLocalEntryKind::Directory => crate::capture::CapturedSourceNode::Directory,
+            CapturedLocalEntryKind::Directory => crate::source_acquisition::capture::CapturedSourceNode::Directory,
             CapturedLocalEntryKind::File { bytes, executable } => {
-                crate::capture::CapturedSourceNode::File {
+                crate::source_acquisition::capture::CapturedSourceNode::File {
                     bytes: Arc::from(bytes),
                     executable,
                 }
             }
             CapturedLocalEntryKind::Symlink { target_bytes } => {
-                crate::capture::CapturedSourceNode::Symlink {
+                crate::source_acquisition::capture::CapturedSourceNode::Symlink {
                     target: captured_link_path(target_bytes, &requested_root)?,
                 }
             }
         };
         entries.push((entry.relative_path, node));
     }
-    let tree = crate::capture::CapturedSourceTree::new(entries)
-        .map_err(|error| crate::tree::filesystem::io_error(&requested_root, error))?;
+    let tree = crate::source_acquisition::capture::CapturedSourceTree::new(entries)
+        .map_err(|error| crate::source_acquisition::tree::filesystem::io_error(&requested_root, error))?;
     Ok(CapturedLocalSource {
         requested_root,
         normalized: captured.normalized,
@@ -113,7 +113,7 @@ pub fn capture_selected_local_source_input(
 
 pub(crate) fn selection_identity(selected: &SourceCaptureRequest) -> [u8; 32] {
     let mut digest =
-        crate::digest_encoder::DomainDigestEncoder::new(b"omega-source-selection-v1\0");
+        crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"omega-source-selection-v1\0");
     digest.u64(selected.entries().count() as u64);
     for (path, obligation) in selected.entries() {
         digest.bytes(path);

@@ -22,7 +22,7 @@ use snapshot::{
     capture_snapshot, file_content_requires_standalone_audit, render_entry, render_resolution,
     revalidate_snapshot, side_token,
 };
-use source_acquisition::SourceResolveError;
+use build_consent::source_acquisition::SourceResolveError;
 use std::collections::BTreeSet;
 use std::fmt;
 

@@ -4,7 +4,7 @@
 use super::SourceResolveError;
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
 use super::custody::tree::{CacheCustodyKind, verify_retained_cache_custody_root};
-use crate::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
+use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

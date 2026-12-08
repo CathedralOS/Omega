@@ -2,7 +2,7 @@
 // rejected submodule edges (`GitSubmoduleEdge`) that must become explicit
 // package dependency edges.
 
-use crate::identity::SourceContentDigest;
+use crate::source_acquisition::identity::SourceContentDigest;
 use std::fmt;
 use std::path::{Path, PathBuf};
 

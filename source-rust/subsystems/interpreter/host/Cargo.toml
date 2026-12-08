@@ -9,6 +9,7 @@ path = "host.rs"
 
 [dependencies]
 component-description = { path = "../../compiler/psi-to-native/verification/component-description" }
+native-artifact = { path = "../../compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 native-behavior-exclusions = { path = "../../compiler/psi-to-native/verification/behavior-exclusions" }
 platform-custody = { path = "../../../foundation/filesystem" }
 bounded-process = { path = "../../../foundation/bounded-process" }
@@ -37,7 +38,12 @@ target-vocabulary = { path = "../../compiler/psi-to-native/representations/targe
 calling-conventions = { path = "../../compiler/psi-to-native/targets/calling-conventions" }
 
 [dev-dependencies]
+compiler = { path = "../../compiler" }
 service-surface = { path = "../../compiler/psi/interfaces/service-surface" }
 native-provider-sponsor = { path = "native-sponsor", features = ["test-support"] }
 application-identity = { path = "../../compiler/psi/identities/applications" }
 language-core = { path = "../../compiler/foundation/language-core" }
+
+[[test]]
+name = "retained_runtime"
+path = "retained-image/tests/retained_runtime.rs"

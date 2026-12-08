@@ -3,7 +3,7 @@
 // workspace and rejecting paths that escape the workspace root.
 
 use package_compilation::build_declarations::WorkspaceMemberPath;
-use source_acquisition::SourceRelativePath;
+use build_consent::source_acquisition::SourceRelativePath;
 
 pub(crate) fn normalize_member_path(
     requester_member: Option<&str>,

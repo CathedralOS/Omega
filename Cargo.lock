@@ -256,12 +256,20 @@ dependencies = [
 name = "build-consent"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "bounded-process",
  "build-model",
+ "cap-fs-ext",
+ "cap-primitives",
+ "cap-std",
  "diagnostics",
  "language-core",
+ "nix",
+ "platform-custody",
  "record-storage",
  "semantic-vocabulary",
- "source-acquisition",
+ "sha1-checked",
+ "sha2",
  "target",
  "wire",
 ]
@@ -1660,6 +1668,7 @@ version = "0.1.0"
 dependencies = [
  "artifacts",
  "blake3",
+ "build-consent",
  "build-model",
  "build-program-launch",
  "build-time-evaluation",
@@ -1679,10 +1688,8 @@ dependencies = [
  "psi-provider-selections",
  "psi-target-layouts",
  "published-runtime-input",
- "retained-image-runtime",
  "runtime-abi",
  "semantic-vocabulary",
- "source-acquisition",
  "target",
  "terminal-codec",
  "terminal-interpreter",
@@ -1810,7 +1817,6 @@ dependencies = [
  "record-storage",
  "retained-product-selections",
  "semantic-vocabulary",
- "source-acquisition",
  "source-admission",
  "source-compiler",
  "source-declarations",
@@ -1847,7 +1853,6 @@ dependencies = [
  "record-storage",
  "review-evidence",
  "semantic-vocabulary",
- "source-acquisition",
  "source-completion-accounting",
  "source-syntax",
  "source-text",
@@ -2085,7 +2090,6 @@ dependencies = [
  "psi-provider-selections",
  "psi-target-layouts",
  "rayon",
- "retained-image-runtime",
  "retained-product-selections",
  "review-evidence",
  "runtime-abi",
@@ -2289,14 +2293,6 @@ dependencies = [
  "schema-reflection",
  "semantic-vocabulary",
  "terminal-psi",
-]
-
-[[package]]
-name = "psi-effect-contracts"
-version = "0.1.0"
-dependencies = [
- "record-storage",
- "wire",
 ]
 
 [[package]]
@@ -2561,27 +2557,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "resource-bounds"
-version = "0.1.0"
-dependencies = [
- "extent-contracts",
-]
-
-[[package]]
-name = "retained-image-runtime"
-version = "0.1.0"
-dependencies = [
- "compiler",
- "native-artifact",
- "psi-authorization",
- "target",
- "terminal-codec",
- "terminal-interpreter",
- "terminal-psi",
- "terminal-runtime",
-]
-
-[[package]]
 name = "retained-product-selections"
 version = "0.1.0"
 dependencies = [
@@ -2607,7 +2582,6 @@ dependencies = [
  "native-intrinsics",
  "numeric-literals",
  "numerics",
- "psi-effect-contracts",
  "semantic-vocabulary",
  "service-surface",
  "source-provenance",
@@ -2967,23 +2941,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "source-acquisition"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "bounded-process",
- "cap-fs-ext",
- "cap-primitives",
- "cap-std",
- "nix",
- "platform-custody",
- "record-storage",
- "sha1-checked",
- "sha2",
- "wire",
-]
 
 [[package]]
 name = "source-admission"
@@ -3616,7 +3573,6 @@ dependencies = [
  "psi-scalar-applications",
  "psi-target-layouts",
  "record-storage",
- "resource-bounds",
  "semantic-vocabulary",
  "terminal-codec",
  "terminal-psi",
@@ -3638,7 +3594,6 @@ dependencies = [
  "layout-plans",
  "numerics",
  "proof-applications",
- "psi-effect-contracts",
  "psi-program-identity",
  "record-storage",
  "schema-reflection",
@@ -3659,10 +3614,12 @@ dependencies = [
  "bounded-process",
  "build-model",
  "calling-conventions",
+ "compiler",
  "component-description",
  "extent-contracts",
  "interpreter-numeric-imports",
  "language-core",
+ "native-artifact",
  "native-behavior-exclusions",
  "native-provider-runtime",
  "native-provider-sponsor",
@@ -3696,6 +3653,7 @@ dependencies = [
  "arena",
  "bignum",
  "closed-predicates",
+ "extent-contracts",
  "graphs",
  "language-core",
  "layout-planning",
@@ -3706,7 +3664,6 @@ dependencies = [
  "proof-applications",
  "rayon",
  "record-storage",
- "resource-bounds",
  "schema-reflection",
  "semantic-vocabulary",
  "service-surface",

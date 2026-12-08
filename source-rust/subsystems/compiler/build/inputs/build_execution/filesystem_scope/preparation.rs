@@ -250,7 +250,7 @@ fn required_source_members(
     entry: &Path,
     root: &Path,
     sources: &source_compiler::representations::source_inputs::SourceMap,
-    filesystem: Option<&source_acquisition::capture::SourceFileSystem>,
+    filesystem: Option<&build_consent::source_acquisition::capture::SourceFileSystem>,
 ) -> Result<std::collections::BTreeSet<std::path::PathBuf>, Vec<Diagnostic>> {
     let authored = sources.selected_files().filter(|file| {
         file.origin == source_admission::SourceOrigin::User

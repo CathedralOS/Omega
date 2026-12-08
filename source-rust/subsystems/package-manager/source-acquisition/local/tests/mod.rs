@@ -1,14 +1,14 @@
 // Local-source behavior tests grouped by resolver responsibility.
 
 use super::{operations::*, resolution_observations::*, snapshot::*};
-use crate::error::SourceResolveError;
-use crate::identity::*;
-use crate::limits::*;
-use crate::snapshot::permissions::*;
-use crate::test_support::*;
-use crate::tree::capture::*;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::identity::*;
+use crate::source_acquisition::limits::*;
+use crate::source_acquisition::snapshot::permissions::*;
+use crate::source_acquisition::test_support::*;
+use crate::source_acquisition::tree::capture::*;
 #[cfg(unix)]
-use crate::tree::filesystem::*;
+use crate::source_acquisition::tree::filesystem::*;
 #[cfg(unix)]
 use cap_std::ambient_authority;
 #[cfg(unix)]

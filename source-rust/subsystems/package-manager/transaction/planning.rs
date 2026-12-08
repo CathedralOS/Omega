@@ -11,7 +11,7 @@ use crate::lock::PackageLock;
 use crate::resolution::graph::{CanonicalDependencySourceRequest, CanonicalSourceClosureSubject};
 use crate::review::inspect_source::PackageSourceRequest;
 use crate::review::inspect_source::SourceAdapter;
-use source_acquisition::GitSourceRequest;
+use build_consent::source_acquisition::GitSourceRequest;
 use std::path::Path;
 
 pub(super) struct Plan {

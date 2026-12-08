@@ -32,6 +32,8 @@ mod execution;
 mod linux_arguments;
 #[path = "src/owned_provider.rs"]
 mod owned_provider;
+#[path = "retained-image/retained_image.rs"]
+pub mod retained_image;
 
 #[cfg(test)]
 #[path = "src/runtime_boundary.rs"]

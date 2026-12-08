@@ -7,14 +7,14 @@ use super::super::usage::Budget;
 use crate::declarations::PackageKey;
 use crate::resolution::graph::ResolvedSourceIdentity;
 use crate::resolution::source::PackageSourceNavigation;
-use source_acquisition::{ImmutableSourceResolution, SourceLineage};
+use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 
 pub(super) fn git_request(
     locator: &str,
     revision: &str,
     budget: &mut Budget,
-) -> Result<source_acquisition::GitSourceRequest, CanonicalSourceClosureSubjectError> {
-    use source_acquisition::GitSourceRequest;
+) -> Result<build_consent::source_acquisition::GitSourceRequest, CanonicalSourceClosureSubjectError> {
+    use build_consent::source_acquisition::GitSourceRequest;
     budget.charge(
         GitSourceRequest::recovery_owned_bytes(locator).ok_or_else(|| {
             CanonicalSourceClosureSubjectError::new("Git request recovery allowance overflow")

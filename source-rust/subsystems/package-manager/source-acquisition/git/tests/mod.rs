@@ -10,17 +10,17 @@ use super::snapshot::*;
 use super::workspace::*;
 #[cfg(unix)]
 use super::*;
-use crate::PrimaryGitChoices;
-use crate::SourceResolver;
-use crate::error::SourceResolveError;
-use crate::identity::*;
-use crate::limits::*;
-use crate::snapshot::permissions::*;
-use crate::test_support::*;
+use crate::source_acquisition::PrimaryGitChoices;
+use crate::source_acquisition::SourceResolver;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::identity::*;
+use crate::source_acquisition::limits::*;
+use crate::source_acquisition::snapshot::permissions::*;
+use crate::source_acquisition::test_support::*;
 #[cfg(unix)]
-use crate::tree::capture::resolve_materialized_source;
+use crate::source_acquisition::tree::capture::resolve_materialized_source;
 #[cfg(unix)]
-use crate::tree::filesystem::raw_os_bytes;
+use crate::source_acquisition::tree::filesystem::raw_os_bytes;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

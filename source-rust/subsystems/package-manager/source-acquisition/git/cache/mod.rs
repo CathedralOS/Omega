@@ -29,10 +29,10 @@ pub(crate) mod repository;
 pub(crate) mod retry;
 pub(crate) mod snapshots;
 
-use crate::custody::platform::same_capability_file_identity;
-use crate::error::{SourceResolveError, cache_invalid};
-use crate::limits::GIT_CONFIG_SHA256;
-use crate::tree::filesystem::IoResultAt;
+use crate::source_acquisition::custody::platform::same_capability_file_identity;
+use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
+use crate::source_acquisition::limits::GIT_CONFIG_SHA256;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir as CapabilityDirectory;
 use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};

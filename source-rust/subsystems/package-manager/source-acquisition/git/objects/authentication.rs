@@ -13,10 +13,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
-use crate::error::{SourceResolveError, git_tree_invalid};
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::identity::GitObjectIdAlgorithm;
+use crate::source_acquisition::error::{SourceResolveError, git_tree_invalid};
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::identity::GitObjectIdAlgorithm;
 
 use super::identity::{
     decode_git_object_id, git_object_algorithm, git_object_identity, git_object_invalid,

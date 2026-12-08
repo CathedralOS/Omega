@@ -7,10 +7,10 @@ use super::{
     resolve_local_source, resolve_local_source_snapshot_in_lane, resolve_materialized_source,
     temp_root,
 };
-use crate::PrimaryGitChoices;
-use crate::SourceResolver;
-use crate::local::staging::{StagedLocalSnapshot, stage_local_source_replacement_in_lane};
-use crate::storage::RetainedStorageLane;
+use crate::source_acquisition::PrimaryGitChoices;
+use crate::source_acquisition::SourceResolver;
+use crate::source_acquisition::local::staging::{StagedLocalSnapshot, stage_local_source_replacement_in_lane};
+use crate::source_acquisition::storage::RetainedStorageLane;
 use std::path::Path;
 
 fn with_staging_source(name: &str, test: impl FnOnce(&Path, &RetainedStorageLane)) {
@@ -42,8 +42,8 @@ fn stage_main(root: &Path, lane: &RetainedStorageLane, replacement: &[u8]) -> St
 
 #[test]
 fn staged_selected_sources_keep_their_projection_and_real_origin_on_reuse() {
-    use crate::local::staging::stage_selected_local_source_replacement_in_lane;
-    use crate::selection::{SourceCaptureObligation, SourceCaptureRequest};
+    use crate::source_acquisition::local::staging::stage_selected_local_source_replacement_in_lane;
+    use crate::source_acquisition::selection::{SourceCaptureObligation, SourceCaptureRequest};
 
     with_staging_source("staging-selected-source", |root, lane| {
         let selected =

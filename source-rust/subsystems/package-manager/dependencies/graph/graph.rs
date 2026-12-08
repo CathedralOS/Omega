@@ -33,7 +33,7 @@ pub(crate) use reconcile::{
     DependencyRequestPath, ExactTargetPackageSourceClosure, ResolvedPackageSourceClosure,
 };
 pub(crate) use root_request::PackageRootSourceRequest;
-use source_acquisition::{IdentityError, ImmutableSourceResolution};
+use build_consent::source_acquisition::{IdentityError, ImmutableSourceResolution};
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use subject::{
     CanonicalDependencySourceRequest, CanonicalDependencySourceSelection,

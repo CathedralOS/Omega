@@ -438,7 +438,7 @@ fn check_root_catalog(directory: &Path, _: &Path) {
         initial,
         CanonicalSourceClosureSubject::recover_text(&text, Default::default()).unwrap()
     );
-    let source_acquisition::ImmutableSourceResolution::Git { commit, .. } =
+    let build_consent::source_acquisition::ImmutableSourceResolution::Git { commit, .. } =
         input.observer.resolution()
     else {
         panic!("a Git workspace root must carry its repository revision")

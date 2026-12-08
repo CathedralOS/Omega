@@ -18,12 +18,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use cap_std::fs::Dir as CapabilityDirectory;
 
 use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePolicy};
-use crate::SourceResolveError;
-use crate::error::{local_source_changed, too_many_files};
-use crate::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::error::{local_source_changed, too_many_files};
+use crate::source_acquisition::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSourceLimits};
 #[cfg(test)]
-use crate::tree::filesystem::{CapturedEntryObservation, require_unchanged_entry};
-use crate::tree::filesystem::{IoResultAt, io_error, open_captured_directory, raw_os_bytes};
+use crate::source_acquisition::tree::filesystem::{CapturedEntryObservation, require_unchanged_entry};
+use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_captured_directory, raw_os_bytes};
 
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
@@ -621,9 +621,9 @@ mod close_tests {
     use cap_std::fs::Dir as CapabilityDirectory;
 
     use super::close_captured_directory;
-    use crate::SourceResolveError;
-    use crate::test_support::temp_root;
-    use crate::tree::filesystem::CapturedEntryObservation;
+    use crate::source_acquisition::SourceResolveError;
+    use crate::source_acquisition::test_support::temp_root;
+    use crate::source_acquisition::tree::filesystem::CapturedEntryObservation;
 
     struct DirectoryFixture {
         root: PathBuf,
@@ -758,8 +758,8 @@ mod tree_tests {
         CapturedDirectoryObservation, CapturedMemberObservation, CapturedTreeObservations,
         verify_captured_tree,
     };
-    use crate::SourceResolveError;
-    use crate::test_support::temp_root;
+    use crate::source_acquisition::SourceResolveError;
+    use crate::source_acquisition::test_support::temp_root;
 
     struct TreeFixture {
         root: PathBuf,

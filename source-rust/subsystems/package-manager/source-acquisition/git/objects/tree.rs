@@ -14,10 +14,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::error::{
+use crate::source_acquisition::error::{
     GitSubmoduleEdge, SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files,
 };
-use crate::limits::{GIT_TREE_GRAPH_ENTRY_LIMIT, LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
+use crate::source_acquisition::limits::{GIT_TREE_GRAPH_ENTRY_LIMIT, LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
 
 use super::identity::is_object_id;
 use super::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};

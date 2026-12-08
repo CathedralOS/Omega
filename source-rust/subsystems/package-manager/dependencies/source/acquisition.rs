@@ -13,7 +13,7 @@ use crate::resolution::graph::{
     CanonicalSourceClosureSubject, GitResolutionOptions, admit_locked_build_activation,
     admit_locked_source_request,
 };
-use source_acquisition::{GitSourceRequest, SourceResolver};
+use build_consent::source_acquisition::{GitSourceRequest, SourceResolver};
 
 use super::{DeclaredBuildSource, GitPackageSourceRequest, PackageSourceCustody};
 use crate::declarations::PackageKey;
@@ -21,9 +21,9 @@ use crate::declarations::dependencies::read::DependencyProjections;
 use crate::resolution::graph::PackageRootSourceRequest;
 use crate::resolution::graph::admit_locked_issued_source_request;
 use crate::resolution::graph::reconcile::PackageSourceClosureLimits;
-use source_acquisition::local::operations::capture_local_source_input;
-use source_acquisition::local::resolution_observations::CapturedLocalSource;
-use source_acquisition::{
+use build_consent::source_acquisition::local::operations::capture_local_source_input;
+use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
+use build_consent::source_acquisition::{
     ExternalLocalLineage, ExternalSourceContext, GitCommitId, GitTreeId, ImmutableSourceResolution,
     LocalSourceLimits, ResolvedGitSource, SourceContentDigest, SourceLineage,
 };
@@ -428,9 +428,9 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
     fn acquire_git(
         &mut self,
         request: &GitSourceRequest,
-        limits: source_acquisition::LocalSourceLimits,
+        limits: build_consent::source_acquisition::LocalSourceLimits,
     ) -> Result<ResolvedGitSource, String> {
-        use source_acquisition::git::resolution::{
+        use build_consent::source_acquisition::git::resolution::{
             resolve_git_source_at_revision_in_lane, resolve_git_source_from_pin_in_lane,
         };
         if let Some((_, source)) = self
@@ -504,8 +504,8 @@ pub struct AcquiredBuildSource {
 
 #[derive(Debug)]
 pub enum BuildSourceAcquisitionError {
-    Source(source_acquisition::SourceResolveError),
-    Identity(source_acquisition::IdentityError),
+    Source(build_consent::source_acquisition::SourceResolveError),
+    Identity(build_consent::source_acquisition::IdentityError),
 }
 
 impl std::fmt::Display for BuildSourceAcquisitionError {
@@ -578,7 +578,7 @@ impl AcquiredBuildSource {
     ) -> Result<(), BuildSourceAcquisitionError> {
         if !self.capture.tree().is_file(relative) {
             return Err(BuildSourceAcquisitionError::Source(
-                source_acquisition::SourceResolveError::Io {
+                build_consent::source_acquisition::SourceResolveError::Io {
                     path: self.capture.canonical_live_root().join(relative),
                     message:
                         "required compilation source is absent from the caller-selected inventory"
@@ -599,7 +599,7 @@ impl AcquiredBuildSource {
     }
 
     pub(crate) fn capture_staged(
-        stage: &source_acquisition::local::staging::StagedLocalSnapshot,
+        stage: &build_consent::source_acquisition::local::staging::StagedLocalSnapshot,
         context: ExternalSourceContext,
     ) -> Result<Self, String> {
         let mut acquired = Self::capture_selected_local(
@@ -641,7 +641,7 @@ impl AcquiredBuildSource {
             root,
             limits,
             context,
-            &source_acquisition::SourceCaptureRequest::entire_tree(),
+            &build_consent::source_acquisition::SourceCaptureRequest::entire_tree(),
         )
     }
 
@@ -649,10 +649,10 @@ impl AcquiredBuildSource {
         root: &Path,
         limits: LocalSourceLimits,
         context: ExternalSourceContext,
-        selected: &source_acquisition::SourceCaptureRequest,
+        selected: &build_consent::source_acquisition::SourceCaptureRequest,
     ) -> Result<Self, BuildSourceAcquisitionError> {
         let limits = limits.compiler_bounded();
-        let capture = source_acquisition::local::operations::capture_selected_local_source_input(
+        let capture = build_consent::source_acquisition::local::operations::capture_selected_local_source_input(
             root, limits, selected,
         )
         .map_err(BuildSourceAcquisitionError::Source)?;
@@ -666,7 +666,7 @@ impl AcquiredBuildSource {
     ) -> Result<Self, BuildSourceAcquisitionError> {
         let canonical_path = capture.canonical_live_root().to_str().ok_or_else(|| {
             BuildSourceAcquisitionError::Identity(
-                source_acquisition::IdentityError::UnsupportedNonUtf8Path(
+                build_consent::source_acquisition::IdentityError::UnsupportedNonUtf8Path(
                     capture.canonical_live_root().to_path_buf(),
                 ),
             )

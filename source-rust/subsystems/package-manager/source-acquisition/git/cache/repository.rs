@@ -10,32 +10,32 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use crate::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
 use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
 
-use crate::SourceResolveError;
-use crate::custody::lock::verify_retained_cache_parent_path;
-use crate::custody::platform::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::lock::verify_retained_cache_parent_path;
+use crate::source_acquisition::custody::platform::{
     verify_capability_cache_node_owner_and_mode, verify_macos_open_cache_extended_acl_custody,
 };
-use crate::custody::publication::{
+use crate::source_acquisition::custody::publication::{
     ProvisionalCacheDirectory, create_private_cache_directory, retain_private_cache_directory,
 };
-use crate::custody::tree::{
+use crate::source_acquisition::custody::tree::{
     CacheCustodyKind, git_cache_custody_byte_limit, read_bounded_cache_record_from_open_directory,
     verify_cache_custody_from_open_root,
 };
-use crate::git::cache::replace_canonical_git_control_file_from_open_repository;
-use crate::git::executable::GitExecutor;
-use crate::git::git_command::reconciliation::reconcile_git_cache_operation_result;
-use crate::git::git_command::{run_git, run_git_bytes_stdout, run_git_stdout};
-use crate::git::request::GitExecutionTransport;
-use crate::limits::{
+use crate::source_acquisition::git::cache::replace_canonical_git_control_file_from_open_repository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
+use crate::source_acquisition::git::git_command::{run_git, run_git_bytes_stdout, run_git_stdout};
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::limits::{
     GIT_CACHE_METADATA, GIT_CACHE_REPOSITORY, GIT_CACHE_SNAPSHOTS, GIT_CONFIG_SHA1,
     GIT_CONFIG_SHA256, LocalSourceLimits,
 };
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 
 use super::custody::{
     open_retained_git_directory, reject_retained_git_path,
@@ -43,7 +43,7 @@ use super::custody::{
 };
 use super::identity::git_cache_metadata;
 use super::snapshots::RetainedGitSnapshots;
-use crate::error::cache_invalid;
+use crate::source_acquisition::error::cache_invalid;
 
 pub(crate) struct VerifiedGitRepository {
     pub(crate) entry_root: PathBuf,

@@ -11,6 +11,8 @@ mod execution;
 mod invocations;
 mod proofs;
 pub mod references;
+#[path = "../storage-bounds/src/lib.rs"]
+pub mod resource_bounds;
 pub(crate) mod scalars;
 pub mod storage;
 pub mod structural;

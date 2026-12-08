@@ -6,12 +6,12 @@
 
 use super::acquisition::resolve_whole_git_source_from_retained_lanes;
 use super::selection::GitRevisionSelection;
-use crate::error::SourceResolveError;
-use crate::git::executable::selection::PrimaryGitSelection;
-use crate::git::request::GitSourceRequest;
-use crate::limits::LocalSourceLimits;
-use crate::observations::resolved::{GitAcquisitionPin, ResolvedGitSource};
-use crate::storage::RetainedStorageLane;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::executable::selection::PrimaryGitSelection;
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::observations::resolved::{GitAcquisitionPin, ResolvedGitSource};
+use crate::source_acquisition::storage::RetainedStorageLane;
 
 pub fn resolve_git_source_from_pin_in_lane(
     primary_git: &PrimaryGitSelection,

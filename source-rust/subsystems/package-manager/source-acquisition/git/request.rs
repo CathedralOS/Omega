@@ -11,9 +11,9 @@
 // request during bounded recovery.
 
 #[cfg(any(test, feature = "test-fixtures"))]
-use crate::identity::digest::format_sha256;
-use crate::identity::{GitTransport, IdentityError, SourceLineage};
-use crate::limits::{GIT_LOCATOR_BYTE_LIMIT, GIT_REVISION_BYTE_LIMIT};
+use crate::source_acquisition::identity::digest::format_sha256;
+use crate::source_acquisition::identity::{GitTransport, IdentityError, SourceLineage};
+use crate::source_acquisition::limits::{GIT_LOCATOR_BYTE_LIMIT, GIT_REVISION_BYTE_LIMIT};
 use std::fmt;
 #[cfg(any(test, feature = "test-fixtures"))]
 use std::path::Path;
@@ -185,7 +185,7 @@ impl GitSourceRequest {
         let remote_locator = match remote_locator {
             Some(locator) => locator.to_owned(),
             None => {
-                let path_identity = crate::digest_encoder::content_identity(
+                let path_identity = crate::source_acquisition::digest_encoder::content_identity(
                     repository.as_os_str().to_string_lossy().as_bytes(),
                 );
                 format!(

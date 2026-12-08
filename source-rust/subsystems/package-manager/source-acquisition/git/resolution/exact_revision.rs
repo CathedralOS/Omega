@@ -1,13 +1,13 @@
 //! Resolve a full commit, optionally checking its tree against an independent record.
 //! Online resolution fetches the commit when missing. Offline resolution uses retained objects.
 
-use crate::error::SourceResolveError;
-use crate::git::executable::selection::PrimaryGitSelection;
-use crate::git::request::GitSourceRequest;
-use crate::identity::{GitCommitId, GitTreeId};
-use crate::limits::LocalSourceLimits;
-use crate::observations::resolved::ResolvedGitSource;
-use crate::storage::RetainedStorageLane;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::executable::selection::PrimaryGitSelection;
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::identity::{GitCommitId, GitTreeId};
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::observations::resolved::ResolvedGitSource;
+use crate::source_acquisition::storage::RetainedStorageLane;
 
 use super::acquisition::resolve_whole_git_source_from_retained_lanes;
 use super::selection::{ExactGitRevision, GitRevisionSelection};

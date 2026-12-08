@@ -91,7 +91,7 @@ impl Default for PackageCompilationTargetInputs {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageCompilationSourceInputs {
-    filesystem: source_acquisition::capture::SourceFileSystem,
+    filesystem: build_consent::source_acquisition::capture::SourceFileSystem,
     root: PackageKeyIdentity,
     root_role: BuildDeclarationKind,
     packages: BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
@@ -121,11 +121,11 @@ pub(crate) struct PackageCompilationSourceRecord {
     pub(crate) build_entries: PackageBuildEntries,
     resolution: Option<[u8; 32]>,
     pub(crate) source_root: PathBuf,
-    pub(crate) local_lineage: Option<source_acquisition::ExternalLocalLineage>,
+    pub(crate) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     preparing_source: Option<crate::CapturedLocalSource>,
     canonical_name: String,
     canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
-    captured_source: Option<Arc<source_acquisition::capture::CapturedSourceTree>>,
+    captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
     dependencies: BTreeMap<String, PackageUse>,
     build_dependencies: BTreeMap<String, PackageUse>, // Only the compilation root may hold build-scope edges.
@@ -288,7 +288,7 @@ impl PackageCompilationInputs {
     pub(crate) fn validate_unbound_source_join(
         &self,
         root: &Path,
-        capture: &source_acquisition::capture::CapturedSourceTree,
+        capture: &build_consent::source_acquisition::capture::CapturedSourceTree,
     ) -> Result<(), String> {
         let record = self
             .source
@@ -301,7 +301,7 @@ impl PackageCompilationInputs {
         Ok(())
     }
 
-    pub(crate) fn source_filesystem(&self) -> &source_acquisition::capture::SourceFileSystem {
+    pub(crate) fn source_filesystem(&self) -> &build_consent::source_acquisition::capture::SourceFileSystem {
         &self.source.filesystem
     }
 

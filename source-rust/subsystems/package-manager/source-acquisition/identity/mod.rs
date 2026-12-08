@@ -30,7 +30,7 @@ macro_rules! domain_digest {
 
         impl $name {
             pub fn derive(canonical_evidence: &[u8]) -> Self {
-                let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(b"");
+                let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
                 hasher.bytes($domain);
                 hasher.bytes(canonical_evidence);
                 Self(hasher.finish())

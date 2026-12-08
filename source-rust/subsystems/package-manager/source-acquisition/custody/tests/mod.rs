@@ -3,25 +3,25 @@
 // traversal, and Windows ancestry/sibling reconciliation).
 
 #[cfg(unix)]
-use crate::SourceResolver;
+use crate::source_acquisition::SourceResolver;
 #[cfg(target_os = "macos")]
-use crate::custody::platform::*;
-use crate::custody::{lock::*, publication::*, tree::*};
-use crate::error::SourceResolveError;
+use crate::source_acquisition::custody::platform::*;
+use crate::source_acquisition::custody::{lock::*, publication::*, tree::*};
+use crate::source_acquisition::error::SourceResolveError;
 #[cfg(unix)]
-use crate::error::cache_invalid;
+use crate::source_acquisition::error::cache_invalid;
 #[cfg(unix)]
-use crate::git::cache::invalidation::*;
+use crate::source_acquisition::git::cache::invalidation::*;
 #[cfg(unix)]
-use crate::git::executable::*;
+use crate::source_acquisition::git::executable::*;
 #[cfg(unix)]
-use crate::git::git_command::reconciliation::*;
-use crate::limits::*;
+use crate::source_acquisition::git::git_command::reconciliation::*;
+use crate::source_acquisition::limits::*;
 #[cfg(unix)]
-use crate::local::resolve_local_source_snapshot;
-use crate::snapshot::{construction::*, permissions::*, publication::*};
-use crate::test_support::*;
-use crate::tree::filesystem::*;
+use crate::source_acquisition::local::resolve_local_source_snapshot;
+use crate::source_acquisition::snapshot::{construction::*, permissions::*, publication::*};
+use crate::source_acquisition::test_support::*;
+use crate::source_acquisition::tree::filesystem::*;
 #[cfg(target_os = "macos")]
 use std::fs::OpenOptions;
 

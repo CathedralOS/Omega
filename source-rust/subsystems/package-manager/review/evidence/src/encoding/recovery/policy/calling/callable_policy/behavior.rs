@@ -25,11 +25,11 @@ pub(in crate::encoding::recovery) fn capability(
     Ok(PackagePolicyCapabilityFlow {
         capability: nominal(reader)?,
         kind: super::super::tag!(reader => {
-            0 => psi_effect_contracts::CapabilityFlowKind::Uses,
-            1 => psi_effect_contracts::CapabilityFlowKind::Returns,
-            2 => psi_effect_contracts::CapabilityFlowKind::Acquires,
-            3 => psi_effect_contracts::CapabilityFlowKind::Stores,
-            4 => psi_effect_contracts::CapabilityFlowKind::Derives,
+            0 => terminal_psi::effect_contracts::CapabilityFlowKind::Uses,
+            1 => terminal_psi::effect_contracts::CapabilityFlowKind::Returns,
+            2 => terminal_psi::effect_contracts::CapabilityFlowKind::Acquires,
+            3 => terminal_psi::effect_contracts::CapabilityFlowKind::Stores,
+            4 => terminal_psi::effect_contracts::CapabilityFlowKind::Derives,
         }),
     })
 }

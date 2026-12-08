@@ -3,25 +3,25 @@
 // live directory. The selected cache entry must pass the same custody and
 // content checks as a live acquisition.
 
-use crate::SourceResolveError;
-use crate::custody::lock::CacheEntryLock;
-use crate::custody::platform::same_capability_file_identity;
-use crate::custody::tree::verify_local_cache_custody;
-use crate::error::local_snapshot_invalid;
-use crate::identity::SourceContentDigest;
-use crate::limits::{LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits};
-use crate::snapshot::metadata::{local_snapshot_content_identity, verify_local_snapshot};
-use crate::storage::RetainedStorageLane;
-use crate::tree::ResolvedLocalSource;
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::platform::same_capability_file_identity;
+use crate::source_acquisition::custody::tree::verify_local_cache_custody;
+use crate::source_acquisition::error::local_snapshot_invalid;
+use crate::source_acquisition::identity::SourceContentDigest;
+use crate::source_acquisition::limits::{LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits};
+use crate::source_acquisition::snapshot::metadata::{local_snapshot_content_identity, verify_local_snapshot};
+use crate::source_acquisition::storage::RetainedStorageLane;
+use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
 use super::snapshot::LocalSnapshotAddress;
-use crate::limits::LOCAL_SNAPSHOT_LOCK_TIMEOUT;
+use crate::source_acquisition::limits::LOCAL_SNAPSHOT_LOCK_TIMEOUT;
 
 mod timings;
 use timings::RecoveryTimings;

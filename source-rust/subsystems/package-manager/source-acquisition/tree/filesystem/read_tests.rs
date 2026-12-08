@@ -13,8 +13,8 @@ runs explicitly log the skipped Unix symlink-retarget and mode-change legs.
 #[cfg(unix)]
 use super::read_capability_file_bounded;
 use super::read_opened_file_bounded;
-use crate::SourceResolveError;
-use crate::test_support::temp_root;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::test_support::temp_root;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, Metadata, OpenOptions};

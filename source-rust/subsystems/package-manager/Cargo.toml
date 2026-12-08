@@ -23,7 +23,6 @@ terminal-work = { path = "../compiler/psi/semantics/work" }
 artifacts = { path = "../compiler/foundation/measurements" }
 compiler-identity = { path = "../compiler/foundation/compiler-identity" }
 review-evidence = { path = "review/evidence" }
-source-acquisition = { path = "source-acquisition" }
 package-compilation = { path = "../compiler/build/inputs" }
 platform-custody = { path = "../../foundation/filesystem" }
 target = { path = "../compiler/psi-to-native/targets/target" }

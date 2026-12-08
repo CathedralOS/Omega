@@ -17,9 +17,9 @@ use super::platform::{
 #[cfg(test)]
 use super::publication::direct_cache_child_name;
 use super::tree::{CacheCustodyKind, cache_custody_invalid, verify_cache_custody_root};
-use crate::SourceResolveError;
-use crate::limits::PROCESS_POLL_INTERVAL;
-use crate::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::limits::PROCESS_POLL_INTERVAL;
+use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
 use platform_custody::lock_file::open_or_create_lock_file;
 use std::ffi::{OsStr, OsString};
@@ -320,7 +320,7 @@ mod file_identity_tests {
 
     #[test]
     fn open_file_identity_matches_duplicates_and_rejects_other_files() {
-        let root = crate::test_support::temp_root("release-file-identity");
+        let root = crate::source_acquisition::test_support::temp_root("release-file-identity");
         std::fs::create_dir_all(&root).expect("create fixture");
         {
             let first = std::fs::File::create(root.join("first")).expect("create first");

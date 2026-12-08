@@ -21,7 +21,7 @@ use diagnostics::Diagnostic;
 use build_consent::filesystem_authority::FilesystemSponsorError;
 use package_compilation::{BuildDeclarationKind, PackageCompilationInputError};
 use review_evidence::encoding::PackageReviewEncodingError;
-use source_acquisition::SourceResolveError;
+use build_consent::source_acquisition::SourceResolveError;
 use source_completion_accounting::SourceCompletionAccounting;
 use std::fmt;
 use std::io;

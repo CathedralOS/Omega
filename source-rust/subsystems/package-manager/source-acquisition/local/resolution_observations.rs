@@ -9,7 +9,7 @@
 // final exact-tree rehash. `ResolvedLocalSnapshot` pairs that observation with
 // the published snapshot root and normalized tree identity.
 
-use crate::tree::ResolvedSourceTree;
+use crate::source_acquisition::tree::ResolvedSourceTree;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use std::sync::Arc;
 pub struct CapturedLocalSource {
     pub(crate) requested_root: PathBuf,
     pub(crate) normalized: ResolvedSourceTree,
-    pub(crate) tree: Arc<crate::capture::CapturedSourceTree>,
+    pub(crate) tree: Arc<crate::source_acquisition::capture::CapturedSourceTree>,
     pub(crate) selection_identity: [u8; 32], // Caller inventory commitment, independent of physical root lineage.
 }
 
@@ -35,12 +35,12 @@ impl CapturedLocalSource {
     pub fn normalized(&self) -> &ResolvedSourceTree {
         &self.normalized
     }
-    pub fn tree(&self) -> &Arc<crate::capture::CapturedSourceTree> {
+    pub fn tree(&self) -> &Arc<crate::source_acquisition::capture::CapturedSourceTree> {
         &self.tree
     }
 }
 
-pub use crate::tree::{
+pub use crate::source_acquisition::tree::{
     ResolvedLocalSource, VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
 };
 

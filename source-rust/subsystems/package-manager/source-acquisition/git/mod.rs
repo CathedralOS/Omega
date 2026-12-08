@@ -53,12 +53,12 @@ pub mod workspace;
 #[cfg(test)]
 mod tests;
 
-use crate::error::cache_invalid;
-use crate::git::objects::identity::is_object_id;
-use crate::identity::digest::append_framed_bytes;
-use crate::limits::GIT_SNAPSHOT_POLICY;
-use crate::tree::ResolvedLocalSource;
-use crate::{SourceResolveError, take_framed_bytes, take_u64};
+use crate::source_acquisition::error::cache_invalid;
+use crate::source_acquisition::git::objects::identity::is_object_id;
+use crate::source_acquisition::identity::digest::append_framed_bytes;
+use crate::source_acquisition::limits::GIT_SNAPSHOT_POLICY;
+use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::{SourceResolveError, take_framed_bytes, take_u64};
 use std::path::Path;
 
 // Binary wire encoding and fail-closed parser (`GitSnapshotMetadata`) for

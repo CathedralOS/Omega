@@ -25,14 +25,14 @@ use super::platform::{
     verify_macos_opened_cache_directory_acl_custody, verify_windows_open_cache_directory_identity,
     verify_windows_open_cache_link_identity, verify_windows_open_cache_regular_file_identity,
 };
-use crate::SourceResolveError;
-use crate::error::{cache_invalid, local_snapshot_invalid};
-use crate::limits::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::error::{cache_invalid, local_snapshot_invalid};
+use crate::source_acquisition::limits::{
     CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT, CACHE_CUSTODY_FIXED_BYTE_ALLOWANCE,
     GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT, LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT,
     LocalSourceLimits,
 };
-use crate::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
+use crate::source_acquisition::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
 use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
 use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};

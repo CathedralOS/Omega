@@ -1,7 +1,7 @@
 // Test harness and fixtures for `ResolverExecutionBackend`.
 
 use super::ResolverExecutionBackend;
-use crate::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]

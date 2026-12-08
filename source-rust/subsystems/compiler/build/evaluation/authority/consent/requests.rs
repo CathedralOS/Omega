@@ -6,6 +6,8 @@
 pub mod filesystem_authority;
 #[path = "../../../inputs/trees/trees.rs"]
 pub mod build_output;
+#[path = "../../../../../package-manager/source-acquisition/source_acquisition.rs"]
+pub mod source_acquisition;
 
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use build_output::BuildCapturedSourceInventory;

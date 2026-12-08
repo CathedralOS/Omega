@@ -9,7 +9,7 @@ use super::{
     SourceResolver, create_git_source, fixture_storage, git_cache_identity, local_git_request,
     remove_fixture, resolve_git_source_from_pin_in_lane, temp_root,
 };
-use crate::observations::resolved::{GitAcquisitionPin, ResolvedGitSource};
+use crate::source_acquisition::observations::resolved::{GitAcquisitionPin, ResolvedGitSource};
 
 struct Fixture {
     repository: PathBuf,

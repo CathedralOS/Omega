@@ -4,7 +4,7 @@
 //! directory on disk).
 use super::{ImportQueue, SourceStorage};
 use diagnostics::Diagnostic;
-use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use source_compiler::representations::declaration_selection::ProductEntryBinding;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

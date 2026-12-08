@@ -1,7 +1,7 @@
 //! Acquire one requested source frontier before source settlement parses it.
 use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stages};
 use diagnostics::Diagnostic;
-use source_acquisition::capture::SourceFileSystem;
+use build_consent::source_acquisition::capture::SourceFileSystem;
 use source_admission::SourceContents;
 use source_provenance::DependencyScope;
 use std::path::PathBuf;
@@ -50,7 +50,7 @@ pub(crate) fn load_source_files(
 mod tests {
     use super::CompileTimings;
     use super::load_source_files;
-    use source_acquisition::capture::SourceFileSystem;
+    use build_consent::source_acquisition::capture::SourceFileSystem;
     use source_provenance::DependencyScope;
     use std::io::Write;
     use std::path::PathBuf;

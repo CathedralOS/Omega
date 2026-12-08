@@ -11,10 +11,10 @@ use super::super::{
 };
 use crate::declarations::BuildDeclarationKind;
 use crate::declarations::dependencies::read::DependencyProjections;
-use source_acquisition::local::operations::{
+use build_consent::source_acquisition::local::operations::{
     recover_cached_local_source_in_lane, verify_package_source_snapshot,
 };
-use source_acquisition::{
+use build_consent::source_acquisition::{
     ImmutableSourceResolution, SourceContentDigest, SourceLineage, SourceResolver,
 };
 

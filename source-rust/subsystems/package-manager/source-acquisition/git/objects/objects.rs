@@ -11,8 +11,8 @@ mod projection;
 pub(crate) mod tree;
 
 use self::authentication::authenticate_git_tree_graph;
-use crate::error::SourceResolveError;
-pub(in crate::git) use batch::{
+use crate::source_acquisition::error::SourceResolveError;
+pub(in crate::source_acquisition::git) use batch::{
     ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object,
 };
 pub(crate) use object_rows::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
@@ -23,10 +23,10 @@ mod tests;
 
 use std::ffi::OsStr;
 
-use crate::error::cache_invalid;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::limits::LocalSourceLimits;
+use crate::source_acquisition::error::cache_invalid;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::limits::LocalSourceLimits;
 
 use authentication::authenticate_git_tree_payloads;
 use batch::read_git_blobs_batch;

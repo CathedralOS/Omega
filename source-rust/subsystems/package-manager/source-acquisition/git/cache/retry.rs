@@ -9,14 +9,14 @@
 // not invalidate an already-verified cache entry, whereas object, tree,
 // snapshot, and cleanup errors do.
 
-use crate::SourceResolveError;
-use crate::custody::tree::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::tree::{
     CacheCustodyKind, git_cache_custody_byte_limit, verify_cache_custody_from_open_root,
 };
-use crate::limits::{GIT_CACHE_METADATA, LocalSourceLimits};
-use crate::snapshot::permissions::make_open_tree_owner_writable;
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::limits::{GIT_CACHE_METADATA, LocalSourceLimits};
+use crate::source_acquisition::snapshot::permissions::make_open_tree_owner_writable;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::OsStr;
 use std::path::Path;

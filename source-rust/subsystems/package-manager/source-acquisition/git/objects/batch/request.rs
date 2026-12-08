@@ -1,12 +1,12 @@
-use crate::custody::lock::same_std_and_capability_file_identity;
-use crate::custody::platform::{
+use crate::source_acquisition::custody::lock::same_std_and_capability_file_identity;
+use crate::source_acquisition::custody::platform::{
     same_capability_file_identity, verify_capability_cache_node_owner_and_mode,
     verify_macos_open_cache_extended_acl_custody,
 };
-use crate::custody::tree::CacheCustodyKind;
-use crate::error::{SourceResolveError, cache_invalid};
-use crate::limits::STAGING_SEQUENCE;
-use crate::tree::filesystem::{IoResultAt, io_error};
+use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
+use crate::source_acquisition::limits::STAGING_SEQUENCE;
+use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
@@ -24,7 +24,7 @@ use std::sync::atomic::Ordering;
 use cap_std::fs::OpenOptionsExt as CapabilityOpenOptionsExt;
 
 #[cfg(unix)]
-use crate::custody::publication::synchronize_directory;
+use crate::source_acquisition::custody::publication::synchronize_directory;
 
 pub(crate) struct PendingGitBatchRequest {
     pub(crate) parent: CapabilityDirectory,

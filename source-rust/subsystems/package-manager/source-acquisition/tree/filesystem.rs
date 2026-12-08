@@ -24,9 +24,9 @@ use cap_std::{
     fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions},
 };
 
-use crate::SourceResolveError;
-use crate::capture::read_accounting::record_source_file_read;
-use crate::error::local_source_changed;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::capture::read_accounting::record_source_file_read;
+use crate::source_acquisition::error::local_source_changed;
 
 pub(crate) fn open_canonical_source_root(
     canonical_root: &Path,

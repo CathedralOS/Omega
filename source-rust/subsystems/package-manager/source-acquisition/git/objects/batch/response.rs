@@ -1,7 +1,7 @@
-use crate::error::{SourceResolveError, git_tree_invalid, too_many_bytes};
-use crate::git::objects::tree::validate_git_symlink_target;
-use crate::git::objects::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
-use crate::limits::LocalSourceLimits;
+use crate::source_acquisition::error::{SourceResolveError, git_tree_invalid, too_many_bytes};
+use crate::source_acquisition::git::objects::tree::validate_git_symlink_target;
+use crate::source_acquisition::git::objects::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
+use crate::source_acquisition::limits::LocalSourceLimits;
 use std::sync::Arc;
 
 pub(crate) fn git_batch_output_limit(

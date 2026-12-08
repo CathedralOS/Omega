@@ -7,15 +7,15 @@ use super::{
     authentication::*, batch::*, identity::*, inspect_git_tree_projection, object_rows::*,
     projection::*, tree::*,
 };
-use crate::error::SourceResolveError;
-use crate::git::executable::test_system_git_executor;
-use crate::git::execution::ResolverExecutionPhase;
-use crate::git::git_command::*;
-use crate::git::request::GitExecutionTransport;
-use crate::git::snapshot::preflight_git_snapshot;
-use crate::identity::GitObjectIdAlgorithm;
-use crate::limits::*;
-use crate::test_support::*;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::executable::test_system_git_executor;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::git_command::*;
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::git::snapshot::preflight_git_snapshot;
+use crate::source_acquisition::identity::GitObjectIdAlgorithm;
+use crate::source_acquisition::limits::*;
+use crate::source_acquisition::test_support::*;
 use sha1_checked::Sha1 as CheckedSha1;
 use sha2::Digest;
 use std::ffi::OsStr;
@@ -567,8 +567,8 @@ fn checked_sha1_rejects_a_known_collision_attack() {
         .0
         .iter()
         .map(|pair| {
-            (crate::identity::hex_value(pair[0]).unwrap() << 4)
-                | crate::identity::hex_value(pair[1]).unwrap()
+            (crate::source_acquisition::identity::hex_value(pair[0]).unwrap() << 4)
+                | crate::source_acquisition::identity::hex_value(pair[1]).unwrap()
         })
         .collect::<Vec<_>>();
     let mut hasher = CheckedSha1::new();
@@ -753,15 +753,15 @@ fn git_paths_use_native_separators_without_changing_portable_identity() {
         path.as_os_str(),
         Path::new(".agents").join("skills").as_os_str()
     );
-    let tree = crate::capture::CapturedSourceTree::new([
+    let tree = crate::source_acquisition::capture::CapturedSourceTree::new([
         (
             PathBuf::from(".agents"),
-            crate::capture::CapturedSourceNode::Directory,
+            crate::source_acquisition::capture::CapturedSourceNode::Directory,
         ),
-        (path.clone(), crate::capture::CapturedSourceNode::Directory),
+        (path.clone(), crate::source_acquisition::capture::CapturedSourceNode::Directory),
         (
             path.join("main.omg"),
-            crate::capture::CapturedSourceNode::File {
+            crate::source_acquisition::capture::CapturedSourceNode::File {
                 bytes: Arc::from(b"source".as_slice()),
                 executable: false,
             },

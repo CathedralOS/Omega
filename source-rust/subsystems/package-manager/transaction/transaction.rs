@@ -44,10 +44,10 @@ use project_build::build_evaluation_result::CompileFailure;
 use package_compilation::build_execution::BuildSnapshotRequest;
 use platform_custody::record_file::{RecordFileRoot, RootRecordRead};
 use proposal::PendingPackageChange;
-use source_acquisition::PrimaryGitChoices;
-use source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use source_acquisition::local::staging::StagedLocalSnapshot;
-use source_acquisition::{ExternalSourceContext, LocalSourceLimits, SourceResolver};
+use build_consent::source_acquisition::PrimaryGitChoices;
+use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
+use build_consent::source_acquisition::local::staging::StagedLocalSnapshot;
+use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits, SourceResolver};
 use source_completion_accounting::SourceCompletionAccounting;
 use state::{LIMITS, PROPOSAL, discard, file_failure, read, text, write_proposal};
 use std::fmt;
@@ -444,8 +444,8 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
         if closure.source_requests().root().request() != &self.root_request()
             || root.snapshot_root() != self.stage.snapshot_root()
             || root.resolution()
-                != &source_acquisition::ImmutableSourceResolution::external_local(
-                    source_acquisition::SourceContentDigest::derive(
+                != &build_consent::source_acquisition::ImmutableSourceResolution::external_local(
+                    build_consent::source_acquisition::SourceContentDigest::derive(
                         self.stage.normalized().content_identity.as_bytes(),
                     ),
                 )
@@ -498,7 +498,7 @@ impl<'storage> CommandStorage<'storage> {
     pub(crate) fn open(
         supplied: Option<&'storage SourceResolver>,
         project_root: &Path,
-    ) -> Result<Self, source_acquisition::SourceResolveError> {
+    ) -> Result<Self, build_consent::source_acquisition::SourceResolveError> {
         Ok(match supplied {
             Some(storage) => Self::Supplied(storage),
             None => Self::Opened(SourceResolver::for_current_user(PrimaryGitChoices {

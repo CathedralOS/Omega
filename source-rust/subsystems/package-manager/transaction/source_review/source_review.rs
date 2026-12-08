@@ -9,8 +9,8 @@ use crate::lockfile::publication::PackageFileTransaction;
 use crate::resolution::graph::ResolvedPackageSourceClosure;
 use crate::review::{PackageSourcePatchError, render_package_source_patch};
 use platform_custody::record_file::RecordFileRoot;
-use source_acquisition::SourceResolver;
-use source_acquisition::git::resolution::GitExactRevisionAcquisition;
+use build_consent::source_acquisition::SourceResolver;
+use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
 
 const SOURCE_DOCUMENT: &str = "source-diff.txt";
 const MAXIMUM_OUTPUT_BYTES: usize = 8 * 1024 * 1024;

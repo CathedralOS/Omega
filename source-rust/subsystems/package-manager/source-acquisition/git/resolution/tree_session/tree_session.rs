@@ -13,11 +13,11 @@ use super::acquisition::{
 };
 use super::selection::{ExactGitRevision, GitRevisionSelection};
 use super::workspace_member::{declarations, materialize_member};
-use crate::git::executable::selection::resolver_package_controlled_roots;
-use crate::git::objects::{AuthenticatedGitTreeInspection, inspect_git_tree_graph};
-use crate::git::request::GitSourceRequest;
-use crate::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits};
-use crate::{
+use crate::source_acquisition::git::executable::selection::resolver_package_controlled_roots;
+use crate::source_acquisition::git::objects::{AuthenticatedGitTreeInspection, inspect_git_tree_graph};
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits};
+use crate::source_acquisition::{
     GitCommitId, GitTreeId, LocalSourceLimits, ResolvedGitSource, SourceRelativePath,
     SourceResolveError, SourceResolver,
 };
@@ -45,7 +45,7 @@ impl GitWorkspaceSession {
     pub fn open(
         storage: &SourceResolver,
         request: &GitSourceRequest,
-        pin: Option<&crate::GitAcquisitionPin>,
+        pin: Option<&crate::source_acquisition::GitAcquisitionPin>,
         limits: LocalSourceLimits,
         declaration_limits: GitWorkspaceDeclarationLimits,
     ) -> Result<Self, SourceResolveError> {
@@ -121,8 +121,8 @@ impl GitWorkspaceSession {
         result
     }
 
-    pub fn acquisition_pin(&self) -> crate::GitAcquisitionPin {
-        crate::GitAcquisitionPin::authenticated_revision(
+    pub fn acquisition_pin(&self) -> crate::source_acquisition::GitAcquisitionPin {
+        crate::source_acquisition::GitAcquisitionPin::authenticated_revision(
             &self.request,
             self.commit.clone(),
             self.tree.clone(),

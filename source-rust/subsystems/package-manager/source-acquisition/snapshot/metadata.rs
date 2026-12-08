@@ -2,17 +2,17 @@
 // full published-snapshot verification (`verify_local_snapshot`), and bounded
 // routing-key inspection (`local_snapshot_content_identity`).
 
-use crate::SourceResolveError;
-use crate::custody::tree::{CacheCustodyKind, read_bounded_cache_record};
-use crate::error::local_snapshot_invalid;
-use crate::identity::digest::append_framed_bytes;
-use crate::limits::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, read_bounded_cache_record};
+use crate::source_acquisition::error::local_snapshot_invalid;
+use crate::source_acquisition::identity::digest::append_framed_bytes;
+use crate::source_acquisition::limits::{
     LOCAL_SNAPSHOT_METADATA, LOCAL_SNAPSHOT_POLICY, LOCAL_SNAPSHOT_SOURCE, LocalSourceLimits,
 };
-use crate::tree::ResolvedLocalSource;
-use crate::tree::capture::{SourceTreePolicy, capture_local_source_from_open_root};
-use crate::tree::filesystem::open_absolute_directory_nofollow;
-use crate::{take_framed_bytes, take_u64};
+use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::capture::{SourceTreePolicy, capture_local_source_from_open_root};
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::{take_framed_bytes, take_u64};
 use cap_fs_ext::DirExt;
 use std::path::Path;
 

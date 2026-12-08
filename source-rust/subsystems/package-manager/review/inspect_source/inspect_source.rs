@@ -6,8 +6,8 @@ mod request;
 pub use request::{PackageSourceInspectionError, PackageSourceRequest, SourceAdapter};
 
 use report::PackageSourceInspection;
-use source_acquisition::git::resolution::resolve_git_source_in_lane;
-use source_acquisition::{
+use build_consent::source_acquisition::git::resolution::resolve_git_source_in_lane;
+use build_consent::source_acquisition::{
     LocalSourceLimits, SourceResolveError, SourceResolver, resolve_local_source,
 };
 

@@ -6,7 +6,7 @@ use std::fmt;
 pub enum PublishReviewedPackageChangeError {
     Association(&'static str),
     Publication(super::super::PackagePublicationError),
-    Source(source_acquisition::SourceResolveError),
+    Source(build_consent::source_acquisition::SourceResolveError),
     Lock(crate::lock::PackageLockError),
     Review(crate::review::PackageChangeError),
     Comparison(crate::review::PackagePolicyChangeError),

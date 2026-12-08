@@ -9,9 +9,9 @@ use super::{
     remove_fixture, run_test_git, run_test_git_with_input, temp_root, test_system_git_executor,
     verify_git_cache_root_custody,
 };
-use crate::git::resolution::materialize_whole_git_source;
-use crate::git::resolution::selection::GitRevisionSelection;
-use crate::test_support::create_private_dir_all;
+use crate::source_acquisition::git::resolution::materialize_whole_git_source;
+use crate::source_acquisition::git::resolution::selection::GitRevisionSelection;
+use crate::source_acquisition::test_support::create_private_dir_all;
 
 #[test]
 fn git_fetch_omits_a_blob_above_the_source_byte_ceiling_and_rejects() {

@@ -1,6 +1,6 @@
 use crate::TerminalIdentityIndex;
 use crate::digest_encoder::DomainDigestEncoder;
-use psi_effect_contracts::{
+use crate::effect_contracts::{
     ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,
     PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
     WriteFrameDependency, WriteFrameTarget, validate_published_write_frame_dependency,
@@ -108,7 +108,7 @@ pub fn closed_reach_template_commitment<'parameter, 'identity>(
             })
         }
     };
-    psi_effect_contracts::template_contract_commitment(
+    crate::effect_contracts::template_contract_commitment(
         bounds.map_or(base, DomainDigestEncoder::finish),
         parameter_count,
         suspension,
@@ -124,20 +124,20 @@ pub struct ClosedReachApplication {
     pub template_identity: TerminalIdentityIndex,
     pub template_base_commitment: [u8; 32],
     pub template_commitment: [u8; 32],
-    pub suspension_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
-    pub blocking_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub suspension_dependency: crate::effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub blocking_dependency: crate::effect_contracts::ContractDependency<bool, Vec<u32>>,
     /// Per-cause crash dependency terms indexed by `[Trap, Abort]`.
-    pub crash_dependencies: [psi_effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
+    pub crash_dependencies: [crate::effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
     /// Divergence dependency term (`concrete == true` means `NotGuaranteed`;
     /// `concrete == false` means `Terminates` conditioned on `parameters`).
-    pub termination_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub termination_dependency: crate::effect_contracts::ContractDependency<bool, Vec<u32>>,
     /// Write-frame dependency term over static callback binders (`None` is ceiling).
     pub write_frame_dependency: ClosedWriteFrameDependency,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,
     pub telescope: Vec<ClosedReachParameter>,
     pub capture: Option<ClosedReachCapture>,
-    pub reach_dependency: psi_effect_contracts::ContractDependency<Vec<ServiceId>, Vec<u32>>,
+    pub reach_dependency: crate::effect_contracts::ContractDependency<Vec<ServiceId>, Vec<u32>>,
     pub calls: Vec<ClosedReachCall>,
     pub forwarded_calls: Vec<ClosedForwardedCall>,
 }
@@ -157,10 +157,10 @@ pub struct ClosedReachCapture {
     pub template_identity: TerminalIdentityIndex,
     pub template_base_commitment: [u8; 32],
     pub template_commitment: [u8; 32],
-    pub suspension_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
-    pub blocking_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
-    pub crash_dependencies: [psi_effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
-    pub termination_dependency: psi_effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub suspension_dependency: crate::effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub blocking_dependency: crate::effect_contracts::ContractDependency<bool, Vec<u32>>,
+    pub crash_dependencies: [crate::effect_contracts::ContractDependency<bool, Vec<u32>>; 2],
+    pub termination_dependency: crate::effect_contracts::ContractDependency<bool, Vec<u32>>,
     pub write_frame_dependency: ClosedWriteFrameDependency,
     pub specialization_commitment: [u8; 32],
     pub parameter_kinds: Vec<u8>,

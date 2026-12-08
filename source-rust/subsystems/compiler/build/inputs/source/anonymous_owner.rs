@@ -4,7 +4,7 @@
 
 use crate::build_declarations::DependencyPurpose;
 use semantic_vocabulary::PackageKeyIdentity;
-use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use std::sync::Arc;
 
 #[derive(Clone, record_storage::Record)]
@@ -13,7 +13,7 @@ pub struct AnonymousSourceCapture {
     pub(crate) acquisition: Option<crate::CapturedLocalSource>,
     pub(crate) root: std::path::PathBuf, // Canonical live root of the anonymous capture.
     pub(crate) capture: Arc<CapturedSourceTree>, // Complete captured source tree.
-    pub(crate) filesystem: source_acquisition::capture::SourceFileSystem, // Captured virtual filesystem used during assembly.
+    pub(crate) filesystem: build_consent::source_acquisition::capture::SourceFileSystem, // Captured virtual filesystem used during assembly.
     pub(crate) semantic_dependencies: Vec<[u8; 32]>, // Applicable core and imported toolchain source digests.
     pub(crate) sources: Arc<source_compiler::representations::source_inputs::SourceMap>, // Retained source map prior to owner binding.
     pub(crate) installed_roots: crate::source::source_imports::InstalledSourceRoots, // Closed installed source roots of this capture.
@@ -68,7 +68,7 @@ impl AnonymousSourceCapture {
         &self.root
     }
 
-    pub fn filesystem(&self) -> &source_acquisition::capture::SourceFileSystem {
+    pub fn filesystem(&self) -> &build_consent::source_acquisition::capture::SourceFileSystem {
         &self.filesystem
     }
 
@@ -296,7 +296,7 @@ mod tests {
 
     #[test]
     fn anonymous_owners_bind_canonical_purposes_aliases_and_immutable_resolutions() {
-        use source_acquisition::{GitCommitId, GitTreeId, ImmutableSourceResolution};
+        use build_consent::source_acquisition::{GitCommitId, GitTreeId, ImmutableSourceResolution};
         let capture = snapshot("build.omg", b"machine build() {}");
         let tree = GitTreeId::parse_hex(&"2".repeat(40)).unwrap();
         let revision = |c: char| {
@@ -404,7 +404,7 @@ mod tests {
             .join("anonymous");
         let text = "machine local() {}";
         let tree = Arc::new(snapshot("build.omg", text.as_bytes()));
-        let mut filesystem = source_acquisition::capture::SourceFileSystem::default();
+        let mut filesystem = build_consent::source_acquisition::capture::SourceFileSystem::default();
         filesystem
             .add_capture(root.clone(), Arc::clone(&tree))
             .unwrap();

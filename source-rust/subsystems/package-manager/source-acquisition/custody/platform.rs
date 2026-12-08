@@ -14,9 +14,9 @@ same handle.
 #[cfg(any(target_os = "macos", windows))]
 use super::lock::same_std_and_capability_file_identity;
 use super::tree::{CacheCustodyKind, cache_custody_invalid};
-use crate::SourceResolveError;
+use crate::source_acquisition::SourceResolveError;
 #[cfg(any(target_os = "macos", windows))]
-use crate::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
+use crate::source_acquisition::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
 #[cfg(any(target_os = "macos", windows))]
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 #[cfg(any(target_os = "macos", windows))]

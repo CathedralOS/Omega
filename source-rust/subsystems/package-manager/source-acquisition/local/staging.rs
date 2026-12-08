@@ -8,22 +8,22 @@
 // and executable bits so landing the edit produces the identical content pin),
 // and publishes the candidate snapshot into the retained storage lane.
 
-use crate::selection::SourceCaptureRequest;
+use crate::source_acquisition::selection::SourceCaptureRequest;
 use std::path::{Path, PathBuf};
 
 use super::resolution_observations::ResolvedLocalSource;
 use super::snapshot::{
     publish_local_tree_in_lane, verify_requested_local_root, verify_selected_live_source_unchanged,
 };
-use crate::SourceResolveError;
-use crate::error::{local_source_changed, too_many_bytes};
-use crate::identity::SourceRelativePath;
-use crate::limits::{CANONICAL_DIRECTORY_MODE, LocalSourceLimits};
-use crate::storage::RetainedStorageLane;
-use crate::tree::capture::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::error::{local_source_changed, too_many_bytes};
+use crate::source_acquisition::identity::SourceRelativePath;
+use crate::source_acquisition::limits::{CANONICAL_DIRECTORY_MODE, LocalSourceLimits};
+use crate::source_acquisition::storage::RetainedStorageLane;
+use crate::source_acquisition::tree::capture::{
     CapturedLocalEntryKind, CapturedLocalTree, SourceTreePolicy, capture_selected_local_source,
 };
-use crate::tree::identity::SourceIdentityHasher;
+use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StagedLocalSnapshot {
@@ -128,7 +128,7 @@ pub fn stage_selected_local_source_replacement_in_lane(
         limits,
         replacement_path: relative_path.clone(),
         expected_sha256: *expected_sha256,
-        replacement_sha256: crate::digest_encoder::content_identity(replacement),
+        replacement_sha256: crate::source_acquisition::digest_encoder::content_identity(replacement),
         selected: selected.clone(),
     })
 }
@@ -145,7 +145,7 @@ fn replace_file(
         .entries
         .iter_mut()
         .find(|entry| entry.relative_bytes == relative_path.as_str().as_bytes());
-    let Some(crate::tree::capture::CapturedLocalEntry {
+    let Some(crate::source_acquisition::tree::capture::CapturedLocalEntry {
         kind: CapturedLocalEntryKind::File { bytes, .. },
         ..
     }) = entry
@@ -155,7 +155,7 @@ fn replace_file(
             message: "replacement requires an existing regular captured source file".to_owned(),
         });
     };
-    let actual: [u8; 32] = crate::digest_encoder::content_identity(bytes.as_slice());
+    let actual: [u8; 32] = crate::source_acquisition::digest_encoder::content_identity(bytes.as_slice());
     if &actual != expected_sha256 {
         return Err(local_source_changed(&path));
     }

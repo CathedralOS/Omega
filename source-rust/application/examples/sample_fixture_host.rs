@@ -96,7 +96,7 @@ fn run() -> Result<bool, String> {
     let mut worker = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     worker.stdin(Stdio::null());
     let target = profile.target_name();
-    let result = retained_image_runtime::execute(
+    let result = terminal_runtime::retained_image::execute(
         TerminalRuntimeRequest {
             entry: None,
             filesystem: Default::default(),

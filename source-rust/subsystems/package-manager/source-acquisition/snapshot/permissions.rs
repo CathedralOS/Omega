@@ -11,14 +11,14 @@ and `make_tree_owner_writable` clear the read-only attribute on Windows
 Unix so `remove_unpublished` and test teardowns can delete sealed trees.
 */
 
-use crate::SourceResolveError;
-use crate::custody::platform::same_capability_file_identity;
-use crate::custody::tree::{CacheCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::platform::same_capability_file_identity;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid};
 #[cfg(unix)]
-use crate::limits::CANONICAL_DIRECTORY_MODE;
-use crate::tree::filesystem::IoResultAt;
+use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
 #[cfg(test)]
-use crate::tree::filesystem::is_executable;
+use crate::source_acquisition::tree::filesystem::is_executable;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,

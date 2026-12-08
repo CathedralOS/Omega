@@ -31,14 +31,14 @@ fn source_graph(preparation: &LocalProjectPreparation) -> ResolvedPackageSourceC
         PackageSourceCustody, PackageSourceMaterialization, PackageSourceNavigation,
         PackageSourceSelectionEvidence,
     };
-    let snapshot = source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
+    let snapshot = build_consent::source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
         &preparation.canonical_root,
         preparation.storage.get().unwrap().external_local_sources(),
         LocalSourceLimits::default(),
     )
     .unwrap();
-    let lineage = source_acquisition::SourceLineage::ExternalLocal(
-        source_acquisition::ExternalLocalLineage::from_canonical_path(
+    let lineage = build_consent::source_acquisition::SourceLineage::ExternalLocal(
+        build_consent::source_acquisition::ExternalLocalLineage::from_canonical_path(
             snapshot.canonical_live_root().to_str().unwrap().to_owned(),
             ExternalSourceContext::derive(LOCAL_PROJECT_CONTEXT),
         )
@@ -50,8 +50,8 @@ fn source_graph(preparation: &LocalProjectPreparation) -> ResolvedPackageSourceC
             lineage,
         ),
         BuildDeclarationKind::Application,
-        source_acquisition::ImmutableSourceResolution::external_local(
-            source_acquisition::SourceContentDigest::derive(
+        build_consent::source_acquisition::ImmutableSourceResolution::external_local(
+            build_consent::source_acquisition::SourceContentDigest::derive(
                 snapshot.normalized().content_identity.as_bytes(),
             ),
         ),
@@ -354,7 +354,7 @@ fn invalid_lock_refuses_before_storage_or_source_acquisition() {
 
 #[test]
 fn build_reuse_refuses_both_widening_and_narrowing_the_captured_authority() {
-    use source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     std::fs::write(temporary.path().join("other.omg"), "const OTHER: u32 = 1;").unwrap();
     let pending = begin(temporary.path());
@@ -386,7 +386,7 @@ fn build_reuse_refuses_both_widening_and_narrowing_the_captured_authority() {
 
 #[test]
 fn build_reuse_preserves_optional_request_authority_even_with_equal_captured_bytes() {
-    use source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let pending = begin(temporary.path());
     let required = [
@@ -414,7 +414,7 @@ fn build_reuse_preserves_optional_request_authority_even_with_equal_captured_byt
 
 #[test]
 fn selected_project_preparation_requires_its_actual_compilation_entry() {
-    use source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let pending = begin(temporary.path());
     let only_build =
@@ -426,7 +426,7 @@ fn selected_project_preparation_requires_its_actual_compilation_entry() {
 #[test]
 fn package_candidate_reacquisition_keeps_the_staged_selection_and_live_lineage() {
     use crate::declarations::dependencies::edit::BuildFileReplacement;
-    use source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     std::fs::write(
         temporary.path().join("unselected.omg"),
@@ -485,7 +485,7 @@ fn package_candidate_reacquisition_keeps_the_staged_selection_and_live_lineage()
 #[test]
 fn named_file_capture_needs_only_the_entry_and_inspection_needs_the_package_build() {
     use crate::review::{PackageInspectionOptions, PackageInspectionTransaction};
-    use source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
+    use build_consent::source_acquisition::{SourceCaptureObligation as Obligation, SourceCaptureRequest};
     let temporary = project("tests/fixtures/calls/pass/machine_self_call_recursion_compile");
     let only_main =
         SourceCaptureRequest::new([(b"main.omg".to_vec(), Obligation::Required)]).unwrap();

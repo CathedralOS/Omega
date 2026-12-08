@@ -18,7 +18,7 @@ access-vocabulary = { path = "../access/policies" }
 schema-reflection = { path = "../types/reflection" }
 application-identity = { path = "../identities/applications" }
 layout-planning = { path = "default-integer-layouts" }
-resource-bounds = { path = "storage-bounds" }
+extent-contracts = { path = "../access/extents" }
 numeric-literals = { path = "../../foundation/numeric-literals" }
 arena = { path = "../../../../foundation/arena" }
 bignum = { path = "../../../../foundation/bignum" }

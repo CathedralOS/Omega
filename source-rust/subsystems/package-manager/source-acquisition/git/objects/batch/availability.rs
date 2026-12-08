@@ -11,14 +11,14 @@ mod protocol;
 mod tests;
 
 use super::PendingGitBatchRequest;
-use crate::error::{SourceResolveError, cache_invalid};
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::execution::ResolverExecutionPhase;
-use crate::git::git_command::reconciliation::reconcile_git_cache_operation_result;
-use crate::git::git_command::{GitCommandCapture, run_git_output};
-use crate::git::objects::identity::{git_object_algorithm, git_object_invalid};
-use crate::tree::filesystem::IoResultAt;
+use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
+use crate::source_acquisition::git::git_command::{GitCommandCapture, run_git_output};
+use crate::source_acquisition::git::objects::identity::{git_object_algorithm, git_object_invalid};
+use crate::source_acquisition::tree::filesystem::IoResultAt;
 use bounded_process::BoundedProcessInput;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
@@ -27,7 +27,7 @@ const OPERATION: &str = "cat-file --batch-check";
 const MAXIMUM_RESPONSE_BYTES: usize = 64 + 1 + 6 + 1 + 20 + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::git) enum ExactGitObjectKind {
+pub(in crate::source_acquisition::git) enum ExactGitObjectKind {
     Commit,
     Tree,
     Blob,
@@ -35,12 +35,12 @@ pub(in crate::git) enum ExactGitObjectKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::git) enum ExactGitObjectAvailability {
+pub(in crate::source_acquisition::git) enum ExactGitObjectAvailability {
     Present { kind: ExactGitObjectKind, size: u64 },
     Missing,
 }
 
-pub(in crate::git) fn probe_exact_git_object(
+pub(in crate::source_acquisition::git) fn probe_exact_git_object(
     executor: &GitExecutor,
     repository: &VerifiedGitRepository,
     oid: &str,

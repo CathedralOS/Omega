@@ -5,11 +5,11 @@ pub mod selection;
 pub(crate) mod validation;
 
 use self::selection::PrimaryGitSelection;
-use crate::SourceResolveError;
-use crate::git::execution::ResolverExecutionBackend;
-use crate::git::git_command::duration_millis;
-use crate::git::request::GitExecutionTransport;
-use crate::limits::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::git::execution::ResolverExecutionBackend;
+use crate::source_acquisition::git::git_command::duration_millis;
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::limits::{
     GIT_COMMAND_TIMEOUT, GIT_FIXED_COMMAND_ALLOWANCE, GIT_RESOLUTION_TIMEOUT, LocalSourceLimits,
 };
 pub(crate) use bounded_process::BoundedCaptureBudget as GitCapturedOutputBudget;
@@ -209,7 +209,7 @@ impl GitExecutor {
     }
 }
 
-impl crate::custody::lock::CacheLockBudget for GitExecutor {
+impl crate::source_acquisition::custody::lock::CacheLockBudget for GitExecutor {
     fn verify_cache_lock_budget(&self) -> Result<(), SourceResolveError> {
         self.verify_budget()
     }
@@ -222,8 +222,8 @@ impl crate::custody::lock::CacheLockBudget for GitExecutor {
 pub(crate) fn git_resolution_captured_output_ceiling(limits: LocalSourceLimits) -> u64 {
     limits
         .max_bytes
-        .saturating_add(crate::limits::GIT_CAPTURED_OUTPUT_FIXED_ALLOWANCE)
-        .min(crate::limits::GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT)
+        .saturating_add(crate::source_acquisition::limits::GIT_CAPTURED_OUTPUT_FIXED_ALLOWANCE)
+        .min(crate::source_acquisition::limits::GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT)
 }
 
 #[cfg(test)]

@@ -9,11 +9,11 @@ selection in the same manager traversal from refetching or drifting away from
 the exact commit and root tree already authenticated for that request.
 */
 
-use crate::git::request::GitTransportProfile;
-use crate::git::workspace::GitWorkspaceProjectionCustody;
-use crate::identity::{GitObjectIdAlgorithm, SourceLineage, SourceRelativePath};
-use crate::limits::LocalSourceLimits;
-use crate::tree::ResolvedLocalSource;
+use crate::source_acquisition::git::request::GitTransportProfile;
+use crate::source_acquisition::git::workspace::GitWorkspaceProjectionCustody;
+use crate::source_acquisition::identity::{GitObjectIdAlgorithm, SourceLineage, SourceRelativePath};
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::tree::ResolvedLocalSource;
 use std::path::{Path, PathBuf};
 
 use super::storage::GitRetainedStorageCustody;
@@ -49,7 +49,7 @@ pub struct GitAcquisitionPin {
 
 impl GitAcquisitionPin {
     pub(crate) fn authenticated_revision(
-        request: &crate::GitSourceRequest,
+        request: &crate::source_acquisition::GitSourceRequest,
         commit: String,
         tree: String,
     ) -> Self {

@@ -12,27 +12,27 @@
 // publication so Windows permits the directory rename, and compute the
 // returned identity from the atomically published tree.
 
-use crate::SourceResolveError;
-use crate::custody::lock::CacheEntryLock;
-use crate::custody::tree::{CacheCustodyKind, cache_custody_invalid, read_bounded_cache_record};
-use crate::error::{cache_invalid, git_tree_invalid};
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::git_command::reconciliation::reconcile_git_cache_operation_result;
-use crate::git::objects::authentication::authenticate_git_tree;
-use crate::git::objects::tree::git_directory_paths;
-use crate::git::objects::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
-use crate::limits::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid, read_bounded_cache_record};
+use crate::source_acquisition::error::{cache_invalid, git_tree_invalid};
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
+use crate::source_acquisition::git::objects::authentication::authenticate_git_tree;
+use crate::source_acquisition::git::objects::tree::git_directory_paths;
+use crate::source_acquisition::git::objects::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
+use crate::source_acquisition::limits::{
     CANONICAL_DIRECTORY_MODE, GIT_SNAPSHOT_METADATA, GIT_SNAPSHOT_SOURCE, LocalSourceLimits,
 };
-use crate::storage::RetainedStorageLane;
-use crate::tree::ResolvedLocalSource;
-use crate::tree::capture::{
+use crate::source_acquisition::storage::RetainedStorageLane;
+use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::capture::{
     CapturedLocalEntry, CapturedLocalEntryKind, SourceTreePolicy, capture_exact_materialized,
     capture_local_source_from_open_root,
 };
-use crate::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
-use crate::tree::identity::SourceIdentityHasher;
+use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
+use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::collections::BTreeMap;
@@ -40,13 +40,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::{GitSnapshotMetadata, git_snapshot_metadata, parse_git_snapshot_metadata};
-use crate::limits::LOCAL_SNAPSHOT_LOCK_TIMEOUT;
-use crate::snapshot::construction::{
+use crate::source_acquisition::limits::LOCAL_SNAPSHOT_LOCK_TIMEOUT;
+use crate::source_acquisition::snapshot::construction::{
     create_snapshot_symlink_from_open_root, open_or_create_snapshot_directory,
     write_snapshot_file_from_open_root,
 };
-use crate::snapshot::permissions::{make_open_snapshot_read_only, verify_open_snapshot_tree_modes};
-use crate::snapshot::publication::PendingMaterializedSnapshot;
+use crate::source_acquisition::snapshot::permissions::{make_open_snapshot_read_only, verify_open_snapshot_tree_modes};
+use crate::source_acquisition::snapshot::publication::PendingMaterializedSnapshot;
 
 pub(crate) fn resolve_git_snapshot(
     executor: &GitExecutor,

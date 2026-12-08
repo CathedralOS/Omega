@@ -1,9 +1,9 @@
 // Address each local snapshot by the canonical origin and the selected content digest.
 
-use crate::identity::SourceContentDigest;
-use crate::identity::digest::format_sha256;
-use crate::limits::LOCAL_SNAPSHOT_CUSTODY_POLICY;
-use crate::tree::filesystem::raw_os_bytes;
+use crate::source_acquisition::identity::SourceContentDigest;
+use crate::source_acquisition::identity::digest::format_sha256;
+use crate::source_acquisition::limits::LOCAL_SNAPSHOT_CUSTODY_POLICY;
+use crate::source_acquisition::tree::filesystem::raw_os_bytes;
 use std::path::Path;
 
 pub(crate) struct LocalSnapshotAddress {
@@ -12,7 +12,7 @@ pub(crate) struct LocalSnapshotAddress {
 
 impl LocalSnapshotAddress {
     pub(crate) fn new(canonical_origin: &Path, content: &SourceContentDigest) -> Self {
-        let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(b"");
+        let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
         hasher.bytes(LOCAL_SNAPSHOT_CUSTODY_POLICY);
         hasher.bytes(raw_os_bytes(canonical_origin.as_os_str()).as_slice());
         hasher.bytes(content.digest());

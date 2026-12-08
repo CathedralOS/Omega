@@ -45,7 +45,7 @@ use package_compilation::build_execution::RestrictedBuildRequest;
 use review_evidence::encoding::PackageReviewEncodingError;
 use review_evidence::record::PackagePolicyRowKind;
 use semantic_vocabulary::PackageKeyIdentity;
-use source_acquisition::ImmutableSourceResolution;
+use build_consent::source_acquisition::ImmutableSourceResolution;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

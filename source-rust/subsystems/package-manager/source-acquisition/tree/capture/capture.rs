@@ -28,10 +28,10 @@ pub(crate) use traversal_observations::{
 use super::ResolvedLocalSource;
 use super::filesystem::{IoResultAt, open_canonical_source_root};
 use super::identity::SourceIdentityHasher;
-use crate::SourceResolveError;
-use crate::error::too_many_files;
-use crate::limits::{CANONICAL_DIRECTORY_MODE, LocalSourceLimits};
-use crate::selection::SourceCaptureRequest;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::error::too_many_files;
+use crate::source_acquisition::limits::{CANONICAL_DIRECTORY_MODE, LocalSourceLimits};
+use crate::source_acquisition::selection::SourceCaptureRequest;
 use traversal::{CapturedTreeObservations, verify_captured_tree};
 
 #[cfg(test)]
@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn capture_rejects_a_root_handle_for_a_different_directory() {
-        let root = crate::test_support::temp_root("capture-root-identity");
+        let root = crate::source_acquisition::test_support::temp_root("capture-root-identity");
         let first = root.join("first");
         let second = root.join("second");
         std::fs::create_dir_all(&first).expect("create first root");
@@ -196,12 +196,12 @@ mod tests {
 
     #[test]
     fn local_capture_compares_only_included_directory_members() {
-        let root = crate::test_support::temp_root("capture-included-members");
+        let root = crate::source_acquisition::test_support::temp_root("capture-included-members");
         let child = root.join("src");
         std::fs::create_dir_all(&child).unwrap();
         std::fs::write(child.join("main.omg"), b"source").unwrap();
         let directory = open_canonical_source_root(&root).unwrap();
-        let output = root.join(crate::limits::DEFAULT_BUILD_OUTPUT_DIRECTORY);
+        let output = root.join(crate::source_acquisition::limits::DEFAULT_BUILD_OUTPUT_DIRECTORY);
         let limits = LocalSourceLimits::default();
         let local = SourceTreePolicy::LocalPackage;
         let exact = SourceTreePolicy::ExactMaterialized;
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn parallel_capture_is_deterministic_and_closing_sweep_detects_nested_drift() {
-        let root = crate::test_support::temp_root("parallel-capture-determinism");
+        let root = crate::source_acquisition::test_support::temp_root("parallel-capture-determinism");
         for dir_index in 0..8 {
             let dir = root.join(format!("pkg_{dir_index}/sub_{}", dir_index % 3));
             std::fs::create_dir_all(&dir).expect("create nested dirs");

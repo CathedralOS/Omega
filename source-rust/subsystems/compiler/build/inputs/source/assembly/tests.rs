@@ -501,9 +501,9 @@ fn a_prepared_build_library_can_import_a_later_frozen_file() {
         vec![
             PackageSourceBinding::new(owner, "library", root.clone())
                 .with_captured_source(Arc::new(
-                    source_acquisition::capture::CapturedSourceTree::new([(
+                    build_consent::source_acquisition::capture::CapturedSourceTree::new([(
                         std::path::PathBuf::from("authored.omg"),
-                        source_acquisition::capture::CapturedSourceNode::File {
+                        build_consent::source_acquisition::capture::CapturedSourceNode::File {
                             bytes: Arc::from(b"public data Authored {}".as_slice()),
                             executable: false,
                         },

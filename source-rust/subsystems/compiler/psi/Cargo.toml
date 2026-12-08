@@ -23,7 +23,6 @@ arena = { path = "../../../foundation/arena" }
 numerics = { path = "../foundation/numerics" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 language-core = { path = "../foundation/language-core" }
-psi-effect-contracts = { path = "machines/effect-contracts" }
 
 access-admission = { path = "access/validated-placements" }
 layout-plans = { path = "layouts/geometry" }

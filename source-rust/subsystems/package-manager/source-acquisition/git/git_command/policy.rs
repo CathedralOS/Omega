@@ -10,11 +10,11 @@
 // Win32 long-path handling by default and source custody uses deep, digest-
 // bearing cache paths.
 
-use crate::SourceResolveError;
-use crate::git::executable::GitExecutor;
-use crate::git::execution::ResolverExecutionPhase;
-use crate::git::request::GitExecutionTransport;
-use crate::tree::filesystem::IoResultAt;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
 use bounded_process::BoundedProcessPrepared;
 use std::path::Path;
 

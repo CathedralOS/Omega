@@ -37,7 +37,7 @@ mod tests {
     use super::*;
     use crate::{BuildDeclarationKind, PackageDependencyBinding, PackageSourceBinding};
     use semantic_vocabulary::PackageKeyIdentity;
-    use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+    use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
     use std::sync::Arc;
 
     fn package(number: u8, name: &str, text: &str) -> PackageSourceBinding {
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn joining_shared_package_sources_rejects_different_commits_of_the_same_tree() {
-        use source_acquisition::{GitCommitId, GitTreeId, ImmutableSourceResolution};
+        use build_consent::source_acquisition::{GitCommitId, GitTreeId, ImmutableSourceResolution};
         let tree = GitTreeId::parse_hex(&"2".repeat(40)).unwrap();
         let package = package(1, "meter", "public machine read() {}");
         let at = |digit: char| {

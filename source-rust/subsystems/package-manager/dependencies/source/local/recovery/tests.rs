@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::declarations::dependencies::read::DependencySourceRequest;
-use source_acquisition::{ExternalSourceContext, LocalSourceLimits, PrimaryGitChoices};
+use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits, PrimaryGitChoices};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -39,7 +39,7 @@ impl HistoricalSource {
         .unwrap();
         std::fs::write(live.join("value.omg"), "const VALUE: u32 = 17;\n").unwrap();
         let storage = SourceResolver::for_current_user(PrimaryGitChoices::default()).unwrap();
-        let source = source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
+        let source = build_consent::source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
             &live,
             storage.external_local_sources(),
             LocalSourceLimits::default(),
@@ -53,14 +53,14 @@ impl HistoricalSource {
         )
         .unwrap();
         let current_source =
-            source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
+            build_consent::source_acquisition::local::operations::resolve_local_source_snapshot_in_lane(
                 &live,
                 storage.external_local_sources(),
                 LocalSourceLimits::default(),
             )
             .unwrap();
-        let lineage = source_acquisition::SourceLineage::ExternalLocal(
-            source_acquisition::ExternalLocalLineage::canonicalize(
+        let lineage = build_consent::source_acquisition::SourceLineage::ExternalLocal(
+            build_consent::source_acquisition::ExternalLocalLineage::canonicalize(
                 &live,
                 ExternalSourceContext::derive(b"recorded-build-recovery-test"),
             )

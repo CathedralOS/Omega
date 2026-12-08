@@ -16,7 +16,7 @@ pub(crate) use address::LocalSnapshotAddress;
 use materialize::materialize_local_snapshot;
 use materialize::materialize_local_snapshot_from_open_parent;
 
-use crate::selection::SourceCaptureRequest;
+use crate::source_acquisition::selection::SourceCaptureRequest;
 use std::ffi::OsStr;
 #[cfg(test)]
 use std::ffi::OsString;
@@ -24,21 +24,21 @@ use std::path::{Path, PathBuf};
 
 use super::observation::issue_local_source_resolution_observation;
 use super::resolution_observations::{ResolvedLocalSnapshot, ResolvedLocalSource};
-use crate::SourceResolveError;
-use crate::custody::lock::CacheEntryLock;
-use crate::custody::tree::verify_local_cache_custody;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::tree::verify_local_cache_custody;
 #[cfg(test)]
-use crate::custody::tree::verify_local_cache_root_custody;
-use crate::error::{local_snapshot_invalid, local_source_changed};
-use crate::identity::SourceContentDigest;
-use crate::limits::LOCAL_SNAPSHOT_LOCK_TIMEOUT;
-use crate::limits::{LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits};
-use crate::snapshot::metadata::verify_local_snapshot;
-use crate::storage::RetainedStorageLane;
-use crate::tree::capture::CapturedLocalTree;
+use crate::source_acquisition::custody::tree::verify_local_cache_root_custody;
+use crate::source_acquisition::error::{local_snapshot_invalid, local_source_changed};
+use crate::source_acquisition::identity::SourceContentDigest;
+use crate::source_acquisition::limits::LOCAL_SNAPSHOT_LOCK_TIMEOUT;
+use crate::source_acquisition::limits::{LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits};
+use crate::source_acquisition::snapshot::metadata::verify_local_snapshot;
+use crate::source_acquisition::storage::RetainedStorageLane;
+use crate::source_acquisition::tree::capture::CapturedLocalTree;
 #[cfg(test)]
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 
 #[cfg(test)]
 pub(crate) fn publish_local_snapshot(
@@ -51,9 +51,9 @@ pub(crate) fn publish_local_snapshot(
         validate_local_snapshot_topology(&captured.normalized.root, cache_dir)?;
     // Custody refuses a group-writable cache, so the cache must not take its
     // mode from the test host's umask.
-    crate::test_support::create_private_dir_all(&canonical_cache_dir).at(&canonical_cache_dir)?;
+    crate::source_acquisition::test_support::create_private_dir_all(&canonical_cache_dir).at(&canonical_cache_dir)?;
     let snapshots = canonical_cache_dir.join(LOCAL_CACHE_SNAPSHOTS);
-    crate::test_support::create_private_dir_all(&snapshots).at(&snapshots)?;
+    crate::source_acquisition::test_support::create_private_dir_all(&snapshots).at(&snapshots)?;
     verify_local_cache_root_custody(&canonical_cache_dir)?;
     verify_local_cache_root_custody(&snapshots)?;
 
@@ -350,10 +350,10 @@ pub(super) fn verify_selected_live_source_unchanged(
     limits: LocalSourceLimits,
     selected: &SourceCaptureRequest,
 ) -> Result<(), SourceResolveError> {
-    let current = crate::tree::capture::capture_selected_local_source(
+    let current = crate::source_acquisition::tree::capture::capture_selected_local_source(
         &captured.root,
         limits,
-        crate::tree::capture::SourceTreePolicy::LocalPackage,
+        crate::source_acquisition::tree::capture::SourceTreePolicy::LocalPackage,
         selected,
     )
     .map_err(|_| local_source_changed(&captured.root))?
