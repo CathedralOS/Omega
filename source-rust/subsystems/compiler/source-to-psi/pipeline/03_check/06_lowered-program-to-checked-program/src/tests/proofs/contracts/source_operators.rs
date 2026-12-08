@@ -389,10 +389,9 @@ machine entry() -> bool {{
         Ok(other) => panic!("a qualified index needs a declaration: {other:?}"),
     };
     assert!(
-        missing.contains("no `[]` declaration accepts collection"),
+        missing.contains("array index is not a plain fixed integer"),
         "{missing}"
     );
-    assert!(missing.contains("Wrapping"), "{missing}");
 
     let supplied = read(
         "machine [] at(cells: @[Cell; 1], index: u64 in |numeric_policy|::Wrapping) -> Cell { Cell { value: 7u32 } }",

@@ -132,14 +132,23 @@ pub(in crate::tests) fn judged_library_files(
     let files: Vec<_> = files
         .iter()
         .map(|&(name, text)| {
-            (
-                name,
-                text.replacen(
+            let rewritten = text
+                .replacen(
                     "use algebra.omg;",
                     "use {omega}/language/core/proof/algebra.omg;",
                     1,
-                ),
-            )
+                )
+                .replacen(
+                    "use proof/algebra.omg;",
+                    "use {omega}/language/core/proof/algebra.omg;",
+                    1,
+                )
+                .replacen(
+                    "use proof/foundation.omg as proof;",
+                    "use {omega}/language/core/proof/foundation.omg as proof;",
+                    1,
+                );
+            (name, rewritten)
         })
         .collect();
     let mut product = vec![("math/nat.omg", nat)];

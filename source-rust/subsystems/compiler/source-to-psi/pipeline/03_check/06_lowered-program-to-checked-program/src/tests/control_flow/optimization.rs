@@ -953,3 +953,78 @@ fn global_value_numbering_deduplicates_across_dominated_blocks_without_leaking_t
     assert_eq!(count(&selected.artifact, is_and), 1);
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn control_flow_cleanup_preserves_short_circuit_negated_join_facts() {
+    let source = "
+        data ParsedFloat [copy] { ok: bool; bits: u64; }
+        machine parse_float(x: u64, want_f64: bool) -> ParsedFloat {
+            ParsedFloat { ok: want_f64, bits: x }
+        }
+        machine emit(x: u64) -> u64 { x }
+        machine short_circuit_or(i: u64, expected_ty: u16) -> u64 {
+            let want_f64: bool = expected_ty != 1u16;
+            let pf: ParsedFloat = parse_float(i, want_f64);
+            transition {
+                !pf.ok || i >= 4095u64 -> emit(0u64),
+                expected_ty == 0u16 -> emit(1u64),
+                _ -> emit(i + 1u64)
+            }
+        }
+        data Decl [copy] {
+            parent_decl: u64;
+            kind: u64;
+            flags: u64;
+            body_start: u64;
+            body_len: u64;
+        }
+        data Arena { decls: [Decl; 4]; }
+        machine need_bounds(limit: u64, arena: @mutable Arena, base: u64, blen: u64) -> bool
+        requires base < 1000000000u64, blen < 1000000000u64, base + blen <= limit
+        {
+            true
+        }
+        machine short_circuit_and(limit: u64, arena: @mutable Arena, did: u64, covered: @mutable [u8; 4])
+        requires did < 4u64
+        {
+            let d: Decl = arena.decls[did];
+            let par_cov: bool = d.parent_decl > 0u64 && d.parent_decl < 4u64 && covered[d.parent_decl] != 0u8;
+            let has_b: bool = !par_cov && d.kind == 1u64
+                && (d.flags & 1u64) != 0u64
+                && d.body_len > 0u64
+                && d.body_start < 1000000000u64
+                && d.body_len < 1000000000u64
+                && d.body_start + d.body_len <= limit;
+            let full_cov: bool = match par_cov {
+                true -> true,
+                _ -> match has_b {
+                    true -> need_bounds(limit, arena, d.body_start, d.body_len),
+                    _ -> false
+                }
+            };
+            match full_cov {
+                true -> { covered[did] = 1u8; },
+                _ -> {}
+            };
+        }
+        machine entry() -> u64 {
+            mutable arena: Arena;
+            mutable covered: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+            short_circuit_and(100u64, @mutable arena, 0u64, @mutable covered);
+            short_circuit_or(10u64, 1u16)
+        }
+    ";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::SparseConditionalConstantPropagation,
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::GlobalValueNumbering,
+        PsiOptimization::DeadPureScalarElimination,
+        PsiOptimization::ProofCheckElision,
+        PsiOptimization::LoopInvariantScalarMotion,
+    ])
+    .unwrap();
+    let selected = publish(source, selection.clone())
+        .expect("short-circuit negated joins must recheck cleanly after Psi optimization");
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
