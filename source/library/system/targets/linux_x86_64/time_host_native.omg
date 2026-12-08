@@ -1,29 +1,25 @@
 use calling.omg as abi;
+use families/linux/time_host.omg as linux_time;
 use families/posix/byte_view_calling.omg as byte_views;
 use time_host.omg as time_host;
-use targets/linux_x86_64/time_host.omg as adapter;
 
-// Linux x86-64 `TimeHost` provider.
-// `clock_gettime` fills a two-field 64-bit `struct __kernel_timespec`, so this
-// provider combines `tv_sec` and `tv_nsec` into one nanosecond count; all
-// remaining epoch and unit conversions happen in `system/time.omg`.
-//
-// Kernel constants (`arch/x86/entry/syscalls/syscall_64.tbl`,
-// `include/uapi/linux/time.h`, `include/uapi/linux/time_types.h`):
-//   - `__NR_clock_gettime = 228`
-//   - `__NR_poll = 7`
+// Linux x86-64 `TimeHost` raw syscalls bound in `system/build.omg`:
+//   - `__NR_clock_gettime = 228`, `__NR_poll = 7`
 //   - `CLOCK_REALTIME = 0`, `CLOCK_MONOTONIC = 1`
-//   - `struct __kernel_timespec { __kernel_time64_t tv_sec; long long tv_nsec; }`
-
-// Native Linux x86-64 syscalls bound in `system/build.omg`.
 boundary trait LinuxX64TimeRead: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine clock_gettime(clock_id: u32, instant: @mutable |adapter|::LinuxX64TimeHostInstant) -> i64
-    reaches |time_host|::TimeHost
-;
+    machine clock_gettime(clock_id: u32, instant: @mutable |linux_time|::LinuxTimeHostInstant) -> i64
+    reaches |time_host|::TimeHost;
+
     machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32) -> i32
     reaches |time_host|::TimeHost
-    blocks?
-;
+    blocks?;
+}
+
+public LinuxX64ClockGettime satisfies |linux_time|::LinuxClockGettime {
+    machine clock_gettime(clock_id: u32, instant: @mutable |linux_time|::LinuxTimeHostInstant) -> i64
+    reaches |time_host|::TimeHost {
+        LinuxX64TimeRead::clock_gettime(clock_id, instant)
+    }
 }
 
 machine linux_x86_64_time_host_wait_part(timeout_milliseconds: i32)

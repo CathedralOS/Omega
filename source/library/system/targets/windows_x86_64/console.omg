@@ -2,8 +2,8 @@ use calling.omg as abi;
 use console.omg;
 use filesystem.omg;
 use targets/windows_x86_64/calling.omg as windows_abi;
-use families/windows/filesystem/adapter/errors.omg as win_errors;
 use families/windows/console_host.omg as windows_console_host;
+use families/windows/console_stdio.omg as windows_stdio;
 use targets/windows_x86_64/filesystem_calling.omg as transfer_abi;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -12,39 +12,25 @@ use {omega}/language/core/authority/process_authority.omg as process;
 // binary mode so CR/LF and Ctrl+Z pass through unchanged. Native DLL bindings
 // are configured in `system/build.omg`.
 
-// Native MSVCRT calls bound in `system/build.omg`
-// (`Build::bind_native::<WindowsConsoleIo::...>`).
 boundary trait WindowsConsoleIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
     machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput
-;
+    reaches |process|::StandardOutput;
 
-    // Reads may block waiting for console input.
     machine read(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     requires descriptor == 0 && count <= 4
     reaches |process|::StandardInput
-    blocks?
-;
+    blocks?;
 
-    // MSVCRT descriptors start in text mode, which translates CR+LF to LF on
-    // read, LF to CR+LF on write, and treats Ctrl+Z as EOF. Switch the
-    // descriptor to binary mode (`_O_BINARY`, 0x8000) before each transfer;
-    // `_setmode` is idempotent, so no separate initialization step is needed.
-    //   `int _setmode(int fd, int mode)`
     machine set_input_mode(descriptor: i32, mode: i32) -> i32
     requires descriptor == 0 && mode == 32768
-    reaches |process|::StandardInput
-;
+    reaches |process|::StandardInput;
 
     machine set_output_mode(descriptor: i32, mode: i32) -> i32
     requires descriptor == 1 && mode == 32768
-    reaches |process|::StandardOutput
-;
+    reaches |process|::StandardOutput;
 }
 
-// Return `Byte` on a 1-byte read, `Eof` on 0 bytes, or `Error` if `_setmode`
-// or `_read` fails.
 machine windows_console_read_byte() -> |console|::ByteRead
 reaches |process|::StandardInput
 blocks?
@@ -75,45 +61,12 @@ blocks?
     machine failed() -> |console|::ByteRead { |console|::ByteRead::Error }
 }
 
-// Descriptor 1 is stdout.
 machine windows_console_write_byte(byte: i32)
 reaches |process|::StandardOutput
 {
     mutable cell: i32 = byte;
     let mode: i32 = |windows_console_host|::WindowsConsoleHost::set_output_mode(1, 32768);
     let written: i32 = |windows_console_host|::WindowsConsoleHost::write(1, @mutable cell, 1);
-}
-
-// Windows x86-64 reaches MSVCRT through the Microsoft x64 placement above.
-WindowsX64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
-    machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
-    requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput {
-        WindowsConsoleIo::write(descriptor, buffer, count)
-    }
-    machine read(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
-    requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks? {
-        blocks? WindowsConsoleIo::read(descriptor, buffer, count)
-    }
-    machine set_input_mode(descriptor: i32, mode: i32) -> i32
-    requires descriptor == 0 && mode == 32768
-    reaches |process|::StandardInput {
-        WindowsConsoleIo::set_input_mode(descriptor, mode)
-    }
-    machine set_output_mode(descriptor: i32, mode: i32) -> i32
-    requires descriptor == 1 && mode == 32768
-    reaches |process|::StandardOutput {
-        WindowsConsoleIo::set_output_mode(descriptor, mode)
-    }
-    machine read_stdin_bytes(buffer: @mutable [u8]) -> |filesystem|::IoResult
-    reaches |process|::StandardInput blocks? {
-        blocks? windows_x64_read_stdin_bytes(buffer)
-    }
-    machine write_stdout_bytes(bytes: @[u8]) -> |filesystem|::IoResult
-    reaches |process|::StandardOutput {
-        windows_x64_write_stdout_bytes(bytes)
-    }
 }
 
 boundary trait WindowsX64StdHandleIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
@@ -140,163 +93,53 @@ boundary trait WindowsX64ConsoleTransferIo: |abi|::Calling<|transfer_abi|::Windo
     reaches |process|::StandardOutput;
 }
 
-machine windows_x64_read_stdin_bytes(buffer: @mutable [u8]) -> |filesystem|::IoResult
-reaches |process|::StandardInput blocks? {
-    let total: u64 = buffer.length;
-    transition total == 0 {
-        true -> (|filesystem|::IoResult::Ok { count: 0 }),
-        false -> blocks? open_handle(buffer, total)
-    }
+WindowsX64StdioAdapter satisfies |windows_stdio|::WindowsStdioIo {
+    machine get_std_input_handle(n_std_handle: i32) -> i64
+    requires n_std_handle == -10i32
+    reaches |process|::StandardInput { WindowsX64StdHandleIo::get_std_input_handle(n_std_handle) }
 
-    machine open_handle(buffer: @mutable [u8], total: u64) -> |filesystem|::IoResult
-    requires total > 0, total == buffer.length
-    reaches |process|::StandardInput blocks? {
-        let handle: i64 = WindowsX64StdHandleIo::get_std_input_handle(-10i32);
-        transition handle != 0 && handle != -1 {
-            true -> blocks? slice_chunk(handle, buffer, total),
-            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
-        }
-    }
+    machine get_std_output_handle(n_std_handle: i32) -> i64
+    requires n_std_handle == -11i32
+    reaches |process|::StandardOutput { WindowsX64StdHandleIo::get_std_output_handle(n_std_handle) }
 
-    machine slice_chunk(handle: i64, buffer: @mutable [u8], total: u64) -> |filesystem|::IoResult
-    requires total > 0, total == buffer.length
-    reaches |process|::StandardInput blocks? {
-        transition total <= 2147483647 {
-            true -> blocks? do_read(handle, @mutable buffer[0..total]),
-            false -> blocks? do_read(handle, @mutable buffer[0..2147483647])
-        }
-    }
+    machine get_last_error() -> u32 reaches none { WindowsX64StdHandleIo::get_last_error() }
 
-    machine do_read(handle: i64, chunk: @mutable [u8]) -> |filesystem|::IoResult
-    requires chunk.length <= 2147483647
-    reaches |process|::StandardInput blocks? {
-        mutable transferred: u32 = 0;
-        let ok: i32 = blocks? WindowsX64ConsoleTransferIo::read_file(handle, chunk, @mutable transferred, 0u64);
-        transition ok != 0 {
-            true -> (|filesystem|::IoResult::Ok { count: transferred as u64 }),
-            false -> read_error()
-        }
-    }
+    machine read_file(handle: i64, bytes: @mutable [u8], transferred: @mutable u32, overlapped: u64) -> i32
+    requires bytes.length <= 4294967295 && overlapped == 0
+    reaches |process|::StandardInput blocks? { blocks? WindowsX64ConsoleTransferIo::read_file(handle, bytes, transferred, overlapped) }
 
-    machine read_error() -> |filesystem|::IoResult reaches none {
-        let code: u32 = WindowsX64StdHandleIo::get_last_error();
-        transition code == 109u32 {
-            true -> (|filesystem|::IoResult::Ok { count: 0 }),
-            false -> (|filesystem|::IoResult::Error { kind: |win_errors|::windows_filesystem_error(code) })
-        }
-    }
+    machine write_file(handle: i64, bytes: @[u8], transferred: @mutable u32, overlapped: u64) -> i32
+    requires bytes.length <= 4294967295 && overlapped == 0
+    reaches |process|::StandardOutput { WindowsX64ConsoleTransferIo::write_file(handle, bytes, transferred, overlapped) }
 }
 
-data WindowsChunkWrite {
-    ok: bool;
-    count: u64;
-    kind: |filesystem|::ErrorKind;
-}
+WindowsX64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
+    machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
+    requires descriptor == 1 && count <= 4
+    reaches |process|::StandardOutput { WindowsConsoleIo::write(descriptor, buffer, count) }
 
-machine windows_x64_write_stdout_bytes(bytes: @[u8]) -> |filesystem|::IoResult
-reaches |process|::StandardOutput {
-    let total: u64 = bytes.length;
-    transition total == 0 {
-        true -> (|filesystem|::IoResult::Ok { count: 0 }),
-        false -> open_handle(bytes, total)
-    }
+    machine read(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
+    requires descriptor == 0 && count <= 4
+    reaches |process|::StandardInput blocks? { blocks? WindowsConsoleIo::read(descriptor, buffer, count) }
 
-    machine open_handle(bytes: @[u8], total: u64) -> |filesystem|::IoResult
-    requires total > 0, total == bytes.length
-    reaches |process|::StandardOutput {
-        let handle: i64 = WindowsX64StdHandleIo::get_std_output_handle(-11i32);
-        transition handle != 0 && handle != -1 {
-            true -> write_loop(handle, bytes, 0, total, total),
-            false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
-        }
-    }
+    machine set_input_mode(descriptor: i32, mode: i32) -> i32
+    requires descriptor == 0 && mode == 32768
+    reaches |process|::StandardInput { WindowsConsoleIo::set_input_mode(descriptor, mode) }
 
-    machine write_loop(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> |filesystem|::IoResult
-    requires total == bytes.length, pos <= total, remaining <= total
-    reaches |process|::StandardOutput
-    terminates by remaining {
-        let step: WindowsChunkWrite = write_chunk_once(handle, bytes, pos, remaining, total);
-        let n: u64 = step.count;
-        transition step.ok && n > 0 && n <= remaining && n <= total - pos {
-            true -> write_loop(handle, bytes, pos + n, remaining - n, total),
-            false -> finish_write(step, total)
-        }
-    }
+    machine set_output_mode(descriptor: i32, mode: i32) -> i32
+    requires descriptor == 1 && mode == 32768
+    reaches |process|::StandardOutput { WindowsConsoleIo::set_output_mode(descriptor, mode) }
 
-    machine finish_write(step: WindowsChunkWrite, total: u64) -> |filesystem|::IoResult reaches none {
-        transition step.ok {
-            true -> (|filesystem|::IoResult::Ok { count: total }),
-            false -> (|filesystem|::IoResult::Error { kind: step.kind })
-        }
-    }
+    machine read_stdin_bytes(buffer: @mutable [u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardInput blocks? { blocks? |windows_stdio|::read_stdin_bytes::<WindowsX64StdioAdapter>(buffer) }
 
-    machine write_chunk_once(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> WindowsChunkWrite
-    requires total == bytes.length, pos <= total, remaining <= total
-    reaches |process|::StandardOutput {
-        transition remaining > 0 && pos < total {
-            true -> pick_chunk(handle, bytes, pos, remaining, total),
-            false -> (WindowsChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
-        }
-    }
-
-    machine pick_chunk(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> WindowsChunkWrite
-    requires total == bytes.length, pos < total, remaining > 0, remaining <= total
-    reaches |process|::StandardOutput {
-        let max_slice: u64 = total - pos;
-        transition remaining <= max_slice {
-            true -> clamp_chunk(handle, bytes, pos, remaining, total),
-            false -> clamp_chunk(handle, bytes, pos, max_slice, total)
-        }
-    }
-
-    machine clamp_chunk(handle: i64, bytes: @[u8], pos: u64, room: u64, total: u64) -> WindowsChunkWrite
-    requires total == bytes.length, pos < total, room > 0, room <= total, room <= total - pos
-    reaches |process|::StandardOutput {
-        transition room <= 2147483647 {
-            true -> send_chunk(handle, bytes, pos, room, total),
-            false -> send_cap(handle, bytes, pos, total)
-        }
-    }
-
-    machine send_cap(handle: i64, bytes: @[u8], pos: u64, total: u64) -> WindowsChunkWrite
-    requires total == bytes.length, pos < total
-    reaches |process|::StandardOutput {
-        transition 2147483647 <= total - pos {
-            true -> send_chunk(handle, bytes, pos, 2147483647, total),
-            false -> (WindowsChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
-        }
-    }
-
-    machine send_chunk(handle: i64, bytes: @[u8], pos: u64, chunk_len: u64, total: u64) -> WindowsChunkWrite
-    requires total == bytes.length, pos < total, chunk_len > 0, chunk_len <= 2147483647, chunk_len <= total - pos
-    reaches |process|::StandardOutput {
-        mutable transferred: u32 = 0;
-        let ok: i32 = WindowsX64ConsoleTransferIo::write_file(handle, @bytes[pos..pos + chunk_len], @mutable transferred, 0u64);
-        transition ok != 0 {
-            true -> advance(transferred as u64),
-            false -> write_error()
-        }
-    }
-
-    machine advance(n: u64) -> WindowsChunkWrite reaches none {
-        transition n == 0 {
-            true -> (WindowsChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            false -> (WindowsChunkWrite { ok: true, count: n, kind: |filesystem|::ErrorKind::Other })
-        }
-    }
-
-    machine write_error() -> WindowsChunkWrite reaches none {
-        let code: u32 = WindowsX64StdHandleIo::get_last_error();
-        WindowsChunkWrite { ok: false, count: 0, kind: |win_errors|::windows_filesystem_error(code) }
-    }
+    machine write_stdout_bytes(bytes: @[u8]) -> |filesystem|::IoResult
+    reaches |process|::StandardOutput { |windows_stdio|::write_stdout_bytes::<WindowsX64StdioAdapter>(bytes) }
 }
 
 WindowsConsoleBytes satisfies |console|::ConsoleByteOperations {
     machine read_byte() -> |console|::ByteRead
-    reaches |process|::StandardInput blocks? {
-        blocks? windows_console_read_byte()
-    }
-    machine write_byte(byte: i32) reaches |process|::StandardOutput {
-        windows_console_write_byte(byte);
-    }
+    reaches |process|::StandardInput blocks? { blocks? windows_console_read_byte() }
+
+    machine write_byte(byte: i32) reaches |process|::StandardOutput { windows_console_write_byte(byte); }
 }

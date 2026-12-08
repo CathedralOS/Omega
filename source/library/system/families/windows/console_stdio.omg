@@ -1,0 +1,180 @@
+use filesystem.omg;
+use families/windows/filesystem/adapter/errors.omg as win_errors;
+use {omega}/language/core/authority/process_authority.omg as process;
+
+// Shared Windows standard input/output byte transfer over `GetStdHandle`,
+// `ReadFile`, `WriteFile`, and `GetLastError`. Each Windows target supplies
+// its own ABI-placed native boundary traits and `WindowsStdioIo` adapter.
+
+public trait WindowsStdioIo {
+    machine get_std_input_handle(n_std_handle: i32) -> i64
+    requires n_std_handle == -10i32
+    reaches |process|::StandardInput;
+
+    machine get_std_output_handle(n_std_handle: i32) -> i64
+    requires n_std_handle == -11i32
+    reaches |process|::StandardOutput;
+
+    machine get_last_error() -> u32
+    reaches none;
+
+    machine read_file(handle: i64, bytes: @mutable [u8], transferred: @mutable u32, overlapped: u64) -> i32
+    requires bytes.length <= 4294967295 && overlapped == 0
+    reaches |process|::StandardInput
+    blocks?;
+
+    machine write_file(handle: i64, bytes: @[u8], transferred: @mutable u32, overlapped: u64) -> i32
+    requires bytes.length <= 4294967295 && overlapped == 0
+    reaches |process|::StandardOutput;
+}
+
+public machine read_stdin_bytes<const Io: WindowsStdioIo>(buffer: @mutable [u8]) -> |filesystem|::IoResult
+reaches |process|::StandardInput blocks? {
+    let total: u64 = buffer.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> blocks? stdin_open_handle::<Io>(buffer, total)
+    }
+}
+
+machine stdin_open_handle<const Io: WindowsStdioIo>(buffer: @mutable [u8], total: u64) -> |filesystem|::IoResult
+requires total > 0, total == buffer.length
+reaches |process|::StandardInput blocks? {
+    let handle: i64 = Io::get_std_input_handle(-10i32);
+    transition handle != 0 && handle != -1 {
+        true -> blocks? stdin_slice_chunk::<Io>(handle, buffer, total),
+        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
+    }
+}
+
+machine stdin_slice_chunk<const Io: WindowsStdioIo>(handle: i64, buffer: @mutable [u8], total: u64) -> |filesystem|::IoResult
+requires total > 0, total == buffer.length
+reaches |process|::StandardInput blocks? {
+    transition total <= 2147483647 {
+        true -> blocks? stdin_do_read::<Io>(handle, @mutable buffer[0..total]),
+        false -> blocks? stdin_do_read::<Io>(handle, @mutable buffer[0..2147483647])
+    }
+}
+
+machine stdin_do_read<const Io: WindowsStdioIo>(handle: i64, chunk: @mutable [u8]) -> |filesystem|::IoResult
+requires chunk.length <= 2147483647
+reaches |process|::StandardInput blocks? {
+    mutable transferred: u32 = 0;
+    let ok: i32 = blocks? Io::read_file(handle, chunk, @mutable transferred, 0u64);
+    transition ok != 0 {
+        true -> (|filesystem|::IoResult::Ok { count: transferred as u64 }),
+        false -> stdin_read_error::<Io>()
+    }
+}
+
+machine stdin_read_error<const Io: WindowsStdioIo>() -> |filesystem|::IoResult reaches none {
+    let code: u32 = Io::get_last_error();
+    transition code == 109u32 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> (|filesystem|::IoResult::Error { kind: |win_errors|::windows_filesystem_error(code) })
+    }
+}
+
+data WindowsChunkWrite {
+    ok: bool;
+    count: u64;
+    kind: |filesystem|::ErrorKind;
+}
+
+public machine write_stdout_bytes<const Io: WindowsStdioIo>(bytes: @[u8]) -> |filesystem|::IoResult
+reaches |process|::StandardOutput {
+    let total: u64 = bytes.length;
+    transition total == 0 {
+        true -> (|filesystem|::IoResult::Ok { count: 0 }),
+        false -> stdout_open_handle::<Io>(bytes, total)
+    }
+}
+
+machine stdout_open_handle<const Io: WindowsStdioIo>(bytes: @[u8], total: u64) -> |filesystem|::IoResult
+requires total > 0, total == bytes.length
+reaches |process|::StandardOutput {
+    let handle: i64 = Io::get_std_output_handle(-11i32);
+    transition handle != 0 && handle != -1 {
+        true -> stdout_write_loop::<Io>(handle, bytes, 0, total, total),
+        false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
+    }
+}
+
+machine stdout_write_loop<const Io: WindowsStdioIo>(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> |filesystem|::IoResult
+requires total == bytes.length, pos <= total, remaining <= total
+reaches |process|::StandardOutput
+terminates by remaining {
+    let step: WindowsChunkWrite = stdout_write_chunk_once::<Io>(handle, bytes, pos, remaining, total);
+    let n: u64 = step.count;
+    transition step.ok && n > 0 && n <= remaining && n <= total - pos {
+        true -> stdout_write_loop::<Io>(handle, bytes, pos + n, remaining - n, total),
+        false -> stdout_finish_write(step, total)
+    }
+}
+
+machine stdout_finish_write(step: WindowsChunkWrite, total: u64) -> |filesystem|::IoResult reaches none {
+    transition step.ok {
+        true -> (|filesystem|::IoResult::Ok { count: total }),
+        false -> (|filesystem|::IoResult::Error { kind: step.kind })
+    }
+}
+
+machine stdout_write_chunk_once<const Io: WindowsStdioIo>(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> WindowsChunkWrite
+requires total == bytes.length, pos <= total, remaining <= total
+reaches |process|::StandardOutput {
+    transition remaining > 0 && pos < total {
+        true -> stdout_pick_chunk::<Io>(handle, bytes, pos, remaining, total),
+        false -> (WindowsChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
+    }
+}
+
+machine stdout_pick_chunk<const Io: WindowsStdioIo>(handle: i64, bytes: @[u8], pos: u64, remaining: u64, total: u64) -> WindowsChunkWrite
+requires total == bytes.length, pos < total, remaining > 0, remaining <= total
+reaches |process|::StandardOutput {
+    let max_slice: u64 = total - pos;
+    transition remaining <= max_slice {
+        true -> stdout_clamp_chunk::<Io>(handle, bytes, pos, remaining, total),
+        false -> stdout_clamp_chunk::<Io>(handle, bytes, pos, max_slice, total)
+    }
+}
+
+machine stdout_clamp_chunk<const Io: WindowsStdioIo>(handle: i64, bytes: @[u8], pos: u64, room: u64, total: u64) -> WindowsChunkWrite
+requires total == bytes.length, pos < total, room > 0, room <= total, room <= total - pos
+reaches |process|::StandardOutput {
+    transition room <= 2147483647 {
+        true -> stdout_send_chunk::<Io>(handle, bytes, pos, room, total),
+        false -> stdout_send_cap::<Io>(handle, bytes, pos, total)
+    }
+}
+
+machine stdout_send_cap<const Io: WindowsStdioIo>(handle: i64, bytes: @[u8], pos: u64, total: u64) -> WindowsChunkWrite
+requires total == bytes.length, pos < total
+reaches |process|::StandardOutput {
+    transition 2147483647 <= total - pos {
+        true -> stdout_send_chunk::<Io>(handle, bytes, pos, 2147483647, total),
+        false -> (WindowsChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
+    }
+}
+
+machine stdout_send_chunk<const Io: WindowsStdioIo>(handle: i64, bytes: @[u8], pos: u64, chunk_len: u64, total: u64) -> WindowsChunkWrite
+requires total == bytes.length, pos < total, chunk_len > 0, chunk_len <= 2147483647, chunk_len <= total - pos
+reaches |process|::StandardOutput {
+    mutable transferred: u32 = 0;
+    let ok: i32 = Io::write_file(handle, @bytes[pos..pos + chunk_len], @mutable transferred, 0u64);
+    transition ok != 0 {
+        true -> stdout_advance(transferred as u64),
+        false -> stdout_write_error::<Io>()
+    }
+}
+
+machine stdout_advance(n: u64) -> WindowsChunkWrite reaches none {
+    transition n == 0 {
+        true -> (WindowsChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
+        false -> (WindowsChunkWrite { ok: true, count: n, kind: |filesystem|::ErrorKind::Other })
+    }
+}
+
+machine stdout_write_error<const Io: WindowsStdioIo>() -> WindowsChunkWrite reaches none {
+    let code: u32 = Io::get_last_error();
+    WindowsChunkWrite { ok: false, count: 0, kind: |win_errors|::windows_filesystem_error(code) }
+}
