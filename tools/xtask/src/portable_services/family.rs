@@ -6,6 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Both Linux targets share the Linux adapters kept in this directory
+/// (`cpu_topology.omg`, `thread.omg`, etc.); `linux_arm64` adds its own ABI
+/// adapters in `targets/linux_arm64/`.
+const SHARED_LINUX_ADAPTERS: &str = "linux_x86_64";
 /// Both Windows targets compile the Windows adapters kept in this directory;
 /// a target's own directory adds only what its ABI changes.
 const SHARED_WINDOWS_ADAPTERS: &str = "windows_x86_64";
@@ -13,11 +17,13 @@ const SHARED_WINDOWS_ADAPTERS: &str = "windows_x86_64";
 /// `macos_x86_64` adds its own entry, calling, and byte-view adapters.
 const SHARED_MACOS_ADAPTERS: &str = "macos_arm64";
 /// The `.omg` files one target compiles from `system`: the shared root files,
-/// minus root files another family owns by prefix, plus the target directory
-/// and, for Windows or macOS, its shared OS adapter directory.
+/// minus root files another family owns by prefix, plus the target's `families/`
+/// subdirectories, the target directory, and, for Windows or macOS, its shared
+/// OS adapter directory.
 fn family_files(system_root: &Path, target: &str) -> Result<Vec<PathBuf>, String> {
     let windows = target.starts_with("windows_");
     let macos = target.starts_with("macos_");
+    let linux = target.starts_with("linux_");
     let posix = !windows;
     let mut files = Vec::new();
     let entries = fs::read_dir(system_root)
@@ -43,6 +49,24 @@ fn family_files(system_root: &Path, target: &str) -> Result<Vec<PathBuf>, String
     collect_omg(&target_dir, &mut nested)?;
     if nested.is_empty() {
         return Err(format!("{} holds no .omg files", target_dir.display()));
+    }
+    let families_root = system_root.join("families");
+    for (include, subdir) in [
+        (posix, "posix"),
+        (linux, "linux"),
+        (macos, "darwin"),
+        (windows, "windows"),
+    ] {
+        let dir = families_root.join(subdir);
+        if include && dir.is_dir() {
+            collect_omg(&dir, &mut nested)?;
+        }
+    }
+    if linux && target != SHARED_LINUX_ADAPTERS {
+        collect_omg(
+            &system_root.join("targets").join(SHARED_LINUX_ADAPTERS),
+            &mut nested,
+        )?;
     }
     if windows && target != SHARED_WINDOWS_ADAPTERS {
         collect_omg(
@@ -214,6 +238,7 @@ impl Family {
             let body = &self.bodies[index];
             result.extend(facts(&body.text));
             let file = &self.files[&body.file];
+            let generic_params = generic_const_params(&body.text);
             for name in called_names(&body.text) {
                 if is_translation(name) {
                     continue;
@@ -228,6 +253,7 @@ impl Family {
                         .and_then(|source| source.machines.get(machine))
                         .map(std::slice::from_ref)
                 } else if let Some((service, member)) = name.split_once("::")
+                    && !generic_params.contains(&service)
                     && let Some(selected) = self.selected.get(service)
                 {
                     Some(std::slice::from_ref(selected.get(member).ok_or_else(
@@ -316,6 +342,26 @@ fn split_toplevel(text: &str) -> Vec<(TopLevel<'_>, &str)> {
         .into_iter()
         .zip(ends)
         .map(|((start, kind), end)| (kind, &text[start..end]))
+        .collect()
+}
+
+/// Generic `const` parameter names declared on a machine header, e.g.
+/// `machine read_clock_ticks<const Clock: LinuxClockGettime>(...)` -> `["Clock"]`.
+fn generic_const_params(body: &str) -> Vec<&str> {
+    let first_line = body.lines().next().unwrap_or("");
+    let before_args = first_line.split('(').next().unwrap_or("");
+    let Some((_, rest)) = before_args.split_once('<') else {
+        return Vec::new();
+    };
+    let Some((params, _)) = rest.split_once('>') else {
+        return Vec::new();
+    };
+    params
+        .split(',')
+        .filter_map(|param| {
+            let after_const = param.trim().strip_prefix("const ")?.trim_start();
+            ident(after_const)
+        })
         .collect()
 }
 
@@ -596,5 +642,95 @@ Missing satisfies |raw|::Raw {
             .unwrap();
         let error = family.member_facts(root).unwrap_err();
         assert!(error.contains("calls `Raw::read` but its selected provider has no such member"));
+    }
+
+    #[test]
+    fn turbofish_calls_follow_generic_helpers_without_colliding_with_selected_services() {
+        let mut family = Family::default();
+        family
+            .add_source(
+                Path::new("targets/linux_x86_64/time_host.omg"),
+                r#"use families/linux/time_host.omg as linux_time;
+LinuxTime satisfies TimeHost {
+    machine now() { |linux_time|::read_clock_ticks::<NativeClock>(1) }
+}
+"#,
+            )
+            .unwrap();
+        family
+            .add_source(
+                Path::new("families/linux/time_host.omg"),
+                r#"public machine read_clock_ticks<const Clock: LinuxClockGettime>(id: u32) -> u64 {
+    let status: i64 = Clock::clock_gettime(id);
+    transition status < 4096 { true -> 1, _ -> 0 }
+}
+"#,
+            )
+            .unwrap();
+        family
+            .add_source(
+                Path::new("clock.omg"),
+                "WinClock satisfies Clock {\n    machine sleep(ms: u32) {}\n}\n",
+            )
+            .unwrap();
+        family
+            .select("Clock", Path::new("clock.omg"), "WinClock")
+            .unwrap();
+        family
+            .select(
+                "TimeHost",
+                Path::new("targets/linux_x86_64/time_host.omg"),
+                "LinuxTime",
+            )
+            .unwrap();
+        let root = family.selected["TimeHost"]["now"];
+        assert_eq!(
+            family.member_facts(root).unwrap(),
+            BTreeSet::from(["limit < 4096".into()])
+        );
+    }
+
+    #[test]
+    fn family_files_walks_matching_families_and_shared_linux_adapters() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("xtask-portable-family-{unique}"));
+        for rel in [
+            "shared.omg",
+            "families/posix/fs.omg",
+            "families/linux/fs_native.omg",
+            "families/darwin/clock.omg",
+            "families/windows/fs.omg",
+            "targets/linux_x86_64/cpu.omg",
+            "targets/linux_arm64/entry.omg",
+        ] {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let got: BTreeSet<String> = family_files(&root, "linux_arm64")
+            .unwrap()
+            .into_iter()
+            .map(|p| {
+                p.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        let _ = fs::remove_dir_all(&root);
+        let expected: BTreeSet<String> = [
+            "shared.omg",
+            "families/posix/fs.omg",
+            "families/linux/fs_native.omg",
+            "targets/linux_x86_64/cpu.omg",
+            "targets/linux_arm64/entry.omg",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(got, expected);
     }
 }

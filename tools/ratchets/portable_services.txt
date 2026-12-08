@@ -16,10 +16,57 @@ Clock.sleep | const sleep(..2147483648..) | windows_x86_64,windows_arm64 | noise
 Clock.sleep | limit == 4294967295 | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | limit > 2147483647 | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 CommandLine.read_command_line | const copy_cstr_a(..4096..) | windows_x86_64,windows_arm64 | noise | Win32 GetCommandLineA copies into the caller's 4096-byte buffer
-CommandLine.read_command_line | const read_loop(..4096..) | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline reads into the caller's 4096-byte buffer
 CommandLine.read_command_line | const scan_nul(..4096..) | windows_x86_64,windows_arm64 | noise | Win32 NUL scan is bounded by the 4096-byte buffer
+CommandLine.read_command_line | limit < 4096 | windows_x86_64,windows_arm64 | noise | Win32 copy stops before the end of the 4096-byte buffer
+CommandLine.read_command_line | limit < out_line.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline copy bounds the caller buffer
+CommandLine.read_command_line | limit <= out_line.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX command-line readers bound output length against the caller buffer
 CommandLine.read_command_line | limit == 4096 | windows_x86_64,windows_arm64 | noise | Win32 copy stops when the 4096-byte buffer is full
-CommandLine.read_command_line | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
+CommandLine.read_command_line | limit == out_line.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX command-line readers stop when the caller buffer is full
+CommandLine.{read_command_line,read_command_line_slice} | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+CommandLine.{read_command_line,read_command_line_slice} | limit <= 2 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 argument loop bounds separator scans
+CommandLine.{read_command_line,read_command_line_slice} | limit <= 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+CommandLine.{read_command_line,read_command_line_slice} | limit == buf.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline read loop stops when its staging buffer fills
+CommandLine.{read_command_line,read_command_line_slice} | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
+CommandLine.read_command_line_slice | const copy_at_limit(..4095..) | windows_x86_64,windows_arm64 | noise | Win32 slice reader copies up to 4095 bytes plus terminator
+CommandLine.read_command_line_slice | limit < out_line.length | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | command-line slice copy bounds output against caller buffer
+CommandLine.read_command_line_slice | limit <= 4095 | windows_x86_64,windows_arm64 | noise | Win32 slice reader caps copy length at 4095 bytes
+CommandLine.read_command_line_slice | limit >= 4095 | windows_x86_64,windows_arm64 | noise | Win32 slice reader checks truncation at 4095 bytes
+Console.read_stdin_bytes | const retry_read(..1024..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX stdin read retries EINTR up to a bounded iteration budget
+Console.read_stdin_bytes | limit < out_line.length | linux_x86_64,linux_arm64 | noise | Linux stdin helper bounds output slice indexing
+Console.read_stdin_bytes | limit == buffer.length | windows_x86_64,windows_arm64 | noise | Windows ReadFile checks empty/full caller buffer before transfer
+Console.{read_stdin_bytes,write_stdout_bytes} | limit <= 2147479552 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX caps one read/write syscall at 0x7ffff000 bytes
+Console.{read_stdin_bytes,write_stdout_bytes} | limit <= 2147483647 | windows_x86_64,windows_arm64 | noise | Windows caps one ReadFile/WriteFile transfer at i32::MAX bytes
+Console.{read_stdin_bytes,write_stdout_bytes} | limit == buf.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX console loop stops when the full slice is transferred
+Console.{read_stdin_bytes,write_stdout_bytes} | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses an invalid standard handle itself; POSIX gets EBADF, also BadDescriptor
+Console.write_stdout_bytes | const stdout_send_chunk(..2147483647..) | windows_x86_64,windows_arm64 | noise | Windows writes stdout in i32::MAX-sized chunks
+Console.write_stdout_bytes | const write_chunk_with_eintr(..1024..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX stdout write retries EINTR up to a bounded iteration budget
+Console.write_stdout_bytes | const write_chunk_with_eintr(..2147479552..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX stdout write caps one syscall at 0x7ffff000 bytes
+Console.write_stdout_bytes | limit == bytes.length | windows_x86_64,windows_arm64 | noise | Windows stdout write loop stops when all bytes are written
+CpuTopologyHost.query | limit < bytes.length | linux_x86_64,linux_arm64 | noise | Linux /sys/devices/system/cpu/online parser bounds its byte scan
+ErrorConsole.write_stderr_bytes | const send_chunk(..2147483647..) | windows_x86_64,windows_arm64 | noise | Windows writes stderr in i32::MAX-sized chunks
+ErrorConsole.write_stderr_bytes | limit <= 2147483647 | windows_x86_64,windows_arm64 | noise | Windows caps one WriteFile transfer at i32::MAX bytes
+ErrorConsole.write_stderr_bytes | limit == buf.length | windows_x86_64,windows_arm64 | noise | Windows stderr write loop stops when all bytes are written
+ErrorConsole.write_stderr_bytes | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses an invalid standard handle itself; POSIX gets EBADF, also BadDescriptor
+ErrorConsole.write_stderr_bytes | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | Windows stderr adapter validates host reply bounds directly
+ErrorConsole.write_stderr_bytes | refuse Other | windows_x86_64,windows_arm64 | noise | Windows stderr adapter guards against a malformed WriteFile count
+ErrorConsole.write_stderr_bytes | refuse WriteZero | windows_x86_64,windows_arm64 | noise | Windows stderr adapter reports zero-byte WriteFile progress as WriteZero
+ProcessArgumentReader.read_argument | clamp narrow_u32_to_u8_wrapping | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 argument decoder narrows encoded bytes
+ProcessArgumentReader.read_argument | const copy(..32768..) | windows_x86_64,windows_arm64 | noise | Windows GetCommandLineW staging buffer holds 32768 UTF-16 units
+ProcessArgumentReader.read_argument | const read_chunks(..9223372036854775807..) | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline chunk reader caps total bytes at i64::MAX
+ProcessArgumentReader.read_argument | const terminator(..32768..) | windows_x86_64,windows_arm64 | noise | Windows GetCommandLineW NUL scan is bounded by 32768 UTF-16 units
+ProcessArgumentReader.read_argument | limit < 32768 | windows_x86_64,windows_arm64 | noise | Windows GetCommandLineW staging buffer holds 32768 UTF-16 units
+ProcessArgumentReader.read_argument | limit < 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+ProcessArgumentReader.read_argument | limit < input.length | linux_x86_64,linux_arm64 | noise | Linux /proc/self/cmdline argument scanner bounds input indexing
+ProcessArgumentReader.read_argument | limit < line.length | windows_x86_64,windows_arm64 | noise | Windows command-line argument parser bounds UTF-16 slice indexing
+ProcessArgumentReader.read_argument | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 argument decoder checks caller buffer space
+ProcessArgumentReader.read_argument | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
+ProcessArgumentReader.read_argument | limit <= 32768 | windows_x86_64,windows_arm64 | noise | Windows GetCommandLineW staging buffer holds 32768 UTF-16 units
+ProcessArgumentReader.read_argument | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
+ProcessArgumentReader.read_argument | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+ProcessArgumentReader.read_argument | limit <= 65536 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 staging buffer is 64 KiB
+ProcessArgumentReader.read_argument | limit <= output.length | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | argument decoder copies only when the caller buffer holds the full argument
+ProcessArgumentReader.read_argument | limit >= 4 | macos_arm64,macos_x86_64 | noise | Darwin KERN_PROCARGS2 starts with a 4-byte argc header
+ProcessArgumentReader.read_argument | limit >= 56320 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
 TimeHost.monotonic_ticks | clamp narrow_i64_to_u64_saturating | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.monotonic_ticks_per_second | clamp narrow_i64_to_u64_saturating | windows_x86_64,windows_arm64 | noise | converting the OS clock record into raw platform units
 TimeHost.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
@@ -44,7 +91,6 @@ Filesystem.copy | const create_file(..1073741952..) | windows_x86_64,windows_arm
 Filesystem.copy | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.copy | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.copy | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
-Filesystem.copy | limit == -4 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX retries EINTR; Windows has no interrupted writes
 Filesystem.copy | limit > 4294967295 | windows_x86_64,windows_arm64 | noise | Windows writes in 4 GiB chunks and POSIX loops on short writes; both write everything
 Filesystem.copy | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.copy | refuse Unsupported | linux_x86_64,linux_arm64,windows_x86_64,windows_arm64 | allowed | creation time is Unsupported where the OS gives none (Linux stat); macOS has a birthtime
@@ -99,17 +145,11 @@ Filesystem.read_all | refuse BadDescriptor | windows_x86_64,windows_arm64 | nois
 Filesystem.read_at | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle (refuse BadDescriptor)
 Filesystem.read_at | limit <= 4294967295 | windows_x86_64,windows_arm64 | noise | Windows bounds the native request to DWORD and returns an actual short count; a larger valid portable request is not refused
 Filesystem.read_at | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
-Filesystem.read_dir_count | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_count | limit < 495 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_is_empty | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_is_empty | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_is_empty | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_is_empty | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_is_empty | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
-Filesystem.read_dir_nth | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_nth | limit < 256 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
-Filesystem.read_dir_nth | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_nth | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_nth | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_nth | limit <= 765 | windows_x86_64,windows_arm64 | noise | UTF-8 output fits the shared 765-byte component storage; every valid Windows component of at most 255 UTF-16 units fits without truncation
@@ -117,9 +157,7 @@ Filesystem.read_dir_nth | limit == 8 | linux_x86_64,linux_arm64,macos_arm64,maco
 Filesystem.read_dir_nth | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.read_dir_nth | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.remove_dir_all | const posix_filesystem_release_directory_stack(..4096..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX 4096-level directory stack; Windows has 4096 handle frames as an array length (#3864)
-Filesystem.remove_dir_all | const read_dir(..512..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.remove_dir_all | limit < 256 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
-Filesystem.remove_dir_all | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.remove_dir_all | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.remove_dir_all | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.remove_dir_all | limit <= 255 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
@@ -170,7 +208,6 @@ Filesystem.write | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise |
 Filesystem.write_all | const create_file(..1048704..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
 Filesystem.write_all | const open_create(..438..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX open mode 0666, filtered by the umask
 Filesystem.write_all | const writable(..2147483648..) | windows_x86_64,windows_arm64 | noise | Win32 CreateFileW access, share and flag words
-Filesystem.write_all | limit == -4 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX retries EINTR; Windows has no interrupted writes
 Filesystem.write_all | limit > 4294967295 | windows_x86_64,windows_arm64 | noise | Windows writes in 4 GiB chunks and POSIX loops on short writes; both write everything
 Filesystem.write_all | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
 Filesystem.write_all | refuse InvalidInput | windows_x86_64,windows_arm64 | noise | open_options_truncate_conflict guard; it cannot fire for these fixed options
@@ -218,8 +255,6 @@ Filesystem.read_link | const query(..16384..) | windows_x86_64,windows_arm64 | n
 Filesystem.read_link | const query(..589992..) | windows_x86_64,windows_arm64 | noise | FSCTL_GET_REPARSE_POINT selects the native link query
 Filesystem.remove_dir_all | const refuse(..267..) | windows_x86_64,windows_arm64 | noise | POSIX ENOTDIR and Windows ERROR_DIRECTORY both report InvalidInput for a non-directory root
 Filesystem.unlock | const release(..4294967295..) | windows_x86_64,windows_arm64 | noise | UnlockFileEx releases the same full interval
-Filesystem.read_at | const reopen_read(..1048577..) | windows_x86_64,windows_arm64 | noise | the independent positioned handle requests SYNCHRONIZE and FILE_READ_DATA
-Filesystem.write_at | const reopen_write(..1048578..) | windows_x86_64,windows_arm64 | noise | the independent positioned handle requests SYNCHRONIZE and FILE_WRITE_DATA
 Filesystem.remove_dir | const unlinkat(..512..) | linux_x86_64,linux_arm64 | noise | Linux AT_REMOVEDIR / AT_SYMLINK_NOFOLLOW flag words; macOS passes its own
 Filesystem.remove_dir_all | const unlinkat(..512..) | linux_x86_64,linux_arm64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
 Filesystem.{copy,set_file_permissions,set_permissions} | const update(..128..) | windows_x86_64,windows_arm64 | noise | the Windows attribute update uses FILE_ATTRIBUTE_NORMAL
@@ -283,14 +318,73 @@ Filesystem.{append,canonicalize,copy,create,create_dir,create_dir_all,create_new
 Filesystem.read_link | limit >= 8 | windows_x86_64,windows_arm64 | noise | validate the reparse header before reading its length and tag
 Filesystem.read_dir_count | refuse Other | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX reports malformed native directory records directly; Windows maps native enumeration failures through its error translator
 Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | clamp narrow_i64_to_u64_wrapping | windows_x86_64,windows_arm64 | noise | Windows converts the successful signed native count or native handle bits to the portable unsigned representation
-Filesystem.{read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < 495 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.read_dir_count | limit < 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < bytes.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth} | limit <= 2 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX skips names made of one or two literal dot bytes
-Filesystem.read_dir_count | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
-Filesystem.read_dir_count | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= 512 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
-Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit <= bytes.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 512-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_next,read_dir_nth,remove_dir_all} | const read_dir(..1024..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries 1024-byte directory batch buffer
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_next,read_dir_nth,remove_dir_all} | limit < 1007 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 1024-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_nth,remove_dir_all} | limit < 1024 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 1024-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_next,read_dir_nth,remove_dir_all} | limit <= 1024 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 1024-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_next,read_dir_nth,remove_dir_all} | limit < bytes.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 1024-byte backing
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_next,read_dir_nth} | limit <= 2 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX skips names made of one or two literal dot bytes
+Filesystem.{read_dir_count,read_dir_next} | limit <= 20 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.{read_dir_count,read_dir_next} | limit <= 21 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.{read_dir_count,read_dir_is_empty,read_dir_next,read_dir_nth,remove_dir_all} | limit <= bytes.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX bounds the record header and NUL-terminated name by the returned directory batch and its 1024-byte backing
 Filesystem.read_dir_is_empty | limit == 4 | windows_x86_64,windows_arm64 | noise | Windows dot-dot uses four bytes of UTF-16 in the native record
-Filesystem.read_dir_count | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
-Filesystem.read_dir_count | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.{read_dir_count,read_dir_next} | limit >= 18 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.{read_dir_count,read_dir_next} | limit >= 19 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | The selected POSIX directory layout supplies the offsets of d_type and d_name in the native record
+Filesystem.{copy,write_all} | const write_with_eintr(..1024..) | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX write-all retries EINTR up to a bounded iteration budget
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | clamp narrow_u32_to_u8_wrapping | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder narrows encoded bytes
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link} | const utf8(..128..) | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 conversion passes helper flags and buffer bounds
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link} | const utf8(..65001..) | windows_x86_64,windows_arm64 | noise | Windows CP_UTF8 code page identifier
+Filesystem.canonicalize | const utf8(..98304..) | windows_x86_64,windows_arm64 | noise | Windows UTF-8 staging buffer for extended-length canonical paths
+Filesystem.{read_dir_next,read_dir_nth} | const utf8(..765..) | windows_x86_64,windows_arm64 | noise | Windows UTF-8 staging buffer for 255-unit directory component names
+Filesystem.read_link | const utf8(..24576..) | windows_x86_64,windows_arm64 | noise | Windows UTF-8 staging buffer for reparse target paths
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit <= 131068 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder bounds maximum UTF-8 expansion
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit <= 4 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 to UTF-8 decoder checks 1-to-4-byte scalar width
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit <= 57343 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+Filesystem.{canonicalize,read_dir_next,read_dir_nth,read_link,set_times} | limit >= 56320 | windows_x86_64,windows_arm64 | noise | Windows UTF-16 surrogate pair range check
+Filesystem.{read_dir_next,read_dir_nth,set_times} | limit <= output.length | windows_x86_64,windows_arm64 | noise | copy converted bytes only when the caller buffer holds the complete output
+Filesystem.{open_dir,read_dir_next,set_times} | limit < output.length | windows_x86_64,windows_arm64 | noise | Windows UTF-16/UTF-8 encoder checks caller buffer space before writing
+Filesystem.{close_dir,open_dir} | clamp narrow_i64_to_i32_wrapping | macos_arm64,macos_x86_64,windows_x86_64,windows_arm64 | noise | native adapters narrow host status to the signed error representation after checking its range
+Filesystem.{close_dir,open_dir,read_dir_next} | clamp narrow_u64_to_i64_wrapping | windows_x86_64,windows_arm64 | noise | Windows passes the original handle bits in the signed raw ABI carrier
+Filesystem.{close_dir,open_dir,read_dir_next} | limit <= 2147483647 | windows_x86_64,windows_arm64 | noise | Win32 error codes must fit the negative i32 raw-error representation
+Filesystem.{close_dir,read_dir_next} | limit <= 2147483648 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX descriptor range check; Windows checks its zero handle
+Filesystem.close_dir | refuse BadDescriptor | windows_x86_64,windows_arm64 | noise | Windows refuses a zero handle itself; POSIX gets EBADF, also BadDescriptor
+Filesystem.{open_dir,read_dir_next} | clamp narrow_i64_to_u64_wrapping | windows_x86_64,windows_arm64 | noise | Windows converts native handle bits or counts to unsigned representation
+Filesystem.open_dir | clamp narrow_u32_to_u16_wrapping | windows_x86_64,windows_arm64 | noise | Windows writes UTF-16 code units while encoding the directory pathname
+Filesystem.{open_dir,read_dir_next} | const copy(..1024..) | windows_x86_64,windows_arm64 | noise | Windows directory enumeration copies within its 1024-byte page
+Filesystem.{open_dir,read_dir_next} | const directory_page(..1024..) | windows_x86_64,windows_arm64 | noise | Windows directory iterator queries 1024-byte native directory pages
+Filesystem.open_dir | const create_file(..1048577..) | windows_x86_64,windows_arm64 | noise | directory handle requests SYNCHRONIZE and FILE_LIST_DIRECTORY
+Filesystem.open_dir | const create_file(..34603008..) | windows_x86_64,windows_arm64 | noise | Windows uses directory-capable open flags for enumeration
+Filesystem.open_dir | limit < 1024 | windows_x86_64,windows_arm64 | noise | Windows directory iterator bounds offsets inside its 1024-byte page
+Filesystem.open_dir | limit < 128 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit < 192 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit < 224 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit < 240 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit < 55296 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit < 65536 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.{open_dir,read_dir_next} | limit < 8 | windows_x86_64,windows_arm64 | noise | Windows directory page header and alignment bounds
+Filesystem.{open_dir,read_dir_next} | limit < out.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX NUL-terminated path copy
+Filesystem.open_dir | limit <= 1114111 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit <= 244 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.{open_dir,read_dir_next} | limit == 18 | windows_x86_64,windows_arm64 | noise | Windows ERROR_NO_MORE_FILES status code terminates directory enumeration
+Filesystem.{open_dir,read_dir_next} | limit == 2 | windows_x86_64,windows_arm64 | noise | native directory-name byte count used when recognizing dot entries
+Filesystem.open_dir | limit == 4 | windows_x86_64,windows_arm64 | noise | the two UTF-16 units in dot-dot occupy four bytes in a native directory record
+Filesystem.open_dir | limit > 57343 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit >= 128 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit >= 194 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit >= 2048 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.open_dir | limit >= 65536 | windows_x86_64,windows_arm64 | noise | UTF-8 decoding checks byte classes, scalar ranges and surrogate pairs while encoding the Windows pathname
+Filesystem.{open_dir,read_dir_next} | limit >= 8 | windows_x86_64,windows_arm64 | noise | Windows directory page header bounds
+Filesystem.read_dir_next | clamp min_u64 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX caps a syscall count at its scratch buffer
+Filesystem.read_dir_next | const min_u64(..2147483647..) | linux_x86_64,linux_arm64 | allowed | Linux caps one read at 2^31-1 bytes; the bounded-read contract allows the short read
+Filesystem.read_dir_next | limit < 255 | windows_x86_64,windows_arm64 | noise | Windows component name length is bounded by 255 UTF-16 units
+Filesystem.read_dir_next | limit < 256 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX NAME_MAX of 255 bytes and its 256-byte name buffer, the OS limit there
+Filesystem.read_dir_next | limit < path.length | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | bounds of the POSIX NUL-terminated path copy
+Filesystem.read_dir_next | limit <= 1020 | windows_x86_64,windows_arm64 | noise | Windows directory page entry bounds within its 1024-byte buffer
+Filesystem.read_dir_next | limit <= 1022 | windows_x86_64,windows_arm64 | noise | Windows directory page entry bounds within its 1024-byte buffer
+Filesystem.read_dir_next | limit <= 510 | windows_x86_64,windows_arm64 | noise | Windows 255 UTF-16 unit component name occupies at most 510 bytes
+Filesystem.read_dir_next | limit <= 765 | windows_x86_64,windows_arm64 | noise | UTF-8 output fits the shared 765-byte component storage; every valid Windows component of at most 255 UTF-16 units fits without truncation
+Filesystem.read_dir_next | limit <= 956 | windows_x86_64,windows_arm64 | noise | Windows FileDirectoryInformation payload offset within the 1024-byte page
+Filesystem.read_dir_next | limit == 46 | windows_x86_64,windows_arm64 | noise | the native directory walker recognizes a literal dot in dot and dot-dot names
+Filesystem.read_dir_next | limit == 8 | linux_x86_64,linux_arm64,macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_next | limit >= 1024 | macos_arm64,macos_x86_64 | noise | POSIX getdents/getdirentries buffer, record offsets, d_type values and the . and .. entries
+Filesystem.read_dir_next | limit >= 2 | windows_x86_64,windows_arm64 | noise | Windows directory entry name length check for dot/dot-dot entries
