@@ -1,0 +1,1198 @@
+use super::super::request_validation::byte_loop_registers as loop_regs;
+use super::{
+    Error, Family, Fast, Insn, Kind, MachineAlternativeKey, MemEff, PackedSpec, RegisterViewId,
+    Trap, ValidatedPhysicalRegisterModel, carryless_fold, check_alt, fast_shuffle_reg,
+    float_minmax_num_insns, mem_spec, pure_spec, resolve_gpr, resolve_xmm, signed_word_distance,
+    table_lookup_2_u8x16_seq, table_selectors, width_changes,
+};
+
+pub(super) fn spec(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+) -> Result<PackedSpec, Error> {
+    const BINARY_MEM: MemEff = MemEff::PackedBinary16BytesV1 {
+        left_pointer_operand: 0,
+        right_pointer_operand: 1,
+        destination_pointer_operand: 2,
+    };
+    const XMM01: &[&str] = &["xmm0", "xmm1"];
+
+    match kind {
+        Kind::PackedClmulStepU64x2Reg => {
+            check_alt(physical, alternative, Family::PackedClmulStepU64x2Reg)?;
+            let &[left, right, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let left = resolve_xmm(physical, left)?;
+            let right = resolve_xmm(physical, right)?;
+            let result = resolve_xmm(physical, result)?;
+            if result == left || result == right {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let scratch = u8::from(result == 0);
+            let mut spec = pure_spec(
+                carryless_fold(left, right, result, scratch).to_vec(),
+                operands,
+                2,
+            );
+            spec.clobbers = XMM01;
+            Ok(spec)
+        }
+        Kind::PackedClmulXorU64x2Reg => {
+            check_alt(physical, alternative, Family::PackedClmulXorU64x2Reg)?;
+            let &[left_id, right_id, xor_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, x, d) = (
+                resolve_xmm(physical, left_id)?,
+                resolve_xmm(physical, right_id)?,
+                resolve_xmm(physical, xor_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut scratches = (0_u8..6).filter(|&s| s != l && s != r && s != x && s != d);
+            let s0 = scratches
+                .next()
+                .expect("six candidates minus at most four operands");
+            let s1 = scratches
+                .next()
+                .expect("six candidates minus at most four operands");
+            let insns = vec![
+                Insn::Vpclmulqdq {
+                    destination_xmm: s0,
+                    left_xmm: l,
+                    right_xmm: r,
+                    high: false,
+                },
+                Insn::Vpclmulqdq {
+                    destination_xmm: s1,
+                    left_xmm: l,
+                    right_xmm: r,
+                    high: true,
+                },
+                Insn::Vpxor {
+                    destination_xmm: s0,
+                    left_xmm: s0,
+                    right_xmm: s1,
+                },
+                Insn::Vpxor {
+                    destination_xmm: d,
+                    left_xmm: s0,
+                    right_xmm: x,
+                },
+            ];
+            let mut spec = pure_spec(insns, operands, 3);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            Ok(spec)
+        }
+        Kind::PackedBitSelectI16x8Reg => {
+            check_alt(physical, alternative, Family::PackedBitSelectI16x8Reg)?;
+            let &[mask_id, if_true_id, if_false_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (m, t, f, d) = (
+                resolve_xmm(physical, mask_id)?,
+                resolve_xmm(physical, if_true_id)?,
+                resolve_xmm(physical, if_false_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let scratch = (0_u8..5)
+                .find(|&s| s != m && s != t && s != f && s != d)
+                .expect("five candidates minus at most four operands");
+            let insns = vec![
+                Insn::Vpand {
+                    destination_xmm: scratch,
+                    left_xmm: m,
+                    right_xmm: t,
+                },
+                Insn::Vpandn {
+                    destination_xmm: d,
+                    left_xmm: m,
+                    right_xmm: f,
+                },
+                Insn::Vpor {
+                    destination_xmm: d,
+                    left_xmm: scratch,
+                    right_xmm: d,
+                },
+            ];
+            let mut spec = pure_spec(insns, operands, 3);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"];
+            Ok(spec)
+        }
+        Kind::PackedShuffleGeneralI16x8Reg { lanes } => {
+            if lanes.iter().any(|&lane| lane >= 16) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            check_alt(physical, alternative, Family::PackedShuffleGeneralI16x8Reg)?;
+            let &[in0_id, in1_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (in0, in1, d) = (
+                resolve_xmm(physical, in0_id)?,
+                resolve_xmm(physical, in1_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            if d == in0 || d == in1 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut insns = Vec::with_capacity(17);
+            insns.push(Insn::Vpxor {
+                destination_xmm: d,
+                left_xmm: d,
+                right_xmm: d,
+            });
+            for (dst_lane, &src_lane) in lanes.iter().enumerate() {
+                insns.push(Insn::Vpextrw {
+                    destination_gpr: 0,
+                    source_xmm: if src_lane >= 8 { in1 } else { in0 },
+                    lane: src_lane & 7,
+                });
+                insns.push(Insn::Vpinsrw {
+                    destination_xmm: d,
+                    source_xmm: d,
+                    source_gpr: 0,
+                    lane: dst_lane as u8,
+                });
+            }
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["rax"];
+            Ok(spec)
+        }
+        Kind::PackedWidenI16x4ToI32x4Reg
+        | Kind::PackedWidenLowI16x8ToI32x4Reg
+        | Kind::PackedWidenHighI16x8ToI32x4Reg
+        | Kind::PackedWidenDupU8x4ToI16x8Reg
+        | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
+        | Kind::PackedPackI32x4PairToI16x8SaturatingReg
+        | Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+        | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. } => {
+            width_changes::register(physical, kind, alternative, operands)
+        }
+        Kind::PackedAbsDiffI16x8Reg => {
+            check_alt(physical, alternative, Family::PackedAbsDiffI16x8Reg)?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            let scratch = (0..4)
+                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .expect("four candidates minus at most three operands");
+            let mut spec = pure_spec(signed_word_distance(l, r, d, scratch).to_vec(), operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedMulHighRoundScaleI16x8Reg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedMulHighRoundScaleI16x8Reg,
+            )?;
+            let &[l, r, d] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, l)?,
+                resolve_xmm(physical, r)?,
+                resolve_xmm(physical, d)?,
+            );
+            let scratch = (0..4)
+                .find(|&candidate| candidate != l && candidate != r && candidate != d)
+                .expect("four candidates minus at most three operands");
+            let mut spec = pure_spec(
+                vec![
+                    Insn::Vpmulhrsw {
+                        destination_xmm: d,
+                        left_xmm: l,
+                        right_xmm: r,
+                    },
+                    Insn::Vpcmpeqw {
+                        destination_xmm: scratch,
+                        left_xmm: scratch,
+                        right_xmm: scratch,
+                    },
+                    Insn::VpsllwImm {
+                        destination_xmm: scratch,
+                        source_xmm: scratch,
+                        count: 15,
+                    },
+                    Insn::Vpcmpeqw {
+                        destination_xmm: scratch,
+                        left_xmm: d,
+                        right_xmm: scratch,
+                    },
+                    Insn::Vpxor {
+                        destination_xmm: d,
+                        left_xmm: d,
+                        right_xmm: scratch,
+                    },
+                ],
+                operands,
+                2,
+            );
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedTblU8x16Reg => {
+            check_alt(physical, alternative, Family::PackedTblU8x16Reg)?;
+            let &[table, indices, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (table, indices, result) = (
+                resolve_xmm(physical, table)?,
+                resolve_xmm(physical, indices)?,
+                resolve_xmm(physical, result)?,
+            );
+            if result == table || result == indices {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut instructions = Vec::from(table_selectors(result, indices));
+            instructions.push(Insn::Vpshufb {
+                destination_xmm: result,
+                left_xmm: table,
+                right_xmm: result,
+            });
+            Ok(pure_spec(instructions, operands, 2))
+        }
+        Kind::PackedTableLookup2U8x16Reg => {
+            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            check_alt(physical, alternative, Family::PackedTableLookup2U8x16Reg)?;
+            let &[t0_id, t1_id, idx_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (t0, t1, idx, dst) = (
+                resolve_xmm(physical, t0_id)?,
+                resolve_xmm(physical, t1_id)?,
+                resolve_xmm(physical, idx_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut free = (0_u8..6).filter(|&r| r != t0 && r != t1 && r != idx);
+            let scratch = [(); 3].map(|_| {
+                free.next()
+                    .expect("six candidates minus at most three inputs")
+            });
+            let mut spec = pure_spec(
+                table_lookup_2_u8x16_seq(t0, t1, idx, dst, scratch),
+                operands,
+                3,
+            );
+            spec.clobbers = CLOBBERS;
+            Ok(spec)
+        }
+        Kind::PackedLoad128 { byte_offset }
+        | Kind::PackedLoad64ZeroExtend { byte_offset }
+        | Kind::PackedLoad32ZeroExtend { byte_offset }
+        | Kind::PackedStore128 { byte_offset }
+        | Kind::PackedStore64 { byte_offset }
+        | Kind::PackedStore32 { byte_offset } => {
+            let (family, byte_count, is_load) = match kind {
+                Kind::PackedLoad128 { .. } => (Family::PackedLoad128, 16_u16, true),
+                Kind::PackedLoad64ZeroExtend { .. } => {
+                    (Family::PackedLoad64ZeroExtend, 8_u16, true)
+                }
+                Kind::PackedLoad32ZeroExtend { .. } => {
+                    (Family::PackedLoad32ZeroExtend, 4_u16, true)
+                }
+                Kind::PackedStore128 { .. } => (Family::PackedStore128, 16_u16, false),
+                Kind::PackedStore64 { .. } => (Family::PackedStore64, 8_u16, false),
+                _ => (Family::PackedStore32, 4_u16, false),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[base_id, vec_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let xmm = resolve_xmm(physical, vec_id)?;
+            let disp = i32::try_from(byte_offset).map_err(|_| Error::EncodedFormMismatch)?;
+            let insn = match (is_load, byte_count) {
+                (true, 16) => Insn::VmovdquLoad {
+                    destination_xmm: xmm,
+                    base,
+                    disp,
+                },
+                (true, 8) => Insn::VmovqLoad {
+                    destination_xmm: xmm,
+                    base,
+                    disp,
+                },
+                (true, 4) => Insn::VmovdLoad {
+                    destination_xmm: xmm,
+                    base,
+                    disp,
+                },
+                (false, 16) => Insn::VmovdquStore {
+                    base,
+                    disp,
+                    source_xmm: xmm,
+                },
+                (false, 8) => Insn::VmovqStore {
+                    base,
+                    disp,
+                    source_xmm: xmm,
+                },
+                _ => Insn::VmovdStore {
+                    base,
+                    disp,
+                    source_xmm: xmm,
+                },
+            };
+            Ok(PackedSpec {
+                instructions: vec![insn],
+                reads: if is_load {
+                    vec![base_id]
+                } else {
+                    vec![base_id, vec_id]
+                },
+                writes: if is_load { vec![vec_id] } else { Vec::new() },
+                ext_reads: if is_load { vec![0] } else { vec![0, 1] },
+                ext_writes: if is_load { vec![1] } else { Vec::new() },
+                clobbers: &[],
+                memory: if is_load {
+                    MemEff::PackedVectorLoadBytesV1 {
+                        pointer_operand: 0,
+                        byte_count,
+                    }
+                } else {
+                    MemEff::PackedVectorStoreBytesV1 {
+                        pointer_operand: 0,
+                        byte_count,
+                    }
+                },
+                trap: Trap::MayArchitecturalFaultV1,
+            })
+        }
+        Kind::PackedMaterializeZero => {
+            check_alt(physical, alternative, Family::PackedMaterializeZero)?;
+            let &[dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let d = resolve_xmm(physical, dst_id)?;
+            Ok(pure_spec(
+                vec![Insn::Vpxor {
+                    destination_xmm: d,
+                    left_xmm: d,
+                    right_xmm: d,
+                }],
+                operands,
+                0,
+            ))
+        }
+        Kind::PackedFromGpr64ZeroExtend => {
+            check_alt(physical, alternative, Family::PackedFromGpr64ZeroExtend)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::VmovqFromGpr {
+                    destination_xmm: resolve_xmm(physical, dst_id)?,
+                    source_gpr: resolve_gpr(physical, src_id)?,
+                }],
+                operands,
+                1,
+            ))
+        }
+        Kind::PackedToGpr64 => {
+            check_alt(physical, alternative, Family::PackedToGpr64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::VmovqToGpr {
+                    destination_gpr: resolve_gpr(physical, dst_id)?,
+                    source_xmm: resolve_xmm(physical, src_id)?,
+                }],
+                operands,
+                1,
+            ))
+        }
+        Kind::PackedHighToGpr64 => {
+            check_alt(physical, alternative, Family::PackedHighToGpr64)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::Vpextrq {
+                    destination_gpr: resolve_gpr(physical, dst_id)?,
+                    source_xmm: resolve_xmm(physical, src_id)?,
+                    lane: 1,
+                }],
+                operands,
+                1,
+            ))
+        }
+        Kind::PackedFromGpr64Pair => {
+            check_alt(physical, alternative, Family::PackedFromGpr64Pair)?;
+            let &[lo_id, hi_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (lo, hi, dst) = (
+                resolve_gpr(physical, lo_id)?,
+                resolve_gpr(physical, hi_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            Ok(pure_spec(
+                vec![
+                    Insn::VmovqFromGpr {
+                        destination_xmm: dst,
+                        source_gpr: lo,
+                    },
+                    Insn::Vpinsrq {
+                        destination_xmm: dst,
+                        source_xmm: dst,
+                        source_gpr: hi,
+                        lane: 1,
+                    },
+                ],
+                operands,
+                2,
+            ))
+        }
+        Kind::PackedAddI16x8Reg
+        | Kind::PackedSubI16x8Reg
+        | Kind::PackedMulI16x8Reg
+        | Kind::PackedMulHighI16x8Reg
+        | Kind::PackedAddU64x2Reg
+        | Kind::PackedSubU64x2Reg
+        | Kind::PackedMaxI16x8Reg
+        | Kind::PackedCmpEqI16x8Reg
+        | Kind::PackedSaturatingAddU8x16Reg
+        | Kind::PackedSaturatingSubU8x16Reg
+        | Kind::PackedSaturatingAddI8x16Reg
+        | Kind::PackedSaturatingSubI8x16Reg
+        | Kind::PackedSaturatingAddI16x8Reg
+        | Kind::PackedSaturatingSubI16x8Reg
+        | Kind::PackedSaturatingAddU16x8Reg
+        | Kind::PackedSaturatingSubU16x8Reg
+        | Kind::PackedMinI8x16Reg
+        | Kind::PackedMaxI8x16Reg
+        | Kind::PackedMinU16x8Reg
+        | Kind::PackedMaxU16x8Reg
+        | Kind::PackedMinI32x4Reg
+        | Kind::PackedMaxI32x4Reg
+        | Kind::PackedMinU32x4Reg
+        | Kind::PackedMaxU32x4Reg
+        | Kind::PackedAvgU8x16Reg
+        | Kind::PackedAvgU16x8Reg
+        | Kind::PackedMulHighU16x8Reg
+        | Kind::PackedMulAddWordsToI32x4Reg
+        | Kind::PackedCmpEqU64x2Reg
+        | Kind::PackedCmpGtI64x2Reg
+        | Kind::PackedAddU8x16Reg
+        | Kind::PackedMinI16x8Reg
+        | Kind::PackedCmpGtI16x8Reg
+        | Kind::PackedBitAndI16x8Reg
+        | Kind::PackedBitAndNotI16x8Reg
+        | Kind::PackedAddF32x4Reg
+        | Kind::PackedSubF32x4Reg
+        | Kind::PackedMulI32x4Reg
+        | Kind::PackedSubI32x4Reg
+        | Kind::PackedMulF32x4Reg
+        | Kind::PackedCmpEqU8x16Reg
+        | Kind::PackedCmpGtI8x16Reg
+        | Kind::PackedBitAndU8x16Reg
+        | Kind::PackedBitAndU32x4Reg
+        | Kind::PackedBitAndNotU32x4Reg
+        | Kind::PackedBitXorU64x2Reg
+        | Kind::PackedBitXorU32x4Reg
+        | Kind::PackedBitOrU8x16Reg
+        | Kind::PackedBitOrU32x4Reg
+        | Kind::PackedSubU8x16Reg
+        | Kind::PackedMinU8x16Reg
+        | Kind::PackedMaxU8x16Reg
+        | Kind::PackedCmpEqU32x4Reg
+        | Kind::PackedCmpGtI32x4Reg
+        | Kind::PackedDivF32x4Reg
+        | Kind::PackedAddF64x2Reg
+        | Kind::PackedSubF64x2Reg
+        | Kind::PackedMulF64x2Reg
+        | Kind::PackedDivF64x2Reg
+        | Kind::PackedCmpEqF32x4Reg
+        | Kind::PackedCmpLtF32x4Reg
+        | Kind::PackedCmpLeF32x4Reg
+        | Kind::PackedCmpEqF64x2Reg
+        | Kind::PackedCmpLtF64x2Reg
+        | Kind::PackedCmpLeF64x2Reg
+        | Kind::PackedAddU32x4Reg
+        | Kind::PackedConcatU8x8Reg
+        | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
+            let family = match kind {
+                Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
+                Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
+                Kind::PackedMulI16x8Reg => Family::PackedMulI16x8Reg,
+                Kind::PackedMulHighI16x8Reg => Family::PackedMulHighI16x8Reg,
+                Kind::PackedAddU64x2Reg => Family::PackedAddU64x2Reg,
+                Kind::PackedSubU64x2Reg => Family::PackedSubU64x2Reg,
+                Kind::PackedMaxI16x8Reg => Family::PackedMaxI16x8Reg,
+                Kind::PackedCmpEqI16x8Reg => Family::PackedCmpEqI16x8Reg,
+                Kind::PackedSaturatingAddU8x16Reg => Family::PackedSaturatingAddU8x16Reg,
+                Kind::PackedSaturatingSubU8x16Reg => Family::PackedSaturatingSubU8x16Reg,
+                Kind::PackedSaturatingAddI8x16Reg => Family::PackedSaturatingAddI8x16Reg,
+                Kind::PackedSaturatingSubI8x16Reg => Family::PackedSaturatingSubI8x16Reg,
+                Kind::PackedSaturatingAddI16x8Reg => Family::PackedSaturatingAddI16x8Reg,
+                Kind::PackedSaturatingSubI16x8Reg => Family::PackedSaturatingSubI16x8Reg,
+                Kind::PackedSaturatingAddU16x8Reg => Family::PackedSaturatingAddU16x8Reg,
+                Kind::PackedSaturatingSubU16x8Reg => Family::PackedSaturatingSubU16x8Reg,
+                Kind::PackedMinI8x16Reg => Family::PackedMinI8x16Reg,
+                Kind::PackedMaxI8x16Reg => Family::PackedMaxI8x16Reg,
+                Kind::PackedMinU16x8Reg => Family::PackedMinU16x8Reg,
+                Kind::PackedMaxU16x8Reg => Family::PackedMaxU16x8Reg,
+                Kind::PackedMinI32x4Reg => Family::PackedMinI32x4Reg,
+                Kind::PackedMaxI32x4Reg => Family::PackedMaxI32x4Reg,
+                Kind::PackedMinU32x4Reg => Family::PackedMinU32x4Reg,
+                Kind::PackedMaxU32x4Reg => Family::PackedMaxU32x4Reg,
+                Kind::PackedAvgU8x16Reg => Family::PackedAvgU8x16Reg,
+                Kind::PackedAvgU16x8Reg => Family::PackedAvgU16x8Reg,
+                Kind::PackedMulHighU16x8Reg => Family::PackedMulHighU16x8Reg,
+                Kind::PackedMulAddWordsToI32x4Reg => Family::PackedMulAddWordsToI32x4Reg,
+                Kind::PackedCmpEqU64x2Reg => Family::PackedCmpEqU64x2Reg,
+                Kind::PackedCmpGtI64x2Reg => Family::PackedCmpGtI64x2Reg,
+                Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
+                Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
+                Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
+                Kind::PackedBitAndI16x8Reg => Family::PackedBitAndI16x8Reg,
+                Kind::PackedAddF32x4Reg => Family::PackedAddF32x4Reg,
+                Kind::PackedSubF32x4Reg => Family::PackedSubF32x4Reg,
+                Kind::PackedMulI32x4Reg => Family::PackedMulI32x4Reg,
+                Kind::PackedSubI32x4Reg => Family::PackedSubI32x4Reg,
+
+                Kind::PackedMulF32x4Reg => Family::PackedMulF32x4Reg,
+                Kind::PackedCmpEqU8x16Reg => Family::PackedCmpEqU8x16Reg,
+                Kind::PackedCmpGtI8x16Reg => Family::PackedCmpGtI8x16Reg,
+                Kind::PackedBitAndU8x16Reg => Family::PackedBitAndU8x16Reg,
+                Kind::PackedBitAndU32x4Reg => Family::PackedBitAndU32x4Reg,
+                Kind::PackedBitAndNotU32x4Reg => Family::PackedBitAndNotU32x4Reg,
+                Kind::PackedBitXorU64x2Reg => Family::PackedBitXorU64x2Reg,
+                Kind::PackedBitXorU32x4Reg => Family::PackedBitXorU32x4Reg,
+                Kind::PackedBitOrU8x16Reg => Family::PackedBitOrU8x16Reg,
+                Kind::PackedBitOrU32x4Reg => Family::PackedBitOrU32x4Reg,
+                Kind::PackedSubU8x16Reg => Family::PackedSubU8x16Reg,
+                Kind::PackedMinU8x16Reg => Family::PackedMinU8x16Reg,
+                Kind::PackedMaxU8x16Reg => Family::PackedMaxU8x16Reg,
+                Kind::PackedCmpEqU32x4Reg => Family::PackedCmpEqU32x4Reg,
+                Kind::PackedCmpGtI32x4Reg => Family::PackedCmpGtI32x4Reg,
+                Kind::PackedDivF32x4Reg => Family::PackedDivF32x4Reg,
+                Kind::PackedAddF64x2Reg => Family::PackedAddF64x2Reg,
+                Kind::PackedSubF64x2Reg => Family::PackedSubF64x2Reg,
+                Kind::PackedMulF64x2Reg => Family::PackedMulF64x2Reg,
+                Kind::PackedDivF64x2Reg => Family::PackedDivF64x2Reg,
+                Kind::PackedCmpEqF32x4Reg => Family::PackedCmpEqF32x4Reg,
+                Kind::PackedCmpLtF32x4Reg => Family::PackedCmpLtF32x4Reg,
+                Kind::PackedCmpLeF32x4Reg => Family::PackedCmpLeF32x4Reg,
+                Kind::PackedCmpEqF64x2Reg => Family::PackedCmpEqF64x2Reg,
+                Kind::PackedCmpLtF64x2Reg => Family::PackedCmpLtF64x2Reg,
+                Kind::PackedCmpLeF64x2Reg => Family::PackedCmpLeF64x2Reg,
+                Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
+                Kind::PackedConcatU8x8Reg => Family::PackedConcatU8x8Reg,
+                Kind::PackedAlignRightBytesU8x16Reg { .. } => Family::PackedAlignRightBytesU8x16Reg,
+                _ => Family::PackedBitAndNotI16x8Reg,
+            };
+            check_alt(physical, alternative, family)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, lhs_id)?,
+                resolve_xmm(physical, rhs_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let insn = match kind {
+                Kind::PackedAddI16x8Reg => Insn::Vpaddw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubI16x8Reg => Insn::Vpsubw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulI16x8Reg => Insn::Vpmullw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulHighI16x8Reg => Insn::Vpmulhw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddU64x2Reg => Insn::Vpaddq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubU64x2Reg => Insn::Vpsubq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxI16x8Reg => Insn::Vpmaxsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqI16x8Reg => Insn::Vpcmpeqw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddU8x16Reg => Insn::Vpaddusb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubU8x16Reg => Insn::Vpsubusb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddI8x16Reg => Insn::Vpaddsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubI8x16Reg => Insn::Vpsubsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddI16x8Reg => Insn::Vpaddsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubI16x8Reg => Insn::Vpsubsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingAddU16x8Reg => Insn::Vpaddusw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSaturatingSubU16x8Reg => Insn::Vpsubusw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinI8x16Reg => Insn::Vpminsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxI8x16Reg => Insn::Vpmaxsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinU16x8Reg => Insn::Vpminuw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxU16x8Reg => Insn::Vpmaxuw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinI32x4Reg => Insn::Vpminsd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxI32x4Reg => Insn::Vpmaxsd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinU32x4Reg => Insn::Vpminud {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxU32x4Reg => Insn::Vpmaxud {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAvgU8x16Reg => Insn::Vpavgb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAvgU16x8Reg => Insn::Vpavgw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulHighU16x8Reg => Insn::Vpmulhuw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulAddWordsToI32x4Reg => Insn::Vpmaddwd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqU64x2Reg => Insn::Vpcmpeqq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI64x2Reg => Insn::Vpcmpgtq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddU8x16Reg => Insn::Vpaddb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinI16x8Reg => Insn::Vpminsw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI16x8Reg => Insn::Vpcmpgtw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitAndI16x8Reg => Insn::Vpand {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqU8x16Reg => Insn::Vpcmpeqb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI8x16Reg => Insn::Vpcmpgtb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubU8x16Reg => Insn::Vpsubb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinU8x16Reg => Insn::Vpminub {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxU8x16Reg => Insn::Vpmaxub {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqU32x4Reg => Insn::Vpcmpeqd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI32x4Reg => Insn::Vpcmpgtd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitAndU8x16Reg | Kind::PackedBitAndU32x4Reg => Insn::Vpand {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitXorU32x4Reg | Kind::PackedBitXorU64x2Reg => Insn::Vpxor {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedBitOrU8x16Reg | Kind::PackedBitOrU32x4Reg => Insn::Vpor {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddU32x4Reg => Insn::Vpaddd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedConcatU8x8Reg => Insn::Vpunpcklqdq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddF32x4Reg => Insn::Vaddps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubF32x4Reg => Insn::Vsubps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedDivF32x4Reg => Insn::Vdivps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAddF64x2Reg => Insn::Vaddpd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubF64x2Reg => Insn::Vsubpd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulF64x2Reg => Insn::Vmulpd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedDivF64x2Reg => Insn::Vdivpd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqF32x4Reg => Insn::Vcmpps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 0,
+                },
+                Kind::PackedCmpLtF32x4Reg => Insn::Vcmpps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 1,
+                },
+                Kind::PackedCmpLeF32x4Reg => Insn::Vcmpps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 2,
+                },
+                Kind::PackedCmpEqF64x2Reg => Insn::Vcmppd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 0,
+                },
+                Kind::PackedCmpLtF64x2Reg => Insn::Vcmppd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 1,
+                },
+                Kind::PackedCmpLeF64x2Reg => Insn::Vcmppd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 2,
+                },
+                Kind::PackedMulI32x4Reg => Insn::Vpmulld {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedSubI32x4Reg => Insn::Vpsubd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulF32x4Reg => Insn::Vmulps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAlignRightBytesU8x16Reg { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    Insn::Vpalignr {
+                        destination_xmm: d,
+                        left_xmm: l,
+                        right_xmm: r,
+                        count,
+                    }
+                }
+                _ => Insn::Vpandn {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+            };
+            Ok(pure_spec(vec![insn], operands, 2))
+        }
+        Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg => {
+            let is_f64 = matches!(kind, Kind::PackedFmaF64x2Reg);
+            check_alt(
+                physical,
+                alternative,
+                if is_f64 {
+                    Family::PackedFmaF64x2Reg
+                } else {
+                    Family::PackedFmaF32x4Reg
+                },
+            )?;
+            let &[a_id, b_id, c_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (a, b, c, d) = (
+                resolve_xmm(physical, a_id)?,
+                resolve_xmm(physical, b_id)?,
+                resolve_xmm(physical, c_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let fma231 = |destination_xmm, a_xmm, b_xmm| {
+                if is_f64 {
+                    Insn::Vfmadd231pd {
+                        destination_xmm,
+                        a_xmm,
+                        b_xmm,
+                    }
+                } else {
+                    Insn::Vfmadd231ps {
+                        destination_xmm,
+                        a_xmm,
+                        b_xmm,
+                    }
+                }
+            };
+            let fma132 = |destination_xmm, c_xmm, b_xmm| {
+                if is_f64 {
+                    Insn::Vfmadd132pd {
+                        destination_xmm,
+                        c_xmm,
+                        b_xmm,
+                    }
+                } else {
+                    Insn::Vfmadd132ps {
+                        destination_xmm,
+                        c_xmm,
+                        b_xmm,
+                    }
+                }
+            };
+            let insns = if d == c {
+                vec![fma231(d, a, b)]
+            } else if d == a {
+                vec![fma132(d, c, b)]
+            } else if d == b {
+                vec![fma132(d, c, a)]
+            } else {
+                vec![
+                    Insn::VmovapsReg {
+                        destination_xmm: d,
+                        source_xmm: c,
+                    },
+                    fma231(d, a, b),
+                ]
+            };
+            Ok(pure_spec(insns, operands, 3))
+        }
+        Kind::PackedShuffleI16x8Reg { lanes } => {
+            let pattern = Fast::from_lanes(lanes).ok_or(Error::EncodedFormMismatch)?;
+            check_alt(physical, alternative, Family::PackedShuffleI16x8Reg)?;
+            let &[lhs_id, rhs_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let insns = fast_shuffle_reg(
+                pattern,
+                resolve_xmm(physical, dst_id)?,
+                resolve_xmm(physical, lhs_id)?,
+                resolve_xmm(physical, rhs_id)?,
+            );
+            Ok(pure_spec(insns, operands, 2))
+        }
+        Kind::PackedAbsI16x8Reg
+        | Kind::PackedAbsI8x16Reg
+        | Kind::PackedAbsI32x4Reg
+        | Kind::PackedSqrtF32x4Reg
+        | Kind::PackedSqrtF64x2Reg
+        | Kind::PackedConvertI32x4ToF32x4Reg
+        | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+        | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+        | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+        | Kind::PackedShiftLeftI16x8Reg { .. }
+        | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+        | Kind::PackedShiftLeftU64x2Reg { .. }
+        | Kind::PackedShiftRightLogicalU64x2Reg { .. }
+        | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+        | Kind::PackedShiftRightBytesU8x16Reg { .. }
+        | Kind::PackedShuffleU32x4Reg { .. }
+        | Kind::PackedWidenU8x8ToI16x8Reg
+        | Kind::PackedNarrowI16x8ToU8x8SaturatingReg => {
+            width_changes::unary_reg_spec(physical, kind, alternative, operands)
+        }
+        Kind::PackedConvertF32x4ToI32x4SaturatingReg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedConvertF32x4ToI32x4SaturatingReg,
+            )?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(12);
+            if s != 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: s,
+                });
+            }
+            insns.extend(width_changes::saturating_f32x4_to_i32x4_insns(d));
+            let mut spec = pure_spec(insns, operands, 1);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedMinF32x4
+        | Kind::PackedMaxF32x4
+        | Kind::PackedMinF64x2
+        | Kind::PackedMaxF64x2 => {
+            let (family, is_max, is_f64) = match kind {
+                Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, false),
+                Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, false),
+                Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, true),
+                Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, true),
+                _ => unreachable!(),
+            };
+            let [left, right, dst] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
+            let mut insns = Vec::with_capacity(13);
+            insns.push(Insn::VmovdquLoad {
+                destination_xmm: 0,
+                base: left,
+                disp: 0,
+            });
+            insns.push(Insn::VmovdquLoad {
+                destination_xmm: 1,
+                base: right,
+                disp: 0,
+            });
+            insns.extend(float_minmax_num_insns(is_max, is_f64, 0));
+            insns.push(Insn::VmovdquStore {
+                base: dst,
+                disp: 0,
+                source_xmm: 0,
+            });
+            Ok(mem_spec(
+                insns,
+                operands,
+                &["xmm0", "xmm1", "xmm2", "xmm3"],
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedMinF32x4Reg
+        | Kind::PackedMaxF32x4Reg
+        | Kind::PackedMinF64x2Reg
+        | Kind::PackedMaxF64x2Reg => {
+            let (family, is_max, is_f64) = match kind {
+                Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, false),
+                Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, false),
+                Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, true),
+                Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, true),
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[left_id, right_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, left_id)?,
+                resolve_xmm(physical, right_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(13);
+            if l == 1 && r == 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 2,
+                    source_xmm: 0,
+                });
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: 1,
+                });
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 1,
+                    source_xmm: 2,
+                });
+            } else if l == 1 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: 1,
+                });
+                if r != 1 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 1,
+                        source_xmm: r,
+                    });
+                }
+            } else if r == 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 1,
+                    source_xmm: 0,
+                });
+                if l != 0 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 0,
+                        source_xmm: l,
+                    });
+                }
+            } else {
+                if l != 0 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 0,
+                        source_xmm: l,
+                    });
+                }
+                if r != 1 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 1,
+                        source_xmm: r,
+                    });
+                }
+            }
+            insns.extend(float_minmax_num_insns(is_max, is_f64, d));
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
+        Kind::PackedCopy128Reg => {
+            check_alt(physical, alternative, Family::PackedCopy128Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (s, d) = (
+                resolve_xmm(physical, src_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let insns = if d == s {
+                Vec::new()
+            } else {
+                vec![Insn::VmovapsReg {
+                    destination_xmm: d,
+                    source_xmm: s,
+                }]
+            };
+            Ok(pure_spec(insns, operands, 1))
+        }
+        _ => Err(Error::EncodedFormMismatch),
+    }
+}
