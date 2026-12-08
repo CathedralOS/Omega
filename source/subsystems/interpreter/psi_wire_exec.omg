@@ -250,7 +250,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         181 -> do_open_some(m, st, f, dst, rty, a0),
         182 -> do_task_start(st, f, dst, a0),
         183 -> do_task_control(st, f, dst, a0, imm),
-        184 -> match imm <= |fir|::BITOP_BSWAP && (rty == |fir|::TY_U64 || rty == |fir|::TY_U32) {
+        184 -> match |fir|::is_valid_int_bit_op(rty, imm) {
             true -> do_set(st, f, dst, |fir|::eval_int_bit_op(rty, imm, v0)),
             _ -> false
         },

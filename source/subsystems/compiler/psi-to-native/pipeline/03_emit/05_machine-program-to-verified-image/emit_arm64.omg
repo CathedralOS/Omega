@@ -1528,9 +1528,8 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
             && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
     }
     machine emit_int_bit_op_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-        let is_64: bool = inst.type_id == |fir|::TY_U64;
-        let is_32: bool = inst.type_id == |fir|::TY_U32;
-        transition (is_64 || is_32) && inst.imm <= |fir|::BITOP_BSWAP {
+        let is_64: bool = inst.type_id == |fir|::TY_U64 || inst.type_id == |fir|::TY_U64_WRAP;
+        transition |fir|::is_valid_int_bit_op(inst.type_id, inst.imm) {
             true -> do_a64(ir, plan, pc, inst, is_64, out),
             _ -> false
         }
@@ -1546,9 +1545,12 @@ machine emit_a64_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|r
             let rbit_op: u32 = match is_64 { true -> 3670016000u32, _ -> 1522532352u32 }; // 0xdac0_0000 / 0x5ac0_0000
             let clz_op: u32  = match is_64 { true -> 3670020096u32, _ -> 1522536448u32 }; // 0xdac0_1000 / 0x5ac0_1000
             let rev_op: u32  = match is_64 { true -> 3670019072u32, _ -> 1522534400u32 }; // 0xdac0_0c00 / 0x5ac0_0800
-            let ok_op: bool = ok0 && match inst.imm {
+            let kind: u64 = inst.imm & 255;
+            let sh: u32 = ((inst.imm >> 8) & 63) as u32;
+            let ok_op: bool = ok0 && match kind {
                 0 -> (emit_word(out, enc_rr(rbit_op, rd, rn)) && emit_word(out, enc_rr(clz_op, rd, rd))),
                 1 -> emit_word(out, enc_rr(clz_op, rd, rn)),
+                3 -> emit_word(out, |enc|::enc_ror_imm(rd, rn, sh, is_64)),
                 _ -> emit_word(out, enc_rr(rev_op, rd, rn))
             };
             ok_op && match dr != |ra|::REG_NONE { true -> true, _ -> |enc|::a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }

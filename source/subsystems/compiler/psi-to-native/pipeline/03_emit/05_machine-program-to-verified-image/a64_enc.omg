@@ -654,6 +654,21 @@ requires width >= 1, lsb <= 63, width <= 64, lsb + width <= 64 terminates? {
     w as - |numeric_policy|::Wrapping
 }
 
+// ARMv8-A immediate rotate right: `ROR Xd, Xn, #shift` (`EXTR Xd, Xn, Xn, #shift`, 0x93C00000)
+// or 32-bit `ROR Wd, Wn, #shift` (`EXTR Wd, Wn, Wn, #shift`, 0x13800000).
+public machine enc_ror_imm(rd: u32, rn: u32, shift: u32, is_64: bool) -> u32 terminates? {
+    let base_raw: u32 = match is_64 { true -> 2478833664u32, _ -> 327155712u32 };
+    let sh: u32 = match is_64 { true -> (shift & 63), _ -> (shift & 31) };
+    let r: u32 = rn & 31;
+    let base: u32 in |numeric_policy|::Wrapping = base_raw as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = base
+        | ((r << 16) as + |numeric_policy|::Wrapping)
+        | ((sh << 10) as + |numeric_policy|::Wrapping)
+        | ((r << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_stp_fp_lr_pre() -> u32 terminates? {
     2847898621 // 0xA9BF7BFD: stp x29, x30, [sp, #-16]!
 }
