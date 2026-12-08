@@ -9,12 +9,13 @@ use input.omg as input_packet;
 use input_reader.omg as reader;
 use build_sources.omg as build_sources;
 use alpha_compiler.omg as alpha;
+use alpha_compiler_core.omg as acor;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
 machine copy_buffer(
     packet: @|input_packet|::ConstructionInput,
-    st: @mutable |alpha|::CompilerState,
+    st: @mutable |acor|::CompilerState,
     index: u64
 ) terminates? {
     transition index < packet.buffer_length as u64 && index < 196608 {
@@ -24,7 +25,7 @@ machine copy_buffer(
 
     machine copy_one(
         packet: @|input_packet|::ConstructionInput,
-        st: @mutable |alpha|::CompilerState,
+        st: @mutable |acor|::CompilerState,
         index: u64
     )
     requires index < 196608
@@ -37,7 +38,7 @@ machine copy_buffer(
 
 machine scan_v2_build(
     packet: @|input_packet|::ConstructionInput,
-    st: @mutable |alpha|::CompilerState,
+    st: @mutable |acor|::CompilerState,
     unit: u32
 )
 reaches |process_exit|::ProcessExit
@@ -50,7 +51,7 @@ terminates?
 
     machine scan_one(
         packet: @|input_packet|::ConstructionInput,
-        st: @mutable |alpha|::CompilerState,
+        st: @mutable |acor|::CompilerState,
         unit: u32
     )
     requires unit < packet.build_unit_count
@@ -65,7 +66,7 @@ terminates?
 
 machine collect_authored_units(
     packet: @|input_packet|::ConstructionInput,
-    st: @mutable |alpha|::CompilerState,
+    st: @mutable |acor|::CompilerState,
     unit: u32
 )
 reaches |process_exit|::ProcessExit
@@ -78,7 +79,7 @@ terminates?
 
     machine collect_one(
         packet: @|input_packet|::ConstructionInput,
-        st: @mutable |alpha|::CompilerState,
+        st: @mutable |acor|::CompilerState,
         unit: u32
     )
     requires unit < packet.unit_count
@@ -106,7 +107,7 @@ terminates?
     blocks? |reader|::read_input(@mutable packet);
     |build_sources|::check_closed_input(@packet);
 
-    mutable st: |alpha|::CompilerState;
+    mutable st: |acor|::CompilerState;
     copy_buffer(@packet, @mutable st, 0);
     st.pkt_len = packet.buffer_length as u64;
     st.src_start = |build_sources|::entry_source_start(@packet);

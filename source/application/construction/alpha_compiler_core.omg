@@ -1,0 +1,1543 @@
+// Alpha bootstrap compiler state, constants, lexer, symbol tables, and type/op helpers.
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+public const PKT_CAP: u64 = 196608;
+public const OUT_CAP: u64 = 393216;
+public const MAX_CONSTS: u64 = 160;
+public const MAX_DATAS: u64 = 16;
+public const MAX_FIELDS: u64 = 128;
+public const MAX_MACHINES: u64 = 400;
+public const MAX_FIXUPS: u64 = 5120;
+public const TOP_SCOPE: u64 = 999999;
+public const MAX_SRC_UNITS: u64 = 64;
+public const MAX_VARS: u64 = 48;
+public const MAX_OPS: u64 = 64;
+public const MAX_BLKS: u64 = 32;
+
+public const ERR_OK: u64 = 0;
+public const ERR_UNSUPPORTED: u64 = 246;
+public const ERR_CHECKING: u64 = 247;
+public const ERR_RESOLUTION: u64 = 248;
+public const ERR_TYPING: u64 = 249;
+public const ERR_PARSING: u64 = 250;
+public const ERR_LEXICAL: u64 = 251;
+public const ERR_CAPACITY: u64 = 252;
+public const ERR_MALFORMED: u64 = 253;
+
+// Token kinds.
+public const TK_EOF: u64 = 0;
+public const TK_IDENT: u64 = 1;
+public const TK_INT: u64 = 2;
+public const TK_LPAREN: u64 = 3;
+public const TK_RPAREN: u64 = 4;
+public const TK_LBRACE: u64 = 5;
+public const TK_RBRACE: u64 = 6;
+public const TK_LBRACK: u64 = 7;
+public const TK_RBRACK: u64 = 8;
+public const TK_SEMI: u64 = 9;
+public const TK_COLON: u64 = 10;
+public const TK_DCOLON: u64 = 11;
+public const TK_COMMA: u64 = 12;
+public const TK_DOT: u64 = 13;
+public const TK_ARROW: u64 = 14;
+public const TK_EQ: u64 = 15;
+public const TK_EQEQ: u64 = 16;
+public const TK_NEQ: u64 = 17;
+public const TK_LT: u64 = 18;
+public const TK_LE: u64 = 19;
+public const TK_GT: u64 = 20;
+public const TK_GE: u64 = 21;
+public const TK_PLUS: u64 = 22;
+public const TK_MINUS: u64 = 23;
+public const TK_STAR: u64 = 24;
+public const TK_SLASH: u64 = 25;
+public const TK_PCT: u64 = 26;
+public const TK_ANDAND: u64 = 27;
+public const TK_OROR: u64 = 28;
+public const TK_BANG: u64 = 29;
+public const TK_PIPE: u64 = 30;
+public const TK_AT: u64 = 31;
+public const TK_QUEST: u64 = 32;
+public const TK_DOTDOT: u64 = 33;
+public const TK_STR: u64 = 34;
+
+// Operator stack kinds.
+public const OPK_OR: u64 = 1;
+public const OPK_AND: u64 = 2;
+public const OPK_EQ: u64 = 3;
+public const OPK_NEQ: u64 = 4;
+public const OPK_LT: u64 = 5;
+public const OPK_LE: u64 = 6;
+public const OPK_GT: u64 = 7;
+public const OPK_GE: u64 = 8;
+public const OPK_ADD: u64 = 9;
+public const OPK_SUB: u64 = 10;
+public const OPK_MUL: u64 = 11;
+public const OPK_DIV: u64 = 12;
+public const OPK_MOD: u64 = 13;
+public const OPK_NOT: u64 = 14;
+public const OPK_NEG: u64 = 15;
+public const OPK_LPAREN: u64 = 20;
+public const OPK_CALL: u64 = 21;
+public const OPK_INDEX: u64 = 22;
+public const OPK_BUILTIN: u64 = 23;
+public const OPK_SLICE_START: u64 = 24;
+public const OPK_SLICE_END: u64 = 25;
+
+// Alpha opcodes.
+public const OP_HALT: u8 = 0;
+public const OP_IMM: u8 = 1;
+public const OP_MOV: u8 = 2;
+public const OP_ADD: u8 = 3;
+public const OP_SUB: u8 = 4;
+public const OP_MUL: u8 = 5;
+public const OP_DIV: u8 = 6;
+public const OP_MOD: u8 = 7;
+public const OP_LOADB: u8 = 8;
+public const OP_STOREB: u8 = 9;
+public const OP_LOAD: u8 = 10;
+public const OP_STORE: u8 = 11;
+public const OP_JMP: u8 = 12;
+public const OP_JZ: u8 = 13;
+public const OP_JNZ: u8 = 14;
+public const OP_JLT: u8 = 15;
+public const OP_JEQ: u8 = 16;
+public const OP_READ: u8 = 17;
+public const OP_WRITE: u8 = 18;
+public const OP_CALL: u8 = 19;
+public const OP_RET: u8 = 20;
+
+public const REG_FP: u8 = 254;
+public const REG_SP: u8 = 253;
+
+public data CompilerState {
+    pkt: [u8; 196608];
+    pkt_len: u64;
+    src_start: u64;
+    src_end: u64;
+    entry_start: u64;
+    entry_end: u64;
+    has_build: u64;
+    has_alpha_entry: u64;
+    has_alpha_console: u64;
+    has_alpha_exit: u64;
+    has_svc_in: u64;
+    has_svc_out: u64;
+    has_svc_exit: u64;
+    used_stdin: u64;
+    used_stdout: u64;
+    used_exit: u64;
+    out: [u8; 393216];
+    out_len: u64;
+    pos: u64;
+    err: u64;
+    tok_kind: u64;
+    tok_start: u64;
+    tok_len: u64;
+    tok_val: u64;
+    c_start: [u64; 160];
+    c_len: [u64; 160];
+    c_val: [u64; 160];
+    c_count: u64;
+    d_start: [u64; 16];
+    d_len: [u64; 16];
+    d_size: [u64; 16];
+    d_count: u64;
+    cur_data: u64;
+    last_dtype: u64;
+    f_start: [u64; 128];
+    f_len: [u64; 128];
+    f_off: [u64; 128];
+    f_kind: [u64; 128];
+    f_owner: [u64; 128];
+    f_count: u64;
+    data_size: u64;
+    m_start: [u64; 400];
+    m_len: [u64; 400];
+    m_addr: [u64; 400];
+    m_nparams: [u64; 400];
+    m_defined: [u64; 400];
+    m_parent: [u64; 400];
+    m_count: u64;
+    fx_pos: [u64; 5120];
+    fx_fn: [u64; 5120];
+    fx_count: u64;
+    u_start: [u64; 64];
+    u_end: [u64; 64];
+    u_count: u64;
+    v_start: [u64; 48];
+    v_len: [u64; 48];
+    v_off: [u64; 48];
+    v_kind: [u64; 48];
+    v_dtype: [u64; 48];
+    v_count: u64;
+    op_k: [u64; 64];
+    op_a: [u64; 64];
+    op_b: [u64; 64];
+    op_c: [u64; 64];
+    op_sp: u64;
+    blk_k: [u64; 32];
+    blk_p1: [u64; 32];
+    blk_p2: [u64; 32];
+    blk_v: [u64; 32];
+    blk_sp: u64;
+    frame_size: u64;
+    cur_fn: u64;
+    cur_scope: u64;
+    cur_body_addr: u64;
+    cur_has_ret: u64;
+    cur_ret_u8: u64;
+    has_local_struct: u64;
+    pending_nested: u64;
+    last_expr_bool: u64;
+}
+
+// --- Error & buffer primitives ---
+
+public machine set_err(st: @mutable CompilerState, code: u64) {
+    match st.err == 0 {
+        true -> { st.err = code; },
+        _ -> {}
+    };
+}
+
+public machine pkt_at(st: @CompilerState, idx: u64) -> u8 {
+    transition idx < PKT_CAP {
+        true -> pkt_at_ok(st, idx),
+        _ -> 0
+    }
+}
+
+machine pkt_at_ok(st: @CompilerState, idx: u64) -> u8
+requires idx < PKT_CAP
+{
+    st.pkt[idx]
+}
+
+public machine pkt_put(st: @mutable CompilerState, idx: u64, v: u8) {
+    transition idx < PKT_CAP {
+        true -> pkt_put_ok(st, idx, v),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine pkt_put_ok(st: @mutable CompilerState, idx: u64, v: u8)
+requires idx < PKT_CAP
+{
+    st.pkt[idx] = v;
+}
+
+public machine pkt_u32(st: @CompilerState, off: u64) -> u64 {
+    transition off <= 131068 && off + 4 <= st.pkt_len {
+        true -> pkt_u32_ok(st, off),
+        _ -> 0
+    }
+}
+
+machine pkt_u32_ok(st: @CompilerState, off: u64) -> u64
+requires off <= 131068
+{
+    let b0: u64 = st.pkt[off] as u64;
+    let b1: u64 = st.pkt[off + 1] as u64;
+    let b2: u64 = st.pkt[off + 2] as u64;
+    let b3: u64 = st.pkt[off + 3] as u64;
+    b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+}
+
+public machine emit_u8(st: @mutable CompilerState, v: u8) {
+    let p: u64 = st.out_len;
+    transition p < OUT_CAP {
+        true -> emit_u8_ok(st, p, v),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine emit_u8_ok(st: @mutable CompilerState, p: u64, v: u8)
+requires p < OUT_CAP
+{
+    st.out[p] = v;
+    st.out_len = p + 1;
+}
+
+public machine emit_u64(st: @mutable CompilerState, v: u64) {
+    let v0: u64 = v;
+    emit_u8(st, (v0 % 256) as u8);
+    let v1: u64 = v0 / 256;
+    emit_u8(st, (v1 % 256) as u8);
+    let v2: u64 = v1 / 256;
+    emit_u8(st, (v2 % 256) as u8);
+    let v3: u64 = v2 / 256;
+    emit_u8(st, (v3 % 256) as u8);
+    let v4: u64 = v3 / 256;
+    emit_u8(st, (v4 % 256) as u8);
+    let v5: u64 = v4 / 256;
+    emit_u8(st, (v5 % 256) as u8);
+    let v6: u64 = v5 / 256;
+    emit_u8(st, (v6 % 256) as u8);
+    let v7: u64 = v6 / 256;
+    emit_u8(st, (v7 % 256) as u8);
+}
+
+public machine patch_u64(st: @mutable CompilerState, at: u64, v: u64) {
+    transition at <= 393208 {
+        true -> patch_u64_ok(st, at, v),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine patch_u64_ok(st: @mutable CompilerState, at: u64, v: u64)
+requires at <= 393208
+{
+    let v0: u64 = v;
+    st.out[at] = (v0 % 256) as u8;
+    let v1: u64 = v0 / 256;
+    st.out[at + 1] = (v1 % 256) as u8;
+    let v2: u64 = v1 / 256;
+    st.out[at + 2] = (v2 % 256) as u8;
+    let v3: u64 = v2 / 256;
+    st.out[at + 3] = (v3 % 256) as u8;
+    let v4: u64 = v3 / 256;
+    st.out[at + 4] = (v4 % 256) as u8;
+    let v5: u64 = v4 / 256;
+    st.out[at + 5] = (v5 % 256) as u8;
+    let v6: u64 = v5 / 256;
+    st.out[at + 6] = (v6 % 256) as u8;
+    let v7: u64 = v6 / 256;
+    st.out[at + 7] = (v7 % 256) as u8;
+}
+
+public machine patch_here(st: @mutable CompilerState, at: u64) {
+    let here: u64 = st.out_len;
+    patch_u64(st, at, here);
+}
+
+// --- Alpha instruction emitters ---
+
+public machine emit_imm(st: @mutable CompilerState, reg: u8, val: u64) {
+    emit_u8(st, OP_IMM);
+    emit_u8(st, reg);
+    emit_u64(st, val);
+}
+
+public machine emit_rr(st: @mutable CompilerState, op: u8, d: u8, s: u8) {
+    emit_u8(st, op);
+    emit_u8(st, d);
+    emit_u8(st, s);
+}
+
+public machine emit_r1(st: @mutable CompilerState, op: u8, r: u8) {
+    emit_u8(st, op);
+    emit_u8(st, r);
+}
+
+public machine emit_jmp(st: @mutable CompilerState, target: u64) -> u64 {
+    emit_u8(st, OP_JMP);
+    let patch: u64 = st.out_len;
+    emit_u64(st, target);
+    patch
+}
+
+public machine emit_call(st: @mutable CompilerState, target: u64) -> u64 {
+    emit_u8(st, OP_CALL);
+    let patch: u64 = st.out_len;
+    emit_u64(st, target);
+    patch
+}
+
+public machine emit_jcc(st: @mutable CompilerState, op: u8, reg: u8, target: u64) -> u64 {
+    emit_u8(st, op);
+    emit_u8(st, reg);
+    let patch: u64 = st.out_len;
+    emit_u64(st, target);
+    patch
+}
+
+public machine emit_jcmp(st: @mutable CompilerState, op: u8, a: u8, b: u8, target: u64) -> u64 {
+    emit_u8(st, op);
+    emit_u8(st, a);
+    emit_u8(st, b);
+    let patch: u64 = st.out_len;
+    emit_u64(st, target);
+    patch
+}
+
+public machine emit_push(st: @mutable CompilerState, reg: u8) {
+    emit_rr(st, OP_STORE, REG_SP, reg);
+    emit_imm(st, 4, 8);
+    emit_rr(st, OP_ADD, REG_SP, 4);
+}
+
+public machine emit_pop(st: @mutable CompilerState, reg: u8) {
+    emit_imm(st, 4, 8);
+    emit_rr(st, OP_SUB, REG_SP, 4);
+    emit_rr(st, OP_LOAD, reg, REG_SP);
+}
+
+public machine emit_slot_addr(st: @mutable CompilerState, dst: u8, off: u64) {
+    emit_rr(st, OP_MOV, dst, REG_FP);
+    match off > 0 {
+        true -> {
+            emit_imm(st, 4, off);
+            emit_rr(st, OP_ADD, dst, 4);
+        },
+        _ -> {}
+    };
+}
+
+public machine emit_struct_base(st: @mutable CompilerState, dst: u8, var_off: u64, var_kind: u64) {
+    match var_kind == 2 {
+        true -> { emit_slot_addr(st, dst, var_off); },
+        _ -> {
+            emit_slot_addr(st, dst, var_off);
+            emit_rr(st, OP_LOAD, dst, dst);
+        }
+    };
+}
+
+machine emit_pop_args(st: @mutable CompilerState, count: u64) terminates? {
+    transition count > 0 {
+        true -> emit_pop_arg_one(st, ((count as + |numeric_policy|::Wrapping) - 1) as - |numeric_policy|::Wrapping),
+        _ -> {}
+    }
+}
+
+machine emit_pop_arg_one(st: @mutable CompilerState, idx: u64) terminates? {
+    emit_pop(st, 0);
+    emit_slot_addr(st, 1, ((idx as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping);
+    emit_rr(st, OP_STORE, 1, 0);
+    transition { _ -> emit_pop_args(st, idx) }
+}
+
+// --- Span comparison & keyword helpers ---
+
+machine span_eq(st: @CompilerState, s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
+    transition l1 == l2 {
+        true -> span_eq_loop(st, s1, s2, 0, l1),
+        _ -> false
+    }
+}
+
+machine span_eq_loop(st: @CompilerState, s1: u64, s2: u64, i: u64, n: u64) -> bool terminates? {
+    transition i < n && s1 < PKT_CAP && s2 < PKT_CAP {
+        true -> span_eq_step(st, s1, s2, i, n),
+        _ -> true
+    }
+}
+
+machine span_eq_step(st: @CompilerState, s1: u64, s2: u64, i: u64, n: u64) -> bool terminates? {
+    let b1: u8 = pkt_at(st, ((s1 as + |numeric_policy|::Wrapping) + i) as - |numeric_policy|::Wrapping);
+    let b2: u8 = pkt_at(st, ((s2 as + |numeric_policy|::Wrapping) + i) as - |numeric_policy|::Wrapping);
+    transition b1 == b2 {
+        true -> span_eq_loop(st, s1, s2, ((i as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping, n),
+        _ -> false
+    }
+}
+
+public machine tok_is2(st: @CompilerState, b0: u8, b1: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 2
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+}
+
+public machine tok_is3(st: @CompilerState, b0: u8, b1: u8, b2: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 3
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+}
+
+public machine tok_is4(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 4
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+}
+
+public machine tok_is5(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 5
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+}
+
+public machine tok_is6(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 6
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+}
+
+public machine tok_is7(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 7
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == b6
+}
+
+public machine tok_is10(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8, b8: u8, b9: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 10
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == b6
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) == b7
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping) == b8
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 9) as - |numeric_policy|::Wrapping) == b9
+}
+
+public machine tok_is12(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8, b8: u8, b9: u8, b10: u8, b11: u8) -> bool {
+    st.tok_kind == TK_IDENT && st.tok_len == 12
+        && pkt_at(st, st.tok_start) == b0
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == b6
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) == b7
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping) == b8
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 9) as - |numeric_policy|::Wrapping) == b9
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 10) as - |numeric_policy|::Wrapping) == b10
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 11) as - |numeric_policy|::Wrapping) == b11
+}
+
+// --- Lexer (tail-only loops) ---
+
+machine is_alpha(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+machine is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+machine skip_ws(st: @mutable CompilerState) terminates? {
+    transition st.pos < st.src_end {
+        true -> skip_ws_step(st),
+        _ -> {}
+    }
+}
+
+machine skip_ws_step(st: @mutable CompilerState) terminates? {
+    let b: u8 = pkt_at(st, st.pos);
+    let is_sp: bool = b == 32 || b == 9 || b == 10 || b == 13;
+    transition is_sp {
+        true -> skip_ws_adv(st),
+        _ -> skip_ws_comment(st, b)
+    }
+}
+
+machine skip_ws_adv(st: @mutable CompilerState) terminates? {
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    transition { _ -> skip_ws(st) }
+}
+
+machine skip_ws_comment(st: @mutable CompilerState, b: u8) terminates? {
+    let next_p: u64 = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    let is_c: bool = b == 47 && next_p < st.src_end && pkt_at(st, next_p) == 47;
+    transition is_c {
+        true -> skip_line(st),
+        _ -> {}
+    }
+}
+
+machine skip_line(st: @mutable CompilerState) terminates? {
+    transition st.pos < st.src_end && pkt_at(st, st.pos) != 10 {
+        true -> skip_line_adv(st),
+        _ -> skip_ws(st)
+    }
+}
+
+machine skip_line_adv(st: @mutable CompilerState) terminates? {
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    transition { _ -> skip_line(st) }
+}
+
+public machine next_tok(st: @mutable CompilerState) terminates? {
+    skip_ws(st);
+    let p: u64 = st.pos;
+    st.tok_start = p;
+    st.tok_len = 0;
+    st.tok_val = 0;
+    transition p >= st.src_end {
+        true -> next_tok_eof(st),
+        _ -> next_tok_body(st, p)
+    }
+}
+
+machine next_tok_eof(st: @mutable CompilerState) {
+    st.tok_kind = TK_EOF;
+}
+
+machine next_tok_body(st: @mutable CompilerState, p: u64) terminates? {
+    let b: u8 = pkt_at(st, p);
+    match is_alpha(b) {
+        true -> { lex_ident(st, p); },
+        _ -> {
+            match is_digit(b) {
+                true -> { lex_int(st, p); },
+                _ -> {
+                    match b == 34 {
+                        true -> { lex_str(st, p); },
+                        _ -> { lex_punct(st, p, b); }
+                    };
+                }
+            };
+        }
+    };
+}
+
+machine lex_ident(st: @mutable CompilerState, start: u64) terminates? {
+    st.tok_kind = TK_IDENT;
+    st.tok_start = start;
+    lex_ident_loop(st, start);
+}
+
+machine lex_ident_loop(st: @mutable CompilerState, start: u64) terminates? {
+    let p: u64 = st.pos;
+    let cont: bool = p < st.src_end && (is_alpha(pkt_at(st, p)) || is_digit(pkt_at(st, p)));
+    transition cont {
+        true -> lex_ident_adv(st, start),
+        _ -> lex_ident_done(st, start)
+    }
+}
+
+machine lex_ident_adv(st: @mutable CompilerState, start: u64) terminates? {
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    transition { _ -> lex_ident_loop(st, start) }
+}
+
+machine lex_ident_done(st: @mutable CompilerState, start: u64) {
+    st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
+}
+
+machine lex_int(st: @mutable CompilerState, start: u64) terminates? {
+    st.tok_kind = TK_INT;
+    st.tok_start = start;
+    st.tok_val = 0;
+    lex_int_loop(st, start);
+}
+
+machine lex_int_loop(st: @mutable CompilerState, start: u64) terminates? {
+    let p: u64 = st.pos;
+    let cont: bool = p < st.src_end && is_digit(pkt_at(st, p));
+    transition cont {
+        true -> lex_int_adv(st, start),
+        _ -> lex_int_done(st, start)
+    }
+}
+
+machine lex_int_adv(st: @mutable CompilerState, start: u64) terminates? {
+    let d: u64 = (((pkt_at(st, st.pos) as u64) as + |numeric_policy|::Wrapping) - 48) as - |numeric_policy|::Wrapping;
+    st.tok_val = (((st.tok_val as + |numeric_policy|::Wrapping) * 10) + d) as - |numeric_policy|::Wrapping;
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    transition { _ -> lex_int_loop(st, start) }
+}
+
+machine lex_int_done(st: @mutable CompilerState, start: u64) {
+    st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
+}
+
+machine lex_str(st: @mutable CompilerState, start: u64) terminates? {
+    st.tok_kind = TK_STR;
+    st.tok_start = start;
+    st.pos = ((start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    lex_str_loop(st, start);
+}
+
+machine lex_str_loop(st: @mutable CompilerState, start: u64) terminates? {
+    let p: u64 = st.pos;
+    transition p < st.src_end && pkt_at(st, p) != 34 {
+        true -> lex_str_adv(st, start),
+        _ -> lex_str_end(st, start)
+    }
+}
+
+machine lex_str_adv(st: @mutable CompilerState, start: u64) terminates? {
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    transition { _ -> lex_str_loop(st, start) }
+}
+
+machine lex_str_end(st: @mutable CompilerState, start: u64) {
+    match st.pos < st.src_end {
+        true -> {
+            st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+            st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
+        },
+        _ -> { set_err(st, ERR_LEXICAL); }
+    };
+}
+
+machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
+    let p1: u64 = ((p as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    let b2: u8 = pkt_at(st, p1);
+    let has2: bool = p1 < st.src_end;
+    st.pos = p1;
+    st.tok_len = 1;
+    st.tok_kind = TK_EOF;
+    match b == 40 { true -> { st.tok_kind = TK_LPAREN; }, _ -> {} };
+    match b == 41 { true -> { st.tok_kind = TK_RPAREN; }, _ -> {} };
+    match b == 123 { true -> { st.tok_kind = TK_LBRACE; }, _ -> {} };
+    match b == 125 { true -> { st.tok_kind = TK_RBRACE; }, _ -> {} };
+    match b == 91 { true -> { st.tok_kind = TK_LBRACK; }, _ -> {} };
+    match b == 93 { true -> { st.tok_kind = TK_RBRACK; }, _ -> {} };
+    match b == 59 { true -> { st.tok_kind = TK_SEMI; }, _ -> {} };
+    match b == 44 { true -> { st.tok_kind = TK_COMMA; }, _ -> {} };
+    match b == 46 {
+        true -> {
+            match has2 && b2 == 46 {
+                true -> { st.tok_kind = TK_DOTDOT; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_DOT; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 43 { true -> { st.tok_kind = TK_PLUS; }, _ -> {} };
+    match b == 42 { true -> { st.tok_kind = TK_STAR; }, _ -> {} };
+    match b == 47 { true -> { st.tok_kind = TK_SLASH; }, _ -> {} };
+    match b == 37 { true -> { st.tok_kind = TK_PCT; }, _ -> {} };
+    match b == 64 { true -> { st.tok_kind = TK_AT; }, _ -> {} };
+    match b == 63 { true -> { st.tok_kind = TK_QUEST; }, _ -> {} };
+    match b == 58 {
+        true -> {
+            match has2 && b2 == 58 {
+                true -> { st.tok_kind = TK_DCOLON; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_COLON; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 45 {
+        true -> {
+            match has2 && b2 == 62 {
+                true -> { st.tok_kind = TK_ARROW; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_MINUS; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 61 {
+        true -> {
+            match has2 && b2 == 61 {
+                true -> { st.tok_kind = TK_EQEQ; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_EQ; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 33 {
+        true -> {
+            match has2 && b2 == 61 {
+                true -> { st.tok_kind = TK_NEQ; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_BANG; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 60 {
+        true -> {
+            match has2 && b2 == 61 {
+                true -> { st.tok_kind = TK_LE; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_LT; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 62 {
+        true -> {
+            match has2 && b2 == 61 {
+                true -> { st.tok_kind = TK_GE; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_GT; }
+            };
+        },
+        _ -> {}
+    };
+    match b == 38 && has2 && b2 == 38 {
+        true -> { st.tok_kind = TK_ANDAND; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+        _ -> {}
+    };
+    match b == 124 {
+        true -> {
+            match has2 && b2 == 124 {
+                true -> { st.tok_kind = TK_OROR; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_PIPE; }
+            };
+        },
+        _ -> {}
+    };
+    match st.tok_kind == TK_EOF {
+        true -> { set_err(st, ERR_LEXICAL); },
+        _ -> {}
+    };
+}
+
+public machine expect(st: @mutable CompilerState, kind: u64) terminates? {
+    match st.tok_kind == kind {
+        true -> { next_tok(st); },
+        _ -> { set_err(st, ERR_PARSING); }
+    };
+}
+
+// --- Symbol tables ---
+
+public machine add_const(st: @mutable CompilerState, s: u64, l: u64, v: u64) {
+    let idx: u64 = st.c_count;
+    transition idx < MAX_CONSTS {
+        true -> add_const_ok(st, idx, s, l, v),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine add_const_ok(st: @mutable CompilerState, idx: u64, s: u64, l: u64, v: u64)
+requires idx < MAX_CONSTS
+{
+    st.c_start[idx] = s;
+    st.c_len[idx] = l;
+    st.c_val[idx] = v;
+    st.c_count = idx + 1;
+}
+
+public machine find_const(st: @CompilerState, s: u64, l: u64) -> u64 terminates? {
+    find_const_loop(st, s, l, 0)
+}
+
+machine find_const_loop(st: @CompilerState, s: u64, l: u64, i: u64) -> u64 terminates? {
+    transition i < st.c_count && i < MAX_CONSTS {
+        true -> find_const_step(st, s, l, i),
+        _ -> MAX_CONSTS
+    }
+}
+
+machine find_const_step(st: @CompilerState, s: u64, l: u64, i: u64) -> u64
+requires i < MAX_CONSTS
+terminates?
+{
+    transition span_eq(st, st.c_start[i], st.c_len[i], s, l) {
+        true -> i,
+        _ -> find_const_loop(st, s, l, i + 1)
+    }
+}
+
+public machine add_data(st: @mutable CompilerState, s: u64, l: u64) -> u64 {
+    let idx: u64 = st.d_count;
+    transition idx < MAX_DATAS {
+        true -> add_data_ok(st, idx, s, l),
+        _ -> add_data_full(st)
+    }
+}
+
+machine add_data_ok(st: @mutable CompilerState, idx: u64, s: u64, l: u64) -> u64
+requires idx < MAX_DATAS
+{
+    st.d_start[idx] = s;
+    st.d_len[idx] = l;
+    st.d_size[idx] = 0;
+    st.d_count = idx + 1;
+    idx
+}
+
+machine add_data_full(st: @mutable CompilerState) -> u64 {
+    set_err(st, ERR_CAPACITY);
+    MAX_DATAS
+}
+
+public machine set_data_size(st: @mutable CompilerState, idx: u64, sz: u64) {
+    transition idx < MAX_DATAS {
+        true -> set_data_size_ok(st, idx, sz),
+        _ -> {}
+    }
+}
+
+machine set_data_size_ok(st: @mutable CompilerState, idx: u64, sz: u64)
+requires idx < MAX_DATAS
+{
+    st.d_size[idx] = sz;
+}
+
+machine data_size_of(st: @CompilerState, idx: u64) -> u64 {
+    transition idx < MAX_DATAS {
+        true -> data_size_of_ok(st, idx),
+        _ -> 8
+    }
+}
+
+machine data_size_of_ok(st: @CompilerState, idx: u64) -> u64
+requires idx < MAX_DATAS
+{
+    st.d_size[idx]
+}
+
+machine find_data(st: @CompilerState, s: u64, l: u64) -> u64 terminates? {
+    find_data_loop(st, s, l, 0)
+}
+
+machine find_data_loop(st: @CompilerState, s: u64, l: u64, i: u64) -> u64 terminates? {
+    transition i < st.d_count && i < MAX_DATAS {
+        true -> find_data_step(st, s, l, i),
+        _ -> MAX_DATAS
+    }
+}
+
+machine find_data_step(st: @CompilerState, s: u64, l: u64, i: u64) -> u64
+requires i < MAX_DATAS
+terminates?
+{
+    transition span_eq(st, st.d_start[i], st.d_len[i], s, l) {
+        true -> i,
+        _ -> find_data_loop(st, s, l, i + 1)
+    }
+}
+
+public machine add_src_unit(st: @mutable CompilerState, s: u64, e: u64) {
+    let idx: u64 = st.u_count;
+    transition idx < MAX_SRC_UNITS {
+        true -> add_src_unit_ok(st, idx, s, e),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine add_src_unit_ok(st: @mutable CompilerState, idx: u64, s: u64, e: u64)
+requires idx < MAX_SRC_UNITS
+{
+    st.u_start[idx] = s;
+    st.u_end[idx] = e;
+    st.u_count = idx + 1;
+}
+
+public machine add_field(st: @mutable CompilerState, s: u64, l: u64, kind: u64, bytes: u64) {
+    let idx: u64 = st.f_count;
+    transition idx < MAX_FIELDS {
+        true -> add_field_ok(st, idx, s, l, kind, bytes),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine add_field_ok(st: @mutable CompilerState, idx: u64, s: u64, l: u64, kind: u64, bytes: u64)
+requires idx < MAX_FIELDS
+{
+    st.f_start[idx] = s;
+    st.f_len[idx] = l;
+    st.f_off[idx] = st.data_size;
+    st.f_kind[idx] = kind;
+    st.f_owner[idx] = st.cur_data;
+    let words: u64 = (((bytes as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) / 8;
+    let rounded: u64 = ((words as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping;
+    st.data_size = ((st.data_size as + |numeric_policy|::Wrapping) + rounded) as - |numeric_policy|::Wrapping;
+    st.f_count = idx + 1;
+}
+
+public machine find_field(st: @CompilerState, owner: u64, s: u64, l: u64) -> u64 terminates? {
+    find_field_loop(st, owner, s, l, 0)
+}
+
+machine find_field_loop(st: @CompilerState, owner: u64, s: u64, l: u64, i: u64) -> u64 terminates? {
+    transition i < st.f_count && i < MAX_FIELDS {
+        true -> find_field_step(st, owner, s, l, i),
+        _ -> MAX_FIELDS
+    }
+}
+
+machine find_field_step(st: @CompilerState, owner: u64, s: u64, l: u64, i: u64) -> u64
+requires i < MAX_FIELDS
+terminates?
+{
+    transition st.f_owner[i] == owner && span_eq(st, st.f_start[i], st.f_len[i], s, l) {
+        true -> i,
+        _ -> find_field_loop(st, owner, s, l, i + 1)
+    }
+}
+
+public machine intern_machine_in(st: @mutable CompilerState, parent: u64, s: u64, l: u64) -> u64 terminates? {
+    let found: u64 = find_machine_in_loop(st, parent, s, l, 0);
+    transition found < MAX_MACHINES {
+        true -> found,
+        _ -> add_machine(st, parent, s, l)
+    }
+}
+
+public machine resolve_call_target(st: @mutable CompilerState, s: u64, l: u64, qualified: u64) -> u64 terminates? {
+    let sc: u64 = st.cur_scope;
+    transition qualified == 0 && sc < MAX_MACHINES {
+        true -> resolve_scoped_target(st, sc, s, l),
+        _ -> intern_machine_in(st, TOP_SCOPE, s, l)
+    }
+}
+
+machine resolve_scoped_target(st: @mutable CompilerState, sc: u64, s: u64, l: u64) -> u64 terminates? {
+    let found: u64 = find_machine_in_loop(st, sc, s, l, 0);
+    transition found < MAX_MACHINES {
+        true -> found,
+        _ -> intern_machine_in(st, TOP_SCOPE, s, l)
+    }
+}
+
+public machine find_machine_in_loop(st: @CompilerState, parent: u64, s: u64, l: u64, i: u64) -> u64 terminates? {
+    transition i < st.m_count && i < MAX_MACHINES {
+        true -> find_machine_in_step(st, parent, s, l, i),
+        _ -> MAX_MACHINES
+    }
+}
+
+machine find_machine_in_step(st: @CompilerState, parent: u64, s: u64, l: u64, i: u64) -> u64
+requires i < MAX_MACHINES
+terminates?
+{
+    transition st.m_parent[i] == parent && span_eq(st, st.m_start[i], st.m_len[i], s, l) {
+        true -> i,
+        _ -> find_machine_in_loop(st, parent, s, l, i + 1)
+    }
+}
+
+machine add_machine(st: @mutable CompilerState, parent: u64, s: u64, l: u64) -> u64 {
+    let idx: u64 = st.m_count;
+    transition idx < MAX_MACHINES {
+        true -> add_machine_ok(st, idx, parent, s, l),
+        _ -> add_machine_full(st)
+    }
+}
+
+machine add_machine_ok(st: @mutable CompilerState, idx: u64, parent: u64, s: u64, l: u64) -> u64
+requires idx < MAX_MACHINES
+{
+    st.m_start[idx] = s;
+    st.m_len[idx] = l;
+    st.m_addr[idx] = 0;
+    st.m_nparams[idx] = 0;
+    st.m_defined[idx] = 0;
+    st.m_parent[idx] = parent;
+    st.m_count = idx + 1;
+    idx
+}
+
+machine add_machine_full(st: @mutable CompilerState) -> u64 {
+    set_err(st, ERR_CAPACITY);
+    0
+}
+
+machine add_fixup(st: @mutable CompilerState, patch_pos: u64, fn_idx: u64) {
+    let idx: u64 = st.fx_count;
+    transition idx < MAX_FIXUPS {
+        true -> add_fixup_ok(st, idx, patch_pos, fn_idx),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine add_fixup_ok(st: @mutable CompilerState, idx: u64, patch_pos: u64, fn_idx: u64)
+requires idx < MAX_FIXUPS
+{
+    st.fx_pos[idx] = patch_pos;
+    st.fx_fn[idx] = fn_idx;
+    st.fx_count = idx + 1;
+}
+
+public machine add_var(st: @mutable CompilerState, s: u64, l: u64, kind: u64, size: u64) -> u64 {
+    let idx: u64 = st.v_count;
+    transition idx < MAX_VARS {
+        true -> add_var_ok(st, idx, s, l, kind, size),
+        _ -> add_var_full(st)
+    }
+}
+
+machine add_var_ok(st: @mutable CompilerState, idx: u64, s: u64, l: u64, kind: u64, size: u64) -> u64
+requires idx < MAX_VARS
+{
+    let off: u64 = st.frame_size;
+    st.v_start[idx] = s;
+    st.v_len[idx] = l;
+    st.v_off[idx] = off;
+    st.v_kind[idx] = kind;
+    st.v_dtype[idx] = st.last_dtype;
+    match kind == 2 {
+        true -> { st.has_local_struct = 1; },
+        _ -> {}
+    };
+    st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + size) as - |numeric_policy|::Wrapping;
+    st.v_count = idx + 1;
+    off
+}
+
+machine add_var_full(st: @mutable CompilerState) -> u64 {
+    set_err(st, ERR_CAPACITY);
+    0
+}
+
+public machine bind_var_at(st: @mutable CompilerState, s: u64, l: u64, off: u64) {
+    let idx: u64 = st.v_count;
+    transition idx < MAX_VARS {
+        true -> bind_var_at_ok(st, idx, s, l, off),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine bind_var_at_ok(st: @mutable CompilerState, idx: u64, s: u64, l: u64, off: u64)
+requires idx < MAX_VARS
+{
+    st.v_start[idx] = s;
+    st.v_len[idx] = l;
+    st.v_off[idx] = off;
+    st.v_kind[idx] = 0;
+    st.v_dtype[idx] = MAX_DATAS;
+    st.v_count = idx + 1;
+}
+
+public machine find_var(st: @CompilerState, s: u64, l: u64) -> u64 terminates? {
+    find_var_loop(st, s, l, 0)
+}
+
+machine find_var_loop(st: @CompilerState, s: u64, l: u64, i: u64) -> u64 terminates? {
+    transition i < st.v_count && i < MAX_VARS {
+        true -> find_var_step(st, s, l, i),
+        _ -> MAX_VARS
+    }
+}
+
+machine find_var_step(st: @CompilerState, s: u64, l: u64, i: u64) -> u64
+requires i < MAX_VARS
+terminates?
+{
+    transition span_eq(st, st.v_start[i], st.v_len[i], s, l) {
+        true -> i,
+        _ -> find_var_loop(st, s, l, i + 1)
+    }
+}
+
+// --- Type parsing (non-recursive) ---
+
+public machine parse_type_and_size(st: @mutable CompilerState) -> u64 terminates? {
+    st.last_dtype = MAX_DATAS;
+    mutable res: u64 = 0;
+    match st.tok_kind == TK_AT {
+        true -> {
+            next_tok(st);
+            match tok_is7(st, 109, 117, 116, 97, 98, 108, 101) {
+                true -> { next_tok(st); },
+                _ -> {}
+            };
+            match st.tok_kind == TK_LBRACK {
+                true -> {
+                    next_tok(st);
+                    next_tok(st);
+                    expect(st, TK_RBRACK);
+                    res = 3000008;
+                },
+                _ -> {
+                    parse_type_path_name(st);
+                    res = 1000008;
+                }
+            };
+        },
+        _ -> {
+            match st.tok_kind == TK_LBRACK {
+                true -> { res = parse_array_type(st); },
+                _ -> { res = parse_named_type(st); }
+            };
+        }
+    };
+    res
+}
+
+machine parse_array_type(st: @mutable CompilerState) -> u64 terminates? {
+    expect(st, TK_LBRACK);
+    let is_u8: bool = tok_is2(st, 117, 56);
+    next_tok(st);
+    expect(st, TK_SEMI);
+    let cnt: u64 = st.tok_val;
+    expect(st, TK_INT);
+    expect(st, TK_RBRACK);
+    mutable res: u64 = (((cnt as + |numeric_policy|::Wrapping) * 8) + 4000000) as - |numeric_policy|::Wrapping;
+    match is_u8 {
+        true -> { res = ((cnt as + |numeric_policy|::Wrapping) + 3000000) as - |numeric_policy|::Wrapping; },
+        _ -> {}
+    };
+    res
+}
+
+machine parse_named_type(st: @mutable CompilerState) -> u64 terminates? {
+    let is_scalar: bool = tok_is2(st, 117, 56) || tok_is3(st, 117, 51, 50)
+        || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52)
+        || tok_is4(st, 98, 111, 111, 108);
+    mutable res: u64 = 8;
+    match is_scalar {
+        true -> {
+            next_tok(st);
+        },
+        _ -> {
+            parse_type_path_name(st);
+            let di: u64 = st.last_dtype;
+            match di < MAX_DATAS {
+                true -> {
+                    let dsz: u64 = data_size_of(st, di);
+                    res = ((dsz as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
+                },
+                _ -> {}
+            };
+        }
+    };
+    res
+}
+
+machine parse_type_path_name(st: @mutable CompilerState) terminates? {
+    match st.tok_kind == TK_PIPE {
+        true -> {
+            next_tok(st);
+            next_tok(st);
+            expect(st, TK_PIPE);
+            expect(st, TK_DCOLON);
+            let ns: u64 = st.tok_start;
+            let nl: u64 = st.tok_len;
+            next_tok(st);
+            match st.tok_kind == TK_DCOLON {
+                true -> {
+                    st.last_dtype = MAX_DATAS;
+                    skip_type_path_tail(st);
+                },
+                _ -> {
+                    st.last_dtype = find_data(st, ns, nl);
+                }
+            };
+        },
+        _ -> {
+            let ns: u64 = st.tok_start;
+            let nl: u64 = st.tok_len;
+            next_tok(st);
+            match st.tok_kind == TK_DCOLON {
+                true -> {
+                    st.last_dtype = MAX_DATAS;
+                    skip_type_path_tail(st);
+                },
+                _ -> {
+                    st.last_dtype = find_data(st, ns, nl);
+                }
+            };
+        }
+    };
+}
+
+machine skip_type_path_tail(st: @mutable CompilerState) terminates? {
+    transition st.tok_kind == TK_DCOLON {
+        true -> skip_type_path_step(st),
+        _ -> {}
+    }
+}
+
+machine skip_type_path_step(st: @mutable CompilerState) terminates? {
+    next_tok(st);
+    next_tok(st);
+    transition { _ -> skip_type_path_tail(st) }
+}
+
+// --- Explicit operator stack for zero-recursion expression compilation ---
+
+public machine op_push(st: @mutable CompilerState, k: u64, a: u64, b: u64, c: u64) {
+    let sp: u64 = st.op_sp;
+    transition sp < MAX_OPS {
+        true -> op_push_ok(st, sp, k, a, b, c),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine op_push_ok(st: @mutable CompilerState, sp: u64, k: u64, a: u64, b: u64, c: u64)
+requires sp < MAX_OPS
+{
+    st.op_k[sp] = k;
+    st.op_a[sp] = a;
+    st.op_b[sp] = b;
+    st.op_c[sp] = c;
+    st.op_sp = sp + 1;
+}
+
+machine op_top_k(st: @CompilerState) -> u64 {
+    transition st.op_sp > 0 && st.op_sp <= MAX_OPS {
+        true -> op_top_k_ok(st, st.op_sp - 1),
+        _ -> 0
+    }
+}
+
+machine op_top_k_ok(st: @CompilerState, idx: u64) -> u64
+requires idx < MAX_OPS
+{
+    st.op_k[idx]
+}
+
+public machine op_prec(k: u64) -> u64 {
+    mutable r: u64 = 0;
+    match k == OPK_OR { true -> { r = 1; }, _ -> {} };
+    match k == OPK_AND { true -> { r = 2; }, _ -> {} };
+    match k >= OPK_EQ && k <= OPK_GE { true -> { r = 3; }, _ -> {} };
+    match k == OPK_ADD || k == OPK_SUB { true -> { r = 4; }, _ -> {} };
+    match k >= OPK_MUL && k <= OPK_MOD { true -> { r = 5; }, _ -> {} };
+    match k == OPK_NOT || k == OPK_NEG { true -> { r = 6; }, _ -> {} };
+    r
+}
+
+public machine tok_to_binop(tk: u64) -> u64 {
+    mutable r: u64 = 0;
+    match tk == TK_OROR { true -> { r = OPK_OR; }, _ -> {} };
+    match tk == TK_ANDAND { true -> { r = OPK_AND; }, _ -> {} };
+    match tk == TK_EQEQ { true -> { r = OPK_EQ; }, _ -> {} };
+    match tk == TK_NEQ { true -> { r = OPK_NEQ; }, _ -> {} };
+    match tk == TK_LT { true -> { r = OPK_LT; }, _ -> {} };
+    match tk == TK_LE { true -> { r = OPK_LE; }, _ -> {} };
+    match tk == TK_GT { true -> { r = OPK_GT; }, _ -> {} };
+    match tk == TK_GE { true -> { r = OPK_GE; }, _ -> {} };
+    match tk == TK_PLUS { true -> { r = OPK_ADD; }, _ -> {} };
+    match tk == TK_MINUS { true -> { r = OPK_SUB; }, _ -> {} };
+    match tk == TK_STAR { true -> { r = OPK_MUL; }, _ -> {} };
+    match tk == TK_SLASH { true -> { r = OPK_DIV; }, _ -> {} };
+    match tk == TK_PCT { true -> { r = OPK_MOD; }, _ -> {} };
+    r
+}
+
+machine apply_top_op(st: @mutable CompilerState) {
+    let sp: u64 = st.op_sp;
+    transition sp > 0 && sp <= MAX_OPS {
+        true -> apply_top_op_ok(st, sp - 1),
+        _ -> {}
+    }
+}
+
+machine apply_top_op_ok(st: @mutable CompilerState, idx: u64)
+requires idx < MAX_OPS
+{
+    let k: u64 = st.op_k[idx];
+    let a: u64 = st.op_a[idx];
+    st.op_sp = idx;
+    match k == OPK_NOT {
+        true -> {
+            let p1: u64 = emit_jcc(st, OP_JZ, 0, 0);
+            emit_imm(st, 0, 0);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 1);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_NEG {
+        true -> {
+            emit_imm(st, 1, 0);
+            emit_rr(st, OP_SUB, 1, 0);
+            emit_rr(st, OP_MOV, 0, 1);
+            st.last_expr_bool = 0;
+        },
+        _ -> {}
+    };
+    match k == OPK_AND {
+        true -> {
+            let p2: u64 = emit_jcc(st, OP_JZ, 0, 0);
+            emit_imm(st, 0, 1);
+            let pend: u64 = emit_jmp(st, 0);
+            patch_here(st, a);
+            patch_here(st, p2);
+            emit_imm(st, 0, 0);
+            patch_here(st, pend);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_OR {
+        true -> {
+            let p2: u64 = emit_jcc(st, OP_JNZ, 0, 0);
+            emit_imm(st, 0, 0);
+            let pend: u64 = emit_jmp(st, 0);
+            patch_here(st, a);
+            patch_here(st, p2);
+            emit_imm(st, 0, 1);
+            patch_here(st, pend);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k >= OPK_EQ && k <= OPK_MOD {
+        true -> { apply_binop(st, k); },
+        _ -> {}
+    };
+}
+
+machine apply_binop(st: @mutable CompilerState, k: u64) {
+    emit_pop(st, 1);
+    match k == OPK_ADD { true -> { emit_rr(st, OP_ADD, 1, 0); emit_rr(st, OP_MOV, 0, 1); st.last_expr_bool = 0; }, _ -> {} };
+    match k == OPK_SUB { true -> { emit_rr(st, OP_SUB, 1, 0); emit_rr(st, OP_MOV, 0, 1); st.last_expr_bool = 0; }, _ -> {} };
+    match k == OPK_MUL { true -> { emit_rr(st, OP_MUL, 1, 0); emit_rr(st, OP_MOV, 0, 1); st.last_expr_bool = 0; }, _ -> {} };
+    match k == OPK_DIV { true -> { emit_rr(st, OP_DIV, 1, 0); emit_rr(st, OP_MOV, 0, 1); st.last_expr_bool = 0; }, _ -> {} };
+    match k == OPK_MOD { true -> { emit_rr(st, OP_MOD, 1, 0); emit_rr(st, OP_MOV, 0, 1); st.last_expr_bool = 0; }, _ -> {} };
+    match k == OPK_EQ {
+        true -> {
+            let p1: u64 = emit_jcmp(st, OP_JEQ, 1, 0, 0);
+            emit_imm(st, 0, 0);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 1);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_NEQ {
+        true -> {
+            let p1: u64 = emit_jcmp(st, OP_JEQ, 1, 0, 0);
+            emit_imm(st, 0, 1);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 0);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_LT {
+        true -> {
+            let p1: u64 = emit_jcmp(st, OP_JLT, 1, 0, 0);
+            emit_imm(st, 0, 0);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 1);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_GT {
+        true -> {
+            let p1: u64 = emit_jcmp(st, OP_JLT, 0, 1, 0);
+            emit_imm(st, 0, 0);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 1);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_LE {
+        true -> {
+            let p1: u64 = emit_jcmp(st, OP_JLT, 0, 1, 0);
+            emit_imm(st, 0, 1);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 0);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+    match k == OPK_GE {
+        true -> {
+            let p1: u64 = emit_jcmp(st, OP_JLT, 1, 0, 0);
+            emit_imm(st, 0, 1);
+            let p2: u64 = emit_jmp(st, 0);
+            patch_here(st, p1);
+            emit_imm(st, 0, 0);
+            patch_here(st, p2);
+            st.last_expr_bool = 1;
+        },
+        _ -> {}
+    };
+}
+
+public machine reduce_ops(st: @mutable CompilerState, base: u64, min_prec: u64) terminates? {
+    let top: u64 = op_top_k(st);
+    let can: bool = st.op_sp > base && top < OPK_LPAREN && op_prec(top) >= min_prec;
+    transition can {
+        true -> reduce_ops_step(st, base, min_prec),
+        _ -> {}
+    }
+}
+
+machine reduce_ops_step(st: @mutable CompilerState, base: u64, min_prec: u64) terminates? {
+    apply_top_op(st);
+    transition { _ -> reduce_ops(st, base, min_prec) }
+}
+
+public machine compile_cast_tail(st: @mutable CompilerState) terminates? {
+    transition tok_is2(st, 97, 115) && st.err == 0 {
+        true -> compile_cast_step(st),
+        _ -> {}
+    }
+}
+
+machine compile_cast_step(st: @mutable CompilerState) terminates? {
+    next_tok(st);
+    match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
+        true -> {
+            next_tok(st);
+            match st.tok_kind == TK_PIPE {
+                true -> {
+                    next_tok(st);
+                    next_tok(st);
+                    expect(st, TK_PIPE);
+                    expect(st, TK_DCOLON);
+                    next_tok(st);
+                },
+                _ -> {
+                    next_tok(st);
+                }
+            };
+        },
+        _ -> {
+            let is_u8: bool = tok_is2(st, 117, 56);
+            next_tok(st);
+            match is_u8 {
+                true -> {
+                    emit_imm(st, 1, 256);
+                    emit_rr(st, OP_MOD, 0, 1);
+                },
+                _ -> {}
+            };
+        }
+    };
+    st.last_expr_bool = 0;
+    transition { _ -> compile_cast_tail(st) }
+}
+
+public machine emit_finished_call(st: @mutable CompilerState, fn_idx: u64, argc: u64, is_tail: u64) terminates? {
+    match is_tail == 1 && fn_idx == st.cur_fn {
+        true -> {
+            emit_pop_args(st, argc);
+            let baddr: u64 = st.cur_body_addr;
+            _ = emit_jmp(st, baddr);
+        },
+        _ -> {
+            match is_tail == 1 && st.has_local_struct == 0 {
+                true -> {
+                    emit_pop_args(st, argc);
+                    let patch: u64 = emit_jmp(st, 0);
+                    add_fixup(st, patch, fn_idx);
+                },
+                _ -> {
+                    let fsz: u64 = st.frame_size;
+                    emit_imm(st, 4, fsz);
+                    emit_rr(st, OP_ADD, REG_FP, 4);
+                    emit_pop_args(st, argc);
+                    let patch: u64 = emit_call(st, 0);
+                    add_fixup(st, patch, fn_idx);
+                    emit_imm(st, 4, fsz);
+                    emit_rr(st, OP_SUB, REG_FP, 4);
+                    match is_tail == 1 {
+                        true -> { emit_u8(st, OP_RET); },
+                        _ -> {}
+                    };
+                }
+            };
+        }
+    };
+    st.last_expr_bool = 0;
+}
+
