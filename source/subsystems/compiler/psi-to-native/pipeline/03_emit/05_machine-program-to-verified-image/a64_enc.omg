@@ -540,6 +540,100 @@ public machine a64_str_uimm_typed(rt: u32, rn: u32, byte_off: u64, ty: u16, out:
     }
 }
 
+// ARMv8-A shifted-register addition: `ADD Xd, Xn, Xm, LSL #shift` (0 <= shift <= 63).
+public machine enc_add_reg_lsl(rd: u32, rn: u32, rm: u32, shift: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 2332033024u32 as + |numeric_policy|::Wrapping; // 0x8B000000
+    let w: u32 in |numeric_policy|::Wrapping = base
+        | (((rm & 31) << 16) as + |numeric_policy|::Wrapping)
+        | (((shift & 63) << 10) as + |numeric_policy|::Wrapping)
+        | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// Compute `rd = rn + rm * stride` (clobbers only x17 for non-power-of-two strides).
+// Uses single-instruction `add rd, rn, rm` (1) or `add rd, rn, rm, lsl #sh` (power of two).
+public machine a64_add_scaled_reg(rd: u32, rn: u32, rm: u32, stride: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        stride == 1 -> emit_word(out, enc_add_reg(rd, rn, rm)),
+        stride >= 2 && stride <= 16777216 -> do_scaled(rd, rn, rm, stride, out),
+        _ -> false
+    }
+    machine do_scaled(rd: u32, rn: u32, rm: u32, stride: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires stride >= 2, stride <= 16777216 terminates? {
+        transition (stride & (stride - 1)) == 0 {
+            true -> emit_word(out, enc_add_reg_lsl(rd, rn, rm, pow2_sh(stride, 0))),
+            _ -> (emit_mov_imm64(out, REG_X17, stride)
+                && emit_word(out, enc_mul(REG_X17, rm, REG_X17))
+                && emit_word(out, enc_add_reg(rd, rn, REG_X17)))
+        }
+    }
+    machine pow2_sh(v: u64, acc: u32) -> u32 terminates? {
+        transition v > 1 && acc < 63 {
+            true -> pow2_sh(v >> 1, acc + 1),
+            _ -> acc
+        }
+    }
+}
+
+// ARMv8-A byte-reversal instructions (`rev16 wd, wn`, `rev wd, wn`, `rev xd, xn`).
+public machine enc_rev16_w(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1522533376u32 as + |numeric_policy|::Wrapping; // 0x5AC00400
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_rev_w(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1522534400u32 as + |numeric_policy|::Wrapping; // 0x5AC00800
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+public machine enc_rev_x(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 3670019072u32 as + |numeric_policy|::Wrapping; // 0xDAC00C00
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// ARMv8-A sign-extension to 64-bit (`sxtb`, `sxth`, `sxtw`: SBFM Xd, Xn, #0, #(8*w - 1)).
+public machine enc_sxt_x(rd: u32, rn: u32, width: u64) -> u32 terminates? {
+    let op: u32 = match width {
+        1 -> 2470452224u32, // SXTB Xd, Wn (0x93401C00)
+        2 -> 2470460416u32, // SXTH Xd, Wn (0x93403C00)
+        _ -> 2470476800u32  // SXTW Xd, Wn (0x93407C00)
+    };
+    let base: u32 in |numeric_policy|::Wrapping = op as + |numeric_policy|::Wrapping;
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// ARMv8-A 64-bit unsigned bitfield extract: `UBFX Xd, Xn, #lsb, #width` (`UBFM Xd, Xn, #lsb, #(lsb+width-1)`).
+public machine enc_ubfx(rd: u32, rn: u32, lsb: u32, width: u32) -> u32
+requires width >= 1, lsb <= 63, width <= 64, lsb + width <= 64 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 3544186880u32 as + |numeric_policy|::Wrapping; // 0xD3400000
+    let imms: u32 = (lsb + width - 1) & 63;
+    let w: u32 in |numeric_policy|::Wrapping = base
+        | (((lsb & 63) << 16) as + |numeric_policy|::Wrapping)
+        | ((imms << 10) as + |numeric_policy|::Wrapping)
+        | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// ARMv8-A 64-bit bitfield insert: `BFI Xd, Xn, #lsb, #width` (`BFM Xd, Xn, #(-lsb mod 64), #(width-1)`).
+public machine enc_bfi(rd: u32, rn: u32, lsb: u32, width: u32) -> u32
+requires width >= 1, lsb <= 63, width <= 64, lsb + width <= 64 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 3007315968u32 as + |numeric_policy|::Wrapping; // 0xB3400000
+    let immr: u32 = (64 - lsb) & 63;
+    let imms: u32 = (width - 1) & 63;
+    let w: u32 in |numeric_policy|::Wrapping = base
+        | ((immr << 16) as + |numeric_policy|::Wrapping)
+        | ((imms << 10) as + |numeric_policy|::Wrapping)
+        | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_stp_fp_lr_pre() -> u32 terminates? {
     2847898621 // 0xA9BF7BFD: stp x29, x30, [sp, #-16]!
 }
