@@ -4565,15 +4565,15 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine scoped_demanded_row(index: i32, row: OmegaDataSyntax) {
-        transition (row.static_parameter_count > 0) || (row.lifetime_count > 0) {
-            true -> incomplete(4, row.start)
-            _ -> scoped_demanded_span(index, row)
-        }
-    }
-    machine scoped_demanded_span(index: i32, row: OmegaDataSyntax) {
-        transition (self.construction.active == 0) && (self.parser.first_scoped_data_type >= row.start) &&
+        transition (self.parser.first_scoped_data_type >= row.start) &&
             (self.parser.first_scoped_data_type < row.end) {
             true -> incomplete(4, self.parser.first_scoped_data_type)
+            _ -> scoped_demanded_counts(index, row)
+        }
+    }
+    machine scoped_demanded_counts(index: i32, row: OmegaDataSyntax) {
+        transition (row.static_parameter_count > 0) || (row.lifetime_count > 0) {
+            true -> incomplete(4, row.start)
             _ -> check_scoped_demanded_data(index + 1)
         }
     }
