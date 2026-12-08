@@ -12,11 +12,13 @@ use {system}/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public const PKT_CAP: u64 = 131072;
-public const OUT_CAP: u64 = 262144;
+public const OUT_CAP: u64 = 327680;
 public const MAX_CONSTS: u64 = 128;
+public const MAX_DATAS: u64 = 16;
 public const MAX_FIELDS: u64 = 128;
-public const MAX_MACHINES: u64 = 256;
+public const MAX_MACHINES: u64 = 320;
 public const MAX_FIXUPS: u64 = 4096;
+public const MAX_SRC_UNITS: u64 = 64;
 public const MAX_VARS: u64 = 48;
 public const MAX_OPS: u64 = 64;
 public const MAX_BLKS: u64 = 32;
@@ -131,7 +133,7 @@ public data CompilerState {
     used_stdin: u64;
     used_stdout: u64;
     used_exit: u64;
-    out: [u8; 262144];
+    out: [u8; 327680];
     out_len: u64;
     pos: u64;
     err: u64;
@@ -143,25 +145,36 @@ public data CompilerState {
     c_len: [u64; 128];
     c_val: [u64; 128];
     c_count: u64;
+    d_start: [u64; 16];
+    d_len: [u64; 16];
+    d_size: [u64; 16];
+    d_count: u64;
+    cur_data: u64;
+    last_dtype: u64;
     f_start: [u64; 128];
     f_len: [u64; 128];
     f_off: [u64; 128];
     f_kind: [u64; 128];
+    f_owner: [u64; 128];
     f_count: u64;
     data_size: u64;
-    m_start: [u64; 256];
-    m_len: [u64; 256];
-    m_addr: [u64; 256];
-    m_nparams: [u64; 256];
-    m_defined: [u64; 256];
+    m_start: [u64; 320];
+    m_len: [u64; 320];
+    m_addr: [u64; 320];
+    m_nparams: [u64; 320];
+    m_defined: [u64; 320];
     m_count: u64;
     fx_pos: [u64; 4096];
     fx_fn: [u64; 4096];
     fx_count: u64;
+    u_start: [u64; 64];
+    u_end: [u64; 64];
+    u_count: u64;
     v_start: [u64; 48];
     v_len: [u64; 48];
     v_off: [u64; 48];
     v_kind: [u64; 48];
+    v_dtype: [u64; 48];
     v_count: u64;
     op_k: [u64; 64];
     op_a: [u64; 64];
@@ -812,6 +825,92 @@ terminates?
     }
 }
 
+machine add_data(st: @mutable CompilerState, s: u64, l: u64) -> u64 {
+    let idx: u64 = st.d_count;
+    transition idx < MAX_DATAS {
+        true -> add_data_ok(st, idx, s, l),
+        _ -> add_data_full(st)
+    }
+}
+
+machine add_data_ok(st: @mutable CompilerState, idx: u64, s: u64, l: u64) -> u64
+requires idx < MAX_DATAS
+{
+    st.d_start[idx] = s;
+    st.d_len[idx] = l;
+    st.d_size[idx] = 0;
+    st.d_count = idx + 1;
+    idx
+}
+
+machine add_data_full(st: @mutable CompilerState) -> u64 {
+    set_err(st, ERR_CAPACITY);
+    MAX_DATAS
+}
+
+machine set_data_size(st: @mutable CompilerState, idx: u64, sz: u64) {
+    transition idx < MAX_DATAS {
+        true -> set_data_size_ok(st, idx, sz),
+        _ -> {}
+    }
+}
+
+machine set_data_size_ok(st: @mutable CompilerState, idx: u64, sz: u64)
+requires idx < MAX_DATAS
+{
+    st.d_size[idx] = sz;
+}
+
+machine data_size_of(st: @CompilerState, idx: u64) -> u64 {
+    transition idx < MAX_DATAS {
+        true -> data_size_of_ok(st, idx),
+        _ -> 8
+    }
+}
+
+machine data_size_of_ok(st: @CompilerState, idx: u64) -> u64
+requires idx < MAX_DATAS
+{
+    st.d_size[idx]
+}
+
+machine find_data(st: @CompilerState, s: u64, l: u64) -> u64 terminates? {
+    find_data_loop(st, s, l, 0)
+}
+
+machine find_data_loop(st: @CompilerState, s: u64, l: u64, i: u64) -> u64 terminates? {
+    transition i < st.d_count && i < MAX_DATAS {
+        true -> find_data_step(st, s, l, i),
+        _ -> MAX_DATAS
+    }
+}
+
+machine find_data_step(st: @CompilerState, s: u64, l: u64, i: u64) -> u64
+requires i < MAX_DATAS
+terminates?
+{
+    transition span_eq(st, st.d_start[i], st.d_len[i], s, l) {
+        true -> i,
+        _ -> find_data_loop(st, s, l, i + 1)
+    }
+}
+
+public machine add_src_unit(st: @mutable CompilerState, s: u64, e: u64) {
+    let idx: u64 = st.u_count;
+    transition idx < MAX_SRC_UNITS {
+        true -> add_src_unit_ok(st, idx, s, e),
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine add_src_unit_ok(st: @mutable CompilerState, idx: u64, s: u64, e: u64)
+requires idx < MAX_SRC_UNITS
+{
+    st.u_start[idx] = s;
+    st.u_end[idx] = e;
+    st.u_count = idx + 1;
+}
+
 machine add_field(st: @mutable CompilerState, s: u64, l: u64, kind: u64, bytes: u64) {
     let idx: u64 = st.f_count;
     transition idx < MAX_FIELDS {
@@ -827,30 +926,31 @@ requires idx < MAX_FIELDS
     st.f_len[idx] = l;
     st.f_off[idx] = st.data_size;
     st.f_kind[idx] = kind;
+    st.f_owner[idx] = st.cur_data;
     let words: u64 = (((bytes as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) / 8;
     let rounded: u64 = ((words as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping;
     st.data_size = ((st.data_size as + |numeric_policy|::Wrapping) + rounded) as - |numeric_policy|::Wrapping;
     st.f_count = idx + 1;
 }
 
-machine find_field(st: @CompilerState, s: u64, l: u64) -> u64 terminates? {
-    find_field_loop(st, s, l, 0)
+machine find_field(st: @CompilerState, owner: u64, s: u64, l: u64) -> u64 terminates? {
+    find_field_loop(st, owner, s, l, 0)
 }
 
-machine find_field_loop(st: @CompilerState, s: u64, l: u64, i: u64) -> u64 terminates? {
+machine find_field_loop(st: @CompilerState, owner: u64, s: u64, l: u64, i: u64) -> u64 terminates? {
     transition i < st.f_count && i < MAX_FIELDS {
-        true -> find_field_step(st, s, l, i),
+        true -> find_field_step(st, owner, s, l, i),
         _ -> MAX_FIELDS
     }
 }
 
-machine find_field_step(st: @CompilerState, s: u64, l: u64, i: u64) -> u64
+machine find_field_step(st: @CompilerState, owner: u64, s: u64, l: u64, i: u64) -> u64
 requires i < MAX_FIELDS
 terminates?
 {
-    transition span_eq(st, st.f_start[i], st.f_len[i], s, l) {
+    transition st.f_owner[i] == owner && span_eq(st, st.f_start[i], st.f_len[i], s, l) {
         true -> i,
-        _ -> find_field_loop(st, s, l, i + 1)
+        _ -> find_field_loop(st, owner, s, l, i + 1)
     }
 }
 
@@ -936,6 +1036,7 @@ requires idx < MAX_VARS
     st.v_len[idx] = l;
     st.v_off[idx] = off;
     st.v_kind[idx] = kind;
+    st.v_dtype[idx] = st.last_dtype;
     st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + size) as - |numeric_policy|::Wrapping;
     st.v_count = idx + 1;
     off
@@ -961,6 +1062,7 @@ requires idx < MAX_VARS
     st.v_len[idx] = l;
     st.v_off[idx] = off;
     st.v_kind[idx] = 0;
+    st.v_dtype[idx] = MAX_DATAS;
     st.v_count = idx + 1;
 }
 
@@ -988,6 +1090,7 @@ terminates?
 // --- Type parsing (non-recursive) ---
 
 machine parse_type_and_size(st: @mutable CompilerState) -> u64 terminates? {
+    st.last_dtype = MAX_DATAS;
     mutable res: u64 = 0;
     match st.tok_kind == TK_AT {
         true -> {
@@ -996,7 +1099,7 @@ machine parse_type_and_size(st: @mutable CompilerState) -> u64 terminates? {
                 true -> { next_tok(st); },
                 _ -> {}
             };
-            skip_type_path(st);
+            parse_type_path_name(st);
             res = 1000008;
         },
         _ -> {
@@ -1029,29 +1132,59 @@ machine parse_named_type(st: @mutable CompilerState) -> u64 terminates? {
     let is_scalar: bool = tok_is2(st, 117, 56) || tok_is3(st, 117, 51, 50)
         || tok_is3(st, 105, 51, 50) || tok_is3(st, 117, 54, 52)
         || tok_is4(st, 98, 111, 111, 108);
-    let is_pipe: bool = st.tok_kind == TK_PIPE;
-    skip_type_path(st);
-    mutable res: u64 = ((st.data_size as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
-    match is_scalar || is_pipe {
-        true -> { res = 8; },
-        _ -> {}
+    mutable res: u64 = 8;
+    match is_scalar {
+        true -> {
+            next_tok(st);
+        },
+        _ -> {
+            parse_type_path_name(st);
+            let di: u64 = st.last_dtype;
+            match di < MAX_DATAS {
+                true -> {
+                    let dsz: u64 = data_size_of(st, di);
+                    res = ((dsz as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
+                },
+                _ -> {}
+            };
+        }
     };
     res
 }
 
-machine skip_type_path(st: @mutable CompilerState) terminates? {
+machine parse_type_path_name(st: @mutable CompilerState) terminates? {
     match st.tok_kind == TK_PIPE {
         true -> {
             next_tok(st);
             next_tok(st);
             expect(st, TK_PIPE);
             expect(st, TK_DCOLON);
+            let ns: u64 = st.tok_start;
+            let nl: u64 = st.tok_len;
             next_tok(st);
-            skip_type_path_tail(st);
+            match st.tok_kind == TK_DCOLON {
+                true -> {
+                    st.last_dtype = MAX_DATAS;
+                    skip_type_path_tail(st);
+                },
+                _ -> {
+                    st.last_dtype = find_data(st, ns, nl);
+                }
+            };
         },
         _ -> {
+            let ns: u64 = st.tok_start;
+            let nl: u64 = st.tok_len;
             next_tok(st);
-            skip_type_path_tail(st);
+            match st.tok_kind == TK_DCOLON {
+                true -> {
+                    st.last_dtype = MAX_DATAS;
+                    skip_type_path_tail(st);
+                },
+                _ -> {
+                    st.last_dtype = find_data(st, ns, nl);
+                }
+            };
         }
     };
 }
@@ -1543,8 +1676,24 @@ machine expr_qualified(st: @mutable CompilerState, base: u64) terminates? {
     next_tok(st);
     expect(st, TK_PIPE);
     expect(st, TK_DCOLON);
+    let s1: u64 = st.tok_start;
+    let l1: u64 = st.tok_len;
     next_tok(st);
-    expect(st, TK_DCOLON);
+    transition st.tok_kind == TK_DCOLON {
+        true -> expr_qual_service(st, base),
+        _ -> expr_qual_member(st, base, s1, l1)
+    }
+}
+
+machine expr_qual_member(st: @mutable CompilerState, base: u64, s: u64, l: u64) terminates? {
+    transition st.tok_kind == TK_LPAREN {
+        true -> expr_start_call(st, base, s, l),
+        _ -> expr_const_access(st, base, s, l)
+    }
+}
+
+machine expr_qual_service(st: @mutable CompilerState, base: u64) terminates? {
+    next_tok(st);
     let is_read: bool = st.tok_kind == TK_IDENT && st.tok_len == 9 && pkt_at(st, st.tok_start) == 114;
     let is_write: bool = st.tok_kind == TK_IDENT && st.tok_len == 10 && pkt_at(st, st.tok_start) == 119;
     let is_exit: bool = tok_is12(st, 101, 120, 105, 116, 95, 112, 114, 111, 99, 101, 115, 115);
@@ -1665,8 +1814,9 @@ terminates?
 {
     let off: u64 = st.v_off[vi];
     let kind: u64 = st.v_kind[vi];
+    let dtype: u64 = st.v_dtype[vi];
     transition st.tok_kind == TK_DOT {
-        true -> expr_field_access(st, base, off, kind),
+        true -> expr_field_access(st, base, off, kind, dtype),
         _ -> expr_var_scalar(st, base, off)
     }
 }
@@ -1678,12 +1828,12 @@ machine expr_var_scalar(st: @mutable CompilerState, base: u64, off: u64) termina
     transition { _ -> expr_have_val(st, base) }
 }
 
-machine expr_field_access(st: @mutable CompilerState, base: u64, var_off: u64, var_kind: u64) terminates? {
+machine expr_field_access(st: @mutable CompilerState, base: u64, var_off: u64, var_kind: u64, var_dtype: u64) terminates? {
     next_tok(st);
     let fs: u64 = st.tok_start;
     let fl: u64 = st.tok_len;
     expect(st, TK_IDENT);
-    let fi: u64 = find_field(st, fs, fl);
+    let fi: u64 = find_field(st, var_dtype, fs, fl);
     transition fi < MAX_FIELDS {
         true -> expr_field_ok(st, base, var_off, var_kind, fi),
         _ -> expr_field_err(st, base)
@@ -2116,6 +2266,7 @@ terminates?
 {
     let off: u64 = st.v_off[vi];
     let kind: u64 = st.v_kind[vi];
+    let dtype: u64 = st.v_dtype[vi];
     next_tok(st);
     match st.tok_kind == TK_EQ {
         true -> {
@@ -2127,7 +2278,7 @@ terminates?
         },
         _ -> {
             match st.tok_kind == TK_DOT {
-                true -> { compile_field_assign(st, off, kind); },
+                true -> { compile_field_assign(st, off, kind, dtype); },
                 _ -> {
                     st.pos = saved_pos;
                     st.tok_kind = TK_IDENT;
@@ -2141,12 +2292,12 @@ terminates?
     };
 }
 
-machine compile_field_assign(st: @mutable CompilerState, var_off: u64, var_kind: u64) terminates? {
+machine compile_field_assign(st: @mutable CompilerState, var_off: u64, var_kind: u64, var_dtype: u64) terminates? {
     next_tok(st);
     let fs: u64 = st.tok_start;
     let fl: u64 = st.tok_len;
     expect(st, TK_IDENT);
-    let fi: u64 = find_field(st, fs, fl);
+    let fi: u64 = find_field(st, var_dtype, fs, fl);
     transition fi < MAX_FIELDS {
         true -> compile_field_assign_ok(st, var_off, var_kind, fi),
         _ -> set_err(st, ERR_RESOLUTION)
@@ -2232,13 +2383,92 @@ machine compile_unit(st: @mutable CompilerState) terminates? {
     emit_imm(st, REG_SP, 1342177280);
     let entry_patch: u64 = emit_call(st, 0);
     emit_r1(st, OP_HALT, 0);
-    st.pos = st.src_start;
-    next_tok(st);
-    compile_top_items(st);
+    match st.u_count == 0 {
+        true -> {
+            let s0: u64 = st.src_start;
+            let e0: u64 = st.src_end;
+            add_src_unit(st, s0, e0);
+        },
+        _ -> {}
+    };
+    compile_decls_units(st, 0);
+    compile_code_units(st, 0);
     match st.err == 0 {
         true -> { finish_unit(st, entry_patch); },
         _ -> {}
     };
+}
+
+machine compile_decls_units(st: @mutable CompilerState, ui: u64) terminates? {
+    transition ui < st.u_count && ui < MAX_SRC_UNITS && st.err == 0 {
+        true -> compile_decls_unit_one(st, ui),
+        _ -> {}
+    }
+}
+
+machine compile_decls_unit_one(st: @mutable CompilerState, ui: u64)
+requires ui < MAX_SRC_UNITS
+terminates?
+{
+    st.src_start = st.u_start[ui];
+    st.src_end = st.u_end[ui];
+    st.pos = st.src_start;
+    next_tok(st);
+    compile_decl_items(st);
+    transition { _ -> compile_decls_units(st, ui + 1) }
+}
+
+machine compile_decl_items(st: @mutable CompilerState) terminates? {
+    transition st.tok_kind != TK_EOF && st.err == 0 {
+        true -> compile_decl_item(st),
+        _ -> {}
+    }
+}
+
+machine compile_decl_item(st: @mutable CompilerState) terminates? {
+    match tok_is6(st, 112, 117, 98, 108, 105, 99) {
+        true -> { next_tok(st); },
+        _ -> {}
+    };
+    match tok_is3(st, 117, 115, 101) {
+        true -> { skip_to_semi(st); },
+        _ -> {
+            match tok_is5(st, 99, 111, 110, 115, 116) {
+                true -> { parse_const_decl(st); },
+                _ -> {
+                    match tok_is4(st, 100, 97, 116, 97) {
+                        true -> { parse_data_decl(st); },
+                        _ -> {
+                            match tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
+                                true -> { skip_braced_decl(st); },
+                                _ -> { set_err(st, ERR_PARSING); }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+    transition { _ -> compile_decl_items(st) }
+}
+
+machine compile_code_units(st: @mutable CompilerState, ui: u64) terminates? {
+    transition ui < st.u_count && ui < MAX_SRC_UNITS && st.err == 0 {
+        true -> compile_code_unit_one(st, ui),
+        _ -> {}
+    }
+}
+
+machine compile_code_unit_one(st: @mutable CompilerState, ui: u64)
+requires ui < MAX_SRC_UNITS
+terminates?
+{
+    st.src_start = st.u_start[ui];
+    st.src_end = st.u_end[ui];
+    st.pos = st.src_start;
+    next_tok(st);
+    compile_top_items(st);
+    transition { _ -> compile_code_units(st, ui + 1) }
 }
 
 machine compile_top_items(st: @mutable CompilerState) terminates? {
@@ -2257,10 +2487,10 @@ machine compile_top_item(st: @mutable CompilerState) terminates? {
         true -> { skip_to_semi(st); },
         _ -> {
             match tok_is5(st, 99, 111, 110, 115, 116) {
-                true -> { parse_const_decl(st); },
+                true -> { skip_to_semi(st); },
                 _ -> {
                     match tok_is4(st, 100, 97, 116, 97) {
-                        true -> { parse_data_decl(st); },
+                        true -> { skip_braced_decl(st); },
                         _ -> {
                             match tok_is7(st, 109, 97, 99, 104, 105, 110, 101) {
                                 true -> { parse_machine_decl(st); },
@@ -2273,6 +2503,45 @@ machine compile_top_item(st: @mutable CompilerState) terminates? {
         }
     };
     transition { _ -> compile_top_items(st) }
+}
+
+machine skip_braced_decl(st: @mutable CompilerState) terminates? {
+    transition st.tok_kind != TK_LBRACE && st.tok_kind != TK_EOF && st.err == 0 {
+        true -> skip_braced_head(st),
+        _ -> skip_braced_enter(st)
+    }
+}
+
+machine skip_braced_head(st: @mutable CompilerState) terminates? {
+    next_tok(st);
+    transition { _ -> skip_braced_decl(st) }
+}
+
+machine skip_braced_enter(st: @mutable CompilerState) terminates? {
+    expect(st, TK_LBRACE);
+    skip_braced_body(st, 1);
+}
+
+machine skip_braced_body(st: @mutable CompilerState, depth: u64) terminates? {
+    transition depth > 0 && st.tok_kind != TK_EOF && st.err == 0 {
+        true -> skip_braced_step(st, depth),
+        _ -> {}
+    }
+}
+
+machine skip_braced_step(st: @mutable CompilerState, depth: u64) terminates? {
+    mutable next_d: u64 = depth;
+    match st.tok_kind == TK_LBRACE {
+        true -> { next_d = ((depth as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; },
+        _ -> {
+            match st.tok_kind == TK_RBRACE {
+                true -> { next_d = ((depth as + |numeric_policy|::Wrapping) - 1) as - |numeric_policy|::Wrapping; },
+                _ -> {}
+            };
+        }
+    };
+    next_tok(st);
+    transition { _ -> skip_braced_body(st, next_d) }
 }
 
 machine skip_to_semi(st: @mutable CompilerState) terminates? {
@@ -2303,10 +2572,25 @@ machine parse_const_decl(st: @mutable CompilerState) terminates? {
 
 machine parse_data_decl(st: @mutable CompilerState) terminates? {
     next_tok(st);
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
     expect(st, TK_IDENT);
+    match st.tok_kind == TK_LBRACK {
+        true -> {
+            next_tok(st);
+            next_tok(st);
+            expect(st, TK_RBRACK);
+        },
+        _ -> {}
+    };
+    let di: u64 = add_data(st, s, l);
+    st.cur_data = di;
+    st.data_size = 0;
     expect(st, TK_LBRACE);
     parse_data_fields(st);
     expect(st, TK_RBRACE);
+    let dsz: u64 = st.data_size;
+    set_data_size(st, di, dsz);
 }
 
 machine parse_data_fields(st: @mutable CompilerState) terminates? {
@@ -2713,6 +2997,8 @@ machine parse_packet_layout(
                     st.src_end = ((buf_off as + |numeric_policy|::Wrapping) + src_e) as - |numeric_policy|::Wrapping;
                     st.entry_start = ((buf_off as + |numeric_policy|::Wrapping) + ename_s) as - |numeric_policy|::Wrapping;
                     st.entry_end = ((buf_off as + |numeric_policy|::Wrapping) + ename_e) as - |numeric_policy|::Wrapping;
+                    let utable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((pw as + |numeric_policy|::Wrapping) + ew) * 4)) as - |numeric_policy|::Wrapping;
+                    collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, 0, units);
                     match st.has_build == 1 {
                         true -> {
                             let bw: u64 = (((((pw as + |numeric_policy|::Wrapping) + ew) + uw) + ((pkgs as + |numeric_policy|::Wrapping) * 2))) as - |numeric_policy|::Wrapping;
@@ -2727,6 +3013,34 @@ machine parse_packet_layout(
         },
         _ -> { set_err(st, ERR_MALFORMED); }
     };
+}
+
+machine collect_pkt_units(st: @mutable CompilerState, hdr_bytes: u64, pkgs: u64, utable_off: u64, buf_off: u64, buf_len: u64, idx: u64, count: u64) terminates? {
+    transition idx < count && st.err == 0 {
+        true -> collect_pkt_unit_one(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, idx, count),
+        _ -> {}
+    }
+}
+
+machine collect_pkt_unit_one(st: @mutable CompilerState, hdr_bytes: u64, pkgs: u64, utable_off: u64, buf_off: u64, buf_len: u64, idx: u64, count: u64) terminates? {
+    let row_off: u64 = ((utable_off as + |numeric_policy|::Wrapping) + ((idx as + |numeric_policy|::Wrapping) * 20)) as - |numeric_policy|::Wrapping;
+    let owner: u64 = pkt_u32(st, row_off);
+    let us: u64 = pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
+    let ue: u64 = pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
+    match owner < pkgs && us <= ue && ue <= buf_len {
+        true -> {
+            let pkg_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((owner as + |numeric_policy|::Wrapping) * 12)) as - |numeric_policy|::Wrapping;
+            let role: u64 = pkt_u32(st, ((pkg_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
+            match role == 0 {
+                true -> {
+                    add_src_unit(st, ((buf_off as + |numeric_policy|::Wrapping) + us) as - |numeric_policy|::Wrapping, ((buf_off as + |numeric_policy|::Wrapping) + ue) as - |numeric_policy|::Wrapping);
+                },
+                _ -> {}
+            };
+        },
+        _ -> { set_err(st, ERR_MALFORMED); }
+    };
+    transition { _ -> collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, ((idx as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping, count) }
 }
 
 machine scan_all_build_files(st: @mutable CompilerState, btable_off: u64, buf_off: u64, buf_len: u64, idx: u64, count: u64) terminates? {

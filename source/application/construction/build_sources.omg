@@ -439,6 +439,25 @@ reaches |process_exit|::ProcessExit
     unit_word(input, input.entry_unit, 2) as u64
 }
 
+public machine unit_owner_role(input: @|input_packet|::ConstructionInput, unit: u32) -> u32
+reaches |process_exit|::ProcessExit
+{
+    let owner: u32 = unit_word(input, unit, 0);
+    package_word(input, owner, 2)
+}
+
+public machine unit_source_start(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
+reaches |process_exit|::ProcessExit
+{
+    unit_word(input, unit, 1) as u64
+}
+
+public machine unit_source_end(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
+reaches |process_exit|::ProcessExit
+{
+    unit_word(input, unit, 2) as u64
+}
+
 public machine build_file_start(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
 reaches |process_exit|::ProcessExit
 {
