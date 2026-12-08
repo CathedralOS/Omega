@@ -2809,6 +2809,408 @@ fn inlines_tail_call_chain_bottom_up_into_caller() {
 }
 
 #[test]
+fn inlines_tail_call_splitting_return_edge_and_entry_work_provenance_and_refuses_unclaimed_work() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::SelectedInstructionProvenanceData;
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let keys = environment.selected_keys();
+    let gp_class = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let call_row = keys
+        .call_scalar
+        .iter()
+        .filter_map(|key| environment.constraint(*key))
+        .find(|row| {
+            row.operands
+                .iter()
+                .filter(|op| op.access == RegisterOperandAccess::Use)
+                .count()
+                == 1
+                && row
+                    .operands
+                    .iter()
+                    .filter(|op| op.access == RegisterOperandAccess::Def)
+                    .count()
+                    == 1
+        })
+        .unwrap();
+    let arg_view = call_row
+        .operands
+        .iter()
+        .find(|op| op.access == RegisterOperandAccess::Use)
+        .unwrap()
+        .fixed_view
+        .unwrap();
+    let ret_view = call_row
+        .operands
+        .iter()
+        .find(|op| op.access == RegisterOperandAccess::Def)
+        .unwrap()
+        .fixed_view
+        .unwrap();
+
+    let caller_machine = MachineId::new(1).unwrap();
+    let mid_machine = MachineId::new(2).unwrap();
+    let leaf_machine = MachineId::new(3).unwrap();
+    let b0 = BlockId::new(1).unwrap();
+    let caller_op = OperationId::new(1).unwrap();
+    let mid_op = OperationId::new(2).unwrap();
+    let caller_ret_edge = EdgeId::new(1).unwrap();
+    let mid_entry_edge = EdgeId::new(2).unwrap();
+    let mid_ret_edge = EdgeId::new(3).unwrap();
+    let leaf_ret_edge = EdgeId::new(4).unwrap();
+    let unclaimed_edge = EdgeId::new(9).unwrap();
+
+    let make_contract = |inst_id: SelectedInstructionId,
+                         owner_op: OperationId,
+                         target: MachineId| SelectedCallContract {
+        instruction: inst_id,
+        owner: CallSiteOwner::Operation(owner_op),
+        call: LegalizedScalarCall {
+            suspension_crossing: None,
+            source: NativeCallOrigin::Authored,
+            target: NativeCallTarget::Machine(target),
+            arguments: Vec::new(),
+            result_placement: None,
+            structural_result: None,
+            call_plan: evaluate_call_plan(
+                CallingPolicy::SystemVAMD64,
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: None,
+                },
+            )
+            .unwrap(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+        },
+        effect: EffectLink {
+            input: 0,
+            output: 1,
+        },
+        ownership: Vec::new(),
+        inlined_from_callee: false,
+    };
+
+    let build_pair = |tail_provenance: SelectedInstructionProvenance| {
+        let caller = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: caller_machine,
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: vec![caller_op],
+                    edges: vec![caller_ret_edge],
+                },
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: vec![make_contract(
+                    SelectedInstructionId(0),
+                    caller_op,
+                    mid_machine,
+                )],
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: i64_type(),
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: Some(arg_view),
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: i64_type(),
+                        class: gp_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(0),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(b0),
+                instructions: vec![SelectedInstruction {
+                    id: SelectedInstructionId(0),
+                    kind: SelectedInstructionKind::CallScalar {
+                        target: SelectedCallTarget::Machine(mid_machine),
+                    },
+                    constraint: call_row.key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(arg_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Def,
+                            class: gp_class,
+                            fixed_view: Some(ret_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                }],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(ret_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: caller_ret_edge,
+                },
+            }]
+            .into(),
+        };
+
+        let mid = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: mid_machine,
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: vec![mid_op],
+                    edges: vec![mid_entry_edge, mid_ret_edge],
+                },
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: vec![make_contract(
+                    SelectedInstructionId(0),
+                    mid_op,
+                    leaf_machine,
+                )],
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(arg_view),
+                }],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(b0),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::TailCall {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::TailCall {
+                            target: SelectedCallTarget::Machine(leaf_machine),
+                        },
+                        constraint: call_row.key,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(arg_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: tail_provenance,
+                    },
+                    psi_return_edge: mid_ret_edge,
+                },
+            }]
+            .into(),
+        };
+
+        let leaf = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: leaf_machine,
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: vec![leaf_ret_edge],
+                },
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: i64_type(),
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: Some(arg_view),
+                }],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(b0),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::ReturnScalar,
+                        constraint: keys.return_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: gp_class,
+                            fixed_view: Some(ret_view),
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: leaf_ret_edge,
+                },
+            }]
+            .into(),
+        };
+
+        vec![caller, mid, leaf]
+    };
+
+    // Positive: Stage 05 TailCall carrying contracted entry-edge work, op work, and return-edge work.
+    let valid_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+        operations: vec![mid_op],
+        edges: vec![mid_entry_edge, mid_ret_edge],
+        work: vec![
+            WorkSettlement {
+                site: PsiProvenance::Operation(mid_op),
+                units: 1,
+            },
+            WorkSettlement {
+                site: PsiProvenance::Edge(mid_entry_edge),
+                units: 1,
+            },
+            WorkSettlement {
+                site: PsiProvenance::Edge(mid_ret_edge),
+                units: 1,
+            },
+        ],
+        ..Default::default()
+    });
+    let mut positive = build_pair(valid_prov);
+    inline_and_simplify(&mut positive, &environment, |_| false).unwrap();
+
+    assert!(
+        positive[1].calls.is_empty(),
+        "leaf should inline into TailCall with valid return/entry edge work"
+    );
+    let mid_entry_inst = &positive[1].blocks[0].instructions[0];
+    assert!(mid_entry_inst.provenance.work_settles_only_claimed_sites());
+    assert_eq!(
+        mid_entry_inst.provenance.edges.as_slice(),
+        &[mid_entry_edge]
+    );
+    assert!(mid_entry_inst.provenance.work.contains(&WorkSettlement {
+        site: PsiProvenance::Operation(mid_op),
+        units: 1,
+    }));
+    assert!(mid_entry_inst.provenance.work.contains(&WorkSettlement {
+        site: PsiProvenance::Edge(mid_entry_edge),
+        units: 1,
+    }));
+    let mid_term = selected_instructions::terminator_instruction(&positive[1].blocks[0].terminator);
+    assert!(mid_term.provenance.work_settles_only_claimed_sites());
+    assert_eq!(mid_term.provenance.edges.as_slice(), &[mid_ret_edge]);
+    assert_eq!(
+        mid_term.provenance.work.as_slice(),
+        &[WorkSettlement {
+            site: PsiProvenance::Edge(mid_ret_edge),
+            units: 1,
+        }]
+    );
+    assert!(
+        positive[0].calls.is_empty(),
+        "tail-call-free wrapper should inline into caller bottom-up"
+    );
+
+    // Negative twin: TailCall work settles an unclaimed edge -> must refuse inlining.
+    let invalid_prov =
+        SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+            operations: vec![mid_op],
+            edges: vec![mid_ret_edge],
+            work: vec![WorkSettlement {
+                site: PsiProvenance::Edge(unclaimed_edge),
+                units: 1,
+            }],
+            ..Default::default()
+        });
+    let mut negative = build_pair(invalid_prov);
+    inline_and_simplify(&mut negative, &environment, |_| false).unwrap();
+
+    assert_eq!(
+        negative[1].calls.len(),
+        1,
+        "TailCall with unclaimed work site must not inline"
+    );
+    assert_eq!(
+        negative[0].calls.len(),
+        1,
+        "caller must not inline wrapper whose TailCall remained"
+    );
+}
+
+#[test]
 fn inlines_tail_call_preserving_cyclic_callee_tail_call_and_refuses_body_call_to_tail_calling_callee()
  {
     let environment =
