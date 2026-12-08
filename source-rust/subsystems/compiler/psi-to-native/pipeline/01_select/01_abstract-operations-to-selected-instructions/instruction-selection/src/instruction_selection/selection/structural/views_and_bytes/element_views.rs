@@ -181,16 +181,38 @@ fn element_view_length(
     {
         return Err(invalid());
     }
-    let output = builder.register(
-        definition.value,
-        definition.definition_site,
-        definition.scalar_type,
-    )?;
     let view = builder
         .transport
         .element_view(source)
         .copied()
         .ok_or_else(|| invalid())?;
+    if row.ownership.is_empty()
+        && let Some(reg) = builder.registers.get(view.element_length.0 as usize)
+        && reg.class == builder.class
+        && reg.entry_fixed_view.is_none()
+    {
+        let same_carrier_type = reg.scalar_type == definition.scalar_type.as_checking();
+        if (same_carrier_type
+            && builder
+                .conversion_alias_plan
+                .can_alias_same_type(definition.value))
+            || builder.conversion_alias_plan.can_alias(definition.value)
+        {
+            builder.pending_provenance.operations.push(row.operation);
+            builder.pending_provenance.values.push(definition.value);
+            builder.pending_provenance.values.push(view.root_length);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().copied());
+            return Ok(view.element_length);
+        }
+    }
+    let output = builder.register(
+        definition.value,
+        definition.definition_site,
+        definition.scalar_type,
+    )?;
     builder.emit_copy_i64(
         view.element_length,
         output,

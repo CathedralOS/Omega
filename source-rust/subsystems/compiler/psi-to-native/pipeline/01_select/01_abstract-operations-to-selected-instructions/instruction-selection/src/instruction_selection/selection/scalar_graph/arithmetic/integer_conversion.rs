@@ -4,18 +4,28 @@ use crate::instruction_selection::selection::construction::scalar_graph::structu
 use legalized_operations::LegalizedScalarInstruction;
 use semantic_vocabulary::ValueId;
 
-/// Tracks `IntegerWiden` and `IntegerExactCast` results whose 64-bit carrier
-/// representation is already identical to their source operand and whose uses
-/// never require a distinct `VirtualRegister::scalar_type` at ABI, edge, or
-/// storage boundaries.
+/// Tracks results whose 64-bit carrier representation is already held by an
+/// existing virtual register (no-op `IntegerWiden` / `IntegerExactCast`,
+/// subslice/element-view lengths, and register-fragment scalar field reads)
+/// and whose uses never require a distinct `VirtualRegister` identity at
+/// ABI, edge, or storage boundaries.
 ///
 /// Aliasing these results directly to their source virtual register avoids
 /// emitting `CopyI64` instructions that register allocation cannot coalesce
-/// whenever the source and widened value are live together (for example,
-/// `let b: u8 = buf[pos]; let cls = TABLE[b as u64]; if b == ...`).
+/// whenever the source and aliased value are live together (for example,
+/// `let b: u8 = buf[pos]; let cls = TABLE[b as u64]; if b == ...`, or
+/// reading multiple fields from a register-backed record into stores and ALU
+/// expressions).
 #[derive(Default)]
 pub(crate) struct ConversionAliasPlan {
+    /// Values that may alias a source virtual register even when its
+    /// `VirtualRegister::scalar_type` differs from the result's scalar type.
     aliasable: Vec<ValueId>,
+    /// Values that may alias a source virtual register when it has the exact
+    /// same `VirtualRegister::scalar_type` and GPR class (admitting stores,
+    /// record initializers, and direct call arguments that do not require a
+    /// distinct `VirtualRegisterOrigin` identity).
+    same_type_aliasable: Vec<ValueId>,
 }
 
 impl ConversionAliasPlan {
@@ -39,12 +49,24 @@ impl ConversionAliasPlan {
                 let Some(result) = row.result else {
                     continue;
                 };
-                let is_subslice_length = matches!(
+                let is_direct_alias_candidate = matches!(
                     &row.kind,
                     LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }
+                        | LegalizedScalarInstructionKind::ElementViewLength { source, .. }
                         if source.path.is_empty()
+                ) || matches!(
+                    &row.kind,
+                    LegalizedScalarInstructionKind::StructuralScalarFieldRead {
+                        source,
+                        case: None,
+                        ..
+                    } if source.path.is_empty()
+                ) || matches!(
+                    &row.kind,
+                    LegalizedScalarInstructionKind::PrimitiveScalarRead { indices, .. }
+                        if indices.is_empty()
                 );
-                if !is_subslice_length {
+                if !is_direct_alias_candidate {
                     if !matches!(
                         row.kind,
                         LegalizedScalarInstructionKind::IntegerWiden { .. }
@@ -68,14 +90,21 @@ impl ConversionAliasPlan {
         candidates.dedup();
 
         let mut eligible = vec![true; candidates.len()];
-        let mut reject = |value: ValueId| {
+        let mut same_type_eligible = vec![true; candidates.len()];
+        let reject_cross_type = |value: ValueId, eligible: &mut [bool]| {
             if let Ok(slot) = candidates.binary_search(&value) {
                 eligible[slot] = false;
             }
         };
+        let reject_both = |value: ValueId, eligible: &mut [bool], same_type: &mut [bool]| {
+            if let Ok(slot) = candidates.binary_search(&value) {
+                eligible[slot] = false;
+                same_type[slot] = false;
+            }
+        };
 
         for &value in pinned_values {
-            reject(value);
+            reject_both(value, &mut eligible, &mut same_type_eligible);
         }
         for block in &source.blocks {
             for instruction in &block.instructions {
@@ -116,35 +145,67 @@ impl ConversionAliasPlan {
                     | LegalizedScalarInstructionKind::ByteSequenceRead { .. }
                     | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. }
                     | LegalizedScalarInstructionKind::ElementViewRead { .. } => {}
-                    // Indexed stores may consume runtime index operands safely,
-                    // while the stored value operand itself stays conservative.
+                    // Indexed stores consume runtime index operands safely; the
+                    // stored value stays allowed only for exact-type aliases.
                     LegalizedScalarInstructionKind::StructuralScalarFieldStore {
                         value, ..
                     }
                     | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { value, .. } => {
-                        reject(value.value);
+                        reject_cross_type(value.value, &mut eligible);
                     }
-                    // Every other instruction (calls, foreign calls, primitive
-                    // local writes, representation views, float conversions,
-                    // atomics, etc.) rejects aliased scalar operands.
+                    // Scalar stores, aggregate initializers, and direct calls
+                    // copy or store the 64-bit GPR carrier without checking
+                    // `VirtualRegisterOrigin`, so exact-type aliases are safe
+                    // while cross-type aliases stay conservative.
+                    LegalizedScalarInstructionKind::Call(_)
+                    | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                    | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                    | LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceWrite { .. } => {
+                        instruction.visit_scalar_operands(&mut |v| {
+                            reject_cross_type(v, &mut eligible);
+                        });
+                    }
+                    // Every other instruction (normalized foreign calls,
+                    // representation views, float conversions, atomics,
+                    // interrupt ops, etc.) rejects all aliased scalar operands.
                     _ => {
-                        instruction.visit_scalar_operands(&mut reject);
+                        instruction.visit_scalar_operands(&mut |v| {
+                            reject_both(v, &mut eligible, &mut same_type_eligible);
+                        });
                     }
                 }
             }
-            super::integer_arithmetic::visit_terminator_values(&block.terminator, &mut reject);
+            super::integer_arithmetic::visit_terminator_values(&block.terminator, &mut |v| {
+                reject_both(v, &mut eligible, &mut same_type_eligible);
+            });
         }
 
         let aliasable = candidates
-            .into_iter()
+            .iter()
+            .copied()
             .zip(eligible)
             .filter_map(|(value, ok)| ok.then_some(value))
             .collect();
-        Self { aliasable }
+        let same_type_aliasable = candidates
+            .into_iter()
+            .zip(same_type_eligible)
+            .filter_map(|(value, ok)| ok.then_some(value))
+            .collect();
+        Self {
+            aliasable,
+            same_type_aliasable,
+        }
     }
 
     pub(crate) fn can_alias(&self, value: ValueId) -> bool {
         self.aliasable.binary_search(&value).is_ok()
+    }
+
+    pub(crate) fn can_alias_same_type(&self, value: ValueId) -> bool {
+        self.same_type_aliasable.binary_search(&value).is_ok()
     }
 }
 
@@ -436,5 +497,149 @@ mod tests {
         );
         let plan = ConversionAliasPlan::analyze(&function, &[], &required);
         assert!(plan.can_alias(v_len));
+    }
+
+    #[test]
+    fn conversion_alias_plan_allows_same_type_fragment_read_into_store_and_rejects_return() {
+        use operation_operands::values::AbstractResult;
+        use semantic_vocabulary::{PlaceId, StructuralFieldId};
+        use terminal_psi::{StructuralAccess, StructuralArgument};
+
+        let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let b1 = BlockId::new(1).unwrap();
+        let src_place = PlaceId::new(1).unwrap();
+        let dst_place = PlaceId::new(2).unwrap();
+        let v_stored = ValueId::new(1).unwrap();
+        let v_returned = ValueId::new(2).unwrap();
+        let v_len = ValueId::new(3).unwrap();
+        let v_pinned = ValueId::new(4).unwrap();
+        let effect = EffectLink {
+            input: 0,
+            output: 0,
+        };
+        let def = |value, node| LegalizedValueDefinition {
+            value,
+            definition_site: ValueDefinitionSite::Node { block: b1, node },
+            scalar_type: ClosedScalarType::Integer(u64_ty),
+        };
+        let row = |op, result, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(op).unwrap(),
+            effect,
+            result,
+            ownership: Vec::new(),
+            work: Vec::new(),
+            kind,
+        };
+        let arg = |place| StructuralArgument {
+            place,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        };
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan: evaluate_call_plan(
+                CallingPolicy::native_for_target(target::NativeTarget::macos_arm64()),
+                &CallSignature {
+                    parameters: Vec::new(),
+                    result: Some(ValueShape::integer(8, 8)),
+                },
+            )
+            .unwrap(),
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: None,
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Default::default(),
+                instructions: vec![
+                    // Fragment read stored to a structural field: allowed only for same-type alias.
+                    row(
+                        1,
+                        Some(def(v_stored, 0)),
+                        Kind::StructuralScalarFieldRead {
+                            source: arg(src_place),
+                            case: None,
+                            field: StructuralFieldId::new(1).unwrap(),
+                        },
+                    ),
+                    row(
+                        2,
+                        None,
+                        Kind::PrimitiveLocalStore {
+                            destination: dst_place,
+                            value: AbstractResult {
+                                value: v_stored,
+                                scalar_type: ClosedScalarType::Integer(u64_ty).as_checking(),
+                            },
+                        },
+                    ),
+                    // ElementViewLength stored to a primitive local: allowed for same-type alias.
+                    row(
+                        3,
+                        Some(def(v_len, 1)),
+                        Kind::ElementViewLength {
+                            source: arg(src_place),
+                            indices: Vec::new(),
+                            length_byte_offset: 8,
+                        },
+                    ),
+                    row(
+                        4,
+                        None,
+                        Kind::PrimitiveLocalStore {
+                            destination: dst_place,
+                            value: AbstractResult {
+                                value: v_len,
+                                scalar_type: ClosedScalarType::Integer(u64_ty).as_checking(),
+                            },
+                        },
+                    ),
+                    // Fragment read pinned by inline asm: must reject both alias modes.
+                    row(
+                        5,
+                        Some(def(v_pinned, 2)),
+                        Kind::StructuralScalarFieldRead {
+                            source: arg(src_place),
+                            case: None,
+                            field: StructuralFieldId::new(2).unwrap(),
+                        },
+                    ),
+                    // Fragment read returned directly: must reject both alias modes.
+                    row(
+                        6,
+                        Some(def(v_returned, 3)),
+                        Kind::StructuralScalarFieldRead {
+                            source: arg(src_place),
+                            case: None,
+                            field: StructuralFieldId::new(3).unwrap(),
+                        },
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    effect,
+                    value: LegalizedScalarReturnValue::Value {
+                        value: v_returned,
+                        scalar_type: ClosedScalarType::Integer(u64_ty),
+                    },
+                    ownership: Vec::new(),
+                    work: Vec::new(),
+                }),
+            }],
+        };
+        let required = crate::instruction_selection::selection::value_transport::required_values(
+            &function,
+            &[v_pinned],
+        );
+        let plan = ConversionAliasPlan::analyze(&function, &[v_pinned], &required);
+        assert!(plan.can_alias_same_type(v_stored));
+        assert!(!plan.can_alias(v_stored));
+        assert!(plan.can_alias_same_type(v_len));
+        assert!(!plan.can_alias(v_len));
+        assert!(!plan.can_alias_same_type(v_pinned));
+        assert!(!plan.can_alias_same_type(v_returned));
     }
 }
