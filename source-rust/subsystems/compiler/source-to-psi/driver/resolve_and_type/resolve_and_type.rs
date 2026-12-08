@@ -19,6 +19,7 @@ mod activation;
 mod core_store;
 mod stage_source;
 use activation::SourceContext;
+pub(crate) use core_store::clear_in_process_cores;
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct PrecheckedCoreScope {
@@ -1439,6 +1440,15 @@ pub struct SourcePreparation {
 }
 
 impl SourcePreparation {
+    /// Release retained per-file syntax parses and Build-stage frontend snapshots
+    /// once Product resolution no longer needs them.
+    pub fn release_retained_frontends(&self) {
+        if let Ok(mut catalogue) = self.catalogue.lock() {
+            catalogue.clear_parsed();
+        }
+        self.frontends.clear();
+    }
+
     pub fn catalogue(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, crate::CompilationSources>, Vec<Diagnostic>> {
@@ -1456,6 +1466,13 @@ pub struct SourceFrontends {
     entries: Arc<std::sync::Mutex<Vec<Arc<SourceCompletionInput>>>>,
 }
 impl SourceFrontends {
+    pub fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+            entries.shrink_to_fit();
+        }
+    }
+
     /// Whether another holder shares this frontend pool and could later resume
     /// a retained typing from it.
     fn is_shared(&self) -> bool {

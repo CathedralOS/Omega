@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::AcceptedTerminalSource;
+use super::SelectionSourceView;
 use crate::source_state::references::StaticArgumentRole;
 use diagnostics::Diagnostic;
 use lowered_source_publication::selection_questions::{
@@ -26,7 +26,7 @@ use super::declarations::{Declarations, intrinsic_identity};
 use super::{CleanupSelectionBinding, refused, selection_context};
 
 pub(super) struct Questions<'source> {
-    source: &'source AcceptedTerminalSource,
+    source: SelectionSourceView<'source>,
     module: &'source TerminalModule,
     declarations: Declarations<'source>,
     exact_toolchain_sources:
@@ -54,11 +54,11 @@ pub(super) struct Questions<'source> {
 
 impl<'source> Questions<'source> {
     pub(super) fn new(
-        source: &'source AcceptedTerminalSource,
+        source: SelectionSourceView<'source>,
         module: &'source TerminalModule,
     ) -> Result<Self, Diagnostic> {
         let mut requirements = HashMap::default();
-        for selection in &source.closure().elaboration().selections {
+        for selection in &source.elaboration().selections {
             let Some(required) = selection.required_contract else {
                 continue;
             };
@@ -201,7 +201,6 @@ impl<'source> Questions<'source> {
         let call = calls.next().ok_or_else(|| {
             let declaration = self
                 .source
-                .closure()
                 .elaboration()
                 .machines
                 .get(machine)
@@ -235,7 +234,7 @@ impl<'source> Questions<'source> {
         &self,
         target: TargetMachineCallable,
     ) -> Result<SymbolHandle, Diagnostic> {
-        let elaboration = &self.source.closure().elaboration();
+        let elaboration = &self.source.elaboration();
         match target {
             TargetMachineCallable::Machine(machine) => elaboration.machines.get(machine),
             TargetMachineCallable::Boundary(boundary) => elaboration.boundaries.get(boundary),
@@ -453,7 +452,7 @@ impl<'source> Questions<'source> {
                     }
                 }
                 if let TargetMachineCallable::Boundary(boundary) = target {
-                    let elaboration = &self.source.closure().elaboration();
+                    let elaboration = &self.source.elaboration();
                     let owner_slot = elaboration.boundary_owners.get(boundary).copied();
                     let declaring_trait = typed
                         .trait_machine_signature(selected)
@@ -511,7 +510,7 @@ impl<'source> Questions<'source> {
             ));
         };
         let typed = self.source.source();
-        let elaboration = &self.source.closure().elaboration();
+        let elaboration = &self.source.elaboration();
         if elaboration.machines.get(source.source_member) != Some(&source.owner)
             || !typed.symbols.symbols().nodes().is_valid(source.owner)
         {
@@ -853,7 +852,7 @@ impl<'source> Questions<'source> {
         use semantic_vocabulary::source_selections::SelectionCallTarget;
         let cleanup_bindings = self.cleanup_bindings()?;
         let module = self.module;
-        let elaboration = &self.source.closure().elaboration();
+        let elaboration = &self.source.elaboration();
         let correspondence = self.source.correspondence();
         let constructions = &correspondence.constructions;
         for machine in &module.machines {

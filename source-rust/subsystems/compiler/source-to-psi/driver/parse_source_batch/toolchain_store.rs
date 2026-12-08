@@ -21,6 +21,15 @@ fn retained_parses() -> &'static Mutex<Vec<([u8; 32], Arc<RetainedSourceParse>)>
     RETAINED_PARSES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+pub(crate) fn clear_in_process_parses() {
+    if let Some(table) = RETAINED_PARSES.get()
+        && let Ok(mut guard) = table.lock()
+    {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+}
+
 fn parse_key_with_identities(compiler_id: &str, toolchain_id: &str, source: &str) -> [u8; 32] {
     core_store::hash_domain(
         KEY_DOMAIN,

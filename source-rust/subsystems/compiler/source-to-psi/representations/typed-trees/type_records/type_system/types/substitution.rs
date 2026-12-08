@@ -26,10 +26,7 @@ impl TypeReferenceTable {
         };
         let replaced = std::mem::replace(self.type_references.get_mut(handle), node);
         if !same_region_slots {
-            *self.operand_lifetime_spans.get_mut(Handle::from_parts(
-                handle.arena_index(),
-                handle.generation(),
-            )) = HandleSpan::empty();
+            self.operand_lifetime_spans.remove(handle);
         }
         let replaced_named = match replaced {
             TypeReferenceNode::Named { symbol, .. } => Some(symbol),
@@ -39,16 +36,10 @@ impl TypeReferenceTable {
             self.type_reference(handle),
             TypeReferenceNode::FixedArray { .. }
         ) {
-            *self.array_extent_arguments.get_mut(Handle::from_parts(
-                handle.arena_index(),
-                handle.generation(),
-            )) = TypeReferenceHandle::invalid();
+            self.array_extent_arguments.remove(handle);
         }
         if !matches!(self.type_reference(handle), TypeReferenceNode::Named { .. }) {
-            *self.integer_family_arguments.get_mut(Handle::from_parts(
-                handle.arena_index(),
-                handle.generation(),
-            )) = super::IntegerFamilyOrigin::default();
+            self.integer_family_arguments.remove(handle);
         }
         self.renamed_row(handle, replaced_named);
     }
@@ -85,21 +76,25 @@ impl TypeReferenceTable {
         let node = self.type_reference(replacement).clone();
         self.attach_constant_origins(occurrence, origins)?;
         let owner = self.operand_lifetime_owner(replacement);
-        *self.operand_lifetime_owners.get_mut(Handle::from_parts(
-            occurrence.arena_index(),
-            occurrence.generation(),
-        )) = owner;
+        if owner.is_valid() {
+            self.operand_lifetime_owners.insert(occurrence, owner);
+        } else {
+            self.operand_lifetime_owners.remove(occurrence);
+        }
         self.set_operand_origin(occurrence, self.operand_origin(replacement));
         let lifetimes = self.operand_lifetimes(replacement).to_vec();
         self.substitute_node(occurrence, node);
-        *self.array_extent_arguments.get_mut(Handle::from_parts(
-            occurrence.arena_index(),
-            occurrence.generation(),
-        )) = argument;
-        *self.integer_family_arguments.get_mut(Handle::from_parts(
-            occurrence.arena_index(),
-            occurrence.generation(),
-        )) = family_origin;
+        if argument.is_valid() {
+            self.array_extent_arguments.insert(occurrence, argument);
+        } else {
+            self.array_extent_arguments.remove(occurrence);
+        }
+        if family_origin != super::IntegerFamilyOrigin::default() {
+            self.integer_family_arguments
+                .insert(occurrence, family_origin);
+        } else {
+            self.integer_family_arguments.remove(occurrence);
+        }
         self.retain_operand_lifetimes(occurrence, lifetimes)?;
         let applications = self
             .type_alias_applications(replacement)

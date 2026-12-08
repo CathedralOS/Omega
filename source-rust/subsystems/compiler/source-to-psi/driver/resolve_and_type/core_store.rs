@@ -52,6 +52,21 @@ fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>>
     RETAINED_BASES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+pub(crate) fn clear_in_process_cores() {
+    if let Some(table) = RETAINED_CORES.get()
+        && let Ok(mut guard) = table.lock()
+    {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+    if let Some(table) = RETAINED_BASES.get()
+        && let Ok(mut guard) = table.lock()
+    {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+}
+
 #[derive(record_storage::Record)]
 struct StoredScopeMatrix {
     packages: Vec<PackageKeyIdentity>,

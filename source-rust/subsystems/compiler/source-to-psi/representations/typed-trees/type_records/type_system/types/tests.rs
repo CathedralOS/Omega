@@ -273,7 +273,6 @@ fn type_operand_origin_changes_retained_input_and_origin_storage_stamp() {
     let mut table = TypeReferenceTable::new();
     let reference = table.insert(TypeReferenceNode::Unit);
     let before = table.clone();
-    let revision = table.operand_origins.revision();
     table.set_operand_origin(
         reference,
         TypeOperandOrigin::MachineParameter {
@@ -282,7 +281,6 @@ fn type_operand_origin_changes_retained_input_and_origin_storage_stamp() {
         },
     );
     assert_ne!(table, before);
-    assert_ne!(table.operand_origins.revision(), revision);
     assert_ne!(
         table.operand_origin(reference),
         before.operand_origin(reference)

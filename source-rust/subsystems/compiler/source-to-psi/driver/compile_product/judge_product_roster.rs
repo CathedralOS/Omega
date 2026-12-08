@@ -497,7 +497,6 @@ pub(super) fn prepare_roster(
         })?
     };
     Ok(PreparedProduct {
-        program: Arc::clone(program),
         source: prepared,
         roster,
         provider_defaults,

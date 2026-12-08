@@ -375,6 +375,14 @@ fn admit_product_source(
     })
 }
 
+pub(crate) enum CheckProductOutcome {
+    Checked {
+        advisories: Vec<Diagnostic>,
+        declaration_usage: crate::DeclarationUsageAdvisories,
+    },
+    Full(CompletedProductSource),
+}
+
 pub(crate) fn prepare_lower_and_check(
     continuation: crate::SourceTypingCheckpoint,
     inputs: ProductSourceInputs<'_>,
@@ -382,6 +390,45 @@ pub(crate) fn prepare_lower_and_check(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
 ) -> Result<CompletedProductSource, Vec<Diagnostic>> {
+    match prepare_lower_and_check_with_mode(
+        continuation,
+        inputs,
+        entry,
+        false,
+        accounting,
+        timings,
+    )? {
+        CheckProductOutcome::Full(completed) => Ok(completed),
+        CheckProductOutcome::Checked { .. } => {
+            unreachable!("full judgment mode never returns check-only outcome")
+        }
+    }
+}
+
+pub(crate) fn check_product_source(
+    continuation: crate::SourceTypingCheckpoint,
+    inputs: ProductSourceInputs<'_>,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+    timings: &mut crate::CompileTimings,
+) -> Result<CheckProductOutcome, Vec<Diagnostic>> {
+    prepare_lower_and_check_with_mode(
+        continuation,
+        inputs,
+        ProductEntry::BuildBindings,
+        true,
+        accounting,
+        timings,
+    )
+}
+
+fn prepare_lower_and_check_with_mode(
+    continuation: crate::SourceTypingCheckpoint,
+    inputs: ProductSourceInputs<'_>,
+    entry: ProductEntry<'_>,
+    check_only: bool,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+    timings: &mut crate::CompileTimings,
+) -> Result<CheckProductOutcome, Vec<Diagnostic>> {
     let test = match entry {
         ProductEntry::RegisteredTest { root, .. } => Some(root),
         ProductEntry::RegisteredTestCohort { primary, .. } => Some(primary),
@@ -571,6 +618,125 @@ pub(crate) fn prepare_lower_and_check(
                 }
             }
         };
+        // Release `PreparedProduct`'s extra handles and lowering-only dependency
+        // tables before Stage 06 allocates its checking structures.
+        let PreparedProduct {
+            provider_defaults,
+            cohort_entries,
+            cohort_applied_checks,
+            ..
+        } = current;
+        let has_unsafe_atom = lowered
+            .source()
+            .owner
+            .trees()
+            .service_reaches
+            .all_definitions()
+            .any(|(_, row)| {
+                matches!(
+                    lowered.source().owner.trees().core_vocabulary(row.symbol),
+                    Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(
+                        _
+                    ))
+                )
+            });
+        let module_has_no_entry_contracts = matches!(
+            lowered.program(),
+            terminal_check_tables::TerminalCompilation::Prepared(prepared)
+                if prepared
+                    .closure
+                    .as_ref()
+                    .is_ok_and(|elaboration| elaboration.module.interfaces.program_entry_contracts.is_empty())
+        );
+        let no_dependency_demand = !has_unsafe_atom
+            && (pass.inputs.reach_policy.edges.is_empty()
+                || (lowered.source().roster.as_ref().is_some_and(|roster| {
+                    roster.entries.is_empty() && roster.exported_machines.is_empty()
+                }) && pass.explicit_providers.is_empty()
+                    && pass.native_supplies.is_empty()
+                    && pass.declarations.deferred_services.is_empty()
+                    && module_has_no_entry_contracts));
+        let can_drop_frontend_before_check = check_only
+            && pass.inputs.optimizations.is_empty()
+            && !lowered.source().correspondence.used_mutable_stubs
+            && pass.native_export_machines.is_empty()
+            && pass.callback_bindings.is_empty()
+            && lowered
+                .source()
+                .roster
+                .as_ref()
+                .is_some_and(|roster| roster.exported_data.is_empty())
+            && no_dependency_demand;
+        if can_drop_frontend_before_check {
+            pass.accounting.validate_charges().map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+                ]
+            })?;
+            if let Some(build_accounting) = pass.inputs.build_accounting {
+                build_accounting.validate_charges().map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+                    ]
+                })?;
+            }
+            let declaration_usage = observe_product_declaration_usage(
+                lowered.source().owner.trees(),
+                pass.inputs.subject,
+                pass.activation,
+                &pass.declarations.test_groups,
+                &pass.explicit_providers,
+                &pass.native_supplies,
+                &pass.exclusions,
+                &admitted.grants,
+                &pass.native_export_constants,
+                &pass.callback_bindings,
+                lowered.source().roster.as_ref(),
+                pass.timings,
+            )?;
+            let authority = pass
+                .inputs
+                .declaration_scope
+                .as_deref()
+                .map(|scope| scope as &dyn declaration_scope::DeclarationSelectionAuthority);
+            let selections_result =
+                checked_program_to_psi::check_lowered_selections(&lowered, authority, pass.timings);
+            // Drop `PreparedTypedTrees` (`Arc<FrozenTypedTrees>`), `SourceCorrespondence`,
+            // `SourceCompilationRoster`, and in-process frontend caches BEFORE Stage 06
+            // allocates its checking structures.
+            let (program, source) =
+                terminal_check_tables::compilation::CompilationForPublication::into_program_and_source(
+                    lowered,
+                );
+            drop(source);
+            drop(provider_defaults);
+            drop(cohort_entries);
+            drop(cohort_applied_checks);
+            crate::release_in_process_frontend_caches();
+            let policy =
+                lowered_program_to_checked_program::ProofWorkPolicy::with_index_expansion_terms(
+                    pass.inputs.proof_index_expansion_terms,
+                )
+                .with_automatic_discharge(pass.inputs.automatic_discharge);
+            let accepted_advisories =
+                judge_lowered_source::SourcePublication::judge_lowered_check_only(
+                    program,
+                    policy,
+                    pass.timings,
+                )?;
+            if let Some(result) = selections_result {
+                result?;
+            }
+            let advisories = pass.timings.record_result(stages::ADVISORIES, || {
+                Ok::<_, Vec<Diagnostic>>(accepted_advisories.get().to_vec())
+            })?;
+            return Ok(CheckProductOutcome::Checked {
+                advisories,
+                declaration_usage,
+            });
+        }
         let publication = Arc::new(
             judge_lowered_source::SourcePublication::judge_lowered_with_policy(
                 lowered,
@@ -582,12 +748,13 @@ pub(crate) fn prepare_lower_and_check(
                 pass.timings,
             )?,
         );
+        let program = Arc::clone(publication.accepted()?.prepared().trees());
         let judged = JudgedSource {
-            program: current.program,
+            program,
             publication,
-            provider_defaults: current.provider_defaults,
-            cohort_entries: current.cohort_entries,
-            cohort_applied_checks: current.cohort_applied_checks,
+            provider_defaults,
+            cohort_entries,
+            cohort_applied_checks,
         };
         // Re-verify provider completeness against the checked publication.
         let confirm = pass.timings.record_result(
@@ -620,7 +787,6 @@ pub(crate) fn prepare_lower_and_check(
                     &judged.provider_defaults,
                 )?);
                 current = PreparedProduct {
-                    program: judged.program,
                     source,
                     roster,
                     provider_defaults: judged.provider_defaults,
@@ -727,7 +893,7 @@ pub(crate) fn prepare_lower_and_check(
         pass.inputs.reach_policy,
         &pass.declarations.deferred_services,
     )?;
-    Ok(CompletedProductSource {
+    Ok(CheckProductOutcome::Full(CompletedProductSource {
         reach_policy,
         review_package: matches!(pass.entry, ProductEntry::PackageReview),
         program: judged.program,
@@ -751,7 +917,7 @@ pub(crate) fn prepare_lower_and_check(
         native_supplies: pass.native_supplies,
         declaration_usage,
         cohort_entries: judged.cohort_entries,
-    })
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -930,7 +1096,6 @@ struct ProductSourcePass<'a, 'f> {
 
 /// Prepared Product source and lowering roster for one set of default layouts.
 struct PreparedProduct {
-    program: Arc<crate::source_state::FrozenTypedTrees>,
     source: prepared_source::PreparedTypedTrees,
     roster: lowered_source_publication::source_roster::SourceCompilationRoster,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
