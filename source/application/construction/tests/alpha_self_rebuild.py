@@ -268,11 +268,15 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
     construction_dir = ROOT / "source/application/construction"
     src = (construction_dir / "alpha_compiler.omg").read_bytes()
+    core_src = (construction_dir / "alpha_compiler_core.omg").read_bytes()
     build_src = (construction_dir / "build.omg").read_bytes()
     packet = encode_packet(
         packages=[("omega_construction", 0)],
         edges=[],
-        units=[(0, "alpha_compiler.omg", src)],
+        units=[
+            (0, "alpha_compiler.omg", src),
+            (0, "alpha_compiler_core.omg", core_src),
+        ],
         entry_unit=0,
         entry_name="alpha_entry",
         build_sources=[(0, "build.omg", build_src)],
@@ -578,10 +582,10 @@ public machine main() -> u8 {
 
 
 def verify_full_multi_unit_self_compilation(binary: Path) -> None:
-    """Compile all six authored units of source/application/construction/
-    (main.omg, alpha_compiler.omg, build_sources.omg, input.omg,
-    input_reader.omg, wire/codec.omg) with entry `entry_start` and verify a
-    FullGen1 == FullGen2 == FullGen3 Alpha fixed point plus end-to-end
+    """Compile all seven authored units of source/application/construction/
+    (main.omg, alpha_compiler.omg, alpha_compiler_core.omg, build_sources.omg,
+    input.omg, input_reader.omg, wire/codec.omg) with entry `entry_start` and
+    verify a FullGen1 == FullGen2 == FullGen3 Alpha fixed point plus end-to-end
     Build validation and fresh compilation on FullGen2."""
     constr_dir = Path(__file__).resolve().parents[1]
     full_pkt = encode_packet(
@@ -590,6 +594,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         units=[
             (0, "main.omg", (constr_dir / "main.omg").read_bytes()),
             (0, "alpha_compiler.omg", (constr_dir / "alpha_compiler.omg").read_bytes()),
+            (0, "alpha_compiler_core.omg", (constr_dir / "alpha_compiler_core.omg").read_bytes()),
             (0, "build_sources.omg", (constr_dir / "build_sources.omg").read_bytes()),
             (0, "input.omg", (constr_dir / "input.omg").read_bytes()),
             (0, "input_reader.omg", (constr_dir / "input_reader.omg").read_bytes()),

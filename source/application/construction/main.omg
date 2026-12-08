@@ -31,7 +31,7 @@ machine copy_buffer(
     requires index < 196608
     terminates?
     {
-        |alpha|::pkt_put(st, index, packet.bytes[index]);
+        |acor|::pkt_put(st, index, packet.bytes[index]);
         transition { _ -> copy_buffer(packet, st, index + 1) }
     }
 }
@@ -94,7 +94,7 @@ terminates?
 
     machine collect_add(
         packet: @|input_packet|::ConstructionInput,
-        st: @mutable |alpha|::CompilerState,
+        st: @mutable |acor|::CompilerState,
         unit: u32
     )
     requires unit < packet.unit_count
@@ -102,7 +102,7 @@ terminates?
     {
         let us: u64 = |build_sources|::unit_source_start(packet, unit);
         let ue: u64 = |build_sources|::unit_source_end(packet, unit);
-        |alpha|::add_src_unit(st, us, ue);
+        |acor|::add_src_unit(st, us, ue);
         transition { _ -> collect_authored_units(packet, st, unit + 1) }
     }
 }
