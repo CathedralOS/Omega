@@ -70,7 +70,7 @@ reaches |fsauth|::FilesystemContentRead
         let rel_s: u64 = pool.file_path_start[cur];
         let rel_l: u64 = pool.file_path_len[cur];
         mutable dpath: [u8; 512];
-        let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
+        let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
         mutable src_s: u64 = 0;
         mutable avail_l: u64 = 0;
         mutable total_l: u64 = 0;
@@ -105,8 +105,8 @@ reaches |fsauth|::FilesystemContentRead
         let is_bund_sys: bool = pkg_id != |arena|::PKG_OMEGA
             && (pkg_id as u64) < |pl_pool|::MAX_PKG_ROOTS
             && pool.pkg_is_bundled[pkg_id as u64] != 0
-            && !|pl_pool|::is_emittable_bundled_rel(@pool.buf, rel_s, rel_l);
-        let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf, rel_s, rel_l);
+            && !|pl_pool|::is_emittable_bundled_rel(@pool.buf[..], rel_s, rel_l);
+        let is_omega_skip: bool = pkg_id == |arena|::PKG_OMEGA && !|pl_pool|::is_scannable_omega_rel(@pool.buf[..], rel_s, rel_l);
         transition {
             is_bund_sys -> blocks? mark_bund_index_and_next(pool, cur, ts, prog),
             is_omega_skip -> blocks? mark_skip_and_next(pool, cur, ts, prog),
@@ -171,7 +171,7 @@ reaches |fsauth|::FilesystemContentRead
                 match lex_ok || ts.count > 0 {
                     true -> {
                         |pl_pool|::shift_toks(ts, src_s);
-                        |pl_pool|::extract_uses_from_tokens(@pool.buf, ts, @mutable uses);
+                        |pl_pool|::extract_uses_from_tokens(@pool.buf[..], ts, @mutable uses);
                     },
                     _ -> {}
                 };
@@ -237,7 +237,7 @@ reaches |fsauth|::FilesystemContentRead
         let ul: u64 = uses.rel_l[i];
         let is_rel: bool = uses.root_l[i] == 0;
         mutable norm: [u8; 512];
-        let nlen: u64 = |pl_stm|::resolve_child_rel_path(pool, cur, pkg_id, child_pkg, is_rel, us, ul, @mutable norm);
+        let nlen: u64 = |pl_stm|::resolve_child_rel_path(pool, cur, pkg_id, child_pkg, is_rel, us, ul, @mutable norm[..]);
         let cid1: u64 = match nlen > 0 && nlen <= 512 {
             true -> |pl_stm|::enqueue_file_slice(pool, child_pkg, @norm[0..nlen]),
             _ -> { _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH); 0 }
@@ -425,7 +425,7 @@ reaches |fsauth|::FilesystemContentRead
         let fhash: u32 = |arena|::fnv1a_span32(@pool.buf[0..META_CAP], rel_s, rel_l);
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
-        let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
+        let dlen: u64 = |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
         let init_out: |pl_pool|::ScanOutput = |pl_pool|::ScanOutput::Product { bundled_index: pool.file_scanned[fidx] == 4 };
         mutable scan: |pl_pool|::SourceScan;
         scan.package = pkg_id;
@@ -1050,7 +1050,7 @@ reaches |fsauth|::FilesystemContentRead
         scan.file_index = 0;
         scan.output = init_out;
         mutable input_path: [u8; 512];
-        let path_len: u64 = |pl_pool|::pathbuf_append(@mutable input_path, 0, root_path);
+        let path_len: u64 = |pl_pool|::pathbuf_append(@mutable input_path[..], 0, root_path);
         let ok: bool = match path_len > 0 && path_len <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? do_stream_scan(pool, @mutable scan, @input_path[0..path_len], ts, prog, sidx),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_INVALID_PATH)
@@ -1111,8 +1111,8 @@ reaches |fsauth|::FilesystemContentRead
     machine prereg_system_standalone(pool: @mutable |pl_pool|::ProjectPool, prog: @mutable |pops|::ProgramArena)
     requires pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start terminates? {
         mutable dbuf: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
-        let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_pool|::pathbuf_append(@mutable dbuf, p0, "source/library/system"), _ -> |pl_pool|::PATH_BUF_ERR };
+        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
+        let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "source/library/system"), _ -> |pl_pool|::PATH_BUF_ERR };
         let ns: u64 = |pl_deps|::pool_append(pool, "system");
         match p1 <= |pl_pool|::PATH_BUF_CAP && ns < |pl_pool|::POOL_CAP {
             true -> {
@@ -1178,7 +1178,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable bpath_copy: [u8; 512];
-        let clen: u64 = |pl_pool|::pathbuf_append(@mutable bpath_copy, 0, @pool.buf[bp_s .. bp_s + bp_l]);
+        let clen: u64 = |pl_pool|::pathbuf_append(@mutable bpath_copy[..], 0, @pool.buf[bp_s .. bp_s + bp_l]);
         let visit_ok: bool = clen > 0 && clen <= |pl_pool|::PATH_BUF_CAP && |pl_stm|::build_chain_record_visit(pool, @bpath_copy[0..clen], chain_depth);
         mutable bsrc_s: u64 = 0;
         mutable bsrc_l: u64 = 0;
@@ -1259,8 +1259,8 @@ reaches |fsauth|::FilesystemContentRead
         mutable uses: |pl_pool|::BuildUseMap;
         mutable info: |pl_pool|::BuildParseInfo;
         mutable deps: |sa_cor|::BuildDepList;
-        |pl_deps|::inspect_build_tokens(@pool.buf, ts, @mutable uses, @mutable info);
-        let dep_ok: bool = |pl_deps|::parse_build_deps_loader(@pool.buf, ts, @mutable deps);
+        |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
+        let dep_ok: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
         |lex|::reset_tokens(ts);
 
         let dep_err: u8 = match deps.err_code != 0 { true -> deps.err_code, _ -> |pl_pool|::LOAD_ERR_BUILD_PARSE };
@@ -1501,7 +1501,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable next_path: [u8; 512];
-        let nlen: u64 = |pl_stm|::join_paths(@pool.buf[dir_s .. dir_s + dir_l], @pool.buf[is_s .. is_s + is_l], @mutable next_path);
+        let nlen: u64 = |pl_stm|::join_paths(@pool.buf[dir_s .. dir_s + dir_l], @pool.buf[is_s .. is_s + is_l], @mutable next_path[..]);
         let ns: u64 = match nlen > 0 && nlen <= |pl_pool|::PATH_BUF_CAP { true -> |pl_deps|::pool_append(pool, @next_path[0..nlen]), _ -> |pl_pool|::POOL_CAP };
         transition nlen > 0 && nlen <= |pl_pool|::PATH_BUF_CAP && ns < |pl_pool|::POOL_CAP {
             true -> blocks? load_build_chain(ns, nlen, dir_s, dir_l, pool, ts, prog, sidx, chain_depth + 1),
@@ -1529,7 +1529,7 @@ reaches |fsauth|::FilesystemContentRead
         let sel_alias_l: u64 = match use_req { true -> info.tgt_alias_l[safe_req_t], _ -> info.bind_alias_l };
         let sel_fn_s: u64 = match use_req { true -> info.tgt_fn_s[safe_req_t], _ -> info.bind_fn_s };
         let sel_fn_l: u64 = match use_req { true -> info.tgt_fn_l[safe_req_t], _ -> info.bind_fn_l };
-        let uidx: u64 = |pl_pool|::lookup_build_use(@pool.buf, uses, sel_alias_s, sel_alias_l);
+        let uidx: u64 = |pl_pool|::lookup_build_use(@pool.buf[..], uses, sel_alias_s, sel_alias_l);
         transition uidx < uses.count && uidx < 16 {
             true -> blocks? do_load_entry(uses, uidx, info, pool, ts, prog, sidx, sel_fn_s, sel_fn_l),
             _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_PARSE)
@@ -1592,7 +1592,7 @@ reaches |fsauth|::FilesystemContentRead
             }
             machine pre_use(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena, t: u64)
             requires t <= 6 terminates? {
-                let tu: u64 = |pl_pool|::lookup_build_use(@pool.buf, uses, info.tgt_alias_s[t], info.tgt_alias_l[t]);
+                let tu: u64 = |pl_pool|::lookup_build_use(@pool.buf[..], uses, info.tgt_alias_s[t], info.tgt_alias_l[t]);
                 transition tu < uses.count && tu < 16 {
                     true -> pre_file(uses, info, pool, prog, t, tu),
                     _ -> {}
@@ -1734,7 +1734,7 @@ public machine extract_uses_from_tokens(
     ts: @|lex|::TokenStream,
     out: @mutable |pl_pool|::ParsedUseList
 ) terminates? {
-    |pl_pool|::extract_uses_from_tokens(buf, ts, out)
+    |pl_pool|::extract_uses_from_tokens(@buf[..], ts, out)
 }
 
 public machine find_enclosing_build(out_path: @mutable [u8; 512]) -> u64
@@ -1743,7 +1743,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    blocks? |pl_deps|::find_enclosing_build(out_path)
+    blocks? |pl_deps|::find_enclosing_build(@mutable out_path[..])
 }
 
 public machine inspect_build_tokens(
@@ -1752,15 +1752,15 @@ public machine inspect_build_tokens(
     uses: @mutable |pl_pool|::BuildUseMap,
     info: @mutable |pl_pool|::BuildParseInfo
 ) terminates? {
-    |pl_deps|::inspect_build_tokens(buf, ts, uses, info)
+    |pl_deps|::inspect_build_tokens(@buf[..], ts, uses, info)
 }
 
 public machine is_emittable_bundled_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
-    |pl_pool|::is_emittable_bundled_rel(buf, rel_s, rel_l)
+    |pl_pool|::is_emittable_bundled_rel(@buf[..], rel_s, rel_l)
 }
 
 public machine is_scannable_omega_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
-    |pl_pool|::is_scannable_omega_rel(buf, rel_s, rel_l)
+    |pl_pool|::is_scannable_omega_rel(@buf[..], rel_s, rel_l)
 }
 
 public const LOAD_ERR_AMBIGUOUS_BUILD: u8 = |pl_pool|::LOAD_ERR_AMBIGUOUS_BUILD;
@@ -1828,7 +1828,7 @@ public machine parse_build_deps_loader(
     ts: @|lex|::TokenStream,
     out: @mutable |sa_cor|::BuildDepList
 ) -> bool terminates? {
-    |pl_deps|::parse_build_deps_loader(buf, ts, out)
+    |pl_deps|::parse_build_deps_loader(@buf[..], ts, out)
 }
 
 public const POOL_CAP: u64 = |pl_pool|::POOL_CAP;
@@ -1866,7 +1866,7 @@ public machine resolve_child_rel_path(
     norm: @mutable [u8; 512]
 ) -> u64
 requires cur < |pl_pool|::MAX_LOADED_FILES terminates? {
-    |pl_stm|::resolve_child_rel_path(pool, cur, pkg_id, child_pkg, is_rel, us, ul, norm)
+    |pl_stm|::resolve_child_rel_path(pool, cur, pkg_id, child_pkg, is_rel, us, ul, @mutable norm[..])
 }
 
 public machine resolve_file_disk_path(
@@ -1876,7 +1876,7 @@ public machine resolve_file_disk_path(
     rel_l: u64,
     out: @mutable [u8; 512]
 ) -> u64 terminates? {
-    |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, out)
+    |pl_stm|::resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable out[..])
 }
 
 public const SCAN_FAIL_NAME_STRIDE: u64 = |pl_pool|::SCAN_FAIL_NAME_STRIDE;
