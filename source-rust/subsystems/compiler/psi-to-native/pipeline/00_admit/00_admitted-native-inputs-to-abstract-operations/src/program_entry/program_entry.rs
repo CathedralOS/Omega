@@ -6,7 +6,8 @@ mod calling_plans;
 mod published;
 mod visible_parameters;
 pub use calling_plans::{ProgramEntryCallingPlanRequest, entry_calling_policy};
-pub use published::{PublishedEntryNomination, plan_published_entry_calling_conventions};
+pub use published::PublishedEntryNomination;
+pub(crate) use published::plan_published_entry_calling_conventions_with_analyses;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedProgramEntryCallingPlans {

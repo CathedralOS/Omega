@@ -2,7 +2,7 @@
 use crate::SelectedExecution;
 use crate::target_supply::{
     RealizedTargetSupply, TargetSupplyExecutionInputs, TargetSupplyRealizationError,
-    TargetSupplyRealizationRequest, assess_target_supply,
+    TargetSupplyRealizationRequest, assess_target_supply_with_analyses,
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::MachineId;
@@ -50,7 +50,7 @@ pub fn plan_unscoped_execution(
 
 /// Deferred `ModuleAnalyses` so callers that never read scalar or
 /// installation reach never build whole-module call and callable-value tables.
-pub(super) enum CallAnalysesAccess<'a, 'b> {
+pub(crate) enum CallAnalysesAccess<'a, 'b> {
     Ready(Result<&'b ModuleAnalyses<'a>, &'b String>),
     Deferred {
         module: &'a TerminalModule,
@@ -65,14 +65,24 @@ impl<'a, 'b> From<Result<&'b ModuleAnalyses<'a>, &'b String>> for CallAnalysesAc
 }
 
 impl<'a, 'b> CallAnalysesAccess<'a, 'b> {
-    pub(super) fn deferred(
+    pub(crate) fn deferred(
         module: &'a TerminalModule,
         slot: &'b std::sync::OnceLock<Result<ModuleAnalyses<'a>, String>>,
     ) -> Self {
         Self::Deferred { module, slot }
     }
 
-    pub(super) fn get(&self) -> Result<&'b ModuleAnalyses<'a>, &'b String> {
+    pub(crate) fn for_module(&self, module: &TerminalModule) -> bool {
+        match self {
+            Self::Ready(Ok(analyses)) => std::ptr::eq(analyses.module(), module),
+            Self::Ready(Err(_)) => false,
+            Self::Deferred {
+                module: expected, ..
+            } => std::ptr::eq(*expected, module),
+        }
+    }
+
+    pub(crate) fn get(&self) -> Result<&'b ModuleAnalyses<'a>, &'b String> {
         match self {
             Self::Ready(ready) => *ready,
             Self::Deferred { module, slot } => slot
@@ -95,18 +105,61 @@ pub(super) fn plan_published_target_execution(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
+    shared_analyses: Option<&CallAnalysesAccess<'_, '_>>,
 ) -> Result<SelectedExecution, TargetPlanningRefusal> {
     let artifact = std::sync::Arc::clone(origins.artifact());
-    // The folded scalar entry and installation reach read one set of call
-    // analyses when either demand is non-empty. A refusal to build them stays
-    // with each reader, so it surfaces where it did before.
-    let analyses_slot = std::sync::OnceLock::new();
-    let analyses = CallAnalysesAccess::deferred(artifact.semantic_module(), &analyses_slot);
+    match shared_analyses {
+        Some(shared) if shared.for_module(artifact.semantic_module()) => {
+            plan_published_target_execution_in(
+                artifact,
+                origins,
+                target,
+                logical,
+                bindings,
+                review,
+                has_bound_applications,
+                components,
+                shared,
+            )
+        }
+        _ => {
+            let analyses_slot = std::sync::OnceLock::new();
+            let analyses = CallAnalysesAccess::deferred(artifact.semantic_module(), &analyses_slot);
+            plan_published_target_execution_in(
+                std::sync::Arc::clone(&artifact),
+                origins,
+                target,
+                logical,
+                bindings,
+                review,
+                has_bound_applications,
+                components,
+                &analyses,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_published_target_execution_in(
+    artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    origins: host_provider_inputs::ProviderExecutionOrigins,
+    target: target::TargetProfile,
+    logical: &ClosedLogicalProviders,
+    bindings: &[CallableBoundaryImplementation],
+    review: Option<provider_demand::PackageReviewRequirements>,
+    has_bound_applications: bool,
+    components: std::collections::BTreeMap<
+        semantic_vocabulary::PackageKeyIdentity,
+        std::sync::Arc<component_description::VerifiedComponent>,
+    >,
+    analyses: &CallAnalysesAccess<'_, '_>,
+) -> Result<SelectedExecution, TargetPlanningRefusal> {
     // An inspection or package review can select providers without an executable entry.
     // Keep the capture result until an execution product asks to bind the entry.
     let folded_entry = crate::folded_entry::FoldedEntryReach::capture(
         artifact.view(),
-        &analyses,
+        analyses,
         target.target_name(),
         bindings,
         has_bound_applications,
@@ -117,6 +170,7 @@ pub(super) fn plan_published_target_execution(
         target,
         logical.requirements(),
         review,
+        analyses,
     )
     .map_err(NativeProgramPlanningError::Admission)?;
     if !components.is_empty() {
@@ -127,7 +181,7 @@ pub(super) fn plan_published_target_execution(
     }
     let selected = plan_identified_target_execution(
         module,
-        &analyses,
+        analyses,
         artifact.view().identity(),
         target,
         logical,
@@ -187,9 +241,10 @@ fn plan_identified_target_execution(
     inputs: TargetSupplyExecutionInputs,
 ) -> Result<SelectedExecution, TargetPlanningRefusal> {
     use NativeProgramPlanningError::{Admission, Supply};
-    let coverage = assess_target_supply(TargetSupplyRealizationRequest::for_identified_module(
-        module, program, logical, inputs,
-    ))
+    let coverage = assess_target_supply_with_analyses(
+        TargetSupplyRealizationRequest::for_identified_module(module, program, logical, inputs),
+        Some(analyses),
+    )
     .map_err(Supply)?;
     let selected = selected_boundary_implementations(module, coverage.rows()).map_err(Admission)?;
     if selected

@@ -262,7 +262,11 @@ impl IssuedProviderDemand<()> {
         let module = artifact.semantic_module();
         let name = profile.target_name();
         let numeric_support = profile.numeric_source_capabilities();
-        let (logical, bodies) = psi_provider_selections::logical_reach::ProviderReach::new(module)
+        let (logical, bodies) =
+            psi_provider_selections::logical_reach::ProviderReach::with_identity(
+                module,
+                artifact.view().identity(),
+            )
             .close_roots_with_numeric_support(
                 name,
                 entry_roots,

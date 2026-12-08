@@ -283,6 +283,7 @@ impl SelectedProviderRealization {
         mut selected_plans: Vec<ProviderPlanRealizationInput>,
         direct_boundary_leaves: Vec<DirectBoundaryLeaf>,
         input: super::TargetSupplyExecutionInputs,
+        analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
     ) -> Result<Self, String> {
         let target = profile.target_name();
         let native_target = profile.native_realization();
@@ -459,7 +460,12 @@ impl SelectedProviderRealization {
                 outgoing_requirements,
             });
         }
-        target_provider_admission::validate_provider_composition(module, &plans, &independent)?;
+        target_provider_admission::validate_provider_composition_with_analyses(
+            module,
+            &plans,
+            &independent,
+            analyses.and_then(|access| access.get().ok()),
+        )?;
         Ok(Self {
             program,
             target: Some(target.to_owned()),

@@ -83,6 +83,18 @@ pub fn select_published_providers<Publisher>(
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
 ) -> Result<PublishedSelection<Publisher, SelectedExecution>, TargetPreparationError> {
+    select_published_providers_with_analyses(authorization, demand, components, None)
+}
+
+pub(crate) fn select_published_providers_with_analyses<Publisher>(
+    authorization: psi_authorization::AdmittedTerminalArtifact,
+    demand: provider_demand::IssuedProviderDemand<Publisher>,
+    components: std::collections::BTreeMap<
+        semantic_vocabulary::PackageKeyIdentity,
+        std::sync::Arc<component_description::VerifiedComponent>,
+    >,
+    shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
+) -> Result<PublishedSelection<Publisher, SelectedExecution>, TargetPreparationError> {
     admit_provider_demand(&authorization, &demand).map_err(|error| {
         vec![
             Diagnostic::error(error.to_string())
@@ -91,7 +103,7 @@ pub fn select_published_providers<Publisher>(
     })?;
     let (facts, publisher) = demand.into_parts();
     Ok(PublishedSelection {
-        plans: plan_provider_inputs(facts, components)?,
+        plans: plan_provider_inputs(facts, components, shared_analyses)?,
         authorization,
         publisher,
     })
@@ -113,6 +125,7 @@ fn plan_provider_inputs(
         semantic_vocabulary::PackageKeyIdentity,
         std::sync::Arc<component_description::VerifiedComponent>,
     >,
+    shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
 ) -> Result<SelectedExecution, TargetPreparationError> {
     use crate::execution::{NativeProgramPlanningError, TargetPlanningRefusal};
     let (profile, logical, bodies, labels, origins, review, has_bound_applications) = match demand {
@@ -150,6 +163,7 @@ fn plan_provider_inputs(
         review,
         has_bound_applications,
         components,
+        shared_analyses,
     )
     .map_err(|error| match error {
         TargetPlanningRefusal::Invalid(NativeProgramPlanningError::Supply(error)) => vec![

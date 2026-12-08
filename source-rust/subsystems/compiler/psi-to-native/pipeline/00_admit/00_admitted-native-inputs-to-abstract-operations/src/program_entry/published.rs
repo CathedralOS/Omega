@@ -58,12 +58,13 @@ impl PublishedEntryNomination {
     }
 }
 
-pub fn plan_published_entry_calling_conventions(
+pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
     nomination: &PublishedEntryNomination,
     artifact: &Arc<CanonicalTerminalArtifact>,
     providers: &[build_providers::plans::ProviderPlan],
     requester: DeclarationCustody,
     permissions: Option<&ProductDeclarationScope>,
+    shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
 ) -> Result<SelectedCompilerProgramEntry, Vec<Diagnostic>> {
     let refuse = |reason: String| {
         vec![
@@ -104,7 +105,13 @@ pub fn plan_published_entry_calling_conventions(
             providers.to_vec(),
             artifact.view(),
         )
-        .and_then(|selected| selected.admit(artifact.view(), slot.owner.target_name()))
+        .and_then(|selected| {
+            selected.admit_with_analyses(
+                artifact.view(),
+                slot.owner.target_name(),
+                shared_analyses.and_then(|access| access.get().ok()),
+            )
+        })
         .map_err(refuse)?;
     let admission = build_model::admission::admit_compiler_evaluation(
         artifact.view(),
@@ -125,7 +132,7 @@ pub fn plan_published_entry_calling_conventions(
             reason,
         )
     };
-    let plans = SelectedProgramEntryCallingPlans::evaluate(
+    let plans = SelectedProgramEntryCallingPlans::evaluate_with_analyses(
         &crate::calling_policy_plans::CallingProgram {
             artifact: std::sync::Arc::clone(artifact),
         },
@@ -139,6 +146,7 @@ pub fn plan_published_entry_calling_conventions(
             providers,
             admission,
         },
+        shared_analyses,
     )
     .map_err(refuse_calling)?;
     let mut entry = selected.with_calling_plans(plans)?;

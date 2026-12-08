@@ -5,7 +5,8 @@ use target_bound_proposal::{
     NativeProgramEntrySettlement, RetainedTerminalArtifact, TerminalNativeProposalRequest,
 };
 mod program_entry;
-use crate::provider_selection::select_published_providers;
+use crate::execution::CallAnalysesAccess;
+use crate::provider_selection::select_published_providers_with_analyses;
 use crate::{PublishedSelection, SelectedExecution};
 use diagnostics::Diagnostic;
 use program_entry::PublishedNativeEntry;
@@ -20,6 +21,7 @@ struct PublishedApplicationInputs<'a, Publisher> {
     optimizations: &'a optimization_core::OptimizationSelections,
     behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
     x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
+    shared_analyses: Option<&'a CallAnalysesAccess<'a, 'a>>,
 }
 
 fn prepare_published_application<Publisher>(
@@ -193,11 +195,29 @@ fn prepare_published_application<Publisher>(
             inputs.behavior_exclusions,
         );
     }
+    let local_analyses_slot = std::sync::OnceLock::new();
+    let shared_for_module = inputs
+        .shared_analyses
+        .filter(|shared| shared.for_module(module));
+    let local_analyses;
     let selection = PublishedNativeEntry::for_program(artifact, execution)?;
     let requester = publication
         .entry_schema_custody(selection.schema_declaration())
         .map_err(refuse)?;
-    let entry = selection.settle_calling_plans(requester, inputs.package_permissions)?;
+    let entry = if let Some(shared) = shared_for_module {
+        selection.settle_calling_plans_with_analyses(
+            requester,
+            inputs.package_permissions,
+            Some(shared),
+        )?
+    } else {
+        local_analyses = CallAnalysesAccess::deferred(module, &local_analyses_slot);
+        selection.settle_calling_plans_with_analyses(
+            requester,
+            inputs.package_permissions,
+            Some(&local_analyses),
+        )?
+    };
     let mut active_callbacks = Vec::new();
     if !module.interfaces.callback_applications.is_empty()
         || !module
@@ -212,11 +232,22 @@ fn prepare_published_application<Publisher>(
             .program_entry_contract(profile.target_name())
             .map_err(refuse)?
             .entry;
-        let closure =
-            terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)
-                .and_then(|graph| graph.with_boundary_calls(calls))
-                .and_then(|graph| graph.from_root(root))
-                .map_err(refuse)?;
+        let base_graph = match shared_for_module.and_then(|shared| shared.get().ok()) {
+            Some(shared) => Ok(shared.calls()),
+            None => match local_analyses_slot
+                .get_or_init(|| terminal_semantics::synchronous_calls::call_analyses(module))
+                .as_ref()
+            {
+                Ok(shared) => Ok(shared.calls()),
+                Err(_) => {
+                    terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)
+                }
+            },
+        };
+        let closure = base_graph
+            .and_then(|graph| graph.with_boundary_calls(calls))
+            .and_then(|graph| graph.from_root(root))
+            .map_err(refuse)?;
         let mut reached_machines = closure.machines;
         reached_machines.sort_unstable_by_key(|machine| machine.id);
         let active_operation = |owner, identity| {
@@ -645,7 +676,16 @@ pub(crate) fn bind_published_application<Publisher>(
         ));
     };
     let package_permissions = origins.inputs().package_permissions.clone();
-    let mut execution = match select_published_providers(authorization, demand, components) {
+    let original_artifact = Arc::clone(authorization.shared_artifact());
+    let shared_analyses_slot = std::sync::OnceLock::new();
+    let shared_analyses =
+        CallAnalysesAccess::deferred(original_artifact.semantic_module(), &shared_analyses_slot);
+    let mut execution = match select_published_providers_with_analyses(
+        authorization,
+        demand,
+        components,
+        Some(&shared_analyses),
+    ) {
         Ok(execution) => execution,
         Err(crate::TargetPreparationError::IncompleteSupply(row)) => {
             row.validate_declared_row(&settings)?;
@@ -664,6 +704,7 @@ pub(crate) fn bind_published_application<Publisher>(
         optimizations: settings.optimizations,
         behavior_exclusions,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
+        shared_analyses: Some(&shared_analyses),
     })
     .map_err(Into::into)
 }

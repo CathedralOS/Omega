@@ -13,11 +13,11 @@ mod tests;
 
 use build_providers::plans::ProviderPlan;
 
-use composition::validate_synchronous_calls;
+use composition::validate_synchronous_calls_with_analyses;
 pub use composition::{
     IndependentProviderModule, ProviderRealizationInventory, derive_provider_realization_inventory,
     matching_folded_constant_dependencies, validate_provider_composition,
-    validate_selected_service_schemas,
+    validate_provider_composition_with_analyses, validate_selected_service_schemas,
 };
 pub use selections::{
     SelectedCheckedInvocationCandidate, SelectedCheckedInvocationRow, SelectedProviderCandidateRow,
@@ -71,6 +71,15 @@ impl TerminalTargetProviderSelection {
         artifact: terminal_codec::TerminalArtifactView<'_>,
         target: &str,
     ) -> Result<psi_provider_selections::AdmittedProviderSelections, String> {
+        self.admit_with_analyses(artifact, target, None)
+    }
+
+    pub fn admit_with_analyses(
+        &self,
+        artifact: terminal_codec::TerminalArtifactView<'_>,
+        target: &str,
+        analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
+    ) -> Result<psi_provider_selections::AdmittedProviderSelections, String> {
         validate_selected_service_schemas(&self.plans, artifact.module())?;
         let selected = build_providers::selections::SelectedProviderPlanFacts::from_selected_plans(
             self.plans.clone(),
@@ -84,7 +93,7 @@ impl TerminalTargetProviderSelection {
                     .into(),
             );
         }
-        admit_checked_roster(artifact, target, &selected, &expected)
+        admit_checked_roster(artifact, target, &selected, &expected, analyses)
     }
 }
 
@@ -99,7 +108,7 @@ pub fn admit_selected_checked_providers(
     }
     supplied.sort();
     supplied.dedup();
-    admit_checked_roster(artifact, target, selected, &supplied)
+    admit_checked_roster(artifact, target, selected, &supplied, None)
 }
 
 fn admit_checked_roster(
@@ -107,6 +116,7 @@ fn admit_checked_roster(
     target: &str,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
     supplied: &[psi_provider_selections::ProviderInstallationSelection],
+    analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<psi_provider_selections::AdmittedProviderSelections, String> {
     for plan in selected.plans() {
         if selected_plan_target(plan)? != target {
@@ -117,7 +127,7 @@ fn admit_checked_roster(
         matching_folded_constant_dependencies(artifact, target, selected.plans().iter())?;
     let installation = psi_provider_selections::admit_provider_installation(artifact, supplied)
         .map_err(|error| format!("catalog admission rejected: {error:?}"))?;
-    validate_synchronous_calls(artifact, selected)?;
+    validate_synchronous_calls_with_analyses(artifact, selected, analyses)?;
     if artifact.module().scalars.folded_constants.target.is_some() {
         installation.admit_folded_constant_closure(artifact, target, &dependencies)
     } else {

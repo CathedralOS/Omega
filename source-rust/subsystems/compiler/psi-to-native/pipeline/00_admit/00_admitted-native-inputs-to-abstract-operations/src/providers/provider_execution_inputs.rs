@@ -14,6 +14,7 @@ pub(crate) fn plan_inputs_and_review(
     profile: target::TargetProfile,
     reached: &[BoundaryMachineId],
     review: Option<provider_demand::PackageReviewRequirements>,
+    analyses: &crate::execution::CallAnalysesAccess<'_, '_>,
 ) -> Result<
     (
         TargetSupplyExecutionInputs,
@@ -181,7 +182,11 @@ pub(crate) fn plan_inputs_and_review(
         .as_ref()
         .map(|scope| scope as &dyn DeclarationSelectionAuthority);
     let mut policies = crate::calling_policy_plans::SelectedPolicies::new(
-        &calling, &terminal, profile, authority,
+        &calling,
+        &terminal,
+        profile,
+        authority,
+        Some(analyses),
     )?;
     let mut provider_schemas = module
         .interfaces

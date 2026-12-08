@@ -589,7 +589,7 @@ pub fn realize_target_supply(
     request: TargetSupplyRealizationRequest<'_>,
 ) -> Result<RealizedTargetSupply, TargetSupplyRealizationError> {
     let target = request.logical.target().to_owned();
-    match assess_target_supply(request)? {
+    match assess_target_supply_with_analyses(request, None)? {
         TargetSupplyCoverage::Complete(realization) => Ok(realization),
         TargetSupplyCoverage::Incomplete { missing, .. } => {
             Err(TargetSupplyRealizationError::MissingSupplies {
@@ -600,8 +600,9 @@ pub fn realize_target_supply(
     }
 }
 
-pub(crate) fn assess_target_supply(
+pub(crate) fn assess_target_supply_with_analyses(
     request: TargetSupplyRealizationRequest<'_>,
+    analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
 ) -> Result<TargetSupplyCoverage, TargetSupplyRealizationError> {
     let module = request.module;
     let target = request.logical.target();
@@ -773,6 +774,7 @@ pub(crate) fn assess_target_supply(
         plans,
         direct_boundary_leaves,
         inputs,
+        analyses,
     )
     .map_err(TargetSupplyRealizationError::ExistingDiagnostics)?;
     if missing.is_empty() {
