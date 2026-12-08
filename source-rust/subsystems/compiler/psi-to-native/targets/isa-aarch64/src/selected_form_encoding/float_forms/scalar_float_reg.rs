@@ -24,8 +24,13 @@ const fn f_one(double: bool, op: u32, vd: u8, vn: u8) -> u32 {
     0x1e20_4000 | ((double as u32) << 22) | (op << 15) | ((vn as u32) << 5) | vd as u32
 }
 
-const fn f_cmp_gt(double: bool, vd: u8, vn: u8, vm: u8) -> u32 {
-    0x7ea0_e400 | ((double as u32) << 22) | ((vm as u32) << 16) | ((vn as u32) << 5) | vd as u32
+const fn fcsel(double: bool, vd: u8, vn: u8, vm: u8, cond: u8) -> u32 {
+    0x1e20_0c00
+        | ((double as u32) << 22)
+        | ((vm as u32) << 16)
+        | ((cond as u32) << 12)
+        | ((vn as u32) << 5)
+        | vd as u32
 }
 
 const fn fcmp(double: bool, vn: u8, vm: u8) -> u32 {
@@ -110,29 +115,29 @@ fn encode(
                 Op::Add => vec![f_two(double, 0b0010, dst, lhs, rhs)],
                 Op::Subtract => vec![f_two(double, 0b0011, dst, lhs, rhs)],
                 Op::Minimum | Op::Maximum => {
-                    if dst == lhs || dst == rhs {
-                        return Err(Error::EncodedFormMismatch);
-                    }
                     let (a, b) = if form.operation == Op::Minimum {
                         (rhs, lhs)
                     } else {
                         (lhs, rhs)
                     };
-                    vec![
-                        f_cmp_gt(double, dst, a, b),
-                        enc::rrr(0x2e60_1c00, dst, lhs, rhs),
-                    ]
+                    // `fcmp a, b` sets NZCV without touching `dst`, so `fcsel`
+                    // handles `dst == lhs` and `dst == rhs` without early_clobber.
+                    // Condition `gt` (`0xc`) is true iff `a > b` (false on NaN
+                    // or equal including `+0.0 == -0.0`), matching IEEE min/max
+                    // right-operand tie-breaking.
+                    vec![fcmp(double, a, b), fcsel(double, dst, lhs, rhs, 0xc)]
                 }
                 _ => return Err(Error::EncodedFormMismatch),
             };
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
             encoded.implicit_unit_uses = fpcr;
+            encoded.implicit_unit_clobbers = named_units("nzcv");
             Ok(Encoded {
                 bytes: enc::to_bytes(&words),
                 footprint: Footprint {
                     register_reads: vec![lhs_v, rhs_v],
                     register_writes: vec![dst_v],
-                    writes_nzcv: false,
+                    writes_nzcv: true,
                     encoded,
                 },
             })
@@ -248,5 +253,129 @@ fn encode(
             })
         }
         _ => Err(Error::AlternativeMismatch),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::IeeeFloatArithmeticForm;
+    use semantic_vocabulary::IeeeFloatFormat;
+
+    #[test]
+    fn scalar_float_binary_reg_encodes_all_aliasing_cases_without_early_clobber() {
+        let physical = crate::validated_aarch64_physical_register_model();
+        let catalog = crate::aarch64_register_constraint_catalog_for(physical);
+        let row = catalog
+            .constraint(target_aarch64::AARCH64_SCALAR_FLOAT_BINARY_REG)
+            .expect("AARCH64_SCALAR_FLOAT_BINARY_REG row");
+        assert!(
+            row.operands.iter().all(|op| !op.early_clobber),
+            "ScalarFloatBinaryReg operands must not require early_clobber"
+        );
+        let nzcv = named_units("nzcv");
+        assert_eq!(row.clobbers, nzcv);
+
+        let view = |name: &str| physical.model().view_named(name).unwrap().id;
+        let alt = MachineAlternativeKey {
+            family: Fam::ScalarFloatBinaryReg,
+            variant: 0,
+        };
+        let cases = [
+            ("d0", "d1", "d0"),
+            ("d0", "d1", "d1"),
+            ("d3", "d3", "d3"),
+            ("d1", "d2", "d0"),
+        ];
+        for format in [IeeeFloatFormat::Binary32, IeeeFloatFormat::Binary64] {
+            for op in [
+                Op::Add,
+                Op::Subtract,
+                Op::Multiply,
+                Op::Divide,
+                Op::Minimum,
+                Op::Maximum,
+            ] {
+                let form = IeeeFloatArithmeticForm {
+                    operation: op,
+                    format,
+                };
+                for (lhs, rhs, dst) in cases {
+                    let encoded = encode(
+                        physical,
+                        Kind::ScalarFloatBinaryReg { form },
+                        alt,
+                        &[view(lhs), view(rhs), view(dst)],
+                    )
+                    .expect("all aliasing patterns must encode");
+                    let expected_len = if matches!(op, Op::Minimum | Op::Maximum) {
+                        8
+                    } else {
+                        4
+                    };
+                    assert_eq!(encoded.bytes.len(), expected_len);
+                    assert!(encoded.footprint.writes_nzcv);
+                    assert_eq!(encoded.footprint.encoded.implicit_unit_clobbers, nzcv);
+                }
+            }
+        }
+
+        // Exact encoding spot-checks:
+        // fsub d0, d0, d1 -> 0x1e61_3800
+        let fsub_in_place = encode(
+            physical,
+            Kind::ScalarFloatBinaryReg {
+                form: IeeeFloatArithmeticForm {
+                    operation: Op::Subtract,
+                    format: IeeeFloatFormat::Binary64,
+                },
+            },
+            alt,
+            &[view("d0"), view("d1"), view("d0")],
+        )
+        .unwrap();
+        assert_eq!(fsub_in_place.bytes, 0x1e61_3800_u32.to_le_bytes());
+
+        // Minimum(d1, d2) -> d0: fcmp d2, d1 (0x1e61_2040); fcsel d0, d1, d2, gt (0x1e62_cc20)
+        let fmin = encode(
+            physical,
+            Kind::ScalarFloatBinaryReg {
+                form: IeeeFloatArithmeticForm {
+                    operation: Op::Minimum,
+                    format: IeeeFloatFormat::Binary64,
+                },
+            },
+            alt,
+            &[view("d1"), view("d2"), view("d0")],
+        )
+        .unwrap();
+        assert_eq!(
+            fmin.bytes,
+            [0x1e61_2040_u32, 0x1e62_cc20_u32]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+
+        // Maximum(d5, d7) -> d5 (dst == lhs): fcmp d5, d7; fcsel d5, d5, d7, gt (0x1e67_cca5)
+        let fmax_alias = encode(
+            physical,
+            Kind::ScalarFloatBinaryReg {
+                form: IeeeFloatArithmeticForm {
+                    operation: Op::Maximum,
+                    format: IeeeFloatFormat::Binary64,
+                },
+            },
+            alt,
+            &[view("d5"), view("d7"), view("d5")],
+        )
+        .unwrap();
+        assert_eq!(
+            fmax_alias.bytes,
+            [0x1e67_20a0_u32, 0x1e67_cca5_u32]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
     }
 }
