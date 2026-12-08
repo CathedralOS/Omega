@@ -2,11 +2,6 @@
 
 use super::*;
 
-struct DomainPressure {
-    components: Vec<(VirtualRegisterId, usize)>,
-    registers: Vec<(VirtualRegisterId, usize)>,
-}
-
 pub(crate) struct FailedDomain<'ranges> {
     function: usize,
     ranges: &'ranges FunctionLiveRanges,
@@ -14,7 +9,8 @@ pub(crate) struct FailedDomain<'ranges> {
     pub(super) members: Vec<VirtualRegisterId>,
     components: Option<crate::allocation::assignment::same_home::SameHomeComponents>,
     loop_uses: Option<Vec<u64>>,
-    pressure: std::cell::OnceCell<DomainPressure>,
+    pressure: Vec<(VirtualRegisterId, usize)>,
+    direct_pressure: Vec<(VirtualRegisterId, usize)>,
     pub(super) intrinsic: bool,
 }
 
@@ -59,11 +55,7 @@ impl<'ranges> FailedDomain<'ranges> {
         };
         if intrinsic {
             domain.members = vec![VirtualRegisterId(register)];
-            domain.pressure = DomainPressure {
-                components: Vec::new(),
-                registers: vec![(VirtualRegisterId(register), 1)],
-            }
-            .into();
+            domain.direct_pressure = vec![(VirtualRegisterId(register), 1)];
             domain.intrinsic = true;
         }
         Some(domain)
@@ -76,7 +68,65 @@ impl<'ranges> FailedDomain<'ranges> {
         leader: VirtualRegisterId,
     ) -> Self {
         let members = index.components.members(leader);
-        if members.len() == 1 {
+        if let [member] = members.as_slice() {
+            let neighbors = index.register_neighbors(*member);
+            let split = neighbors.partition_point(|&r| r < *member);
+            let mut direct_pressure = Vec::with_capacity(neighbors.len() + 1);
+            for &r in &neighbors[..split] {
+                direct_pressure.push((r, 1));
+            }
+            direct_pressure.push((*member, 1));
+            for &r in &neighbors[split..] {
+                direct_pressure.push((r, 1));
+            }
+            let pressure = if neighbors
+                .iter()
+                .all(|&other| index.components.leader(other) == other)
+            {
+                neighbors.iter().map(|&r| (r, 1)).collect()
+            } else {
+                let reg_count = index.live_points.len();
+                if neighbors.len() > 256 && reg_count <= 65_536 {
+                    let mut bits = vec![0u64; reg_count.div_ceil(64)];
+                    let mut overflow = false;
+                    for &other in neighbors {
+                        let leader = index.components.leader(other).0 as usize;
+                        if leader >= reg_count {
+                            overflow = true;
+                            break;
+                        }
+                        bits[leader >> 6] |= 1u64 << (leader & 63);
+                    }
+                    if !overflow {
+                        let mut pressure = Vec::with_capacity(neighbors.len());
+                        for (word_idx, mut word) in bits.into_iter().enumerate() {
+                            while word != 0 {
+                                let bit = word.trailing_zeros() as usize;
+                                word &= word - 1;
+                                pressure
+                                    .push((VirtualRegisterId(((word_idx << 6) | bit) as u32), 1));
+                            }
+                        }
+                        pressure
+                    } else {
+                        let mut covered: Vec<VirtualRegisterId> = neighbors
+                            .iter()
+                            .map(|&other| index.components.leader(other))
+                            .collect();
+                        covered.sort_unstable();
+                        covered.dedup();
+                        covered.into_iter().map(|c| (c, 1)).collect()
+                    }
+                } else {
+                    let mut covered: Vec<VirtualRegisterId> = neighbors
+                        .iter()
+                        .map(|&other| index.components.leader(other))
+                        .collect();
+                    covered.sort_unstable();
+                    covered.dedup();
+                    covered.into_iter().map(|c| (c, 1)).collect()
+                }
+            };
             return Self {
                 function,
                 ranges,
@@ -84,7 +134,8 @@ impl<'ranges> FailedDomain<'ranges> {
                 members,
                 components: None,
                 loop_uses: None,
-                pressure: Default::default(),
+                pressure,
+                direct_pressure,
                 intrinsic: false,
             };
         }
@@ -160,83 +211,10 @@ impl<'ranges> FailedDomain<'ranges> {
             members,
             components: None,
             loop_uses: None,
-            pressure: DomainPressure {
-                components: pressure,
-                registers: direct_pressure,
-            }
-            .into(),
+            pressure,
+            direct_pressure,
             intrinsic: false,
         }
-    }
-
-    fn pressure(&self) -> &DomainPressure {
-        self.pressure.get_or_init(|| {
-            // Only an indexed single-register domain defers its neighborhood.
-            let index = self.index.expect("deferred pressure has an index");
-            let member = self.members[0];
-            let neighbors = index.register_neighbors(member);
-            let split = neighbors.partition_point(|&r| r < member);
-            let mut direct_pressure = Vec::with_capacity(neighbors.len() + 1);
-            for &r in &neighbors[..split] {
-                direct_pressure.push((r, 1));
-            }
-            direct_pressure.push((member, 1));
-            for &r in &neighbors[split..] {
-                direct_pressure.push((r, 1));
-            }
-            let pressure = if neighbors
-                .iter()
-                .all(|&other| index.components.leader(other) == other)
-            {
-                neighbors.iter().map(|&r| (r, 1)).collect()
-            } else {
-                let reg_count = index.live_points.len();
-                if neighbors.len() > 256 && reg_count <= 65_536 {
-                    let mut bits = vec![0u64; reg_count.div_ceil(64)];
-                    let mut overflow = false;
-                    for &other in neighbors {
-                        let leader = index.components.leader(other).0 as usize;
-                        if leader >= reg_count {
-                            overflow = true;
-                            break;
-                        }
-                        bits[leader >> 6] |= 1u64 << (leader & 63);
-                    }
-                    if !overflow {
-                        let mut pressure = Vec::with_capacity(neighbors.len());
-                        for (word_idx, mut word) in bits.into_iter().enumerate() {
-                            while word != 0 {
-                                let bit = word.trailing_zeros() as usize;
-                                word &= word - 1;
-                                pressure
-                                    .push((VirtualRegisterId(((word_idx << 6) | bit) as u32), 1));
-                            }
-                        }
-                        pressure
-                    } else {
-                        let mut covered: Vec<VirtualRegisterId> = neighbors
-                            .iter()
-                            .map(|&other| index.components.leader(other))
-                            .collect();
-                        covered.sort_unstable();
-                        covered.dedup();
-                        covered.into_iter().map(|c| (c, 1)).collect()
-                    }
-                } else {
-                    let mut covered: Vec<VirtualRegisterId> = neighbors
-                        .iter()
-                        .map(|&other| index.components.leader(other))
-                        .collect();
-                    covered.sort_unstable();
-                    covered.dedup();
-                    covered.into_iter().map(|c| (c, 1)).collect()
-                }
-            };
-            DomainPressure {
-                components: pressure,
-                registers: direct_pressure,
-            }
-        })
     }
 
     fn collect_multi_member_pressures(
@@ -317,11 +295,8 @@ impl<'ranges> FailedDomain<'ranges> {
             members,
             components: Some(components),
             loop_uses: Some(loop_uses),
-            pressure: DomainPressure {
-                components: pressure,
-                registers: direct_pressure,
-            }
-            .into(),
+            pressure,
+            direct_pressure,
             intrinsic: false,
         }
     }
@@ -337,12 +312,11 @@ impl<'ranges> FailedDomain<'ranges> {
         if self.intrinsic {
             return 0;
         }
-        self.pressure()
-            .components
+        self.pressure
             .binary_search_by_key(&self.components().leader(register), |(component, _)| {
                 *component
             })
-            .map_or(0, |position| self.pressure().components[position].1)
+            .map_or(0, |position| self.pressure[position].1)
     }
 
     pub(super) fn retain_unrelieved(
@@ -373,8 +347,7 @@ impl<'ranges> FailedDomain<'ranges> {
         let interferes_with_failed = |leader: VirtualRegisterId| -> bool {
             !self.intrinsic
                 && self
-                    .pressure()
-                    .components
+                    .pressure
                     .binary_search_by_key(&leader, |&(c, _)| c)
                     .is_ok()
         };
@@ -521,7 +494,7 @@ impl<'ranges> FailedDomain<'ranges> {
     }
 
     pub(super) fn direct_pressure_len(&self) -> usize {
-        self.pressure().registers.len()
+        self.direct_pressure.len()
     }
 
     #[inline]
@@ -531,13 +504,9 @@ impl<'ranges> FailedDomain<'ranges> {
     }
 
     fn direct_relief(&self, register: VirtualRegisterId) -> usize {
-        if self.members.as_slice() == [register] {
-            return 1;
-        }
-        self.pressure()
-            .registers
+        self.direct_pressure
             .binary_search_by_key(&register, |&(reg, _)| reg)
-            .map_or(0, |pos| self.pressure().registers[pos].1)
+            .map_or(0, |pos| self.direct_pressure[pos].1)
     }
 
     pub(super) fn visit_rewrite_candidates(
@@ -558,17 +527,16 @@ impl<'ranges> FailedDomain<'ranges> {
         &self,
         mut f: impl FnMut(VirtualRegisterId, usize),
     ) {
-        let pressure = self.pressure();
-        for &(reg, count) in &pressure.registers {
+        for &(reg, count) in &self.direct_pressure {
             f(reg, count);
         }
         if !self.intrinsic {
             let components = self.components();
-            for &(component, _) in &pressure.components {
+            for &(component, _) in &self.pressure {
                 if components.has_multiple_members(component) {
                     components.visit_members(component, |member| {
-                        if pressure
-                            .registers
+                        if self
+                            .direct_pressure
                             .binary_search_by_key(&member, |&(r, _)| r)
                             .is_err()
                         {
@@ -1087,15 +1055,6 @@ pub(super) fn select_roster_candidate(
     if domain.function() != roster.function {
         return None;
     }
-    // A directly affected singleton with positive relief and no loop uses
-    // wins the first four comparisons against every other active register.
-    if let [member] = domain.members.as_slice()
-        && let Some(position) = roster.active_position(*member)
-        && !domain.is_zero_relief(*member)
-        && domain.loop_uses_of(*member) == 0
-    {
-        return Some(roster.entries[position as usize]);
-    }
     let mut best: Option<(SpillCandidateRank, VirtualRegisterId)> = None;
     domain.visit_overlapping_registers_with_direct_relief(|reg, direct_relief| {
         if roster.active_position(reg).is_some() {
@@ -1138,7 +1097,7 @@ pub(super) fn select_cold_headroom_candidates(
         ),
         VirtualRegisterId,
     )> = Vec::new();
-    for &(reg, direct_relief) in &domain.pressure().registers {
+    for &(reg, direct_relief) in &domain.direct_pressure {
         if direct_relief == 0
             || roster.active_position(reg).is_none()
             || domain.is_zero_relief(reg)

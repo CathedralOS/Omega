@@ -33,13 +33,6 @@ pub(super) fn plan_reload_spans(
     let bits_conversion = &constraints.bits_conversion;
     let allow_shared = span_policy != RuntimeSpillSpanPolicy::PerUse;
     let any_flexible = allow_shared && flexible_uses.iter().any(|&flexible| flexible);
-    if !any_flexible && structural_uses.is_empty() && redefinitions.iter().all(BTreeSet::is_empty) {
-        return ReloadSpanPlan {
-            shared_reload: vec![false; function.blocks.len()],
-            span_closes: vec![Vec::new(); function.blocks.len()],
-            crossed_unit_write: false,
-        };
-    }
     let mut implicit_use_units = BTreeSet::new();
     let mut pinned_units = BTreeSet::new();
     let mut base_excluded_mask = 0u128;
