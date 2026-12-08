@@ -2657,8 +2657,8 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
             &[0],
         );
         for register in [1, 2] {
-            let operation = OperationId::new(register).unwrap();
-            let place = PlaceId::new(register).unwrap();
+            let operation = OperationId::new(u64::from(register)).unwrap();
+            let place = PlaceId::new(u64::from(register)).unwrap();
             let slot = LocalStorageSlotId::Structural { operation, place };
             slots.push(SelectedLocalStorageSlot {
                 id: slot,
