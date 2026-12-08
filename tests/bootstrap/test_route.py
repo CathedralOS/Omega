@@ -111,7 +111,7 @@ class RouteTests(unittest.TestCase):
             self.assertEqual((work / "module.out").read_bytes(), b"stage\n")
             self.assertEqual((work / "guest.eeout").read_bytes(), b"fresh")
             self.assertEqual((work.parent / replay.artifacts["module.out"]["reused_from"]).resolve(),
-                             source / "module.out")
+                             (source / "module.out").resolve())
             # Historic receipts can contain terminal executions with exactly the same input.
             (work / "result.json").write_text(json.dumps({"artifacts": replay.artifacts}))
             self.assertEqual(prior_invocations([source, work]), cache)
