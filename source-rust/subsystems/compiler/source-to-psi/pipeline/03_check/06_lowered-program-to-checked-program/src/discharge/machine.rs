@@ -187,13 +187,15 @@ fn check_prepared_machine(
         tables,
         borrow_ends,
         &mut super::goals::StorageIndexOracle::new(
-            context,
-            graph,
-            tables,
-            &mut knowledge,
-            id,
+            super::goals::DecisionContext {
+                context,
+                graph,
+                tables,
+                knowledge: &mut knowledge,
+                id,
+                activity,
+            },
             Construct::Machine,
-            activity,
         ),
     )?;
     for (obligation, verdict) in lent {
@@ -306,17 +308,19 @@ fn check_prepared_machine(
             decided[index] = Some(Ok(Discharged::Law(Box::new((*law).clone()))));
             continue;
         }
-        let formed_goal = goal(
-            module,
-            lowered,
-            (storage, references),
-            id,
-            obligation,
-            &row.kind,
-            tables,
-            types,
-            ranking_bindings,
-        );
+        let formed_goal = {
+            let mut goal_ctx = super::goals::GoalBuildContext {
+                module,
+                lowered,
+                storage,
+                references,
+                id,
+                tables,
+                types,
+                ranking_bindings,
+            };
+            goal(&mut goal_ctx, obligation, &row.kind)
+        };
         // A guarantee about a payload a return cannot hold, such as a field
         // of `Ok` on a return of `Err`, has no term there. When the facts
         // at that return are contradictory, no execution reaches it, and
@@ -324,17 +328,21 @@ fn check_prepared_machine(
         if let (ObligationKind::NormalGuarantee { .. }, Err(refused)) = (&row.kind, &formed_goal)
             && matches!(refused.reason, RefusalReason::Unproved(_))
             && let Ok(unreachable) = decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                row.created_at,
-                Proposition::Falsehood,
-                unreached,
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                },
+                super::goals::ObligationTarget {
+                    obligation,
+                    point: row.created_at,
+                    goal: Proposition::Falsehood,
+                    unreached,
+                },
                 call_witnesses,
-                activity,
                 None,
             )
         {
@@ -366,17 +374,21 @@ fn check_prepared_machine(
             let expansion_terms = activity.index_expansion_terms();
             let mut certify = |goal| {
                 decide_indexed(
-                    context,
-                    graph,
-                    tables,
-                    &mut knowledge,
-                    id,
-                    obligation,
-                    discharge_point,
-                    goal,
-                    unreached,
+                    &mut super::goals::DecisionContext {
+                        context,
+                        graph,
+                        tables,
+                        knowledge: &mut knowledge,
+                        id,
+                        activity,
+                    },
+                    super::goals::ObligationTarget {
+                        obligation,
+                        point: discharge_point,
+                        goal,
+                        unreached,
+                    },
                     call_witnesses,
-                    activity,
                     Some(&mut counterexamples),
                 )
                 .map(Discharged::Certificate)
@@ -662,17 +674,21 @@ fn check_prepared_machine(
                 let mut local_counterexamples = Vec::new();
                 let mut knowledge = pool.checkout();
                 let verdict = decide_indexed(
-                    context,
-                    graph,
-                    tables,
-                    &mut knowledge,
-                    id,
-                    obligation,
-                    created_at,
-                    goal,
-                    unreached,
+                    &mut super::goals::DecisionContext {
+                        context,
+                        graph,
+                        tables,
+                        knowledge: &mut knowledge,
+                        id,
+                        activity: &mut local_activity,
+                    },
+                    super::goals::ObligationTarget {
+                        obligation,
+                        point: created_at,
+                        goal,
+                        unreached,
+                    },
                     call_witnesses,
-                    &mut local_activity,
                     Some(&mut local_counterexamples),
                 )
                 .map(Discharged::Certificate);
@@ -690,17 +706,21 @@ fn check_prepared_machine(
     } else {
         for (index, obligation, created_at, goal) in parallel_obligations {
             let verdict = decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                created_at,
-                goal,
-                unreached,
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                },
+                super::goals::ObligationTarget {
+                    obligation,
+                    point: created_at,
+                    goal,
+                    unreached,
+                },
                 call_witnesses,
-                activity,
                 Some(&mut counterexamples),
             )
             .map(Discharged::Certificate);
@@ -724,17 +744,21 @@ fn check_prepared_machine(
         &mut decided,
         |obligation, edge, goal| {
             decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                ProgramPoint::Edge(edge),
-                goal,
-                unreached,
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                },
+                super::goals::ObligationTarget {
+                    obligation,
+                    point: ProgramPoint::Edge(edge),
+                    goal,
+                    unreached,
+                },
                 call_witnesses,
-                activity,
                 Some(&mut counterexamples),
             )
         },
@@ -769,17 +793,21 @@ fn check_prepared_machine(
         }
         let verdict = match maybe_goal {
             Some(goal) => decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                obligation,
-                row.created_at,
-                goal,
-                unreached,
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                },
+                super::goals::ObligationTarget {
+                    obligation,
+                    point: row.created_at,
+                    goal,
+                    unreached,
+                },
                 call_witnesses,
-                activity,
                 Some(&mut counterexamples),
             )
             .map(|_| ()),
@@ -1029,17 +1057,21 @@ fn check_prepared_machine(
         })?;
         let proved = consumption.goal.and_then(|goal| {
             decide_indexed(
-                context,
-                graph,
-                tables,
-                &mut knowledge,
-                id,
-                window.obligation,
-                consumption.point,
-                goal,
-                unreached,
+                &mut super::goals::DecisionContext {
+                    context,
+                    graph,
+                    tables,
+                    knowledge: &mut knowledge,
+                    id,
+                    activity,
+                },
+                super::goals::ObligationTarget {
+                    obligation: window.obligation,
+                    point: consumption.point,
+                    goal,
+                    unreached,
+                },
                 call_witnesses,
-                activity,
                 None,
             )
         });

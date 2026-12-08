@@ -111,37 +111,40 @@ impl Proving<'_> {
             evidence.extend(self.lift_points(&context, frame.goal));
         }
         match &script.split {
-            None => match prove_licensed(
-                self.arena,
-                &context,
-                self.definitions,
-                frame.goal,
-                &evidence,
-                self.licenses,
-                SEARCH_STEPS,
-                &mut Budget::new(SEARCH_COMPUTING),
-            ) {
-                // Plain data is a set (Hedberg's theorem, no UIP), two classes
-                // of a quotient are equal when their representatives are
-                // related (soundness), and equal classes imply related
-                // representatives (effectivity, using the selected
-                // `MereEquivalence` laws).
-                // A search that spent its budget still leaves these rules
-                // to try: each is one step, whatever the search explored.
-                Err(searched @ (SearchError::NoProof | SearchError::Budget(_))) => self
-                    .is_mere(&context, frame.goal)
-                    .and_then(|proof| match proof {
-                        Some(proof) => Ok(Some(proof)),
-                        None => self.sound(&context, frame.goal, &evidence),
-                    })
-                    .and_then(|proof| match proof {
-                        Some(proof) => Ok(Some(proof)),
-                        None => self.effective(&context, frame.goal, &evidence),
-                    })
-                    .and_then(|proof| proof.ok_or(searched))
-                    .map_err(|error| failure(reported, error)),
-                proved => proved.map_err(|error| failure(reported, error)),
-            },
+            None => {
+                let proved = {
+                    let mut budget = Budget::new(SEARCH_COMPUTING);
+                    let mut env = crate::equality::EqualitySearchEnv {
+                        arena: self.arena,
+                        context: &context,
+                        definitions: self.definitions,
+                        conversion: &mut budget,
+                    };
+                    prove_licensed(&mut env, frame.goal, &evidence, self.licenses, SEARCH_STEPS)
+                };
+                match proved {
+                    // Plain data is a set (Hedberg's theorem, no UIP), two classes
+                    // of a quotient are equal when their representatives are
+                    // related (soundness), and equal classes imply related
+                    // representatives (effectivity, using the selected
+                    // `MereEquivalence` laws).
+                    // A search that spent its budget still leaves these rules
+                    // to try: each is one step, whatever the search explored.
+                    Err(searched @ (SearchError::NoProof | SearchError::Budget(_))) => self
+                        .is_mere(&context, frame.goal)
+                        .and_then(|proof| match proof {
+                            Some(proof) => Ok(Some(proof)),
+                            None => self.sound(&context, frame.goal, &evidence),
+                        })
+                        .and_then(|proof| match proof {
+                            Some(proof) => Ok(Some(proof)),
+                            None => self.effective(&context, frame.goal, &evidence),
+                        })
+                        .and_then(|proof| proof.ok_or(searched))
+                        .map_err(|error| failure(reported, error)),
+                    proved => proved.map_err(|error| failure(reported, error)),
+                }
+            }
             Some(split) => {
                 let frame = Frame { evidence, ..frame };
                 match split.subject {
@@ -324,16 +327,14 @@ impl Proving<'_> {
             related,
             &mut Budget::new(SEARCH_COMPUTING),
         )?;
-        let held = prove_licensed(
-            self.arena,
+        let mut budget = Budget::new(SEARCH_COMPUTING);
+        let mut env = crate::equality::EqualitySearchEnv {
+            arena: self.arena,
             context,
-            self.definitions,
-            related,
-            evidence,
-            self.licenses,
-            SEARCH_STEPS,
-            &mut Budget::new(SEARCH_COMPUTING),
-        )?;
+            definitions: self.definitions,
+            conversion: &mut budget,
+        };
+        let held = prove_licensed(&mut env, related, evidence, self.licenses, SEARCH_STEPS)?;
         Ok(Some(family.sound(self.arena, left, right, held)))
     }
 

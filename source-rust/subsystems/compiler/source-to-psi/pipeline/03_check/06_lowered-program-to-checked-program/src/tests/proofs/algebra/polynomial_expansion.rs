@@ -501,10 +501,15 @@ fn expansion_is_counted_before_it_is_built_and_each_mutual_law_still_applies() {
             right,
         });
         let mut budget = Budget::default();
-        let proof = prove_licensed(
+        let definitions = Definitions::plain(&context);
+        let mut env = crate::equality::EqualitySearchEnv {
             arena,
-            &context,
-            &Definitions::plain(&context),
+            context: &context,
+            definitions: &definitions,
+            conversion: &mut budget,
+        };
+        let proof = prove_licensed(
+            &mut env,
             goal,
             &[],
             Licenses {
@@ -513,7 +518,6 @@ fn expansion_is_counted_before_it_is_built_and_each_mutual_law_still_applies() {
                 index_expansion_terms: MAX_SUMMANDS,
             },
             search_steps,
-            &mut budget,
         )?;
         check_type(arena, &context, proof, goal, &mut budget).unwrap();
         Ok::<_, SearchError>(())

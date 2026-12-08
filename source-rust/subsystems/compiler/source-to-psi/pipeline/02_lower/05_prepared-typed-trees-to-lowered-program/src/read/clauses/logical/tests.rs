@@ -187,23 +187,25 @@ fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
     // Inputs::input_type: valid wrapping policy on fixed-width u32 succeeds, while
     // invalid handle (ForeignIdentity), unknown named constraint (Violation), and
     // missing prepared domain declaration (ForeignIdentity) fail with their exact reasons.
-    let subject = SymbolPath {
-        root: param_x,
-        members: HandleSpan::empty(),
+    let subject = inputs::InputSubject {
+        path: SymbolPath {
+            root: param_x,
+            members: HandleSpan::empty(),
+        },
+        origin: 0,
+        observed_through: None,
     };
     let mut wrap_inputs = Inputs::default();
+    let mut expanding = Vec::new();
+    let mut ctx = inputs::InputExpansionContext {
+        typed: &typed,
+        machine,
+        model: None,
+        member_arena: &mut member_arena,
+        expanding: &mut expanding,
+    };
     assert_eq!(
-        wrap_inputs.input_type(
-            &typed,
-            machine,
-            wrapping_ref,
-            subject,
-            0,
-            None,
-            None,
-            &mut member_arena,
-            &mut Vec::new(),
-        ),
+        wrap_inputs.input_type(&mut ctx, wrapping_ref, subject),
         Ok(None)
     );
     assert_eq!(wrap_inputs.leaves.len(), 1);
@@ -214,19 +216,8 @@ fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
         (missing_domain_ref, ForeignIdentity),
     ] {
         let mut inputs = Inputs::default();
-        let refusal = inputs
-            .input_type(
-                &typed,
-                machine,
-                reference,
-                subject,
-                0,
-                None,
-                None,
-                &mut member_arena,
-                &mut Vec::new(),
-            )
-            .unwrap_err();
+        ctx.expanding.clear();
+        let refusal = inputs.input_type(&mut ctx, reference, subject).unwrap_err();
         assert_eq!(refusal.reason, expected);
     }
 
@@ -247,7 +238,7 @@ fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
             semantic_id: SemanticDomainId::NULL,
             ..Default::default()
         },
-        subject,
+        subject: subject.path,
         mutable_reference: false,
     });
     let mut program = Program::new(&typed, false);
@@ -362,26 +353,26 @@ fn logical_address_model_and_carrier_handoffs_classify_foreign_identity_vs_unsup
     );
 
     // `Inputs::input_type`: TypeAlias stays Unsupported; Data missing its DataDefinition reports ForeignIdentity.
-    let subject = SymbolPath {
-        root: param_p,
-        members: HandleSpan::empty(),
+    let subject = inputs::InputSubject {
+        path: SymbolPath {
+            root: param_p,
+            members: HandleSpan::empty(),
+        },
+        origin: 0,
+        observed_through: None,
     };
     let mut member_arena = Arena::new();
     for (reference, expected) in [(alias_ref, Unsupported), (data_ref, ForeignIdentity)] {
         let mut inputs = Inputs::default();
-        let refusal = inputs
-            .input_type(
-                &typed,
-                machine,
-                reference,
-                subject,
-                0,
-                None,
-                None,
-                &mut member_arena,
-                &mut Vec::new(),
-            )
-            .unwrap_err();
+        let mut expanding = Vec::new();
+        let mut ctx = inputs::InputExpansionContext {
+            typed: &typed,
+            machine,
+            model: None,
+            member_arena: &mut member_arena,
+            expanding: &mut expanding,
+        };
+        let refusal = inputs.input_type(&mut ctx, reference, subject).unwrap_err();
         assert_eq!(refusal.reason, expected);
     }
 
@@ -432,19 +423,17 @@ fn logical_address_model_and_carrier_handoffs_classify_foreign_identity_vs_unsup
             lifetime: None,
         });
     let mut write_inputs = Inputs::default();
+    let mut expanding = Vec::new();
+    let mut ctx = inputs::InputExpansionContext {
+        typed: &typed,
+        machine,
+        model: None,
+        member_arena: &mut member_arena,
+        expanding: &mut expanding,
+    };
     assert_eq!(
         write_inputs
-            .input_type(
-                &typed,
-                machine,
-                write_only_ref,
-                subject,
-                0,
-                None,
-                None,
-                &mut member_arena,
-                &mut Vec::new(),
-            )
+            .input_type(&mut ctx, write_only_ref, subject)
             .unwrap_err()
             .reason,
         terminal_check_tables::RefusalReason::Violation
@@ -553,38 +542,28 @@ fn logical_arithmetic_policies_and_type_aliases_accept_valid_and_reject_invalid(
         );
         let mut inputs = Inputs::default();
         let mut members = Arena::new();
-        let subject = SymbolPath {
-            root: param_x,
-            members: HandleSpan::empty(),
+        let mut expanding = Vec::new();
+        let subject = inputs::InputSubject {
+            path: SymbolPath {
+                root: param_x,
+                members: HandleSpan::empty(),
+            },
+            origin: 0,
+            observed_through: None,
         };
-        assert_eq!(
-            inputs.input_type(
-                &typed,
-                machine,
-                valid,
-                subject,
-                0,
-                None,
-                None,
-                &mut members,
-                &mut Vec::new(),
-            ),
-            Ok(None)
-        );
+        let mut ctx = inputs::InputExpansionContext {
+            typed: &typed,
+            machine,
+            model: None,
+            member_arena: &mut members,
+            expanding: &mut expanding,
+        };
+        assert_eq!(inputs.input_type(&mut ctx, valid, subject), Ok(None));
         assert_eq!(inputs.leaves.len(), 1);
         assert_eq!(inputs.leaves[0].scalar, u32_scalar);
+        ctx.expanding.clear();
         assert_eq!(
-            inputs.add_domain_carrier(
-                &typed,
-                machine,
-                valid,
-                subject,
-                0,
-                None,
-                &mut members,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            ),
+            inputs.add_domain_carrier(&mut ctx, valid, subject, &mut Vec::new()),
             Ok(())
         );
     }
@@ -605,40 +584,33 @@ fn logical_arithmetic_policies_and_type_aliases_accept_valid_and_reject_invalid(
         );
         let mut inputs = Inputs::default();
         let mut members = Arena::new();
-        let subject = SymbolPath {
-            root: param_x,
-            members: HandleSpan::empty(),
+        let mut expanding = Vec::new();
+        let subject = inputs::InputSubject {
+            path: SymbolPath {
+                root: param_x,
+                members: HandleSpan::empty(),
+            },
+            origin: 0,
+            observed_through: None,
+        };
+        let mut ctx = inputs::InputExpansionContext {
+            typed: &typed,
+            machine,
+            model: None,
+            member_arena: &mut members,
+            expanding: &mut expanding,
         };
         assert_eq!(
             inputs
-                .input_type(
-                    &typed,
-                    machine,
-                    invalid,
-                    subject,
-                    0,
-                    None,
-                    None,
-                    &mut members,
-                    &mut Vec::new(),
-                )
+                .input_type(&mut ctx, invalid, subject)
                 .unwrap_err()
                 .reason,
             Violation
         );
+        ctx.expanding.clear();
         assert_eq!(
             inputs
-                .add_domain_carrier(
-                    &typed,
-                    machine,
-                    invalid,
-                    subject,
-                    0,
-                    None,
-                    &mut members,
-                    &mut Vec::new(),
-                    &mut Vec::new(),
-                )
+                .add_domain_carrier(&mut ctx, invalid, subject, &mut Vec::new())
                 .unwrap_err()
                 .reason,
             Violation
@@ -843,51 +815,35 @@ fn logical_reference_observations_unit_and_lifetime_records_follow_mutability() 
 
     // Domain carriers accept Unit and Exclusive references, and reject WriteOnly with Violation.
     let mut carrier_inputs = Inputs::default();
-    let subject = SymbolPath {
-        root: p_unit,
-        members: HandleSpan::empty(),
+    let mut expanding = Vec::new();
+    let subject = inputs::InputSubject {
+        path: SymbolPath {
+            root: p_unit,
+            members: HandleSpan::empty(),
+        },
+        origin: 0,
+        observed_through: None,
+    };
+    let mut ctx = inputs::InputExpansionContext {
+        typed: &typed,
+        machine,
+        model: None,
+        member_arena: &mut member_arena,
+        expanding: &mut expanding,
     };
     assert_eq!(
-        carrier_inputs.add_domain_carrier(
-            &typed,
-            machine,
-            unit_ref,
-            subject,
-            0,
-            None,
-            &mut member_arena,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        ),
+        carrier_inputs.add_domain_carrier(&mut ctx, unit_ref, subject, &mut Vec::new()),
         Ok(())
     );
+    ctx.expanding.clear();
     assert_eq!(
-        carrier_inputs.add_domain_carrier(
-            &typed,
-            machine,
-            mut_u32,
-            subject,
-            0,
-            None,
-            &mut member_arena,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        ),
+        carrier_inputs.add_domain_carrier(&mut ctx, mut_u32, subject, &mut Vec::new()),
         Ok(())
     );
+    ctx.expanding.clear();
     assert_eq!(
         carrier_inputs
-            .add_domain_carrier(
-                &typed,
-                machine,
-                write_u32,
-                subject,
-                0,
-                None,
-                &mut member_arena,
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
+            .add_domain_carrier(&mut ctx, write_u32, subject, &mut Vec::new())
             .unwrap_err()
             .reason,
         Violation

@@ -25,34 +25,52 @@ use terminal_check_tables::{
 use terminal_psi::{TerminalMachine, TerminalModule};
 use terminal_semantics::plain_affine::IndexSelector;
 
+/// Shared module, machine, storage, and table context for building obligation goals.
+pub(crate) struct GoalBuildContext<'a, 'b> {
+    pub(crate) module: &'b TerminalModule,
+    pub(crate) lowered: &'b TerminalMachine,
+    pub(crate) storage: &'b places::Storage<'a>,
+    pub(crate) references: &'b mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    pub(crate) id: MachineId,
+    pub(crate) tables: &'b MachineTables,
+    pub(crate) types: &'b IdTable<ValueId, ScalarType>,
+    pub(crate) ranking_bindings: &'b rankings::Bindings,
+}
+
+/// Shared machine facts, CFG, knowledge index, and proof-search activity for goal discharge.
+pub(crate) struct DecisionContext<'a, 'b, 'k> {
+    pub(crate) context: &'a PropositionContext,
+    pub(crate) graph: &'a Graph,
+    pub(crate) tables: &'a MachineTables,
+    pub(crate) knowledge: &'b mut KnowledgeIndex<'k>,
+    pub(crate) id: MachineId,
+    pub(crate) activity: &'b mut ProofSearchActivity,
+}
+
+/// One obligation goal to discharge at a program point, with its unreached-value set.
+pub(crate) struct ObligationTarget<'a> {
+    pub(crate) obligation: ObligationId,
+    pub(crate) point: ProgramPoint,
+    pub(crate) goal: Proposition,
+    pub(crate) unreached: &'a [ValueId],
+}
+
+/// Shared verified-arrival table slot and diagnostic policy for join-arrival discharge.
+pub(crate) struct ArrivalSlot<'a> {
+    pub(crate) verified_arrivals: &'a std::sync::Mutex<Vec<Option<VerifiedArrivalEvidence>>>,
+    pub(crate) slot: usize,
+    pub(crate) disposition: ArrivalDisposition,
+    pub(crate) diagnose: bool,
+}
+
 /// Builds the concrete proof goal for one obligation in this machine.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn goal<'a>(
-    module: &TerminalModule,
-    lowered: &TerminalMachine,
-    (storage, references): (
-        &places::Storage<'a>,
-        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
-    ),
-    id: MachineId,
+pub(crate) fn goal(
+    ctx: &mut GoalBuildContext<'_, '_>,
     obligation: ObligationId,
     kind: &ObligationKind,
-    tables: &MachineTables,
-    types: &IdTable<ValueId, ScalarType>,
-    ranking_bindings: &rankings::Bindings,
 ) -> Checked<Proposition> {
-    let goal = stated_goal(
-        module,
-        lowered,
-        (storage, references),
-        id,
-        obligation,
-        kind,
-        tables,
-        types,
-        ranking_bindings,
-    )?;
-    concrete(tables, id, Construct::Obligation(obligation), &goal)?;
+    let goal = stated_goal(ctx, obligation, kind)?;
+    concrete(ctx.tables, ctx.id, Construct::Obligation(obligation), &goal)?;
     Ok(goal)
 }
 
@@ -113,21 +131,30 @@ pub(crate) fn contract_covers_goal(clause: &Proposition, target: &Proposition) -
     false
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn stated_goal<'a>(
-    module: &TerminalModule,
-    lowered: &TerminalMachine,
-    (storage, references): (
-        &places::Storage<'a>,
-        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
-    ),
-    id: MachineId,
+pub(crate) fn stated_goal(
+    ctx: &mut GoalBuildContext<'_, '_>,
     obligation: ObligationId,
     kind: &ObligationKind,
-    tables: &MachineTables,
-    types: &IdTable<ValueId, ScalarType>,
-    ranking_bindings: &rankings::Bindings,
 ) -> Checked<Proposition> {
+    let GoalBuildContext {
+        module,
+        lowered,
+        storage,
+        references,
+        id,
+        tables,
+        types,
+        ranking_bindings,
+    } = ctx;
+    let (module, lowered, storage, id, tables, types, ranking_bindings) = (
+        *module,
+        *lowered,
+        *storage,
+        *id,
+        *tables,
+        *types,
+        *ranking_bindings,
+    );
     let concerns = Construct::Obligation(obligation);
     match *kind {
         ObligationKind::IntegerWidthPositive { parameter } => {
@@ -488,41 +515,36 @@ impl VerifiedArrivalEvidence {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn decide_indexed_with_arrivals(
-    context: &PropositionContext,
-    graph: &Graph,
-    tables: &MachineTables,
-    knowledge: &mut KnowledgeIndex<'_>,
-    id: MachineId,
-    obligation: ObligationId,
-    point: ProgramPoint,
-    goal: Proposition,
-    unreached: &[ValueId],
-    verified_arrivals: &std::sync::Mutex<Vec<Option<VerifiedArrivalEvidence>>>,
-    slot: usize,
-    disposition: ArrivalDisposition,
-    activity: &mut ProofSearchActivity,
+    ctx: &mut DecisionContext<'_, '_, '_>,
+    target: ObligationTarget<'_>,
+    arrival: ArrivalSlot<'_>,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
-    diagnose: bool,
 ) -> Checked<ArrivalOutcome> {
-    if goal == Proposition::Truth {
-        return decide_indexed(
-            context,
-            graph,
-            tables,
-            knowledge,
-            id,
-            obligation,
-            point,
-            goal,
-            unreached,
-            &[],
-            activity,
-            counterexamples,
-        )
-        .map(ArrivalOutcome::Evidence);
+    if target.goal == Proposition::Truth {
+        return decide_indexed(ctx, target, &[], counterexamples).map(ArrivalOutcome::Evidence);
     }
+    let DecisionContext {
+        context,
+        graph,
+        tables,
+        knowledge,
+        id,
+        activity,
+    } = ctx;
+    let (context, graph, tables, id) = (*context, *graph, *tables, *id);
+    let ObligationTarget {
+        obligation,
+        point,
+        goal,
+        unreached,
+    } = target;
+    let ArrivalSlot {
+        verified_arrivals,
+        slot,
+        disposition,
+        diagnose,
+    } = arrival;
     let lookup = |goal: &Proposition, hypotheses: &Hypotheses| -> Option<ArrivalOutcome> {
         let mut guard = verified_arrivals.lock().expect("verified arrivals");
         let cell = guard.get_mut(slot)?;
@@ -666,21 +688,27 @@ pub(crate) fn decide_indexed_with_arrivals(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn decide_indexed(
-    context: &PropositionContext,
-    graph: &Graph,
-    tables: &MachineTables,
-    knowledge: &mut KnowledgeIndex<'_>,
-    id: MachineId,
-    obligation: ObligationId,
-    point: ProgramPoint,
-    goal: Proposition,
-    unreached: &[ValueId],
+    ctx: &mut DecisionContext<'_, '_, '_>,
+    target: ObligationTarget<'_>,
     call_witnesses: &[prove::CallResultWitness],
-    activity: &mut ProofSearchActivity,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<Evidence> {
+    let DecisionContext {
+        context,
+        graph,
+        tables,
+        knowledge,
+        id,
+        activity,
+    } = ctx;
+    let (context, graph, tables, id) = (*context, *graph, *tables, *id);
+    let ObligationTarget {
+        obligation,
+        point,
+        goal,
+        unreached,
+    } = target;
     let concerns = Construct::Obligation(obligation);
     match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
@@ -755,9 +783,15 @@ pub(crate) fn decide_case_goal(
             ScalarTerm::value(*name, ScalarType::Boolean),
             ScalarTerm::Boolean(true),
         );
-        let proved = decide_storage_predicate(
-            context, graph, tables, knowledge, id, goal.at, goal.point, &statement, activity,
-        )?;
+        let mut decision = DecisionContext {
+            context,
+            graph,
+            tables,
+            knowledge,
+            id,
+            activity,
+        };
+        let proved = decide_storage_predicate(&mut decision, goal.at, goal.point, &statement)?;
         if !proved {
             return Ok(false);
         }
@@ -766,18 +800,21 @@ pub(crate) fn decide_case_goal(
 }
 
 /// Proves a storage relation with the kernel from facts available at `point`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn decide_storage_predicate(
-    context: &PropositionContext,
-    graph: &Graph,
-    tables: &MachineTables,
-    knowledge: &mut KnowledgeIndex<'_>,
-    id: MachineId,
+    ctx: &mut DecisionContext<'_, '_, '_>,
     at: Construct,
     point: ProgramPoint,
     statement: &Proposition,
-    activity: &mut ProofSearchActivity,
 ) -> Checked<bool> {
+    let DecisionContext {
+        context,
+        graph,
+        tables,
+        knowledge,
+        id,
+        activity,
+    } = ctx;
+    let (context, graph, tables, id) = (*context, *graph, *tables, *id);
     let accepted = |hypotheses: &Hypotheses, search_activity: &mut ProofSearchActivity| {
         prove::Prover::new(
             context,
@@ -837,24 +874,15 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
 }
 
 impl<'a, 'b> StorageIndexOracle<'a, 'b> {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn new(
-        context: &'a PropositionContext,
-        graph: &'a Graph,
-        tables: &'a MachineTables,
-        knowledge: &'b mut KnowledgeIndex<'a>,
-        machine: MachineId,
-        concerns: Construct,
-        activity: &'b mut ProofSearchActivity,
-    ) -> Self {
+    pub(super) fn new(ctx: DecisionContext<'a, 'b, 'a>, concerns: Construct) -> Self {
         Self {
-            context,
-            graph,
-            tables,
-            knowledge,
-            machine,
+            context: ctx.context,
+            graph: ctx.graph,
+            tables: ctx.tables,
+            knowledge: ctx.knowledge,
+            machine: ctx.id,
             concerns,
-            activity,
+            activity: ctx.activity,
             relations: arena::HandleKeyMap::default(),
             fixed_indices: arena::HandleKeyMap::default(),
         }
@@ -874,17 +902,17 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
             return Ok(recorded);
         }
         let result = match index_relation(self.tables, self.graph, relation, left, right)? {
-            Some(statement) => decide_storage_predicate(
-                self.context,
-                self.graph,
-                self.tables,
-                self.knowledge,
-                self.machine,
-                self.concerns,
-                point,
-                &statement,
-                self.activity,
-            )?,
+            Some(statement) => {
+                let mut ctx = DecisionContext {
+                    context: self.context,
+                    graph: self.graph,
+                    tables: self.tables,
+                    knowledge: self.knowledge,
+                    id: self.machine,
+                    activity: self.activity,
+                };
+                decide_storage_predicate(&mut ctx, self.concerns, point, &statement)?
+            }
             None => false,
         };
         self.relations.insert(key, result);
@@ -967,9 +995,15 @@ pub(super) fn index_proof(
         let Some(statement) = index_relation(tables, graph, relation, left, right)? else {
             return Ok(false);
         };
-        decide_storage_predicate(
-            context, graph, tables, knowledge, machine, concerns, point, &statement, activity,
-        )
+        let mut ctx = DecisionContext {
+            context,
+            graph,
+            tables,
+            knowledge,
+            id: machine,
+            activity,
+        };
+        decide_storage_predicate(&mut ctx, concerns, point, &statement)
     }
 }
 

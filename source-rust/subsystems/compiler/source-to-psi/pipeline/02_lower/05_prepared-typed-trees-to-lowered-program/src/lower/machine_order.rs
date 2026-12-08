@@ -196,11 +196,13 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     plan_then_apply_with_reusable_and_types(
-        module,
-        nominal_calls,
-        parallel,
-        carried,
-        dirty,
+        MachineOrderPass {
+            module,
+            nominal_calls,
+            parallel,
+            carried,
+            dirty,
+        },
         plan,
         reads,
         |machine, _, planned| apply(machine, planned),
@@ -226,20 +228,31 @@ pub(crate) enum ApplyOutcome {
     AffectsCallers,
 }
 
+/// Shared module, call metadata, and carried analysis state for a machine-order pass.
+pub(crate) struct MachineOrderPass<'a> {
+    pub(crate) module: &'a mut TerminalModule,
+    pub(crate) nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
+    pub(crate) parallel: bool,
+    pub(crate) carried: Option<ReusableModuleAnalyses>,
+    pub(crate) dirty: &'a [usize],
+}
+
 /// Speculatively plan every machine in one parallel pass against the starting
 /// module, then apply in topological order and re-plan only machines whose
 /// read set actually mutated with `ApplyOutcome::AffectsCallers`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    parallel: bool,
-    mut carried: Option<ReusableModuleAnalyses>,
-    dirty: &[usize],
+    pass: MachineOrderPass<'_>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    let MachineOrderPass {
+        module,
+        nominal_calls,
+        parallel,
+        mut carried,
+        dirty,
+    } = pass;
     let count = module.machines.len();
     let (advance, remaining_dirty): (Vec<Option<Plan>>, &[usize]) =
         if parallel && count >= 2 && worker_budget::current_workers() > 1 {
@@ -269,11 +282,14 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             ((0..count).map(|_| None).collect(), dirty)
         };
     plan_then_apply_from_advance_outcomes(
-        module,
-        nominal_calls,
+        MachineOrderPass {
+            module,
+            nominal_calls,
+            parallel,
+            carried,
+            dirty: remaining_dirty,
+        },
         advance,
-        carried,
-        remaining_dirty,
         plan,
         reads,
         |machine, _, planned| apply(machine, planned),
@@ -284,43 +300,24 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
 /// module, then apply in topological order and re-plan only machines whose
 /// read set actually mutated. Best for passes where mutations are rare (e.g.
 /// claim publication), avoiding dozens of wave barriers.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    parallel: bool,
-    carried: Option<ReusableModuleAnalyses>,
-    dirty: &[usize],
+    pass: MachineOrderPass<'_>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    plan_then_apply_speculative_outcomes(
-        module,
-        nominal_calls,
-        parallel,
-        carried,
-        dirty,
-        plan,
-        reads,
-        |machine, planned| {
-            Ok(if apply(machine, planned)? {
-                ApplyOutcome::AffectsCallers
-            } else {
-                ApplyOutcome::Unchanged
-            })
-        },
-    )
+    plan_then_apply_speculative_outcomes(pass, plan, reads, |machine, planned| {
+        Ok(if apply(machine, planned)? {
+            ApplyOutcome::AffectsCallers
+        } else {
+            ApplyOutcome::Unchanged
+        })
+    })
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    parallel: bool,
-    carried: Option<ReusableModuleAnalyses>,
-    dirty: &[usize],
+    pass: MachineOrderPass<'_>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     apply: impl FnMut(
@@ -329,27 +326,12 @@ pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
         Plan,
     ) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    plan_then_apply_filtered_with_reusable_and_types(
-        module,
-        nominal_calls,
-        parallel,
-        carried,
-        dirty,
-        |_| true,
-        plan,
-        reads,
-        apply,
-    )
+    plan_then_apply_filtered_with_reusable_and_types(pass, |_| true, plan, reads, apply)
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    parallel: bool,
-    mut carried: Option<ReusableModuleAnalyses>,
-    dirty: &[usize],
+    pass: MachineOrderPass<'_>,
     active: impl Fn(&TerminalMachine) -> bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
@@ -359,30 +341,12 @@ pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error
         Plan,
     ) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    let count = module.machines.len();
-    if parallel && count >= 2 && worker_budget::current_workers() > 1 {
-        return plan_then_apply_static_waves(
-            module,
-            nominal_calls,
-            carried.take(),
-            dirty,
-            active,
-            plan,
-            reads,
-            apply,
-        );
+    let count = pass.module.machines.len();
+    if pass.parallel && count >= 2 && worker_budget::current_workers() > 1 {
+        return plan_then_apply_static_waves(pass, active, plan, reads, apply);
     }
     let advance: Vec<Option<Plan>> = (0..count).map(|_| None).collect();
-    plan_then_apply_from_advance(
-        module,
-        nominal_calls,
-        advance,
-        carried,
-        dirty,
-        plan,
-        reads,
-        apply,
-    )
+    plan_then_apply_from_advance(pass, advance, plan, reads, apply)
 }
 
 /// Plan and apply machines in static callee-first topological waves so each
@@ -392,12 +356,8 @@ pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error
 /// call cycles) or returns `None` is deferred and finished after the static
 /// waves with exact staleness checks.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 fn plan_then_apply_static_waves<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
-    mut carried: Option<ReusableModuleAnalyses>,
-    initial_dirty: &[usize],
+    pass: MachineOrderPass<'_>,
     active: impl Fn(&TerminalMachine) -> bool,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
@@ -407,6 +367,13 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
         Plan,
     ) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    let MachineOrderPass {
+        module,
+        nominal_calls,
+        mut carried,
+        dirty: initial_dirty,
+        ..
+    } = pass;
     let count = module.machines.len();
     let is_active: Vec<bool> = module.machines.iter().map(active).collect();
     if !is_active.iter().any(|&flag| flag) {
@@ -705,13 +672,9 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    pass: MachineOrderPass<'_>,
     advance: Vec<Option<Plan>>,
-    carried: Option<ReusableModuleAnalyses>,
-    initial_dirty: &[usize],
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(
@@ -720,31 +683,18 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         Plan,
     ) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    plan_then_apply_from_advance_outcomes(
-        module,
-        nominal_calls,
-        advance,
-        carried,
-        initial_dirty,
-        plan,
-        reads,
-        |machine, types, planned| {
-            Ok(if apply(machine, types, planned)? {
-                ApplyOutcome::AffectsCallers
-            } else {
-                ApplyOutcome::Unchanged
-            })
-        },
-    )
+    plan_then_apply_from_advance_outcomes(pass, advance, plan, reads, |machine, types, planned| {
+        Ok(if apply(machine, types, planned)? {
+            ApplyOutcome::AffectsCallers
+        } else {
+            ApplyOutcome::Unchanged
+        })
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
-    module: &mut TerminalModule,
-    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    pass: MachineOrderPass<'_>,
     mut advance: Vec<Option<Plan>>,
-    mut carried: Option<ReusableModuleAnalyses>,
-    initial_dirty: &[usize],
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(
@@ -753,6 +703,13 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         Plan,
     ) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    let MachineOrderPass {
+        module,
+        nominal_calls,
+        mut carried,
+        dirty: initial_dirty,
+        ..
+    } = pass;
     let count = module.machines.len();
     // When every machine has an advance plan with a known read set, apply in
     // callees-first topological waves: a machine waits until all of its callees
@@ -1056,11 +1013,13 @@ mod outcome_tests {
             module.machines.push(empty_machine(2));
             let caller_plans = AtomicUsize::new(0);
             let (_, dirty) = plan_then_apply_speculative_outcomes(
-                &mut module,
-                &[],
-                parallel,
-                None,
-                &[],
+                MachineOrderPass {
+                    module: &mut module,
+                    nominal_calls: &[],
+                    parallel,
+                    carried: None,
+                    dirty: &[],
+                },
                 |_walks, machine| {
                     if machine.id == caller_id {
                         caller_plans.fetch_add(1, Ordering::Relaxed);
@@ -1102,11 +1061,13 @@ mod outcome_tests {
             module.machines.push(empty_machine(2));
             let caller_plans = AtomicUsize::new(0);
             let (_, dirty) = plan_then_apply_speculative_outcomes(
-                &mut module,
-                &[],
-                parallel,
-                None,
-                &[],
+                MachineOrderPass {
+                    module: &mut module,
+                    nominal_calls: &[],
+                    parallel,
+                    carried: None,
+                    dirty: &[],
+                },
                 |_walks, machine| {
                     if machine.id == caller_id {
                         caller_plans.fetch_add(1, Ordering::Relaxed);

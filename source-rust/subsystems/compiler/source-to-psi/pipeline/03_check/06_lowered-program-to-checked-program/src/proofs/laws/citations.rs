@@ -297,16 +297,14 @@ impl Cited<'_> {
                     // of budget before it runs out of rewrites. Each search
                     // has a budget of its own, so that one cannot starve the
                     // premises after it.
-                    match prove_licensed(
-                        self.arena,
-                        self.context,
-                        self.definitions,
-                        goal,
-                        &evidence,
-                        self.licenses,
-                        SEARCH_STEPS,
-                        &mut Budget::new(SEARCH_COMPUTING),
-                    ) {
+                    let mut budget = Budget::new(SEARCH_COMPUTING);
+                    let mut env = crate::equality::EqualitySearchEnv {
+                        arena: self.arena,
+                        context: self.context,
+                        definitions: self.definitions,
+                        conversion: &mut budget,
+                    };
+                    match prove_licensed(&mut env, goal, &evidence, self.licenses, SEARCH_STEPS) {
                         Ok(proof) => proofs.push(proof),
                         Err(SearchError::NoProof) => break,
                         Err(SearchError::Budget(limit)) => {

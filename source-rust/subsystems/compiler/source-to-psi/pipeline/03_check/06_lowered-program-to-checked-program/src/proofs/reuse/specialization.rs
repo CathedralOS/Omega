@@ -248,17 +248,19 @@ pub fn reverify_specialization(
         {
             continue;
         }
-        let verdict = crate::goal(
-            module,
-            lowered,
-            (&storage, &mut references),
-            specialization,
-            obligation,
-            &row.kind,
-            tables,
-            &prepared.types,
-            &prepared.ranking_bindings,
-        )
+        let verdict = {
+            let mut goal_ctx = crate::discharge::GoalBuildContext {
+                module,
+                lowered,
+                storage: &storage,
+                references: &mut references,
+                id: specialization,
+                tables,
+                types: &prepared.types,
+                ranking_bindings: &prepared.ranking_bindings,
+            };
+            crate::goal(&mut goal_ctx, obligation, &row.kind)
+        }
         .and_then(|goal| {
             carry.certify(
                 &prepared.context,
