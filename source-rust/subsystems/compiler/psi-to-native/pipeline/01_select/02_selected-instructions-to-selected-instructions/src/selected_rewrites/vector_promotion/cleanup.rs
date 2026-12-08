@@ -1119,34 +1119,60 @@ pub(super) fn fold_boolean_branches(
         false
     };
 
+    let keys = environment.selected_keys();
+    let cond_branch_row = environment.constraint(keys.conditional_branch);
+
     for block in &mut function.blocks {
         while matches!(
             block.terminator,
             SelectedTerminator::ConditionalBranch { .. }
-        ) && block.instructions.len() >= 3
-        {
+        ) {
             let n = block.instructions.len();
-            let cmp_final = &block.instructions[n - 1];
-            let mut true_is_when_zero = match cmp_final.kind {
-                SelectedInstructionKind::CompareI64Zero if cmp_final.operands.len() == 1 => false,
-                SelectedInstructionKind::CompareI64Immediate { immediate }
-                    if cmp_final.operands.len() == 1
-                        && matches!(
-                            immediate,
-                            IntegerValue::Unsigned(1) | IntegerValue::Signed(1)
-                        ) =>
-                {
-                    true
-                }
-                _ => break,
-            };
-            if !cmp_final.provenance.edges.is_empty()
-                || !cmp_final.provenance.obligations.is_empty()
-            {
-                break;
-            }
-            let mut cur_vreg = cmp_final.operands[0].virtual_register;
-            let mut cursor = n - 1;
+            let (mut true_is_when_zero, mut cur_vreg, mut cursor, from_branch_if_zero) =
+                match &block.terminator {
+                    SelectedTerminator::ConditionalBranch { instruction, .. }
+                        if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
+                            && instruction.operands.len() == 1
+                            && instruction.operands[0].access == RegisterOperandAccess::Use
+                            && instruction.operands[0].fixed_view.is_none()
+                            && instruction.operands[0].tied_to.is_none()
+                            && cond_branch_row.is_some()
+                            && n >= 2 =>
+                    {
+                        (false, instruction.operands[0].virtual_register, n, true)
+                    }
+                    SelectedTerminator::ConditionalBranch { instruction, .. }
+                        if instruction.kind
+                            == SelectedInstructionKind::ConditionalBranchNonZero
+                            && n >= 3 =>
+                    {
+                        let cmp_final = &block.instructions[n - 1];
+                        let tiwz = match cmp_final.kind {
+                            SelectedInstructionKind::CompareI64Zero
+                                if cmp_final.operands.len() == 1 =>
+                            {
+                                false
+                            }
+                            SelectedInstructionKind::CompareI64Immediate { immediate }
+                                if cmp_final.operands.len() == 1
+                                    && matches!(
+                                        immediate,
+                                        IntegerValue::Unsigned(1) | IntegerValue::Signed(1)
+                                    ) =>
+                            {
+                                true
+                            }
+                            _ => break,
+                        };
+                        if !cmp_final.provenance.edges.is_empty()
+                            || !cmp_final.provenance.obligations.is_empty()
+                        {
+                            break;
+                        }
+                        (tiwz, cmp_final.operands[0].virtual_register, n - 1, false)
+                    }
+                    _ => break,
+                };
 
             // Absorb any trailing `BooleanNot` pairs `[CompareI64Zero(prev), MaterializeBooleanEqual(cur)]`
             // only when another `[Compare, MaterializeBoolean]` feeds `prev`.
@@ -1334,6 +1360,15 @@ pub(super) fn fold_boolean_branches(
             else {
                 unreachable!()
             };
+            if from_branch_if_zero {
+                let cb_row = cond_branch_row.expect("checked above");
+                instruction.kind = SelectedInstructionKind::ConditionalBranchNonZero;
+                instruction.constraint = keys.conditional_branch;
+                instruction.operands.clear();
+                instruction.implicit_uses = cb_row.implicit_uses.clone();
+                instruction.implicit_defs = cb_row.implicit_defs.clone();
+                instruction.clobbers = cb_row.clobbers.clone();
+            }
             let invert_branch = match plan {
                 BooleanBranchFoldPlan::KeepEqual { invert_branch } => invert_branch,
                 BooleanBranchFoldPlan::LessThan {
