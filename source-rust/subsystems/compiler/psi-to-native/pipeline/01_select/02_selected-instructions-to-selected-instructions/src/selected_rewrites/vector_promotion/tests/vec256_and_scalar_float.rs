@@ -3618,3 +3618,209 @@ fn flushes_pending_vec_write_before_narrow_load_stored_to_packed_loaded_slot() {
         );
     }
 }
+
+#[test]
+fn flushes_pending_vec_write_before_narrow_load_passed_directly_to_call() {
+    use selected_instructions::SelectedCallTarget;
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let load128_key = keys.packed_load_128.expect("packed_load_128");
+        let store128_key = keys.packed_store_128.expect("packed_store_128");
+        let load16_key = keys.load16.unwrap();
+        let call_key = keys.call_unit[1];
+        let ret_key = keys.return_unit;
+
+        let frame_row = env.constraint(frame_key).unwrap();
+        let load128_row = env.constraint(load128_key).unwrap();
+        let store128_row = env.constraint(store128_key).unwrap();
+        let load16_row = env.constraint(load16_key).unwrap();
+        let call_row = env.constraint(call_key).unwrap();
+
+        let gpr_class = load16_row.operands[1].class;
+        let vec_class = load128_row.operands[1].class;
+        let slot = LocalStorageSlotId::Structural {
+            operation: OperationId::new(1).unwrap(),
+            place: PlaceId::new(1).unwrap(),
+        };
+
+        let in_ptr = VirtualRegisterId(0);
+        let p_slot = VirtualRegisterId(1);
+        let v_in = VirtualRegisterId(2);
+        let field = VirtualRegisterId(3);
+
+        let vregs = vec![
+            VirtualRegister {
+                id: in_ptr,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: p_slot,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_in,
+                scalar_type: packed_vector_scalar_type(),
+                class: vec_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: field,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  constraint: register_model::RegisterConstraintKey,
+                  row: &RegisterInstructionConstraint,
+                  ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: make_operands(row, ops),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // Deferred PackedStore128 into `slot`, followed by Load16 at offset +4
+        // passed straight to a call. The call consumes `field`, so the pending
+        // vector store must flush BEFORE `Load16` rather than waiting until the
+        // call boundary.
+        let insts = vec![
+            mk(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[p_slot],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[in_ptr, v_in],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[p_slot, v_in],
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::Load16 { byte_offset: 4 },
+                load16_key,
+                load16_row,
+                &[p_slot, field],
+            ),
+            mk(
+                4,
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+                },
+                call_key,
+                call_row,
+                &[field],
+            ),
+        ];
+
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            vregs,
+            insts,
+            SelectedInstructionId(5),
+            ret_key,
+        );
+
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let out_insts = &func.blocks[0].instructions;
+        let slot_ptrs: HashSet<VirtualRegisterId> = out_insts
+            .iter()
+            .filter_map(|i| match i.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } if s == slot => Some(i.operands[0].virtual_register),
+                _ => None,
+            })
+            .collect();
+        let flush_idx = out_insts
+            .iter()
+            .position(|i| match i.kind {
+                SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } => s == slot,
+                SelectedInstructionKind::PackedStore128 { .. } => {
+                    slot_ptrs.contains(&i.operands[0].virtual_register)
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "target {target:?}: expected pending PackedStore128 to slot to flush before Load16: {out_insts:?}"
+                )
+            });
+        let load16_idx = out_insts
+            .iter()
+            .position(|i| match i.kind {
+                SelectedInstructionKind::Load16Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } => s == slot,
+                SelectedInstructionKind::Load16 { .. } => {
+                    slot_ptrs.contains(&i.operands[0].virtual_register)
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| {
+                panic!("target {target:?}: expected Load16 from slot: {out_insts:?}")
+            });
+        assert!(
+            flush_idx < load16_idx,
+            "target {target:?}: flush of slot (idx {flush_idx}) must precede Load16 (idx {load16_idx}): {out_insts:?}"
+        );
+    }
+}
