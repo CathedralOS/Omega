@@ -203,20 +203,30 @@ public machine prepare_body_spec(
         let ty: |pir|::TypeId = tys.expr_types[idx];
         let sym: |pir|::SymbolId = syms.expr_syms[idx];
         let set_ok: bool = |pir|::body_prepared_set_expr(prep, eid, ty, sym);
-        match node.kind == |ing|::AST_EXPR_INT {
+        let const_ok: bool = match node.kind == |ing|::AST_EXPR_INT {
             true -> {
                 let cv: |mcor|::ConstEvalRes = parse_int_lit_u64(src, sp.start_byte as u64, sp.len as u64);
                 match cv.ok {
-                    true -> { _ = |pir|::body_prepared_push_const(prep, eid, cv.val); },
-                    _ -> {}
-                };
+                    true -> {
+                        _ = |pir|::body_prepared_push_const(prep, eid, cv.val);
+                        true
+                    },
+                    _ -> false
+                }
             },
             _ -> match node.kind == |ing|::AST_EXPR_BOOL {
-                true -> { _ = |pir|::body_prepared_push_const(prep, eid, node.b as u64); },
-                _ -> {}
+                true -> {
+                    _ = |pir|::body_prepared_push_const(prep, eid, node.b as u64);
+                    true
+                },
+                _ -> true
             }
         };
-        let n_prep: u32 = match set_ok && ty.raw > 0 && prepared < 4294967295u32 { true -> prepared + 1, _ -> prepared };
+        match !set_ok || ty.raw == 0 || !const_ok {
+            true -> { prep.ok = false; },
+            _ -> {}
+        };
+        let n_prep: u32 = match set_ok && ty.raw > 0 && const_ok && prepared < 4294967295u32 { true -> prepared + 1, _ -> prepared };
         walk(src, ast, syms, tys, spec, prep, i + 1, n_prep)
     }
 }

@@ -12,6 +12,7 @@ public const ANALYZE_ERR_INPUT: u8           = 1;
 public const ANALYZE_ERR_UNRESOLVED_TYPE: u8 = 2;
 public const ANALYZE_ERR_SPEC_FAILED: u8     = 3;
 public const ANALYZE_ERR_LOWER_FAILED: u8    = 4;
+public const ANALYZE_ERR_TYPE_MISMATCH: u8   = 5;
 
 public data TypedBodySummary [copy] {
     ok: bool;
