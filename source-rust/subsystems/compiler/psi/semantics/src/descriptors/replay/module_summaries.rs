@@ -13,6 +13,7 @@
 //! An entry holds its summary behind an `Arc`, so a replay that adopts it
 //! takes another reference rather than copying the summary.
 
+use super::StorageWriteTarget;
 use super::engine::Summary;
 use crate::descriptors::descriptor_results::{DescriptorPosition, DescriptorSlotKind};
 use crate::module_analyses::{DescriptorRowView, RowFamilyIdentity};
@@ -39,6 +40,7 @@ pub(crate) struct ReusableSummaries {
     dynamic: Vec<MachineId>,
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
+    precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
 }
 
 pub struct ModuleSummaries<'m> {
@@ -53,6 +55,9 @@ pub struct ModuleSummaries<'m> {
     dynamic: Vec<MachineId>,
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<[DescriptorPosition]>>>>,
+    /// Completed acyclic transitive write frames (`prepare_precise_write_frame`),
+    /// shared across every caller's analysis instead of recomputed per machine.
+    precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,
 }
 
 pub(crate) struct PublishedSummary {
@@ -91,6 +96,7 @@ impl<'m> ModuleSummaries<'m> {
         machines.dedup();
         let published = machines.iter().map(|_| OnceLock::new()).collect();
         let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
+        let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
         Self {
             types,
             nominal_calls,
@@ -99,6 +105,7 @@ impl<'m> ModuleSummaries<'m> {
             dynamic,
             published,
             validated_graphs,
+            precise_write_frames,
         }
     }
 
@@ -119,6 +126,7 @@ impl<'m> ModuleSummaries<'m> {
             dynamic: self.dynamic,
             published: self.published,
             validated_graphs: self.validated_graphs,
+            precise_write_frames: self.precise_write_frames,
         }
     }
 
@@ -173,6 +181,12 @@ impl<'m> ModuleSummaries<'m> {
                         carried.validated_graphs[rank] = OnceLock::new();
                     }
                 }
+                // Precise write frames depend transitively on direct callees,
+                // which may differ from state-replay callees, so drop them on
+                // any module mutation.
+                for slot in &mut carried.precise_write_frames {
+                    *slot = OnceLock::new();
+                }
             }
         }
         Self {
@@ -183,6 +197,7 @@ impl<'m> ModuleSummaries<'m> {
             dynamic: carried.dynamic,
             published: carried.published,
             validated_graphs: carried.validated_graphs,
+            precise_write_frames: carried.precise_write_frames,
         }
     }
 
@@ -241,6 +256,29 @@ impl<'m> ModuleSummaries<'m> {
     pub(crate) fn publish(&self, machine: MachineId, entry: PublishedSummary) {
         if let Some(slot) = self.rank(machine).and_then(|rank| self.published.get(rank)) {
             let _ = slot.set(entry);
+        }
+    }
+
+    pub(crate) fn precise_write_frame(
+        &self,
+        machine: MachineId,
+    ) -> Option<Arc<Option<Vec<StorageWriteTarget>>>> {
+        self.precise_write_frames
+            .get(self.rank(machine)?)?
+            .get()
+            .cloned()
+    }
+
+    pub(crate) fn publish_precise_write_frame(
+        &self,
+        machine: MachineId,
+        writes: Arc<Option<Vec<StorageWriteTarget>>>,
+    ) {
+        if let Some(slot) = self
+            .rank(machine)
+            .and_then(|rank| self.precise_write_frames.get(rank))
+        {
+            let _ = slot.set(writes);
         }
     }
 

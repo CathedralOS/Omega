@@ -673,16 +673,31 @@ impl<'a> Replay<'a> {
     /// Prepare `identity`'s internal transitive write frame on demand, first
     /// preparing any direct callees in the same module so case-payload write
     /// paths stay precise across helper chains. A recursive cycle sees the
-    /// conservative `None` sentinel installed before descending.
+    /// conservative `None` sentinel installed before descending. Acyclic
+    /// results are shared in `ModuleSummaries` so other callers reuse them
+    /// instead of recomputing the transitive call graph per machine.
     pub(crate) fn prepare_precise_write_frame(
         &mut self,
         identity: MachineId,
     ) -> Result<(), &'static str> {
+        let mut active = Vec::new();
+        self.prepare_precise_write_frame_inner(identity, &mut active)?;
+        Ok(())
+    }
+
+    fn prepare_precise_write_frame_inner(
+        &mut self,
+        identity: MachineId,
+        active: &mut Vec<MachineId>,
+    ) -> Result<bool, &'static str> {
+        if active.contains(&identity) {
+            return Ok(true);
+        }
         let Some(machine) = self.machine(identity) else {
-            return Ok(());
+            return Ok(false);
         };
         if self.summary(identity, 0).is_none() {
-            return Ok(());
+            return Ok(false);
         }
         if self
             .summaries
@@ -690,7 +705,25 @@ impl<'a> Replay<'a> {
             .and_then(Option::as_ref)
             .is_some_and(|summary| summary.storage_frame.writes.is_some())
         {
-            return Ok(());
+            // A local-only frame not present in `shared` may have observed a
+            // cycle sentinel earlier in this analysis or come from a non-precise
+            // preparation, so treat it conservatively as cycle-dependent.
+            return Ok(self
+                .shared
+                .is_some_and(|shared| shared.precise_write_frame(identity).is_none()));
+        }
+        if let Some(cached) = self
+            .shared
+            .and_then(|shared| shared.precise_write_frame(identity))
+        {
+            self.summaries
+                .get_mut(&identity)
+                .and_then(Option::as_mut)
+                .map(Arc::make_mut)
+                .ok_or("write frame has no prepared body summary")?
+                .storage_frame
+                .writes = Some(cached);
+            return Ok(false);
         }
         let mut callees = Vec::new();
         for calls in machine.calls.values().flatten() {
@@ -726,18 +759,24 @@ impl<'a> Replay<'a> {
         // A recursive dependency sees an unknown frame. It cannot turn
         // incomplete inference into an empty set of writes.
         summary.storage_frame.writes = Some(Arc::new(None));
+        active.push(identity);
+        let mut saw_cycle = false;
         for callee in callees {
-            self.prepare_precise_write_frame(callee)?;
+            saw_cycle |= self.prepare_precise_write_frame_inner(callee, active)?;
         }
-        let writes = self.infer_write_frame(identity)?;
+        active.pop();
+        let writes = Arc::new(self.infer_write_frame(identity)?);
         self.summaries
             .get_mut(&identity)
             .and_then(Option::as_mut)
             .map(Arc::make_mut)
             .ok_or("write frame body summary disappeared")?
             .storage_frame
-            .writes = Some(Arc::new(writes));
-        Ok(())
+            .writes = Some(Arc::clone(&writes));
+        if !saw_cycle && let Some(shared) = self.shared {
+            shared.publish_precise_write_frame(identity, writes);
+        }
+        Ok(saw_cycle)
     }
 
     pub(crate) fn prepare_access_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {

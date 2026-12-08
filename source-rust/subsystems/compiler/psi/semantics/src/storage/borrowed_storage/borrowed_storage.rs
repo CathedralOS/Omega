@@ -397,10 +397,10 @@ pub fn precise_call_write_regions(
     {
         return call_write_regions(module, caller, operation);
     }
-    let Some(targets) = analysis
+    let targets = analysis
         .precise_write_frame(callee.id)
-        .map_err(str::to_owned)?
-    else {
+        .map_err(str::to_owned)?;
+    let Some(targets) = targets.as_deref().and_then(Option::as_deref) else {
         return call_write_regions(module, caller, operation);
     };
     let has_case_write = targets.iter().any(|target| {
@@ -427,7 +427,7 @@ pub fn precise_call_write_regions(
                 let Some(parameter) = callee
                     .parameters
                     .iter()
-                    .position(|parameter| parameter.id == formal)
+                    .position(|parameter| parameter.id == *formal)
                 else {
                     return call_write_regions(module, caller, operation);
                 };
