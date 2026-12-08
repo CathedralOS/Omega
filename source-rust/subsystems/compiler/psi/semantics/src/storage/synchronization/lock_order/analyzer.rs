@@ -232,6 +232,7 @@ pub(super) struct GuardBinding {
 
 pub(super) struct Analyzer<'m, 'b, B> {
     module: &'m TerminalModule,
+    type_index: crate::descriptor_lifetimes::StructuralTypeIndex<'m>,
     boundary: &'b B,
     spins: Summaries,
     completed: Facts<(MachineId, MaskState), Option<BodyAnalysis>>,
@@ -268,6 +269,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         }
         Self {
             module,
+            type_index: crate::descriptor_lifetimes::StructuralTypeIndex::new(
+                &module.types.structural_types,
+            ),
             boundary,
             spins: Summaries::default(),
             completed: Facts::default(),
@@ -1172,7 +1176,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         if let Some(field_id) = field
                             && let Some(root_ty) = machine.structural_place_type(*destination)
                             && let Some(decl) = crate::projected_field_declaration(
-                                self.module.types.structural_types.iter(),
+                                &self.type_index,
                                 root_ty,
                                 path,
                                 *field_id,
@@ -1239,7 +1243,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             if let Some(field_id) = field
                                 && let Some(root_ty) = machine.structural_place_type(*source)
                                 && let Some(decl) = crate::projected_field_declaration(
-                                    self.module.types.structural_types.iter(),
+                                    &self.type_index,
                                     root_ty,
                                     path,
                                     *field_id,

@@ -93,8 +93,10 @@ impl MachineScalarValueTypes {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn terminal_postconditions(
     module: &terminal_psi::TerminalModule,
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
     scalar_expressions: &super::payload_predicates::TerminalScalarExpressions<'_>,
@@ -190,11 +192,7 @@ pub(crate) fn terminal_postconditions(
         .enumerate()
     {
         let root_type = machine.structural_place_type(actual.place)?;
-        let selected = runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            root_type,
-            &actual.path,
-        );
+        let selected = runtime_structural_path_tip(types, root_type, &actual.path);
         if actual.access != formal.access
             || (!selected.is_some_and(|selected| {
                 selected.id == formal.structural_type
@@ -212,7 +210,7 @@ pub(crate) fn terminal_postconditions(
                         formal.structural_type,
                     )
             }) && crate::borrowed_primitive_projection_declaration(
-                module.types.structural_types.iter(),
+                types,
                 root_type,
                 &actual.path,
                 Some(formal.structural_type),
@@ -223,13 +221,9 @@ pub(crate) fn terminal_postconditions(
         if actual.access == StructuralAccess::Owned {
             continue;
         }
-        if let Some(location) = crate::descriptors::descriptor_lifetimes::descriptor_location(
-            &module.types.structural_types,
-            actual.place,
-            root_type,
-            &actual.path,
-            None,
-        ) {
+        if let Some(location) =
+            types.descriptor_location(actual.place, root_type, &actual.path, None)
+        {
             storage.push((formal.place, formal.structural_type, location));
         }
     }
@@ -309,21 +303,11 @@ pub(crate) fn terminal_postconditions(
             else {
                 continue;
             };
-            let Some(selected) =
-                crate::descriptors::descriptor_lifetimes::canonical_descriptor_location(
-                    &module.types.structural_types,
-                    root,
-                    *carrier,
-                    path,
-                )
-            else {
+            let Some(selected) = types.canonical_descriptor_location(root, *carrier, path) else {
                 continue;
             };
-            if super::payload_predicates::observation_type(
-                &module.types.structural_types,
-                *carrier,
-                &selected.path,
-            ) != Some(value.scalar_type())
+            if super::payload_predicates::observation_type_indexed(types, *carrier, &selected.path)
+                != Some(value.scalar_type())
             {
                 continue;
             }

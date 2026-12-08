@@ -25,8 +25,8 @@ use terminal_psi::{
 
 use crate::descriptor_lifetimes::{
     DescriptorFlowStep, DescriptorLifetime, DescriptorLocation, DescriptorPosition,
-    FlowPredecessors, descriptor_entry_lifetime_indexed, descriptor_location,
-    descriptor_location_lifetime_indexed, descriptor_path, descriptor_successor_lifetime_indexed,
+    FlowPredecessors, StructuralTypeIndex, descriptor_entry_lifetime_indexed,
+    descriptor_location_lifetime_indexed, descriptor_successor_lifetime_indexed,
 };
 use crate::descriptor_results::DescriptorSlotKind;
 use crate::descriptors::row_source::DescriptorRowSource;
@@ -123,17 +123,16 @@ fn descriptor_shape_access(shape: &StructuralTypeShape) -> Option<StructuralAcce
 }
 
 fn slot_access(
-    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
     root_type: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> StructuralAccess {
-    let types = &module.types.structural_types;
-    if let Some(tip) = crate::runtime_structural_path_tip(types.iter(), root_type, path)
+    if let Some(tip) = crate::runtime_structural_path_tip(types, root_type, path)
         && let Some(access) = descriptor_shape_access(&tip.shape)
     {
         return access;
     }
-    if let Some(field) = crate::runtime_structural_field(types.iter(), root_type, path)
+    if let Some(field) = crate::runtime_structural_field(types, root_type, path)
         && let Some(
             ByteSequenceCarrier::BorrowedView { access }
             | ByteSequenceCarrier::BoundedView { access, .. },
@@ -145,13 +144,13 @@ fn slot_access(
 }
 
 fn formation_source_and_access(
-    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
     operation: &Operation,
     result_type: StructuralTypeId,
 ) -> Option<(StructuralArgument, StructuralAccess)> {
     let result_access = || {
-        module
-            .structural_type(result_type)
+        types
+            .find(result_type)
             .and_then(|ty| descriptor_shape_access(&ty.shape))
     };
     match &operation.kind {
@@ -186,12 +185,11 @@ fn formation_source_and_access(
 /// an incoming borrowed signature parameter, or a descriptor carrier whose
 /// parent loan(s) live in descriptor flow.
 fn classify_argument(
-    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     byte_literals: &[PlaceId],
     source: &StructuralArgument,
 ) -> Option<ArgumentOrigin> {
-    let types = &module.types.structural_types;
     let root_ty = machine.structural_place_type(source.place)?;
 
     // 1. Any explicit `Referent` segment crosses a reference descriptor slot.
@@ -201,8 +199,8 @@ fn classify_argument(
         .rposition(|segment| matches!(segment, StructuralPathSegment::Referent))
     {
         let prefix = &source.path[..last_ref];
-        let parent_loc = descriptor_location(types, source.place, root_ty, prefix, None)?;
-        let source_access = slot_access(module, root_ty, prefix);
+        let parent_loc = types.descriptor_location(source.place, root_ty, prefix, None)?;
+        let source_access = slot_access(types, root_ty, prefix);
         return Some(ArgumentOrigin::Carrier {
             parent_loc,
             source_access,
@@ -222,11 +220,11 @@ fn classify_argument(
             continue;
         }
         let prefix = &source.path[..idx];
-        let Some(tip) = crate::runtime_structural_path_tip(types.iter(), root_ty, prefix) else {
+        let Some(tip) = crate::runtime_structural_path_tip(types, root_ty, prefix) else {
             continue;
         };
         if tip.shape.is_view_descriptor() {
-            let parent_loc = descriptor_location(types, source.place, root_ty, prefix, None)?;
+            let parent_loc = types.descriptor_location(source.place, root_ty, prefix, None)?;
             let source_access =
                 descriptor_shape_access(&tip.shape).unwrap_or(StructuralAccess::SharedBorrow);
             return Some(ArgumentOrigin::Carrier {
@@ -238,25 +236,25 @@ fn classify_argument(
 
     // 3. The tip itself is a reference or borrowed view descriptor (e.g.
     //    subslice, mutability upgrade, or forwarding a view/reference).
-    if let Some(tip) = crate::runtime_structural_path_tip(types.iter(), root_ty, &source.path)
+    if let Some(tip) = crate::runtime_structural_path_tip(types, root_ty, &source.path)
         && let Some(source_access) = descriptor_shape_access(&tip.shape)
     {
         if source.path.is_empty() && byte_literals.binary_search(&source.place).is_ok() {
             return Some(ArgumentOrigin::DirectOwner(source.place));
         }
-        let parent_loc = descriptor_location(types, source.place, root_ty, &source.path, None)?;
+        let parent_loc = types.descriptor_location(source.place, root_ty, &source.path, None)?;
         return Some(ArgumentOrigin::Carrier {
             parent_loc,
             source_access,
         });
     }
-    if let Some(field) = crate::runtime_structural_field(types.iter(), root_ty, &source.path)
+    if let Some(field) = crate::runtime_structural_field(types, root_ty, &source.path)
         && let Some(
             ByteSequenceCarrier::BorrowedView { access }
             | ByteSequenceCarrier::BoundedView { access, .. },
         ) = field.field_type.byte_sequence_carrier()
     {
-        let parent_loc = descriptor_location(types, source.place, root_ty, &source.path, None)?;
+        let parent_loc = types.descriptor_location(source.place, root_ty, &source.path, None)?;
         return Some(ArgumentOrigin::Carrier {
             parent_loc,
             source_access: access.unwrap_or(StructuralAccess::SharedBorrow),
@@ -336,7 +334,7 @@ impl LoanGraph {
             };
         let preds = flow.as_deref().map(FlowPredecessors::new);
         let entry_at = (machine.entry, 0u32);
-        let types = &module.types.structural_types;
+        let types = rows.type_index();
 
         let mut births = Vec::new();
         let mut incoming_whole = Vec::new();
@@ -363,29 +361,22 @@ impl LoanGraph {
                 });
                 incoming_whole.push((param.place, idx));
             }
-            if contains_borrows(module, param.structural_type)
-                && let Some(inventory) = match analyses {
-                    Some(analyses) => DescriptorSlotKind::BorrowedStorage.inventory_indexed(
-                        analyses.types(),
-                        param.place,
-                        param.structural_type,
-                    ),
-                    None => DescriptorSlotKind::BorrowedStorage.inventory(
-                        types,
-                        param.place,
-                        param.structural_type,
-                    ),
-                }
+            if contains_borrows(types, param.structural_type)
+                && let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory_indexed(
+                    types,
+                    param.place,
+                    param.structural_type,
+                )
             {
                 for slot in inventory.slots {
                     if slot.path.is_empty() && param.access != StructuralAccess::Owned {
                         continue;
                     }
-                    let Some(leaf_path) = descriptor_path(types, param.structural_type, &slot.path)
+                    let Some(leaf_path) = types.descriptor_path(param.structural_type, &slot.path)
                     else {
                         continue;
                     };
-                    let access = slot_access(module, param.structural_type, &leaf_path);
+                    let access = slot_access(types, param.structural_type, &leaf_path);
                     let lifetime = match (flow.as_deref(), preds.as_ref()) {
                         (Some(steps), Some(preds)) => {
                             descriptor_entry_lifetime_indexed(steps, preds, None, entry_at, &slot)
@@ -417,7 +408,7 @@ impl LoanGraph {
                         continue;
                     };
                     if let Some((source, formed_access)) =
-                        formation_source_and_access(module, operation, result.structural_type)
+                        formation_source_and_access(types, operation, result.structural_type)
                     {
                         let loc = DescriptorLocation::whole(result.place);
                         let lifetime =
@@ -436,7 +427,7 @@ impl LoanGraph {
                     }
                     let is_call = operation.declared_invocation().is_some()
                         || operation.kind.callable_invocation().is_some();
-                    if is_call && contains_borrows(module, result.structural_type) {
+                    if is_call && contains_borrows(types, result.structural_type) {
                         candidate_calls.push((at, operation, result));
                     }
                 }
@@ -483,18 +474,11 @@ impl LoanGraph {
             //    borrowed field or a boundary/provider view).
             let existing_birth_count = births.len();
             for (at, operation, result) in candidate_calls {
-                let Some(inventory) = (match analyses {
-                    Some(analyses) => DescriptorSlotKind::BorrowedStorage.inventory_indexed(
-                        analyses.types(),
-                        result.place,
-                        result.structural_type,
-                    ),
-                    None => DescriptorSlotKind::BorrowedStorage.inventory(
-                        types,
-                        result.place,
-                        result.structural_type,
-                    ),
-                }) else {
+                let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory_indexed(
+                    types,
+                    result.place,
+                    result.structural_type,
+                ) else {
                     continue;
                 };
                 let call_args = terminal_psi::call_structural_arguments(&operation.kind);
@@ -533,12 +517,11 @@ impl LoanGraph {
                     if transported_from_existing {
                         continue;
                     }
-                    let Some(leaf_path) =
-                        descriptor_path(types, result.structural_type, &slot.path)
+                    let Some(leaf_path) = types.descriptor_path(result.structural_type, &slot.path)
                     else {
                         continue;
                     };
-                    let leaf_access = slot_access(module, result.structural_type, &leaf_path);
+                    let leaf_access = slot_access(types, result.structural_type, &leaf_path);
                     let mut inputs = Vec::new();
                     if let Some(ref retained_list) = retained {
                         for item in retained_list {
@@ -556,13 +539,9 @@ impl LoanGraph {
                                 || machine
                                     .structural_place_type(arg.place)
                                     .and_then(|ty| {
-                                        crate::runtime_structural_path_tip(
-                                            types.iter(),
-                                            ty,
-                                            &arg.path,
-                                        )
+                                        crate::runtime_structural_path_tip(types, ty, &arg.path)
                                     })
-                                    .is_some_and(|ty| contains_borrows(module, ty.id));
+                                    .is_some_and(|ty| contains_borrows(types, ty.id));
                             if arg_borrows {
                                 inputs.push(CompletedCallInput {
                                     argument: arg.clone(),
@@ -634,13 +613,12 @@ impl LoanGraph {
     /// insert them into `live` before `live_values` is sorted.
     pub(super) fn retain_backing_roots(
         &self,
-        module: &TerminalModule,
+        types: &StructuralTypeIndex<'_>,
         machine: &TerminalMachine,
         at: DescriptorPosition,
         call: &Operation,
         live: &mut BTreeSet<Name>,
     ) {
-        let types = &module.types.structural_types;
         let mut visited_births = BTreeSet::new();
         let mut extra_roots = Vec::new();
 
@@ -654,7 +632,7 @@ impl LoanGraph {
             .collect();
         for root in initial_roots {
             self.collect_place_backing(
-                module,
+                types,
                 machine,
                 at,
                 root,
@@ -669,7 +647,7 @@ impl LoanGraph {
         for argument in terminal_psi::call_structural_arguments(&call.kind) {
             if argument.access != StructuralAccess::Owned {
                 self.collect_argument_backing(
-                    module,
+                    types,
                     machine,
                     at,
                     argument,
@@ -679,11 +657,11 @@ impl LoanGraph {
             }
             if let Some(root_ty) = machine.structural_place_type(argument.place)
                 && let Some(tip) =
-                    crate::runtime_structural_path_tip(types.iter(), root_ty, &argument.path)
-                && contains_borrows(module, tip.id)
+                    crate::runtime_structural_path_tip(types, root_ty, &argument.path)
+                && contains_borrows(types, tip.id)
             {
                 self.collect_place_backing(
-                    module,
+                    types,
                     machine,
                     at,
                     argument.place,
@@ -704,7 +682,7 @@ impl LoanGraph {
     #[allow(clippy::too_many_arguments)]
     fn collect_place_backing(
         &self,
-        module: &TerminalModule,
+        types: &StructuralTypeIndex<'_>,
         machine: &TerminalMachine,
         at: DescriptorPosition,
         place: PlaceId,
@@ -712,7 +690,6 @@ impl LoanGraph {
         visited_births: &mut BTreeSet<usize>,
         extra_roots: &mut Vec<PlaceId>,
     ) {
-        let types = &module.types.structural_types;
         let Some(root_ty) = machine.structural_place_type(place) else {
             return;
         };
@@ -724,23 +701,24 @@ impl LoanGraph {
         {
             let whole = DescriptorLocation::whole(place);
             for birth_idx in self.surviving_births(at, &whole, None) {
-                self.collect_birth_backing(module, machine, birth_idx, visited_births, extra_roots);
+                self.collect_birth_backing(types, machine, birth_idx, visited_births, extra_roots);
             }
         }
-        let Some(tip) = crate::runtime_structural_path_tip(types.iter(), root_ty, prefix) else {
+        let Some(tip) = crate::runtime_structural_path_tip(types, root_ty, prefix) else {
             return;
         };
-        if !contains_borrows(module, tip.id) {
+        if !contains_borrows(types, tip.id) {
             return;
         }
-        let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory(types, place, tip.id)
+        let Some(inventory) =
+            DescriptorSlotKind::BorrowedStorage.inventory_indexed(types, place, tip.id)
         else {
             return;
         };
         let prefix_loc = if prefix.is_empty() {
             Some(DescriptorLocation::whole(place))
         } else {
-            descriptor_location(types, place, root_ty, prefix, None)
+            types.descriptor_location(place, root_ty, prefix, None)
         };
         let Some(prefix_loc) = prefix_loc else {
             return;
@@ -749,21 +727,21 @@ impl LoanGraph {
             let mut full = prefix_loc.clone();
             full.path.extend(slot.path);
             for birth_idx in self.surviving_births(at, &full, None) {
-                self.collect_birth_backing(module, machine, birth_idx, visited_births, extra_roots);
+                self.collect_birth_backing(types, machine, birth_idx, visited_births, extra_roots);
             }
         }
     }
 
     fn collect_argument_backing(
         &self,
-        module: &TerminalModule,
+        types: &StructuralTypeIndex<'_>,
         machine: &TerminalMachine,
         at: DescriptorPosition,
         source: &StructuralArgument,
         visited_births: &mut BTreeSet<usize>,
         extra_roots: &mut Vec<PlaceId>,
     ) {
-        let Some(origin) = classify_argument(module, machine, &self.byte_literals, source) else {
+        let Some(origin) = classify_argument(types, machine, &self.byte_literals, source) else {
             return;
         };
         match origin {
@@ -776,7 +754,7 @@ impl LoanGraph {
             ArgumentOrigin::Carrier { parent_loc, .. } => {
                 for parent_idx in self.surviving_births(at, &parent_loc, None) {
                     self.collect_birth_backing(
-                        module,
+                        types,
                         machine,
                         parent_idx,
                         visited_births,
@@ -789,7 +767,7 @@ impl LoanGraph {
 
     fn collect_birth_backing(
         &self,
-        module: &TerminalModule,
+        types: &StructuralTypeIndex<'_>,
         machine: &TerminalMachine,
         birth_idx: usize,
         visited_births: &mut BTreeSet<usize>,
@@ -803,7 +781,7 @@ impl LoanGraph {
                 extra_roots.push(*param);
             }
             BirthKind::Formation { at, source, .. } | BirthKind::EdgeBorrow { at, source, .. } => {
-                let Some(origin) = classify_argument(module, machine, &self.byte_literals, source)
+                let Some(origin) = classify_argument(types, machine, &self.byte_literals, source)
                 else {
                     return;
                 };
@@ -817,7 +795,7 @@ impl LoanGraph {
                     ArgumentOrigin::Carrier { parent_loc, .. } => {
                         for parent_idx in self.surviving_births(*at, &parent_loc, Some(birth_idx)) {
                             self.collect_birth_backing(
-                                module,
+                                types,
                                 machine,
                                 parent_idx,
                                 visited_births,
@@ -832,7 +810,7 @@ impl LoanGraph {
                     let arg = &input.argument;
                     if arg.access != StructuralAccess::Owned {
                         self.collect_argument_backing(
-                            module,
+                            types,
                             machine,
                             *at,
                             arg,
@@ -841,7 +819,7 @@ impl LoanGraph {
                         );
                     } else {
                         self.collect_place_backing(
-                            module,
+                            types,
                             machine,
                             *at,
                             arg.place,
@@ -859,14 +837,14 @@ impl LoanGraph {
     /// to every live value and call argument in `rows`.
     pub(super) fn populate_loans(
         &self,
-        module: &TerminalModule,
+        types: &StructuralTypeIndex<'_>,
         machine: &TerminalMachine,
         at: DescriptorPosition,
         rows: &mut [TerminalSuspensionLiveValue],
     ) -> Result<TerminalSuspensionLoans, &'static str> {
         let mut emitter = LoanEmitter {
             graph: self,
-            module,
+            types,
             machine,
             rows,
             loans: TerminalSuspensionLoans::default(),
@@ -900,7 +878,7 @@ impl LoanGraph {
             {
                 links.push(handle);
             }
-            if contains_borrows(module, param_ty) {
+            if contains_borrows(types, param_ty) {
                 emitter.collect_slot_loans_for_row(at, param_place, &[], param_ty, &mut links)?;
             }
             if !links.is_empty() {
@@ -909,7 +887,7 @@ impl LoanGraph {
                 let span = emitter.loans.value_links.insert_many(links);
                 emitter.rows[row_idx].loans =
                     TerminalSuspensionValueLoans::Retained { links: span };
-            } else if param_access != StructuralAccess::Owned && !contains_borrows(module, param_ty)
+            } else if param_access != StructuralAccess::Owned && !contains_borrows(types, param_ty)
             {
                 return Err("a suspended incoming borrow lost its parameter loan");
             }
@@ -972,7 +950,7 @@ impl LoanGraph {
             {
                 links.push(handle);
             }
-            if contains_borrows(module, ty) {
+            if contains_borrows(types, ty) {
                 emitter
                     .collect_call_argument_carried_loans(at, row_idx, &argument, ty, &mut links)?;
             }
@@ -991,7 +969,7 @@ impl LoanGraph {
 
 struct LoanEmitter<'a, 'b> {
     graph: &'a LoanGraph,
-    module: &'a TerminalModule,
+    types: &'a StructuralTypeIndex<'a>,
     machine: &'a TerminalMachine,
     rows: &'b mut [TerminalSuspensionLiveValue],
     loans: TerminalSuspensionLoans,
@@ -1122,7 +1100,7 @@ impl LoanEmitter<'_, '_> {
                 formed_access,
             } => {
                 let Some(origin) =
-                    classify_argument(self.module, self.machine, &self.graph.byte_literals, source)
+                    classify_argument(self.types, self.machine, &self.graph.byte_literals, source)
                 else {
                     return Ok(None);
                 };
@@ -1231,7 +1209,7 @@ impl LoanEmitter<'_, '_> {
             }
             BirthKind::EdgeBorrow { at, source, access } => {
                 let Some(origin) =
-                    classify_argument(self.module, self.machine, &self.graph.byte_literals, source)
+                    classify_argument(self.types, self.machine, &self.graph.byte_literals, source)
                 else {
                     return Ok(None);
                 };
@@ -1315,7 +1293,7 @@ impl LoanEmitter<'_, '_> {
                     let arg = &input.argument;
                     let (backing, supplier_handles) = if arg.access != StructuralAccess::Owned {
                         match classify_argument(
-                            self.module,
+                            self.types,
                             self.machine,
                             &self.graph.byte_literals,
                             arg,
@@ -1363,12 +1341,9 @@ impl LoanEmitter<'_, '_> {
                     } else {
                         let mut suppliers = Vec::new();
                         if let Some(root_ty) = self.machine.structural_place_type(arg.place)
-                            && let Some(tip) = crate::runtime_structural_path_tip(
-                                self.module.types.structural_types.iter(),
-                                root_ty,
-                                &arg.path,
-                            )
-                            && contains_borrows(self.module, tip.id)
+                            && let Some(tip) =
+                                crate::runtime_structural_path_tip(self.types, root_ty, &arg.path)
+                            && contains_borrows(self.types, tip.id)
                         {
                             self.collect_slot_loans_for_row(
                                 *at,
@@ -1457,7 +1432,6 @@ impl LoanEmitter<'_, '_> {
         tip_type: StructuralTypeId,
         out: &mut Vec<Handle<TerminalSuspensionLoan>>,
     ) -> Result<(), &'static str> {
-        let types = &self.module.types.structural_types;
         let Some(root_ty) = self.machine.structural_place_type(place) else {
             return Ok(());
         };
@@ -1469,7 +1443,8 @@ impl LoanEmitter<'_, '_> {
         {
             extra_whole = Some(param.access);
         }
-        let inventory = DescriptorSlotKind::BorrowedStorage.inventory(types, place, tip_type);
+        let inventory =
+            DescriptorSlotKind::BorrowedStorage.inventory_indexed(self.types, place, tip_type);
         if let Some(whole_access) = extra_whole {
             let whole = DescriptorLocation::whole(place);
             let births = self.graph.surviving_births(at, &whole, None);
@@ -1509,7 +1484,7 @@ impl LoanEmitter<'_, '_> {
         let prefix_loc = if prefix.is_empty() {
             Some(DescriptorLocation::whole(place))
         } else {
-            descriptor_location(types, place, root_ty, prefix, None)
+            self.types.descriptor_location(place, root_ty, prefix, None)
         };
         let Some(prefix_loc) = prefix_loc else {
             return Ok(());
@@ -1534,8 +1509,10 @@ impl LoanEmitter<'_, '_> {
                 [single] => out.push(*single),
                 many => {
                     let backing = self.common_backing(many);
-                    let access = descriptor_path(types, tip_type, &slot.path)
-                        .map(|path| slot_access(self.module, tip_type, &path))
+                    let access = self
+                        .types
+                        .descriptor_path(tip_type, &slot.path)
+                        .map(|path| slot_access(self.types, tip_type, &path))
                         .unwrap_or(StructuralAccess::SharedBorrow);
                     let suppliers = self.loans.supplier_links.insert_many(many.iter().copied());
                     let joined = self.loans.occurrences.insert(TerminalSuspensionLoan {
@@ -1561,7 +1538,7 @@ impl LoanEmitter<'_, '_> {
         argument: &StructuralArgument,
     ) -> Result<Option<Handle<TerminalSuspensionLoan>>, &'static str> {
         let Some(origin) = classify_argument(
-            self.module,
+            self.types,
             self.machine,
             &self.graph.byte_literals,
             argument,
@@ -1665,13 +1642,14 @@ impl LoanEmitter<'_, '_> {
         tip_type: StructuralTypeId,
         out: &mut Vec<Handle<TerminalSuspensionLoan>>,
     ) -> Result<(), &'static str> {
-        let types = &self.module.types.structural_types;
         let Some(root_ty) = self.machine.structural_place_type(argument.place) else {
             return Ok(());
         };
-        let Some(inventory) =
-            DescriptorSlotKind::BorrowedStorage.inventory(types, argument.place, tip_type)
-        else {
+        let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory_indexed(
+            self.types,
+            argument.place,
+            tip_type,
+        ) else {
             return Ok(());
         };
         if !inventory.unknown_contents.is_empty() {
@@ -1680,7 +1658,8 @@ impl LoanEmitter<'_, '_> {
         let prefix_loc = if argument.path.is_empty() {
             Some(DescriptorLocation::whole(argument.place))
         } else {
-            descriptor_location(types, argument.place, root_ty, &argument.path, None)
+            self.types
+                .descriptor_location(argument.place, root_ty, &argument.path, None)
         };
         let Some(prefix_loc) = prefix_loc else {
             return Ok(());
@@ -1704,10 +1683,10 @@ impl LoanEmitter<'_, '_> {
             if suppliers.is_empty() {
                 continue;
             }
-            let Some(rel_path) = descriptor_path(types, tip_type, &slot.path) else {
+            let Some(rel_path) = self.types.descriptor_path(tip_type, &slot.path) else {
                 continue;
             };
-            let access = slot_access(self.module, tip_type, &rel_path);
+            let access = slot_access(self.types, tip_type, &rel_path);
             let path_span = self.loans.paths.insert_many(rel_path);
             let backing = self.common_backing(&suppliers);
             let supplier_span = self.loans.supplier_links.insert_many(suppliers);

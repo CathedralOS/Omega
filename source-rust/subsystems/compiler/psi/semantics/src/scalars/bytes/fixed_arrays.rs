@@ -34,7 +34,7 @@ pub(super) fn argument_predicates(
         root,
         &argument.path,
     )?;
-    let length = byte_array_length(module, carrier)?;
+    let length = byte_array_length(module.types.structural_types.iter(), carrier)?;
     let defaults = crate::structural_qualifications::DefaultRequirements::new(
         &module.types.structural_types,
         &module.types.structural_domains,
@@ -50,8 +50,8 @@ pub(super) fn argument_predicates(
     Some(consequences(length, &clauses))
 }
 
-fn byte_array_length(
-    module: &TerminalModule,
+fn byte_array_length<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
     carrier: &terminal_psi::StructuralTypeDeclaration,
 ) -> Option<u64> {
     let StructuralTypeShape::FixedArray {
@@ -61,8 +61,7 @@ fn byte_array_length(
     else {
         return None;
     };
-    crate::byte_predicate_carrier(module.types.structural_types.iter(), carrier.id)
-        .then_some(length)
+    crate::byte_predicate_carrier(types, carrier.id).then_some(length)
 }
 
 pub(super) fn referenced_array_predicates(
@@ -76,12 +75,10 @@ pub(super) fn referenced_array_predicates(
         return None;
     }
     let root = machine.structural_place_type(source.place)?;
-    let carrier = crate::runtime_structural_path_tip(
-        module.types.structural_types.iter(),
-        root,
-        &source.path,
-    )?;
-    let length = byte_array_length(module, carrier)?;
+    let types = analysis.type_index();
+    let carrier = crate::runtime_structural_path_tip(types, root, &source.path)?;
+    let length = byte_array_length(types, carrier)?;
+    let carrier_id = carrier.id;
     let (block, index) = machine.blocks.iter().find_map(|block| {
         block
             .operations
@@ -100,7 +97,7 @@ pub(super) fn referenced_array_predicates(
             &source.path,
         )
         .ok()?;
-    if contract.carrier != carrier.id {
+    if contract.carrier != carrier_id {
         return None;
     }
     let clauses = contract
@@ -108,7 +105,7 @@ pub(super) fn referenced_array_predicates(
         .iter()
         .filter_map(|id| module.structural_domain(*id))
         .filter(|domain| {
-            domain.carrier == carrier.id
+            domain.carrier == carrier_id
                 && domain.complete_predicate_theory
                 && domain.content_projection.is_none()
         })
