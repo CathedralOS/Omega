@@ -44,6 +44,14 @@ failed_display!(
     "fixed-occurrence materialization failed"
 );
 
+#[derive(Clone, Copy)]
+struct CopyRows<'a> {
+    i64_row: &'a RegisterInstructionConstraint,
+    float64: Option<&'a RegisterInstructionConstraint>,
+    packed128: Option<&'a RegisterInstructionConstraint>,
+    packed256: Option<&'a RegisterInstructionConstraint>,
+}
+
 pub fn materialize_selected_fixed_occurrences(
     source: &impl ValidatedSelectedAnalysis,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -54,13 +62,22 @@ pub fn materialize_selected_fixed_occurrences(
     {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
+    let keys = environment.selected_keys();
     let row = environment
-        .constraint(environment.selected_keys().copy_i64)
+        .constraint(keys.copy_i64)
         .ok_or(FixedOccurrencesError::ConstraintMismatch)?;
-    let float64_row = environment
-        .selected_keys()
-        .copy_float64
-        .and_then(|key| environment.constraint(key));
+    let copy_rows = CopyRows {
+        i64_row: row,
+        float64: keys
+            .copy_float64
+            .and_then(|key| environment.constraint(key)),
+        packed128: keys
+            .packed_copy_128_reg
+            .and_then(|key| environment.constraint(key)),
+        packed256: keys
+            .packed_copy_256_reg
+            .and_then(|key| environment.constraint(key)),
+    };
     let base_plan = source.selected_plan();
     let function_count = base_plan.functions.len();
     let process_function =
@@ -163,7 +180,7 @@ pub fn materialize_selected_fixed_occurrences(
                     settlement_steps,
                 },
             )?;
-            rewrite_function(function, row, float64_row, constrained_operand_bound)
+            rewrite_function(function, copy_rows, constrained_operand_bound)
         };
     let updates: Vec<Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError>> =
         if function_count > 1 && worker_budget::current_workers() > 1 {
@@ -209,8 +226,7 @@ fn bounded_settlements(function: &SelectedFunction) -> Result<(), FixedOccurrenc
 
 fn rewrite_function(
     function: &SelectedFunction,
-    row: &RegisterInstructionConstraint,
-    float64_row: Option<&RegisterInstructionConstraint>,
+    copy_rows: CopyRows<'_>,
     constrained_operand_bound: usize,
 ) -> Result<Option<Arc<SelectedFunction>>, FixedOccurrencesError> {
     let mut next_register = super::runtime_spill::next_register_id(function)
@@ -314,8 +330,7 @@ fn rewrite_function(
                 prepared_instructions
                     .next()
                     .ok_or(FixedOccurrencesError::SourceMismatch)?,
-                row,
-                float64_row,
+                copy_rows,
                 &mut next_register,
                 &mut next_instruction,
             )?;
@@ -351,8 +366,7 @@ fn rewrite_function(
             prepared_instructions
                 .next()
                 .ok_or(FixedOccurrencesError::SourceMismatch)?,
-            row,
-            float64_row,
+            copy_rows,
             &mut next_register,
             &mut next_instruction,
         )?;
@@ -396,8 +410,7 @@ fn materialize(
     registers: &mut Vec<VirtualRegister>,
     occurrences: &OccurrencePlan,
     prepared: &PreparedInstruction,
-    row: &RegisterInstructionConstraint,
-    float64_row: Option<&RegisterInstructionConstraint>,
+    copy_rows: CopyRows<'_>,
     next_register: &mut u32,
     next_instruction: &mut u32,
 ) -> Result<(Vec<SelectedInstruction>, Vec<SelectedInstruction>), FixedOccurrencesError> {
@@ -445,24 +458,13 @@ fn materialize(
             }
             continue;
         }
-        let copy_class = row
-            .operands
-            .first()
-            .ok_or(FixedOccurrencesError::ConstraintMismatch)?
-            .class;
-        let (copy_kind, copy_row) = if original.class == copy_class {
-            (SelectedInstructionKind::CopyI64, row)
-        } else if let Some(f64_row) = float64_row
-            && f64_row
-                .operands
-                .first()
-                .is_some_and(|op| op.class == original.class)
-        {
-            (SelectedInstructionKind::CopyFloat64, f64_row)
-        } else {
+        if copy_rows.i64_row.operands.is_empty() {
+            return Err(FixedOccurrencesError::ConstraintMismatch);
+        }
+        let Some((copy_kind, copy_row)) = select_copy_row(copy_rows, &original) else {
             continue;
         };
-        admit_copy(copy_row, &original)?;
+        admit_copy_kind(copy_kind, copy_row, &original)?;
         let fresh = VirtualRegisterId(take_identity(next_register)?);
         let mut temporary = original.clone();
         temporary.id = fresh;
@@ -725,6 +727,8 @@ fn transport_kind(kind: SelectedInstructionKind) -> bool {
         kind,
         SelectedInstructionKind::CopyI64
             | SelectedInstructionKind::CopyFloat64
+            | SelectedInstructionKind::PackedCopy128Reg
+            | SelectedInstructionKind::PackedCopy256Reg
             | SelectedInstructionKind::Float32ToBits
             | SelectedInstructionKind::Float64ToBits
             | SelectedInstructionKind::BitsToFloat32
@@ -739,16 +743,73 @@ fn transport_kind(kind: SelectedInstructionKind) -> bool {
     )
 }
 
+fn select_copy_row<'a>(
+    copy_rows: CopyRows<'a>,
+    register: &VirtualRegister,
+) -> Option<(SelectedInstructionKind, &'a RegisterInstructionConstraint)> {
+    let copy_class = copy_rows.i64_row.operands.first()?.class;
+    if register.class == copy_class {
+        return Some((SelectedInstructionKind::CopyI64, copy_rows.i64_row));
+    }
+    if matches!(register.scalar_type, ScalarType::IeeeFloat(_))
+        && let Some(f64_row) = copy_rows.float64
+        && f64_row
+            .operands
+            .first()
+            .is_some_and(|op| op.class == register.class)
+    {
+        return Some((SelectedInstructionKind::CopyFloat64, f64_row));
+    }
+    if matches!(register.scalar_type, ScalarType::Integer(integer) if integer.bits() == Some(128))
+        && let Some(p128_row) = copy_rows.packed128
+        && p128_row
+            .operands
+            .first()
+            .is_some_and(|op| op.class == register.class)
+    {
+        return Some((SelectedInstructionKind::PackedCopy128Reg, p128_row));
+    }
+    if matches!(register.scalar_type, ScalarType::Integer(integer) if integer.bits() == Some(256))
+        && let Some(p256_row) = copy_rows.packed256
+        && p256_row
+            .operands
+            .first()
+            .is_some_and(|op| op.class == register.class)
+    {
+        return Some((SelectedInstructionKind::PackedCopy256Reg, p256_row));
+    }
+    None
+}
+
+#[cfg(test)]
 fn admit_copy(
     row: &RegisterInstructionConstraint,
     register: &VirtualRegister,
 ) -> Result<(), FixedOccurrencesError> {
-    let payload = match register.scalar_type {
-        ScalarType::Callable(_) | ScalarType::Boolean => true,
-        ScalarType::Integer(integer) => {
-            matches!(integer.bits(), Some(1..=64))
+    admit_copy_kind(SelectedInstructionKind::CopyI64, row, register)
+}
+
+fn admit_copy_kind(
+    kind: SelectedInstructionKind,
+    row: &RegisterInstructionConstraint,
+    register: &VirtualRegister,
+) -> Result<(), FixedOccurrencesError> {
+    let payload = match (kind, register.scalar_type) {
+        (
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,
+            ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+        ) => true,
+        (
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,
+            ScalarType::Integer(integer),
+        ) => matches!(integer.bits(), Some(1..=64)),
+        (SelectedInstructionKind::PackedCopy128Reg, ScalarType::Integer(integer)) => {
+            integer.bits() == Some(128)
         }
-        ScalarType::IeeeFloat(_) => true,
+        (SelectedInstructionKind::PackedCopy256Reg, ScalarType::Integer(integer)) => {
+            integer.bits() == Some(256)
+        }
+        _ => false,
     };
     if !payload {
         return Err(FixedOccurrencesError::UnsupportedCarrier);
