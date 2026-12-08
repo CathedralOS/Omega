@@ -9,9 +9,9 @@ mod uses;
 pub(crate) use uses::is_foreign_call_return_transport;
 
 use super::{
-    BitsConversion, BlockDominance, RuntimeSpillError, RuntimeSpillSpanPolicy, SpillWidth,
-    StorageDefinition, StructuralArgumentUse, VictimLineage, next_instruction_id, next_register_id,
-    require_dominated_uses, slot, unit_effects,
+    BitsConversion, BlockDominance, RuntimeSpillError, RuntimeSpillSpanPolicy, SelfPassBackEdge,
+    SpillWidth, StorageDefinition, StructuralArgumentUse, VictimLineage, next_instruction_id,
+    next_register_id, require_dominated_uses, slot, unit_effects,
 };
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterInstructionConstraint};
@@ -34,6 +34,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub lineage: VictimLineage,
     pub address_scalar_type: ScalarType,
     pub definitions: Vec<StorageDefinition>,
+    pub self_pass_edges: Vec<SelfPassBackEdge>,
     pub assignment: slot::Assignment,
     pub structural_uses: Vec<StructuralArgumentUse>,
     pub resident_bindings: BTreeSet<(EdgeId, usize)>,
@@ -60,9 +61,12 @@ pub(crate) fn derive_runtime_spill<'env>(
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
             RuntimeSpillError::SourceMismatch
         })?;
+    if dominance.function() != function_index {
+        return Err(RuntimeSpillError::SourceMismatch);
+    }
     let unsigned = IntegerType::new(IntegerSign::Unsigned, 64)
         .map_err(|_| RuntimeSpillError::UnsupportedValue)?;
-    let mut scanned = uses::collect_victim_uses(function, register, environment)?;
+    let mut scanned = uses::collect_victim_uses(function, register, environment, dominance)?;
     let checked =
         constraints::verify_spill_constraints(environment, scanned.victim, scanned.width)?;
     let packed = scanned.width.is_packed();
@@ -188,6 +192,7 @@ pub(crate) fn derive_runtime_spill<'env>(
         lineage: scanned.lineage,
         address_scalar_type: ScalarType::Integer(unsigned),
         definitions: scanned.definitions,
+        self_pass_edges: scanned.self_pass_edges,
         assignment,
         structural_uses: scanned.structural_uses,
         resident_bindings: scanned.resident_bindings,

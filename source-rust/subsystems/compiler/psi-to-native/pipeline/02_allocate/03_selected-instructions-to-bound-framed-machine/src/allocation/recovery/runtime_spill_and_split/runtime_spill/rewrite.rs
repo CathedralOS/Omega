@@ -118,7 +118,12 @@ pub(crate) fn apply_runtime_spill(
                 let mut next_instruction = admitted.first_instruction;
                 let mut next_register = admitted.first_register;
                 for block_index in 0..admitted.block_count {
-                    if admitted.use_blocks.binary_search(&block_index).is_err()
+                    let self_pass = admitted
+                        .self_pass_edges
+                        .iter()
+                        .find(|edge| edge.block_index == block_index);
+                    if self_pass.is_none()
+                        && admitted.use_blocks.binary_search(&block_index).is_err()
                         && !admitted
                             .definitions
                             .iter()
@@ -163,8 +168,11 @@ pub(crate) fn apply_runtime_spill(
                         virtual_registers.extend(registers);
                         instructions.extend(sequence);
                     }
+                    let block_removed = self_pass
+                        .map(|edge| edge.removed_instructions.as_slice())
+                        .unwrap_or(&[]);
                     let mut window_has_interior = true;
-                    let active_window = if has_settlements || old_len == 0 {
+                    let active_window = if has_settlements || !block_removed.is_empty() || old_len == 0 {
                         if old_len == 0 {
                             None
                         } else {
@@ -225,9 +233,12 @@ pub(crate) fn apply_runtime_spill(
                              next_instruction: &mut u32,
                              next_register: &mut u32|
                              -> Result<(), RuntimeSpillError> {
+                                let original_id = rewritten.id;
+                                if block_removed.contains(&original_id) {
+                                    return Ok(());
+                                }
                                 push_position(&mut boundaries, has_settlements, instructions.len())
                                     .ok_or(RuntimeSpillError::IdentityOverflow)?;
-                                let original_id = rewritten.id;
                                 for operand in &mut rewritten.operands {
                                     if operand.virtual_register != register
                                         || (has_retained_uses
@@ -401,6 +412,16 @@ pub(crate) fn apply_runtime_spill(
                         .flatten()
                     {
                         for binding in &mut successor.bindings {
+                            if self_pass.is_some()
+                                && let SelectedValueTransport::Registers {
+                                    argument,
+                                    parameter,
+                                } = &mut binding.transport
+                                && *parameter == register
+                            {
+                                *argument = register;
+                                continue;
+                            }
                             if !matches!(
                                 binding.transport,
                                 SelectedValueTransport::Registers { argument, .. } if argument == register)

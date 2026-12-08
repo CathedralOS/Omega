@@ -31,9 +31,15 @@ use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, Operatio
 use std::collections::{BTreeSet, HashMap};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
 
-const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 1024;
-const MAX_INLINED_CALLEE_BLOCKS: usize = 64;
-const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 16384;
+const MAX_INLINED_CALLEE_INSTRUCTIONS: usize = 1536;
+const MAX_INLINED_CALLEE_BLOCKS: usize = 96;
+const MAX_CALLER_INSTRUCTIONS_AFTER_INLINE: usize = 24576;
+// Allow small leaf helpers (no remaining calls) to inline even into large
+// hot callers (e.g. codec decode loops) that have already crossed the general
+// caller instruction budget.
+const SMALL_LEAF_CALLEE_INSTRUCTIONS: usize = 256;
+const SMALL_LEAF_CALLEE_BLOCKS: usize = 24;
+const MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE: usize = 32768;
 // Cap inlined frame size so large-frame callees (e.g. struct zero-initializers)
 // do not stack up non-overlapping `LocalStorageSlotId::Inlined` slots on 512 KiB stacks.
 const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
@@ -736,9 +742,17 @@ fn check_inline_eligibility(
         .local_storage_slots
         .iter()
         .fold(0u64, |acc, s| acc.saturating_add(u64::from(s.byte_size)));
+    let is_small_leaf = callee.calls.is_empty()
+        && callee_inst_count <= SMALL_LEAF_CALLEE_INSTRUCTIONS
+        && callee.blocks.len() <= SMALL_LEAF_CALLEE_BLOCKS;
+    let caller_inst_limit = if is_small_leaf {
+        MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE
+    } else {
+        MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
+    };
     if callee_inst_count > MAX_INLINED_CALLEE_INSTRUCTIONS
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
-        || total_instructions(caller) + callee_inst_count > MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
+        || total_instructions(caller) + callee_inst_count > caller_inst_limit
     {
         return None;
     }
@@ -807,18 +821,22 @@ fn check_inline_eligibility(
     let CallSiteOwner::Operation(call_op) = contract.owner else {
         return None;
     };
-    // Guard against inlining a call whose `call_op` is already shared with another remaining
-    // call in `caller` (e.g. cloned from a prior non-leaf inline); its outgoing slots would alias.
-    if caller
-        .calls
-        .iter()
-        .any(|other| other.instruction != call_inst.id && other.owner == contract.owner)
-    {
-        return None;
-    }
-
     // Collect stack-passed outgoing arguments for this call and check all caller uses.
     let call_site = semantic_vocabulary::InvocationSite::Operation(call_op);
+    // Guard against inlining a call whose `call_op` is already shared with another remaining
+    // call in `caller` (e.g. cloned from a prior non-leaf inline) when either the caller call
+    // site or the callee uses stack-passed outgoing slots that would alias on `call_site`.
+    let shared_call_op = caller
+        .calls
+        .iter()
+        .any(|other| other.instruction != call_inst.id && other.owner == contract.owner);
+    let caller_has_site_outgoing = caller
+        .outgoing_arguments
+        .iter()
+        .any(|slot| slot.id.invocation_site == call_site);
+    if shared_call_op && (caller_has_site_outgoing || !callee.outgoing_arguments.is_empty()) {
+        return None;
+    }
     // Map callee's own outgoing argument slots (from at most one remaining internal call) onto
     // `call_site`, which is freed when `caller`'s outgoing slots for `call_site` are converted to
     // local inlined slots.

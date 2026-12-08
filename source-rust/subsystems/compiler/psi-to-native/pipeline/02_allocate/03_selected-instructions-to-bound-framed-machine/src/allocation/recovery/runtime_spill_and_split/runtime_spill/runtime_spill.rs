@@ -104,6 +104,17 @@ pub(crate) struct StorageDefinition {
     pub register: VirtualRegisterId,
 }
 
+/// A dominated back-edge (`block_index` -> `BlockParameter` owner) that passes
+/// the spilled `BlockParameter` back to itself unchanged. Because the spill
+/// slot already holds the parameter's current value on entry to the back-edge,
+/// we elide the redundant copy/reload/store sequence and bind
+/// `parameter -> parameter` directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SelfPassBackEdge {
+    pub block_index: usize,
+    pub removed_instructions: Vec<SelectedInstructionId>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoragePosition {
     AfterInstruction(SelectedInstructionId),
