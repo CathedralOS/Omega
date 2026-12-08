@@ -1025,6 +1025,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         }
+        SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+            ..
+        } => MachineSemanticKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+        SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+            ..
+        } => MachineSemanticKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
         SelectedInstructionKind::PackedCopy128Reg => MachineSemanticKind::PackedCopy128Reg,
         SelectedInstructionKind::VZeroUpper => MachineSemanticKind::VZeroUpper,
         SelectedInstructionKind::PackedLoad256 { .. } => MachineSemanticKind::PackedLoad256,

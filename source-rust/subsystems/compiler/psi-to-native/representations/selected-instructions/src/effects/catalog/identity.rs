@@ -623,6 +623,8 @@ macro_rules! effect_tag_arms {
             $enum::PackedAlignRightBytesU8x16Reg => 559,
             $enum::PackedShuffleU32x4 => 560,
             $enum::PackedShuffleU32x4Reg => 561,
+            $enum::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg => 562,
+            $enum::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg => 563,
             $enum::CopyBytes => 59,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,

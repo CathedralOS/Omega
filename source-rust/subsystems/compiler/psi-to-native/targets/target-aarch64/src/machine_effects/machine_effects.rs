@@ -1138,6 +1138,7 @@ fn encoded_effects(
         | S::PackedShiftRightArithmeticI16x8Reg
         | S::PackedWidenU8x8ToI16x8Reg
         | S::PackedNarrowI16x8ToU8x8SaturatingReg
+        | S::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
         | S::PackedAbsI16x8Reg
         | S::PackedAbsI8x16Reg
         | S::PackedAbsI32x4Reg
@@ -1267,6 +1268,7 @@ fn encoded_effects(
         }
         S::PackedPackI32x4PairToI16x8SaturatingReg
         | S::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+        | S::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | S::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = units("q31")?;
@@ -1655,6 +1657,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         },
         MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg
         | MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+        | MachineSemanticKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 8,

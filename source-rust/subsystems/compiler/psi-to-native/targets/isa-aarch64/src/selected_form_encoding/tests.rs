@@ -2685,3 +2685,145 @@ fn store64_uses_direct_sp_offset_through_32760_and_page_steps_above() {
         .is_err()
     });
 }
+
+#[test]
+fn encodes_sqshrun_pair_and_unary_and_rejects_out_of_range_counts() {
+    let p = phys();
+    let cases: &[(Kind, Fam, &[&str], &[u32])] = &[
+        (
+            Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 5 },
+            Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+            &["q1", "q2", "q0"],
+            &[
+                0x2f0b_8420, // sqshrun.8b v0, v1, #5
+                0x6f0b_8440, // sqshrun2.16b v0, v2, #5
+            ],
+        ),
+        (
+            Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 1 },
+            Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+            &["q4", "q5", "q3"],
+            &[
+                0x2f0f_8483, // sqshrun.8b v3, v4, #1
+                0x6f0f_84a3, // sqshrun2.16b v3, v5, #1
+            ],
+        ),
+        (
+            Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 8 },
+            Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+            &["q4", "q5", "q3"],
+            &[
+                0x2f08_8483, // sqshrun.8b v3, v4, #8
+                0x6f08_84a3, // sqshrun2.16b v3, v5, #8
+            ],
+        ),
+        (
+            // Destination aliases right operand: must save rhs into v31 first.
+            Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 5 },
+            Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+            &["q1", "q2", "q2"],
+            &[
+                0x4ea2_1c5f, // mov.16b v31, v2
+                0x2f0b_8422, // sqshrun.8b v2, v1, #5
+                0x6f0b_87e2, // sqshrun2.16b v2, v31, #5
+            ],
+        ),
+        (
+            Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 5 },
+            Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+            &["q1", "q0"],
+            &[0x2f0b_8420], // sqshrun.8b v0, v1, #5
+        ),
+        (
+            Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 1 },
+            Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+            &["q4", "q3"],
+            &[0x2f0f_8483], // sqshrun.8b v3, v4, #1
+        ),
+        (
+            Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: 8 },
+            Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
+            &["q4", "q3"],
+            &[0x2f08_8483], // sqshrun.8b v3, v4, #8
+        ),
+    ];
+    for &(kind, family, names, expected_words) in cases {
+        let ops = vs(p, names);
+        let expected = enc::to_bytes(expected_words);
+        let encoded = encode_aarch64_selected_form(p, kind, key(family), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(p, kind, key(family), &ops, &expected).unwrap(),
+            encoded
+        );
+    }
+
+    // Negative: shift counts outside 1..=8 must be rejected.
+    for bad_count in [0_u8, 9_u8, 16_u8] {
+        assert!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+                    count: bad_count,
+                },
+                key(Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg),
+                &vs(p, &["q1", "q2", "q0"]),
+            )
+            .is_err()
+        );
+        assert!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count: bad_count },
+                key(Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg),
+                &vs(p, &["q1", "q0"]),
+            )
+            .is_err()
+        );
+    }
+
+    // Verify bit-exactness of `sshr.8h #k + sqxtun.8b` vs `sqshrun.8b #k` on edge cases
+    // (including i16::MIN, -1, 0, 255<<5, i16::MAX) and on hardware NEON on AArch64 hosts.
+    let edge_lo: [i16; 8] = [i16::MIN, -33, -32, -1, 0, 31, 32, 255 << 5];
+    let edge_hi: [i16; 8] = [
+        (255 << 5) + 31,
+        256 << 5,
+        16384,
+        i16::MAX,
+        -1000,
+        1000,
+        8160,
+        8192,
+    ];
+    let expected_scalar = |lanes: [i16; 8], shift: u32| -> [u8; 8] {
+        lanes.map(|v| (v >> shift).clamp(0, 255) as u8)
+    };
+    assert_eq!(expected_scalar(edge_lo, 5), [0, 0, 0, 0, 0, 0, 1, 255]);
+    assert_eq!(
+        expected_scalar(edge_hi, 5),
+        [255, 255, 255, 255, 0, 31, 255, 255]
+    );
+    #[cfg(target_arch = "aarch64")]
+    {
+        use std::arch::aarch64::{
+            vcombine_u8, vld1q_s16, vqmovun_s16, vqshrun_n_s16, vshrq_n_s16, vst1q_u8,
+        };
+        let mut fused_out = [0_u8; 16];
+        let mut unfused_out = [0_u8; 16];
+        // SAFETY: NEON is mandatory on AArch64 and all buffers are valid stack arrays.
+        unsafe {
+            let vlo = vld1q_s16(edge_lo.as_ptr());
+            let vhi = vld1q_s16(edge_hi.as_ptr());
+            let fused = vcombine_u8(vqshrun_n_s16::<5>(vlo), vqshrun_n_s16::<5>(vhi));
+            let unfused = vcombine_u8(
+                vqmovun_s16(vshrq_n_s16::<5>(vlo)),
+                vqmovun_s16(vshrq_n_s16::<5>(vhi)),
+            );
+            vst1q_u8(fused_out.as_mut_ptr(), fused);
+            vst1q_u8(unfused_out.as_mut_ptr(), unfused);
+        }
+        assert_eq!(fused_out, unfused_out);
+        assert_eq!(&fused_out[..8], &expected_scalar(edge_lo, 5));
+        assert_eq!(&fused_out[8..], &expected_scalar(edge_hi, 5));
+    }
+}

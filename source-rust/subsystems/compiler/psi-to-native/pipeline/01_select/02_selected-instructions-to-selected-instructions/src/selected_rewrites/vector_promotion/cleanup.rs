@@ -797,6 +797,13 @@ pub(super) fn merge_provenance_into(
     let mut work = source.work;
     work.extend(std::mem::take(&mut target.work));
     target.work = work;
+    if !source.obligations.is_empty() {
+        let mut obligations = source.obligations;
+        obligations.extend(std::mem::take(&mut target.obligations));
+        obligations.sort();
+        obligations.dedup();
+        target.obligations = obligations;
+    }
     if !source.edges.is_empty() {
         let mut edges = source.edges;
         edges.extend(std::mem::take(&mut target.edges));
@@ -2124,13 +2131,14 @@ pub(super) fn dce_and_copy_prop(
                 }
                 let removable_action = match register_op_purity(&inst.kind) {
                     Some(true) => {
-                        if is_pure_scalar_provenance(&inst.provenance) {
+                        if is_pure_provenance(&inst.provenance) {
                             Some(false)
                         } else if can_transfer_work
-                            && inst.provenance.obligations.is_empty()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges)
                         {
                             Some(true)
+                        } else if is_pure_scalar_provenance(&inst.provenance) {
+                            Some(false)
                         } else {
                             None
                         }
@@ -2139,7 +2147,6 @@ pub(super) fn dce_and_copy_prop(
                         if is_pure_provenance(&inst.provenance) {
                             Some(false)
                         } else if can_transfer_work
-                            && inst.provenance.obligations.is_empty()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges)
                         {
                             Some(true)
@@ -2163,7 +2170,6 @@ pub(super) fn dce_and_copy_prop(
                             if is_pure_provenance(&inst.provenance) {
                                 Some(false)
                             } else if can_transfer_work
-                                && inst.provenance.obligations.is_empty()
                                 && (inst.provenance.edges.is_empty() || can_transfer_edges)
                             {
                                 Some(true)
@@ -2456,6 +2462,10 @@ pub(super) fn match_vec_half_bytes(slice: &[SymByte]) -> Option<(VirtualRegister
 /// - `PackedMulI32x4Reg(a, b) + PackedAddU32x4Reg(c, prod)` -> `PackedMulAddI32x4Reg(a, b, c)` (`mla.4s`)
 /// - `2x PackedRoundingShiftRightArithmeticI32x4Reg { count } + PackedPackI32x4PairToI16x8SaturatingReg`
 ///   -> `PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count }` (`sqrshrn.4h` + `sqrshrn2.8h`)
+/// - `2x PackedShiftRightArithmeticI16x8Reg { count } + PackedNarrowPairI16x8ToU8x16SaturatingReg`
+///   -> `PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count }` (`sqshrun.8b` + `sqshrun2.16b`)
+/// - `PackedShiftRightArithmeticI16x8Reg { count } + PackedNarrowI16x8ToU8x8SaturatingReg`
+///   -> `PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count }` (`sqshrun.8b`)
 pub(super) fn fuse_neon_reg_ops(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -2469,7 +2479,15 @@ pub(super) fn fuse_neon_reg_ops(
     let fma_row = fma_key.and_then(|k| environment.constraint(k));
     let pack_key = packed_keys.pack_i32x4_pair_to_i16x8_reg;
     let pack_row = pack_key.and_then(|k| environment.constraint(k));
-    if fma_row.is_none() && pack_row.is_none() {
+    let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg;
+    let narrow_pair_row = narrow_pair_key.and_then(|k| environment.constraint(k));
+    let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
+    let narrow_u8x8_row = environment.constraint(narrow_u8x8_key);
+    if fma_row.is_none()
+        && pack_row.is_none()
+        && narrow_pair_row.is_none()
+        && narrow_u8x8_row.is_none()
+    {
         return false;
     }
 
@@ -2482,6 +2500,8 @@ pub(super) fn fuse_neon_reg_ops(
             (usize, VirtualRegisterId, VirtualRegisterId),
         > = HashMap::new();
         let mut srshr_defs: HashMap<VirtualRegisterId, (usize, u8, VirtualRegisterId)> =
+            HashMap::new();
+        let mut sshr16_defs: HashMap<VirtualRegisterId, (usize, u8, VirtualRegisterId)> =
             HashMap::new();
 
         for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
@@ -2510,6 +2530,19 @@ pub(super) fn fuse_neon_reg_ops(
                         && use_counts.get(&dst).copied() == Some(1)
                     {
                         srshr_defs.insert(dst, (i_idx, count, src));
+                    }
+                }
+                SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
+                    if (1..=8).contains(&count) && inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if inst.provenance.edges.is_empty()
+                        && !multi_def_vregs.contains(&dst)
+                        && !multi_def_vregs.contains(&src)
+                        && use_counts.get(&dst).copied() == Some(1)
+                    {
+                        sshr16_defs.insert(dst, (i_idx, count, src));
                     }
                 }
                 SelectedInstructionKind::PackedAddU32x4Reg if inst.operands.len() == 3 => {
@@ -2552,6 +2585,46 @@ pub(super) fn fuse_neon_reg_ops(
                             inst.operands = make_operands(row, &[l_src, r_src, dst]);
                             fused_transfers.push((b_idx, l_idx, i_idx));
                             fused_transfers.push((b_idx, r_idx, i_idx));
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+                    if inst.operands.len() == 3 =>
+                {
+                    if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row) {
+                        let left = inst.operands[0].virtual_register;
+                        let right = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if left != right
+                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
+                                (sshr16_defs.get(&left), sshr16_defs.get(&right))
+                            && l_count == r_count
+                        {
+                            inst.kind =
+                                SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+                                    count: l_count,
+                                };
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                            fused_transfers.push((b_idx, l_idx, i_idx));
+                            fused_transfers.push((b_idx, r_idx, i_idx));
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+                    if inst.operands.len() == 2 =>
+                {
+                    if let Some(row) = narrow_u8x8_row {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(&src) {
+                            inst.kind =
+                                SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+                                    count,
+                                };
+                            inst.constraint = narrow_u8x8_key;
+                            inst.operands = make_operands(row, &[raw_src, dst]);
+                            fused_transfers.push((b_idx, s_idx, i_idx));
                         }
                     }
                 }

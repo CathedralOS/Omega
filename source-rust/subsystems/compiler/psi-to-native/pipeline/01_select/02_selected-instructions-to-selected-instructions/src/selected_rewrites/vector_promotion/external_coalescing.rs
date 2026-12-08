@@ -779,6 +779,12 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
         | SelectedInstructionKind::PackedMulAddI32x4Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+        | SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+            ..
+        }
+        | SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+            ..
+        }
         | SelectedInstructionKind::PackedCopy128Reg
         | SelectedInstructionKind::PackedCopy256Reg
         | SelectedInstructionKind::PackedSplatF32x8Reg
