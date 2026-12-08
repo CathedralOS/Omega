@@ -347,6 +347,37 @@ fn read_from_fragments(
             mask,
         )?
     };
+    if needs_storage_load_normalization(definition.scalar_type) {
+        if row.ownership.is_empty() {
+            builder.pending_provenance.operations.push(row.operation);
+            builder.pending_provenance.values.push(definition.value);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().copied());
+            return normalize_storage_load(builder, definition, bits);
+        }
+    } else if row.ownership.is_empty()
+        && let Some(reg) = builder.registers.get(bits.0 as usize)
+        && reg.class == builder.class
+        && reg.entry_fixed_view.is_none()
+    {
+        let same_carrier_type = reg.scalar_type == definition.scalar_type.as_checking();
+        if (same_carrier_type
+            && builder
+                .conversion_alias_plan
+                .can_alias_same_type(definition.value))
+            || builder.conversion_alias_plan.can_alias(definition.value)
+        {
+            builder.pending_provenance.operations.push(row.operation);
+            builder.pending_provenance.values.push(definition.value);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().copied());
+            return Ok(bits);
+        }
+    }
     let output = builder.register(
         definition.value,
         definition.definition_site,
@@ -357,15 +388,18 @@ fn read_from_fragments(
     normalize_storage_load(builder, definition, output)
 }
 
+fn needs_storage_load_normalization(scalar: semantic_vocabulary::ClosedScalarType) -> bool {
+    matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
+        if integer.bits() < 64 && (integer.sign() == IntegerSign::Signed || !integer.bits().is_multiple_of(8)))
+}
+
 pub(crate) fn normalize_storage_load(
     builder: &mut Builder<'_>,
     definition: legalized_operations::LegalizedValueDefinition,
     output: VirtualRegisterId,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let scalar = definition.scalar_type;
-    if !matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
-        if integer.bits() < 64 && (integer.sign() == IntegerSign::Signed || !integer.bits().is_multiple_of(8)))
-    {
+    if !needs_storage_load_normalization(scalar) {
         return Ok(output);
     }
     let normalized = builder.register(

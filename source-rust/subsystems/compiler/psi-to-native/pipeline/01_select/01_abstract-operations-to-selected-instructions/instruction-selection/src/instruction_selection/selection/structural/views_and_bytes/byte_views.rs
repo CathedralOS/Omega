@@ -543,7 +543,19 @@ fn byte_sequence_length(
         return Err(invalid());
     }
     if let Some(view) = builder.transport.view(source) {
-        if builder.conversion_alias_plan.can_alias(result.value) {
+        let can_reuse_same_type = row.ownership.is_empty()
+            && builder
+                .registers
+                .get(view.byte_length.0 as usize)
+                .is_some_and(|reg| {
+                    reg.class == builder.class
+                        && reg.entry_fixed_view.is_none()
+                        && reg.scalar_type == result.scalar_type.as_checking()
+                })
+            && builder
+                .conversion_alias_plan
+                .can_alias_same_type(result.value);
+        if builder.conversion_alias_plan.can_alias(result.value) || can_reuse_same_type {
             builder.pending_provenance.operations.push(row.operation);
             builder.pending_provenance.values.push(result.value);
             builder
