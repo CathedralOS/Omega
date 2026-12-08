@@ -7,6 +7,8 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 
 public data RecordOmissionScan [copy] {
@@ -95,7 +97,7 @@ machine is_zeroable_scalar_field(ty: u16) -> bool terminates? {
 // when that nested literal itself carries `..`. Borrows, callables, and erased fields are never
 // filled with zero storage.
 public machine emit_nested_zero_fields(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     pid: u64,
     sub_did: u64,
     base_leaf: u64,
@@ -108,18 +110,18 @@ public machine emit_nested_zero_fields(
         _ -> false
     }
     machine start(
-        prog: @|arena|::ProgramArena, pid: u64, sub_did: u64,
+        prog: @|pops|::ProgramArena, pid: u64, sub_did: u64,
         base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires sub_did < |arena|::MAX_DECLS, base_leaf < 512, base_off <= 4194304 terminates? {
-        let d: |arena|::Decl = prog.decls[sub_did];
+        let d: |ptab|::Decl = prog.decls[sub_did];
         transition d.kind == |arena|::DECL_DATA && d.first_member < |arena|::MAX_MEMBERS && d.member_count < |arena|::MAX_MEMBERS {
             true -> walk_m(prog, pid, d.first_member, d.member_count, 0, base_leaf, base_off, pos, ir),
             _ -> false
         }
     }
     machine walk_m(
-        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
+        prog: @|pops|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
         base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires fm < |arena|::MAX_MEMBERS, mc < |arena|::MAX_MEMBERS, base_leaf < 512, base_off <= 4194304 terminates? {
@@ -130,11 +132,11 @@ public machine emit_nested_zero_fields(
         }
     }
     machine step_m(
-        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64, slot: u64,
+        prog: @|pops|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64, slot: u64,
         base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires fm < |arena|::MAX_MEMBERS, mc < |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, base_leaf < 512, base_off <= 4194304 terminates? {
-        let m: |arena|::Member = prog.members[slot];
+        let m: |ptab|::Member = prog.members[slot];
         let erased: bool = (prog.member_flags[slot] & |arena|::MEMBER_ERASED) != 0;
         let skip: bool = erased || !is_zeroable_scalar_field(m.type_id);
         let f_off_ok: bool = m.byte_offset <= 4194304;
@@ -145,7 +147,7 @@ public machine emit_nested_zero_fields(
         }
     }
     machine emit_one(
-        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
+        prog: @|pops|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
         fty: u16, leaf_slot: u64, f_off: u64, base_leaf: u64, base_off: u64, pos: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires fm < |arena|::MAX_MEMBERS, mc < |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, base_leaf < 512, base_off <= 4194304 terminates? {
@@ -156,7 +158,7 @@ public machine emit_nested_zero_fields(
         }
     }
     machine write_z(
-        prog: @|arena|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
+        prog: @|pops|::ProgramArena, pid: u64, fm: u64, mc: u64, k: u64,
         fty: u16, leaf_slot: u64, f_off: u64, base_leaf: u64, base_off: u64, pos: u64, next_iid: u64, ir: @mutable |fir|::FlatIR
     ) -> bool
     requires fm < |arena|::MAX_MEMBERS, mc < |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, base_leaf < 512, base_off <= 4194304 terminates? {

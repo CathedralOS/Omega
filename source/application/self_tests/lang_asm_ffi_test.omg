@@ -25,6 +25,7 @@ under Windows' 1 MiB stack limit.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
@@ -108,7 +109,7 @@ requires pos < 66557 terminates? {
         | ((img.bytes[pos + 3] as u32) << 24)
 }
 
-machine reset_unit_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+machine reset_unit_ir(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
     |arena|::reset_program(prog);
     prog.ok = true;
     |fir|::reset_flat_ir(ir);
@@ -127,7 +128,7 @@ machine close_unit_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
 
 machine g1_asm_cfg_clobbers(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -185,7 +186,7 @@ machine g1_asm_cfg_clobbers(
     lex_ok && pos_ok && emit_with_tr && zero_byte_ok && emit_no_tr
         && neg_raw && neg_lbl && neg_iret && neg_sysr && neg_ret && neg_clob && neg_fall
 
-    machine chk_bad_asm_op(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, bad_op: u64) -> bool terminates? {
+    machine chk_bad_asm_op(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, bad_op: u64) -> bool terminates? {
         _ = reset_unit_ir(prog, ir);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: bad_op, arg1: 0, imm: 0, src_tok: 0 }, 0);
@@ -197,7 +198,7 @@ machine g1_asm_cfg_clobbers(
 // --- G2: Parallel `registers`, barriers, memory origin, MXCSR/FPCR restoration ---
 
 machine g2_asm_regs_mxcsr_barriers(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -253,7 +254,7 @@ machine g2_asm_regs_mxcsr_barriers(
 // --- G3: Hardware table writer/installer split, pure validator, provider-only `lidt` ---
 
 machine g3_hw_materialization(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -288,7 +289,7 @@ machine g3_hw_materialization(
 // --- G4: Interrupt rules - mask controller permission, linear ack ownership, bounded `reaches` ---
 
 machine g4_interrupt_obligations(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -321,7 +322,7 @@ machine g4_interrupt_obligations(
 // --- G5: UEFI PE32+ (`Subsystem = 10`, zero `.idata`, `.reloc`, disjoint extents, 128 KiB stack) ---
 
 machine g5_uefi_pe64(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -370,7 +371,7 @@ machine g5_uefi_pe64(
 
 machine g6_foreign_bindings(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -417,7 +418,7 @@ machine g6_foreign_bindings(
 // --- G7: Inert `Ptr<T>` & `@write` ownership ---
 
 machine g7_foreign_storage(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -448,7 +449,7 @@ machine g7_foreign_storage(
 // --- G8: `Opaque` `Build::select_representation` & transitive `Inert` lifecycle proof ---
 
 machine g8_opaque_representations(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -478,7 +479,7 @@ machine g8_opaque_representations(
 // --- G9: `PrivateCallbackSlot` citation, 1-to-1 thunk & acyclic `invokes` ---
 
 machine g9_private_callbacks(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -511,7 +512,7 @@ machine g9_private_callbacks(
 
 machine g10_assumed_contracts_removed(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
     let bad_src: [u8; 56] = "machine b() { let x = Build::assume_binding_contract; } ";
     let neg_ok: bool = !|index|::scan_file(@bad_src[..], ts, prog) && prog.err_kind == |arena|::CHK_ASSUMED_CONTRACT_REMOVED;
@@ -525,7 +526,7 @@ machine g10_assumed_contracts_removed(
 // --- G11: External root uniqueness, `Atomic::interruption_fence`, AP startup lifecycle ---
 
 machine g11_external_roots_ap(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -558,7 +559,7 @@ machine g11_external_roots_ap(
 // --- G12: Final `StatePlan` ceilings, Psi `PSI_OUTCOME_HALTED = 5`, and checked `PsiTargetEnv` ---
 
 machine g12_state_plan_and_psi_halt(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -632,7 +633,7 @@ machine g12_state_plan_and_psi_halt(
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,

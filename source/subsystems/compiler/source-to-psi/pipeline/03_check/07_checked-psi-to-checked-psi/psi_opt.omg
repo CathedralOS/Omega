@@ -30,6 +30,7 @@ capture, and `run_psi_opt_pipeline`. Never allocates a `FlatIR` on the stack.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 
@@ -1790,7 +1791,7 @@ public machine opt_stats_needs_recheck(st: PsiOptStats) -> bool terminates? {
 }
 
 public machine optimize_checked_ir(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     req_mask: u32,
@@ -1814,7 +1815,7 @@ public machine optimize_checked_ir(
         }
     }
 
-    machine record_and_run(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
+    machine record_and_run(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, req_mask: u32, disable_mask: u64, st: @mutable PsiOptStats) -> PsiOptStats terminates? {
         let eff_mask: u32 = psi_opt_effective_mask(req_mask, disable_mask);
         let did16: u16 = (ir.decl_id & 65535) as u16;
         st.preopt_slot = |arena|::push_preopt_summary(prog, did16, cs.derived_crashes, cs.derived_reaches, 0, eff_mask, 1);

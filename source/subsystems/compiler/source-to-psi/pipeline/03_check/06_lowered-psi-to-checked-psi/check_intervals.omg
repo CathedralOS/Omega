@@ -1,6 +1,8 @@
 // Pass 3 undo-trail logging, CheckState reset, signed/unsigned intervals, and FlatIR query helpers.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 
@@ -548,7 +550,7 @@ public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {
 public const I64_MIN_MAG: u64 = 9223372036854775808;
 public const U64_MAX: u64 = 18446744073709551615;
 
-public machine has_sum_cases(prog: @|arena|::ProgramArena, ty: u16) -> bool terminates? {
+public machine has_sum_cases(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
     let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> ((prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0),
@@ -691,27 +693,27 @@ public machine sm_lt(a: SmInt, b: SmInt) -> bool terminates? {
     }
 }
 
-public machine sum_inhabited_mask(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+public machine sum_inhabited_mask(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> start_m(prog, did),
         _ -> 0
     }
-    machine start_m(prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine start_m(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) != 0 && d.first_member < |arena|::MAX_VARIANTS && d.member_count <= 64 {
             true -> walk(prog, d.first_member, d.member_count, 0, 0),
             _ -> 0
         }
     }
-    machine walk(prog: @|arena|::ProgramArena, fv: u64, vc: u64, k: u64, mask: u64) -> u64
+    machine walk(prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, mask: u64) -> u64
     requires fv < |arena|::MAX_VARIANTS, vc <= 64 terminates? {
         transition k < vc && fv + k < |arena|::MAX_VARIANTS && k < 64 {
             true -> step(prog, fv, vc, k, fv + k, mask),
             _ -> mask
         }
     }
-    machine step(prog: @|arena|::ProgramArena, fv: u64, vc: u64, k: u64, slot: u64, mask: u64) -> u64
+    machine step(prog: @|pops|::ProgramArena, fv: u64, vc: u64, k: u64, slot: u64, mask: u64) -> u64
     requires fv < |arena|::MAX_VARIANTS, vc <= 64, k < 64, slot < |arena|::MAX_VARIANTS terminates? {
         let bit: u64 = match prog.variants[slot].uninhabited == 0 { true -> (1u64 << k), _ -> 0 };
         walk(prog, fv, vc, k + 1, mask | bit)
@@ -894,7 +896,7 @@ machine carrier_bits(ty: u16) -> u64 terminates? {
     }
 }
 
-public machine carrier_min_p(prog: @|arena|::ProgramArena, ty: u16) -> SmInt terminates? {
+public machine carrier_min_p(prog: @|pops|::ProgramArena, ty: u16) -> SmInt terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
         true -> |fir|::strip_domains(prog, ty),
         _ -> ty
@@ -902,7 +904,7 @@ public machine carrier_min_p(prog: @|arena|::ProgramArena, ty: u16) -> SmInt ter
     carrier_min(bty)
 }
 
-public machine carrier_max_sm_p(prog: @|arena|::ProgramArena, ty: u16) -> SmInt terminates? {
+public machine carrier_max_sm_p(prog: @|pops|::ProgramArena, ty: u16) -> SmInt terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
         true -> |fir|::strip_domains(prog, ty),
         _ -> ty
@@ -910,7 +912,7 @@ public machine carrier_max_sm_p(prog: @|arena|::ProgramArena, ty: u16) -> SmInt 
     carrier_max_sm(bty)
 }
 
-public machine carrier_bits_p(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+public machine carrier_bits_p(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP {
         true -> |fir|::strip_domains(prog, ty),
         _ -> ty

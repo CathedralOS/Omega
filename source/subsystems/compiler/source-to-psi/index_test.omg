@@ -2,9 +2,10 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 
-machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     let src: [u8; 104] = "use math.omg as m; public data Pair { a: u32; b: u32; } public machine f(p: Pair) -> u32 { { p.a+p.b } }";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
     ok
@@ -25,7 +26,7 @@ machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|:
         && prog.decls[2].body_len == 15
 }
 
-machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // Bare `use` (no alias), 0-field data, 0-param void machine, multi-param machine.
     let src: [u8; 72] = "use a.omg; data Empty {} machine noop() {} machine add(x: u8, y: u8) {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
@@ -39,7 +40,7 @@ machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStr
         && prog.decls[3].param_count == 2
 }
 
-machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // Brace-skipper operates on tokens, so '{' inside strings/comments cannot fool it!
     let src: [u8; 55] = "machine s() { let x = \"{{{\"; /* {{{ */ } data After {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
@@ -51,7 +52,7 @@ machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStrea
         && prog.decls[2].kind == |arena|::DECL_DATA
 }
 
-machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // 1. Unclosed brace  2. Bad top-level  3. Missing ';' in data  4. `public use`
     let s1: [u8; 28] = "machine bad() -> u8 { { 42 }";
     let s2: [u8; 10] = "let x = 1;";
@@ -64,7 +65,7 @@ machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable
     r1 && r2 && r3 && r4
 }
 
-machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // Positive: exact-file imports (explicit alias, default stem alias, package-rooted `{omega}`) + `module satisfies` conformance.
     let pos: [u8; 146] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
     let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
@@ -133,7 +134,7 @@ machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStre
     ok_p && ok_paths && ok_bi && ok_dup && ok_mod
 }
 
-machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // Positive 1: named callable alias `ByteReader` (omitted `crashes`/`terminates` use safe defaults) + factories returning `ByteReader`.
     let pos_factory: [u8; 327] = "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 reaches none; machine read_zero(offset: u32) -> u8 requires offset < 256 reaches none { 0 } machine open_reader(ready: bool, reader: ByteReader) -> ByteReader requires ready { reader } machine make_reader(ready: bool) -> ByteReader requires ready { read_zero }";
     let ok_pos: bool = |index|::scan_file(@pos_factory[..], ts, prog)
@@ -176,7 +177,7 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
     ok_pos && ok_lt && ok_neg
 }
 
-machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // Positive 1: positional & named evidence binders (`Order satisfies Trait<...>` and `const Buf: Trait<'a, T>`) across trait, machine, data, trait requirement, and concrete conformance.
     let pos_mixed: [u8; 546] = "trait Reading { machine floor() -> u64; } trait Ranked<T> { machine cmp(a: T, b: T) -> bool; } trait Buffered<'a, T> {} trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 { Reading::floor::<Reader>() } } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } machine pick<'a, T, Order satisfies Ranked<T>, const Buf: Buffered<'a, T>>(x: T) -> T { x } data Boxed<T, Order satisfies Ranked<T>> { value: T; } Seven satisfies Reading { machine floor() -> u64 { 7 } } Chosen satisfies Carrier<u64, Seven, i32> {}";
     let p1_scan: bool = |index|::scan_file(@pos_mixed[..], ts, prog);
@@ -219,7 +220,7 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
     ok_p1 && ok_p2 && ok_neg
 }
 
-machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // Positive 1: depth-3 nested machines (`outer` -> `mid` -> `inner`) plus sibling `sib` retain exact `parent_decl` chain.
     let pos_d3: [u8; 152] = "machine outer(x: u64) -> u64 { mid(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } }";
     let ok_d3: bool = |index|::scan_file(@pos_d3[..], ts, prog)
@@ -249,7 +250,7 @@ machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStr
     ok_d3 && ok_sat && ok_neg
 }
 
-machine test_index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine test_index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     let pos_ls: [u8; 87] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy>)->u64{0}";
     let ok_ls: bool = |index|::scan_file(@pos_ls[..], ts, prog)
         && prog.ok
@@ -266,7 +267,7 @@ machine test_index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStr
     ok_ls && ok_tf_pos && ok_tf_neg
 }
 
-public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // 1. Qualified trait `|h|::TryFrom<u8, Err>` multi-gparam parsing (`parse_sat_gp`).
     let q_gp_pos: [u8; 175] = "data Err{}trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Good{}Good satisfies |h|::TryFrom<u8,Err>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
     let ok_qgp: bool = |index|::scan_file(@q_gp_pos[..], ts, prog) && prog.ok;
@@ -329,7 +330,7 @@ public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::
     ok_qgp && ok_ep && ok_en && ok_rn && ok_at_pos && ok_bits_pos && ok_hole_neg && ok_sovlp_neg && ok_mix_neg && ok_dovlp_neg
 }
 
-public machine test_index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+public machine test_index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     // 1. `p14`: trait inequality ensures refinement (`>=` on param `v`) positive & negative twins.
     let p14_pos: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result >= v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result>=v){v}}";
     let ok_p14_p: bool = |index|::scan_file(@p14_pos[..], ts, prog) && prog.ok;
@@ -359,7 +360,7 @@ public machine test_index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream
     ok_p14_p && ok_p14_n && ok_pad_pos && ok_pad_neg
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
         && test_index_bare_use_empty_data_void_machine(ts, prog)

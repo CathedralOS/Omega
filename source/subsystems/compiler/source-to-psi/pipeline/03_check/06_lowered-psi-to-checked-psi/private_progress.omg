@@ -1,5 +1,6 @@
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 
 // A closed entry can discharge a retry on private storage when every observation
 // follows from its own initialization and writes. Keep direct calls and branch
@@ -19,14 +20,14 @@ public data Bodies {
     incomplete: bool;
 }
 
-public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable Bodies) -> bool terminates? {
+public machine retain(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, bodies: @mutable Bodies) -> bool terminates? {
     let did: u64 = ir.decl_id;
     transition did > 0 && did < |arena|::MAX_DECLS && ir.block_count > 0 && ir.block_count < 128 && ir.inst_count > 0 && ir.inst_count < 1024
         && bodies.count < 2048 && ir.inst_count < 2048 - bodies.count
         && bodies.arg_count < 1024 && ir.call_arg_count < 1024 - bodies.arg_count {
         true -> start(prog, ir, bodies, did), _ -> false
     }
-    machine start(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, did: u64) -> bool
+    machine start(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, did: u64) -> bool
     requires did < |arena|::MAX_DECLS, b.count < 2048, ir.inst_count < 2048 - b.count, b.arg_count < 1024, ir.call_arg_count < 1024 - b.arg_count terminates? {
         let base: u64 = b.count;
         let args: u64 = b.arg_count;
@@ -56,7 +57,7 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
         b.args[base + i] = ir.call_args[i];
         copy_args(ir, b, base, i + 1)
     }
-    machine instructions(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool terminates? {
+    machine instructions(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool terminates? {
         transition {
             i > ir.inst_count -> true,
             i < 1024 && base < 2048 && i < 2048 - base && args < 1024 -> instruction(prog, ir, b, base, args, i),
@@ -68,7 +69,7 @@ public machine retain(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, bodies: 
             true -> (base + ir.blocks[blk].first_inst), _ -> 0
         }
     }
-    machine instruction(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool
+    machine instruction(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, b: @mutable Bodies, base: u64, args: u64, i: u64) -> bool
     requires i < 1024, base < 2048, i < 2048 - base, args < 1024 terminates? {
         mutable op: |fir|::Inst = ir.insts[i];
         // Erased proof operations cannot supply a runtime value or release.

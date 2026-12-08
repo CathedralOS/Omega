@@ -32,6 +32,7 @@ Part of MARK III Tier 4 Milestone M21 (`wiki/drafts/designs/mark3/26_m21_regallo
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 
 public const REG_NONE: u8 = 255;
@@ -695,7 +696,7 @@ machine pin_val_stack(plan: @mutable RegAllocPlan, vid: u64) terminates? {
 }
 
 // Check if `v` is a scalar non-erased Val eligible for register allocation.
-machine is_reg_eligible_val(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64) -> bool
+machine is_reg_eligible_val(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64) -> bool
 requires vid < 1024 terminates? {
     let f: u8 = plan.val_flags[vid];
     let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
@@ -729,7 +730,7 @@ machine crosses_call(plan: @RegAllocPlan, s: u16, e: u16) -> bool terminates? {
 
 // True if `ins` is a self-tail-call at `idx` in block `bi` (followed by OP_RETURN).
 public machine is_self_tail_at(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     idx: u64,
     end_idx: u64,
@@ -740,7 +741,7 @@ public machine is_self_tail_at(
         true -> chk(prog, ir, idx, arch),
         _ -> false
     }
-    machine chk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, arch: u8) -> bool
+    machine chk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, arch: u8) -> bool
     requires idx < 511 terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let nxt: |fir|::Inst = ir.insts[idx + 1];
@@ -762,21 +763,21 @@ public machine is_self_tail_at(
             _ -> false
         }
     }
-    machine chk_sum(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64) -> bool
+    machine chk_sum(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64) -> bool
     requires first_a <= 512, argc <= 8 terminates? {
         transition first_a + argc <= 512 {
             true -> chk_args(prog, ir, first_a, 0, argc),
             _ -> false
         }
     }
-    machine chk_args(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64) -> bool
+    machine chk_args(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64) -> bool
     requires first_a <= 512, argc <= 8, first_a + argc <= 512 terminates? {
         transition k < argc && first_a + k < 512 {
             true -> step_a(prog, ir, first_a, k, first_a + k, argc),
             _ -> true
         }
     }
-    machine step_a(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, slot: u64, argc: u64) -> bool
+    machine step_a(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, slot: u64, argc: u64) -> bool
     requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < 1024 {
@@ -784,7 +785,7 @@ public machine is_self_tail_at(
             _ -> false
         }
     }
-    machine chk_v(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, vid: u64) -> bool
+    machine chk_v(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, vid: u64) -> bool
     requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, vid < 1024 terminates? {
         let ty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
         transition is_scalar_gpr_type(ty) || is_scalar_float_type(ty) || |fir|::is_erased_type(prog, ty) {
@@ -798,7 +799,7 @@ public machine is_self_tail_at(
 
 // Canonical aggregate-result sret predicate shared by `02_allocate/03` and `03_emit/05`.
 public machine plan_needs_sret(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     arch: u8
 ) -> bool terminates? {
@@ -808,7 +809,7 @@ public machine plan_needs_sret(
         arch == ARCH_X64_SYSV -> (ret_sz > 16),
         _ -> false
     }
-    machine agg_ret_bytes(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
+    machine agg_ret_bytes(prog: @|pops|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
         let carrier: u16 = |fir|::strip_domains(prog, ty);
         transition {
             carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
@@ -817,24 +818,24 @@ public machine plan_needs_sret(
             _ -> 0
         }
     }
-    machine read_arr_sz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine read_arr_sz(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].align
     }
-    machine read_data_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+    machine read_data_sz(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> read_dsz(prog, did),
             _ -> 0
         }
     }
-    machine read_dsz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine read_dsz(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].byte_size
     }
 }
 
 public machine plan_regalloc(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     arch: u8,
     self_sret: bool,
@@ -926,17 +927,17 @@ public machine plan_regalloc(
     }
 
     // --- Pass 1: Classify Places ---
-    machine classify_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
+    machine classify_places(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         let start_k: u64 = match self_sret { true -> 1, _ -> 0 };
         walk_p(prog, ir, arch, 1, start_k, plan);
     }
-    machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan) terminates? {
+    machine walk_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan) terminates? {
         transition pid <= ir.place_count && pid < 128 && reg_k < 256 {
             true -> step_p(prog, ir, arch, pid, reg_k, plan),
             _ -> {}
         }
     }
-    machine step_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan)
+    machine step_p(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan)
     requires pid < 128, reg_k < 256 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
@@ -987,16 +988,16 @@ public machine plan_regalloc(
     }
 
     // --- Pass 2: Scan Blocks & Instructions ---
-    machine scan_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
+    machine scan_blocks(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         walk_b(prog, ir, arch, self_sret, 1, plan);
     }
-    machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) terminates? {
+    machine walk_b(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) terminates? {
         transition bi <= ir.block_count && bi < 512 {
             true -> step_b(prog, ir, arch, self_sret, bi, plan),
             _ -> {}
         }
     }
-    machine step_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan)
+    machine step_b(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan)
     requires bi < 512 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 1024 { true -> b.first_inst, _ -> 0 };
@@ -1008,13 +1009,13 @@ public machine plan_regalloc(
         scan_insts(prog, ir, arch, self_sret, bi, s, end_i, plan);
         transition { _ -> walk_b(prog, ir, arch, self_sret, bi + 1, plan) }
     }
-    machine scan_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan) terminates? {
+    machine scan_insts(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan) terminates? {
         transition idx < end_i && idx < 1024 {
             true -> step_i(prog, ir, arch, self_sret, bi, idx, end_i, plan),
             _ -> {}
         }
     }
-    machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan)
+    machine step_i(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan)
     requires idx < 1024 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
@@ -1026,7 +1027,7 @@ public machine plan_regalloc(
         let step_n: u64 = match is_st { true -> 2, _ -> 1 };
         transition { _ -> scan_insts(prog, ir, arch, self_sret, bi, idx + step_n, end_i, plan) }
     }
-    machine process_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool
+    machine process_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool
     requires idx < 1024 terminates? {
         let op: u8 = ins.op;
         let reg_ok: bool = op_is_reg_aware(arch, ins);
@@ -1043,7 +1044,7 @@ public machine plan_regalloc(
         let _be: bool = rec_backedge(bi, idx, ins, is_st, plan);
         true
     }
-    machine rec_def(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, idx: u16, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool
+    machine rec_def(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, idx: u16, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool
     requires vid < 1024 terminates? {
         let raw_ty: u16 = ir.vals[vid].type_id;
         let bty: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP {
@@ -1629,7 +1630,7 @@ public machine plan_regalloc(
     }
 
     // --- Pass 6: Scalar `Place` Promotion ---
-    machine promote_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
+    machine promote_places(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         mutable used_gpr: u32 = 0;
         mutable used_fp: u32 = 0;
         // First pass: coalesce scalar GPR params directly into their incoming ABI arg regs when safe!
@@ -1637,13 +1638,13 @@ public machine plan_regalloc(
         // Second pass: promote remaining scalar GPR and FP Places
         promote_rest(prog, ir, arch, 1, @mutable used_gpr, @mutable used_fp, plan);
     }
-    machine coalesce_params(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
+    machine coalesce_params(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
         transition k < (plan.param_count as u64) && k < 8 && plan.has_call == 0 {
             true -> step_cp(prog, ir, arch, k, used_gpr, plan),
             _ -> {}
         }
     }
-    machine step_cp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan)
+    machine step_cp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan)
     requires k < 8 terminates? {
         let pid: u64 = plan.param_places[k] as u64;
         let _ok: bool = match pid > 0 && pid < 128 {
@@ -1672,13 +1673,13 @@ public machine plan_regalloc(
         $used_gpr = $used_gpr | b;
         true
     }
-    machine promote_rest(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
+    machine promote_rest(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_pr(prog, ir, arch, pid, used_gpr, used_fp, plan),
             _ -> {}
         }
     }
-    machine step_pr(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan)
+    machine step_pr(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan)
     requires pid < 128 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
@@ -1833,7 +1834,7 @@ public machine plan_regalloc(
     }
 
     // --- Pass 7: Linear-Scan Register Allocation for `Val`s ---
-    machine linear_scan_vals(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
+    machine linear_scan_vals(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         mutable active_gpr: [u16; 24];
         mutable active_gpr_cnt: u64 = 0;
         mutable active_fp: [u16; 24];
@@ -1856,7 +1857,7 @@ public machine plan_regalloc(
         transition { _ -> build_place_mask(ir, plan, want_fp, pid + 1, next) }
     }
     machine walk_v(
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         arch: u8,
         v: u64,
@@ -1874,7 +1875,7 @@ public machine plan_regalloc(
         }
     }
     machine step_v(
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         arch: u8,
         v: u64,

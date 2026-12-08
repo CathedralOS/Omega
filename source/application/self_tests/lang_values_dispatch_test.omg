@@ -28,6 +28,7 @@ simultaneously under Windows' 1 MiB stack limit.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
@@ -46,7 +47,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 machine compile_and_check(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -101,7 +102,7 @@ machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? 
 
 machine g1_runtime_callables(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -147,7 +148,7 @@ machine g1_runtime_callables(
 
 machine g2_static_vs_runtime_callables(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -180,7 +181,7 @@ machine g2_static_vs_runtime_callables(
 
 machine g3_some_packages_layout(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -227,7 +228,7 @@ machine g3_some_packages_layout(
 
 machine g4_some_openings_and_owning(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -293,7 +294,7 @@ machine g4_some_openings_and_owning(
 
 machine g5_dispatch_and_native(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -368,7 +369,7 @@ machine g5_dispatch_and_native(
 
 machine g6_hermetic_const_eval(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
     // Positive 1: recursive terminating `fib(10) == 55`
     let src_fib: [u8; 147] = "machine fib(n: u64) -> u64 reaches none terminates by n { transition n <= 1 { true -> n, _ -> fib(n - 1) + fib(n - 2) } } const F10: u64 = fib(10);";
@@ -400,7 +401,7 @@ machine g6_hermetic_const_eval(
 
 machine g7_reflection(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -437,7 +438,7 @@ machine g7_reflection(
 
 machine g8_dependent_values(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -481,7 +482,7 @@ machine g8_dependent_values(
 
     r_wl && ok_wf && r_ld
 
-    machine check_owed_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    machine check_owed_return(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
         // Check that check_return_obligations rejects when loan_owed_domain[1] != 0
         cs.loan_owed_domain[1] == 0
     }
@@ -491,7 +492,7 @@ machine g8_dependent_values(
 
 machine g9_constants(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
     // Positive: type-scoped `const EfiStatus::SUCCESS: EfiStatus = ...;` binds owner_decl
     let pos_src: [u8; 77] = "data EfiStatus [copy] { code: u64; } const EfiStatus::SUCCESS: EfiStatus = 0;";
@@ -517,7 +518,7 @@ machine g9_constants(
 
 machine g10_addresses_align_layout(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -594,7 +595,7 @@ machine g10_addresses_align_layout(
 
     ok_ns && ok_cl_x64 && ok_cl_fault && r_proof && r_empty_sl && ok_bound_pass && r_bound_ovf
 
-    machine check_addr_bound_pair(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, base_v: u64, len_v: u64, bound: u64) -> bool terminates? {
+    machine check_addr_bound_pair(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, base_v: u64, len_v: u64, bound: u64) -> bool terminates? {
         |fir|::reset_flat_ir(ir);
         ir.decl_id = 2;
         ir.ret_type = |fir|::TY_UNIT;
@@ -614,7 +615,7 @@ machine g10_addresses_align_layout(
 
 machine g11_track_b_wire_and_some(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -712,7 +713,7 @@ machine g11_track_b_wire_and_some(
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -736,7 +737,7 @@ public machine run_all_diag(
 
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,

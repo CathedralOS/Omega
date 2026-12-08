@@ -26,6 +26,7 @@ frames never nest simultaneously.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/check_state.omg as cst;
@@ -123,7 +124,7 @@ machine str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
 
 machine compile_x64_src_to_out(src: @[u8], out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
     mutable ts: |lex|::TokenStream;
-    mutable prog: |arena|::ProgramArena;
+    mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     |cli|::cli_build_emit_code(src, |cli|::TGT_MACOS_X86_64, @mutable ts, @mutable prog, @mutable ir, @mutable cs, out)
@@ -131,7 +132,7 @@ machine compile_x64_src_to_out(src: @[u8], out: @mutable |obuf|::OutputBuffer) -
 
 machine emit_exit_ir_for_target(target: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     mutable ts: |lex|::TokenStream;
-    mutable prog: |arena|::ProgramArena;
+    mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     let stub_src: [u8; 17] = "machine main() {}";
@@ -374,7 +375,7 @@ machine compile_g4_debug_x64(
     lm: @mutable |ud|::LineMapTable
 ) -> bool terminates? {
     mutable ts: |lex|::TokenStream;
-    mutable prog: |arena|::ProgramArena;
+    mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     |ud|::reset_unwind_table(ut);

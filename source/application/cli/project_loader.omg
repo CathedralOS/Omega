@@ -1,5 +1,6 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
@@ -19,8 +20,8 @@ use cli/project_loader_stream.omg as pl_stm;
 machine load_and_index_queued_files(
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @mutable |arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex
 ) -> bool
 blocks?
 reaches |fsauth|::FilesystemContentRead
@@ -37,7 +38,7 @@ reaches |fsauth|::FilesystemContentRead
         pool: @mutable |pl_pool|::ProjectPool,
         cur: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -54,7 +55,7 @@ reaches |fsauth|::FilesystemContentRead
         pool: @mutable |pl_pool|::ProjectPool,
         cur: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -88,7 +89,7 @@ reaches |fsauth|::FilesystemContentRead
         avail_l: u64,
         total_l: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -114,7 +115,7 @@ reaches |fsauth|::FilesystemContentRead
         pool: @mutable |pl_pool|::ProjectPool,
         cur: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -130,7 +131,7 @@ reaches |fsauth|::FilesystemContentRead
         pool: @mutable |pl_pool|::ProjectPool,
         cur: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -149,7 +150,7 @@ reaches |fsauth|::FilesystemContentRead
         src_s: u64,
         avail_l: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -188,7 +189,7 @@ reaches |fsauth|::FilesystemContentRead
         pkg_id: u16,
         uses: @|pl_pool|::ParsedUseList,
         i: u64,
-        prog: @|arena|::ProgramArena
+        prog: @|pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES terminates? {
         transition i < uses.count && i < 64 {
@@ -203,7 +204,7 @@ reaches |fsauth|::FilesystemContentRead
         pkg_id: u16,
         uses: @|pl_pool|::ParsedUseList,
         i: u64,
-        prog: @|arena|::ProgramArena
+        prog: @|pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES, i < 64 terminates? {
         let rs: u64 = uses.root_s[i];
@@ -226,7 +227,7 @@ reaches |fsauth|::FilesystemContentRead
         child_pkg: u16,
         uses: @|pl_pool|::ParsedUseList,
         i: u64,
-        prog: @|arena|::ProgramArena
+        prog: @|pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES, i < 64 terminates? {
         let us: u64 = uses.rel_s[i];
@@ -251,7 +252,7 @@ reaches |fsauth|::FilesystemContentRead
         uses: @|pl_pool|::ParsedUseList,
         i: u64,
         cidx: u64,
-        prog: @|arena|::ProgramArena
+        prog: @|pops|::ProgramArena
     ) -> bool
     requires cur < |pl_pool|::MAX_LOADED_FILES, i < 64 terminates? {
         match cidx != cur {
@@ -267,8 +268,8 @@ reaches |fsauth|::FilesystemContentRead
         rounds: u64,
         done_mask: |pl_pool|::DoneMask256,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -322,8 +323,8 @@ reaches |fsauth|::FilesystemContentRead
         done_mask: |pl_pool|::DoneMask256,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires rounds < |pl_pool|::MAX_LOADED_FILES, fidx < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -360,8 +361,8 @@ reaches |fsauth|::FilesystemContentRead
     machine retry_in_stream_mode(
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -406,8 +407,8 @@ reaches |fsauth|::FilesystemContentRead
         done_mask: |pl_pool|::DoneMask256,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires rounds < |pl_pool|::MAX_LOADED_FILES, fidx < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -455,8 +456,8 @@ reaches |fsauth|::FilesystemContentRead
         done_mask: |pl_pool|::DoneMask256,
         fidx: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires rounds < |pl_pool|::MAX_LOADED_FILES, fidx < |pl_pool|::MAX_LOADED_FILES
     blocks?
@@ -475,8 +476,8 @@ machine do_stream_scan(
     scan: @mutable |pl_pool|::SourceScan,
     dpath: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @mutable |arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex
 ) -> bool
 blocks?
 reaches |fsauth|::FilesystemContentRead
@@ -497,8 +498,8 @@ reaches |fsauth|::FilesystemContentRead
         scan: @mutable |pl_pool|::SourceScan,
         dpath: @[u8],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires |bytes|::no_nul(dpath)
     blocks?
@@ -606,8 +607,8 @@ reaches |fsauth|::FilesystemContentRead
         win_len: u64,
         fid: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
         transition scan.output {
@@ -619,7 +620,7 @@ reaches |fsauth|::FilesystemContentRead
             scan: @mutable |pl_pool|::SourceScan,
             win_len: u64,
             status: u8,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool
         requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
             let entry: u8 = |pl_pool|::declared_build_entry(@pool.buf[0 .. |pl_pool|::META_CAP + win_len], prog);
@@ -635,8 +636,8 @@ reaches |fsauth|::FilesystemContentRead
         win_len: u64,
         fid: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
         |pl_pool|::materialize_stream_boundaries(@pool.buf[0 .. |pl_pool|::META_CAP + win_len], prog, sidx);
@@ -672,8 +673,8 @@ reaches |fsauth|::FilesystemContentRead
         scan: @mutable |pl_pool|::SourceScan,
         file: |fs|::File,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead terminates? {
@@ -694,8 +695,8 @@ reaches |fsauth|::FilesystemContentRead
         win_len: u64,
         eof: bool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP
     blocks?
@@ -717,8 +718,8 @@ reaches |fsauth|::FilesystemContentRead
         fid: u64,
         has_items: bool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP, cur >= |pl_pool|::META_CAP, cur <= |pl_pool|::META_CAP + win_len
     blocks?
@@ -742,8 +743,8 @@ reaches |fsauth|::FilesystemContentRead
         fid: u64,
         has_items: bool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP terminates? {
         let ok: bool = match has_items {
@@ -776,8 +777,8 @@ reaches |fsauth|::FilesystemContentRead
         fid: u64,
         has_items: bool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP, tail_s >= |pl_pool|::META_CAP, tail_s <= |pl_pool|::META_CAP + win_len
     blocks?
@@ -799,8 +800,8 @@ reaches |fsauth|::FilesystemContentRead
         tail_s: u64,
         win_len: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP, tail_s >= |pl_pool|::META_CAP, tail_s <= |pl_pool|::META_CAP + win_len
     blocks?
@@ -820,8 +821,8 @@ reaches |fsauth|::FilesystemContentRead
         tail_s: u64,
         rem: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires tail_s >= |pl_pool|::META_CAP, tail_s <= |pl_pool|::POOL_CAP, rem <= |pl_pool|::STREAM_WIN_CAP, rem <= |pl_pool|::POOL_CAP - tail_s
     blocks?
@@ -846,8 +847,8 @@ reaches |fsauth|::FilesystemContentRead
         fid: u64,
         has_items: bool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP, item_s >= |pl_pool|::META_CAP, item_s < |pl_pool|::META_CAP + win_len
     blocks?
@@ -879,8 +880,8 @@ reaches |fsauth|::FilesystemContentRead
         fid: u64,
         has_items: bool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires win_len <= |pl_pool|::STREAM_WIN_CAP, item_s >= |pl_pool|::META_CAP, item_s < item_e, item_e <= |pl_pool|::META_CAP + win_len
     blocks?
@@ -922,8 +923,8 @@ public machine load_project_from_disk(
     root_path: @[u8],
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @mutable |arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex
 ) -> bool
 blocks?
 reaches |fsauth|::FilesystemContentRead
@@ -938,8 +939,8 @@ public machine load_project_from_disk_mode(
     force_stream: bool,
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @mutable |arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex
 ) -> bool
 blocks?
 reaches |fsauth|::FilesystemContentRead
@@ -955,8 +956,8 @@ public machine load_project_from_disk_for_target(
     force_stream: bool,
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @mutable |arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @mutable |pops|::StreamDeclIndex
 ) -> bool
 blocks?
 reaches |fsauth|::FilesystemContentRead
@@ -981,8 +982,8 @@ reaches |fsauth|::FilesystemContentRead
         dlen: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires dlen <= root_path.length
     blocks?
@@ -1009,8 +1010,8 @@ reaches |fsauth|::FilesystemContentRead
         dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires dlen <= root_path.length
     blocks?
@@ -1030,7 +1031,7 @@ reaches |fsauth|::FilesystemContentRead
     machine select_entry(
         root_path: @[u8], path_s: u64, dlen: u64, dir_s: u64, dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool, ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena, sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires dlen <= root_path.length, path_s < |pl_pool|::META_CAP, root_path.length <= |pl_pool|::META_CAP - path_s
     blocks?
@@ -1072,8 +1073,8 @@ reaches |fsauth|::FilesystemContentRead
         dlen: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     requires dlen <= root_path.length
     blocks?
@@ -1104,7 +1105,7 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine prereg_system_standalone(pool: @mutable |pl_pool|::ProjectPool, prog: @mutable |arena|::ProgramArena)
+    machine prereg_system_standalone(pool: @mutable |pl_pool|::ProjectPool, prog: @mutable |pops|::ProgramArena)
     requires pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start terminates? {
         mutable dbuf: [u8; 512];
         let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
@@ -1135,8 +1136,8 @@ reaches |fsauth|::FilesystemContentRead
         dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     blocks?
@@ -1163,8 +1164,8 @@ reaches |fsauth|::FilesystemContentRead
         dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH, bp_s < |pl_pool|::POOL_CAP, bp_l <= |pl_pool|::POOL_CAP - bp_s
@@ -1208,8 +1209,8 @@ reaches |fsauth|::FilesystemContentRead
         dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH, bsrc_s <= |pl_pool|::POOL_CAP, bsrc_l <= |pl_pool|::POOL_CAP - bsrc_s
@@ -1241,8 +1242,8 @@ reaches |fsauth|::FilesystemContentRead
         dir_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH
@@ -1304,15 +1305,15 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine validate_build_dep_uses(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|arena|::ProgramArena) -> bool terminates? {
+    machine validate_build_dep_uses(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena) -> bool terminates? {
         walk(pool, uses, prog, 0)
-        machine walk(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|arena|::ProgramArena, i: u64) -> bool terminates? {
+        machine walk(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena, i: u64) -> bool terminates? {
             transition i < uses.count && i < 16 {
                 true -> step_v(pool, uses, prog, i),
                 _ -> true
             }
         }
-        machine step_v(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|arena|::ProgramArena, i: u64) -> bool
+        machine step_v(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, prog: @|pops|::ProgramArena, i: u64) -> bool
         requires i < 16 terminates? {
             let dep_ok: bool = match uses.pkg_l[i] > 0 {
                 true -> |arena|::resolve_pkg_dep(@pool.buf[..], prog, |arena|::PKG_ROOT, uses.pkg_s[i], uses.pkg_l[i]) != |arena|::PKG_INVALID,
@@ -1325,7 +1326,7 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine resolve_build_use_pkg(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, idx: u64, prog: @|arena|::ProgramArena) -> u16
+    machine resolve_build_use_pkg(pool: @|pl_pool|::ProjectPool, uses: @|pl_pool|::BuildUseMap, idx: u64, prog: @|pops|::ProgramArena) -> u16
     requires idx < 16 terminates? {
         match uses.pkg_l[idx] > 0 {
             true -> |arena|::resolve_pkg_dep(@pool.buf[..], prog, |arena|::PKG_ROOT, uses.pkg_s[idx], uses.pkg_l[idx]),
@@ -1340,8 +1341,8 @@ reaches |fsauth|::FilesystemContentRead
         info: @|pl_pool|::BuildParseInfo,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH
@@ -1382,8 +1383,8 @@ reaches |fsauth|::FilesystemContentRead
         info: @|pl_pool|::BuildParseInfo,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         fn_s: u64,
         fn_l: u64
     ) -> bool
@@ -1463,8 +1464,8 @@ reaches |fsauth|::FilesystemContentRead
         is_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH
@@ -1486,8 +1487,8 @@ reaches |fsauth|::FilesystemContentRead
         is_l: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         chain_depth: u64
     ) -> bool
     requires chain_depth < |pl_pool|::MAX_BUILD_CHAIN_DEPTH, dir_s <= |pl_pool|::POOL_CAP, dir_l <= |pl_pool|::POOL_CAP - dir_s, is_s <= |pl_pool|::POOL_CAP, is_l <= |pl_pool|::POOL_CAP - is_s
@@ -1510,8 +1511,8 @@ reaches |fsauth|::FilesystemContentRead
         info: @|pl_pool|::BuildParseInfo,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -1538,8 +1539,8 @@ reaches |fsauth|::FilesystemContentRead
         info: @|pl_pool|::BuildParseInfo,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex,
         sel_fn_s: u64,
         sel_fn_l: u64
     ) -> bool
@@ -1571,7 +1572,7 @@ reaches |fsauth|::FilesystemContentRead
             _ -> false
         }
 
-        machine pre_populate_tgt_entries(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena, t: u64) terminates? {
+        machine pre_populate_tgt_entries(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena, t: u64) terminates? {
             transition t <= 6 {
                 true -> {
                     pre_one(uses, info, pool, prog, t);
@@ -1579,14 +1580,14 @@ reaches |fsauth|::FilesystemContentRead
                 },
                 _ -> {}
             }
-            machine pre_one(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena, t: u64)
+            machine pre_one(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena, t: u64)
             requires t <= 6 terminates? {
                 transition info.tgt_bound[t] && info.tgt_alias_l[t] > 0 && info.tgt_fn_l[t] > 0 {
                     true -> pre_use(uses, info, pool, prog, t),
                     _ -> {}
                 }
             }
-            machine pre_use(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena, t: u64)
+            machine pre_use(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena, t: u64)
             requires t <= 6 terminates? {
                 let tu: u64 = |pl_pool|::lookup_build_use(@pool.buf, uses, info.tgt_alias_s[t], info.tgt_alias_l[t]);
                 transition tu < uses.count && tu < 16 {
@@ -1594,7 +1595,7 @@ reaches |fsauth|::FilesystemContentRead
                     _ -> {}
                 }
             }
-            machine pre_file(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena, t: u64, tu: u64)
+            machine pre_file(uses: @|pl_pool|::BuildUseMap, info: @|pl_pool|::BuildParseInfo, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena, t: u64, tu: u64)
             requires t <= 6, tu < 16 terminates? {
                 let tpkg: u16 = resolve_build_use_pkg(pool, uses, tu, prog);
                 let tf_slot: u64 = match tpkg != |arena|::PKG_INVALID {
@@ -1633,13 +1634,13 @@ reaches |fsauth|::FilesystemContentRead
             }
         }
 
-        machine enqueue_dep_buse(uses: @|pl_pool|::BuildUseMap, skip_i: u64, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena) -> bool terminates? {
+        machine enqueue_dep_buse(uses: @|pl_pool|::BuildUseMap, skip_i: u64, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena) -> bool terminates? {
             transition i < uses.count && i < 16 {
                 true -> step_edb(uses, skip_i, i, pool, prog),
                 _ -> true
             }
         }
-        machine step_edb(uses: @|pl_pool|::BuildUseMap, skip_i: u64, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena) -> bool
+        machine step_edb(uses: @|pl_pool|::BuildUseMap, skip_i: u64, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena) -> bool
         requires i < 16 terminates? {
             let ok: bool = match i != skip_i && uses.pkg_l[i] > 0 {
                 true -> {
@@ -1663,8 +1664,8 @@ reaches |fsauth|::FilesystemContentRead
         i: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        sidx: @mutable |arena|::StreamDeclIndex
+        prog: @mutable |pops|::ProgramArena,
+        sidx: @mutable |pops|::StreamDeclIndex
     ) -> bool
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -1689,14 +1690,14 @@ reaches |fsauth|::FilesystemContentRead
         }
     }
 
-    machine enqueue_all_bu(uses: @|pl_pool|::BuildUseMap, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena) -> bool terminates? {
+    machine enqueue_all_bu(uses: @|pl_pool|::BuildUseMap, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena) -> bool terminates? {
         transition i < uses.count && i < 16 {
             true -> step_ebu(uses, i, pool, prog),
             _ -> true
         }
     }
 
-    machine step_ebu(uses: @|pl_pool|::BuildUseMap, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|arena|::ProgramArena) -> bool
+    machine step_ebu(uses: @|pl_pool|::BuildUseMap, i: u64, pool: @mutable |pl_pool|::ProjectPool, prog: @|pops|::ProgramArena) -> bool
     requires i < 16 terminates? {
         let p: u16 = resolve_build_use_pkg(pool, uses, i, prog);
         let fidx1: u64 = match p != |arena|::PKG_INVALID {
@@ -1717,7 +1718,7 @@ reaches |fsauth|::FilesystemContentRead
 
 
 // Public constant re-exports and thin forwarders preserving the project_loader.omg API surface.
-public machine admit_declarations(pool: @mutable |pl_pool|::ProjectPool, program: @|arena|::ProgramArena) -> bool terminates? {
+public machine admit_declarations(pool: @mutable |pl_pool|::ProjectPool, program: @|pops|::ProgramArena) -> bool terminates? {
     |pl_pool|::admit_declarations(pool, program)
 }
 
@@ -1773,8 +1774,8 @@ public const LOAD_ERR_NONE: u8 = |pl_pool|::LOAD_ERR_NONE;
 public const LOAD_ERR_POOL_CAP: u8 = |pl_pool|::LOAD_ERR_POOL_CAP;
 public machine materialize_stream_boundaries(
     src: @[u8],
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @|arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex
 ) terminates? {
     |pl_pool|::materialize_stream_boundaries(src, prog, sidx)
 }
@@ -1782,8 +1783,8 @@ public machine materialize_stream_boundaries(
 public machine materialize_stream_stubs(
     pool: @|pl_pool|::ProjectPool,
     src: @[u8],
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @|arena|::StreamDeclIndex,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
     ts: @mutable |lex|::TokenStream
 ) terminates? {
     |pl_stm|::materialize_stream_stubs(pool, src, prog, sidx, ts)
@@ -1792,8 +1793,8 @@ public machine materialize_stream_stubs(
 public machine materialize_stream_stubs_for_file(
     pool: @|pl_pool|::ProjectPool,
     src: @[u8],
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @|arena|::StreamDeclIndex,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
     ts: @mutable |lex|::TokenStream,
     cur_pkg: u16,
     cur_fhash: u32
@@ -1804,8 +1805,8 @@ public machine materialize_stream_stubs_for_file(
 public machine materialize_stream_stubs_for_file_ex(
     pool: @|pl_pool|::ProjectPool,
     src: @[u8],
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @|arena|::StreamDeclIndex,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex,
     ts: @mutable |lex|::TokenStream,
     cur_pkg: u16,
     cur_fhash: u32,
@@ -1841,7 +1842,7 @@ public machine project_pool_release(pool: @mutable |pl_pool|::ProjectPool) -> bo
 }
 
 public machine publish_batch_ret_sums_to_sidx(
-    src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+    src: @[u8], prog: @|pops|::ProgramArena, sidx: @mutable |pops|::StreamDeclIndex,
     pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
 ) terminates? {
     |pl_pool|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did, cs)
@@ -1899,12 +1900,12 @@ public const STREAM_MODE_CHECK: u8 = |pl_pool|::STREAM_MODE_CHECK;
 public const STREAM_MODE_SCAN: u8 = |pl_pool|::STREAM_MODE_SCAN;
 public machine stream_project_passes(
     pool: @mutable |pl_pool|::ProjectPool,
-    sidx: @mutable |arena|::StreamDeclIndex,
+    sidx: @mutable |pops|::StreamDeclIndex,
     mode: u8,
     target: u8,
     disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,

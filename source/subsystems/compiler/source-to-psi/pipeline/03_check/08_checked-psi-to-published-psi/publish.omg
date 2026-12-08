@@ -6,6 +6,8 @@ source bytes or cross-stage modules.
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 
@@ -57,14 +59,14 @@ machine fail_meta(code: u8, did: u64) -> PublishedBodyMeta terminates? {
     }
 }
 
-machine boundary_owner_of_callee(prog: @|arena|::ProgramArena, callee_did: u64) -> u64 terminates? {
+machine boundary_owner_of_callee(prog: @|pops|::ProgramArena, callee_did: u64) -> u64 terminates? {
     transition callee_did > 0 && callee_did < |arena|::MAX_DECLS && callee_did <= prog.decl_count {
         true -> inspect_decl(prog, callee_did),
         _ -> 0
     }
-    machine inspect_decl(prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine inspect_decl(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let is_bop: bool = (d.flags & |arena|::FLAG_BOUNDARY_OP) != 0;
         let par: u64 = d.parent_decl;
         transition is_bop && par > 0 && par < |arena|::MAX_DECLS {
@@ -72,7 +74,7 @@ machine boundary_owner_of_callee(prog: @|arena|::ProgramArena, callee_did: u64) 
             _ -> 0
         }
     }
-    machine check_parent(prog: @|arena|::ProgramArena, par: u64) -> u64
+    machine check_parent(prog: @|pops|::ProgramArena, par: u64) -> u64
     requires par < |arena|::MAX_DECLS terminates? {
         transition prog.decls[par].kind == |arena|::DECL_BOUNDARY {
             true -> par,
@@ -82,15 +84,15 @@ machine boundary_owner_of_callee(prog: @|arena|::ProgramArena, callee_did: u64) 
 }
 
 // Count calls in `ir` that target boundary requirements owned by a `DECL_BOUNDARY`.
-public machine count_provider_demands(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR) -> u32 terminates? {
+public machine count_provider_demands(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR) -> u32 terminates? {
     walk(prog, ir, 1, 0)
-    machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32 terminates? {
+    machine walk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32 terminates? {
         transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
             true -> step(prog, ir, i, acc),
             _ -> acc
         }
     }
-    machine step(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32
+    machine step(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i: u64, acc: u32) -> u32
     requires i < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[i];
         let is_demand: bool = ins.op == |fir|::OP_CALL
@@ -105,14 +107,14 @@ public machine count_provider_demands(prog: @|arena|::ProgramArena, ir: @|fir|::
 
 // Verify that every boundary provider demanded by `ir` has a unique binding in `prov`.
 public machine verify_provider_demand_closure(
-    prog: @|arena|::ProgramArena,
-    prov: @|arena|::ProviderTable,
+    prog: @|pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
     ir: @|fir|::FlatIR
 ) -> u8 terminates? {
     walk(prog, prov, ir, 1)
     machine walk(
-        prog: @|arena|::ProgramArena,
-        prov: @|arena|::ProviderTable,
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
         ir: @|fir|::FlatIR,
         i: u64
     ) -> u8 terminates? {
@@ -122,8 +124,8 @@ public machine verify_provider_demand_closure(
         }
     }
     machine step(
-        prog: @|arena|::ProgramArena,
-        prov: @|arena|::ProviderTable,
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
         ir: @|fir|::FlatIR,
         i: u64
     ) -> u8
@@ -139,14 +141,14 @@ public machine verify_provider_demand_closure(
         }
     }
     machine check_slot(
-        prog: @|arena|::ProgramArena,
-        prov: @|arena|::ProviderTable,
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
         ir: @|fir|::FlatIR,
         i: u64,
         owner: u64
     ) -> u8
     requires i < |fir|::MAX_INSTS terminates? {
-        let res: |arena|::ProviderLookupRes = |arena|::lookup_provider(prov, owner, 0);
+        let res: |ptab|::ProviderLookupRes = |arena|::lookup_provider(prov, owner, 0);
         transition res.ambiguous {
             true -> PUB_ERR_AMBIGUOUS_PROVIDER,
             _ -> match res.found {
@@ -160,7 +162,7 @@ public machine verify_provider_demand_closure(
 // Seal a checked `FlatIR` body into a `PublishedBodyMeta` record.
 // Refuses fail-closed if the checker verdict is false or the body is empty.
 public machine publish_checked_body(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|cst|::CheckState
 ) -> PublishedBodyMeta terminates? {
@@ -169,7 +171,7 @@ public machine publish_checked_body(
         _ -> check_shape(prog, ir, cs)
     }
     machine check_shape(
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cs: @|cst|::CheckState
     ) -> PublishedBodyMeta terminates? {
@@ -185,7 +187,7 @@ public machine publish_checked_body(
         }
     }
     machine seal_ok(
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cs: @|cst|::CheckState
     ) -> PublishedBodyMeta terminates? {
@@ -209,8 +211,8 @@ public machine publish_checked_body(
 
 // Seal a checked `FlatIR` body and enforce provider-demand closure against `prov`.
 public machine publish_checked_body_with_providers(
-    prog: @|arena|::ProgramArena,
-    prov: @|arena|::ProviderTable,
+    prog: @|pops|::ProgramArena,
+    prov: @|ptab|::ProviderTable,
     ir: @|fir|::FlatIR,
     cs: @|cst|::CheckState
 ) -> PublishedBodyMeta terminates? {
@@ -220,8 +222,8 @@ public machine publish_checked_body_with_providers(
         _ -> check_prov(prog, prov, ir, base)
     }
     machine check_prov(
-        prog: @|arena|::ProgramArena,
-        prov: @|arena|::ProviderTable,
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
         ir: @|fir|::FlatIR,
         base: PublishedBodyMeta
     ) -> PublishedBodyMeta terminates? {

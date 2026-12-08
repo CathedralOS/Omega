@@ -3,6 +3,7 @@
 use {omega_source}/lexer.omg as lex;
 use {omega_source}/lexer_test.omg as lex_test;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index_test.omg as index_test;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
@@ -174,14 +175,14 @@ terminates? {
 
         machine exec_layer2() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             let code: u64 = bool_to_code(|index_test|::run_all(@mutable ts, @mutable prog));
             code
         }
 
         machine exec_layer3() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             let code: u64 = bool_to_code(|lower_test|::run_all(@mutable ts, @mutable prog, @mutable mono, @mutable ir));
@@ -190,7 +191,7 @@ terminates? {
 
         machine exec_layer4_s0() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -200,7 +201,7 @@ terminates? {
 
         machine exec_layer4_s1() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -210,7 +211,7 @@ terminates? {
 
         machine exec_layer4_s2() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -220,7 +221,7 @@ terminates? {
 
         machine exec_layer5() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -231,7 +232,7 @@ terminates? {
 
         machine exec_layer6_s0() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -243,7 +244,7 @@ terminates? {
 
         machine exec_layer6_s1() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -255,7 +256,7 @@ terminates? {
 
         machine exec_layer6_s2() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -267,7 +268,7 @@ terminates? {
 
         machine exec_layer6_s3() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -279,7 +280,7 @@ terminates? {
 
         machine exec_layer7() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
             mutable out: |obuf|::OutputBuffer;
@@ -289,7 +290,7 @@ terminates? {
 
         machine exec_layer8() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -300,7 +301,7 @@ terminates? {
 
         machine exec_layer9() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -311,7 +312,7 @@ terminates? {
 
         machine exec_layer10() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -322,7 +323,7 @@ terminates? {
 
         machine exec_layer11() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -332,7 +333,7 @@ terminates? {
         }
 
         machine exec_layer12() -> u64 reaches none terminates? {
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
             let code: u64 = |m19_test|::run_all_diag(@mutable prog, @mutable ir, @mutable cs);
@@ -341,7 +342,7 @@ terminates? {
 
         machine exec_layer13() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable out: |obuf|::OutputBuffer;
             let code: u64 = |m20_test|::run_all_diag(@mutable ts, @mutable prog, @mutable out);
             code
@@ -349,7 +350,7 @@ terminates? {
 
         machine exec_layer14() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -360,7 +361,7 @@ terminates? {
 
         machine exec_layer15() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
             mutable out: |obuf|::OutputBuffer;
@@ -380,7 +381,7 @@ terminates? {
 
         machine exec_layer18() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable mono: |mcor|::MonoTable;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -390,7 +391,7 @@ terminates? {
 
         machine exec_layer19() -> u64 reaches none terminates? {
             mutable ts: |lex|::TokenStream;
-            mutable prog: |arena|::ProgramArena;
+            mutable prog: |pops|::ProgramArena;
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
             let code: u64 = |m25_test|::run_all_diag(@mutable ts, @mutable prog, @mutable ir, @mutable cs);

@@ -21,6 +21,8 @@ allocated inside its own leaf test machine so frames never nest simultaneously.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
@@ -80,7 +82,7 @@ machine hash_psi_buf(buf: @|pw_cod|::PsiBuffer) -> u64 terminates? {
 
 machine test_group1_psi_header_roundtrip(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -124,7 +126,7 @@ machine test_group1_psi_header_roundtrip(
 
 machine test_group2_psi_tags_trailing(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -185,7 +187,7 @@ machine test_group2_psi_tags_trailing(
 
 machine test_group3_psi_limits(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -225,7 +227,7 @@ machine test_group3_psi_limits(
 
 machine test_group4_psi_interpreter(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -269,7 +271,7 @@ machine check_no_x18_in_prologue_and_body(out: @|obuf|::OutputBuffer) -> bool te
 
 machine test_group5_arm64_emit_fixups(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -299,7 +301,7 @@ machine test_group5_arm64_emit_fixups(
 
 machine test_group6_linux_arm64_elf(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -332,7 +334,7 @@ machine test_group6_linux_arm64_elf(
 
 machine test_group7_macos_arm64_macho(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -364,7 +366,7 @@ machine test_group7_macos_arm64_macho(
 
 machine test_group8_windows_arm64_pe(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -393,13 +395,13 @@ machine test_group8_windows_arm64_pe(
 
 machine test_group9_build_and_cli(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     mutable cfg: |sa_cor|::BuildConfig;
-    mutable prov: |arena|::ProviderTable;
+    mutable prov: |ptab|::ProviderTable;
 
     // Positive: build.omg with all 5 hosted targets
     let b_all: [u8; 353] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, entry); Build::bind(builder, linux_arm64::ProgramEntry, entry); Build::bind(builder, macos_arm64::ProgramEntry, entry); Build::bind(builder, windows_x86_64::ProgramEntry, entry); Build::bind(builder, windows_arm64::ProgramEntry, entry); }";
@@ -447,11 +449,11 @@ machine test_group9_build_and_cli(
 
 machine test_group9_enable_unsafe_part1(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     // 1. Positive: all 4 core UnsafeAtom boundary traits admitted (bits 3,4,5,7 -> mask 4+8+16+64 = 92)
     let b_all4: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder); }";
@@ -511,12 +513,12 @@ machine test_group9_enable_unsafe_part1(
 
 machine test_group9_enable_unsafe_part2(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     // 7. End-to-end `cli_check_loaded_prog_prov` & `cli_build_loaded_prog_emit_mask_prov` with `upgrade_mutability`
     let prog_up: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine main(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
@@ -546,12 +548,12 @@ machine test_group9_enable_unsafe_part2(
 
 machine test_group9_enable_unsafe(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     test_group9_enable_unsafe_part1(ts, prog, ir, cs, cfg, prov)
         && test_group9_enable_unsafe_part2(ts, prog, ir, cs, out, cfg, prov)
@@ -594,7 +596,7 @@ machine buf_contains_pair(out: @|obuf|::OutputBuffer, w0: u32, w1: u32) -> bool 
 }
 
 machine build_atomic_ir(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     op: u8,
@@ -656,7 +658,7 @@ machine build_atomic_ir(
 }
 
 machine test_group10_arm64_atomics(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -796,7 +798,7 @@ ensures result < 2048 terminates? {
 }
 
 machine rt_1m_run(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     pm: @mutable |pw_cod|::PsiModule,
     buf: @mutable |pw_cod|::PsiBuffer,
     st: @mutable |pw_cod|::PsiExecState
@@ -810,7 +812,7 @@ machine rt_1m_run(
 
 machine test_g11_e2e_sources(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -864,7 +866,7 @@ machine test_g11_e2e_sources(
 }
 
 machine test_g11_wire_bounds_and_fail_closed(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -929,7 +931,7 @@ machine test_g11_wire_bounds_and_fail_closed(
     }
 }
 
-machine test_g11_track_ac_wire_exec(prog: @|arena|::ProgramArena) -> bool terminates? {
+machine test_g11_track_ac_wire_exec(prog: @|pops|::ProgramArena) -> bool terminates? {
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -1039,7 +1041,7 @@ machine test_g11_track_ac_wire_exec(prog: @|arena|::ProgramArena) -> bool termin
 
 machine test_g11_iter2_aggregates(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1111,7 +1113,7 @@ machine test_g11_iter2_aggregates(
 
 machine test_g11_iter2_ops_and_bounds(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1224,7 +1226,7 @@ machine test_g11_iter2_ops_and_bounds(
 
 machine test_g11_iter3_parity(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1303,7 +1305,7 @@ machine test_g11_iter3_parity(
 
 machine test_g11_iter3_parity_b(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1355,7 +1357,7 @@ machine test_g11_iter3_parity_b(
 
 machine test_g11_iter4_parity(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1451,7 +1453,7 @@ machine test_g11_iter4_parity(
 
 machine test_group11_psi_parity_ops(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1467,7 +1469,7 @@ machine test_group11_psi_parity_ops(
 
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer

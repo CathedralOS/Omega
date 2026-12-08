@@ -23,6 +23,8 @@ is allocated only inside its own leaf test group machine.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
@@ -41,7 +43,7 @@ use cli/standalone_core.omg as sa_cor;
 machine compile_all_diag(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -56,7 +58,7 @@ machine compile_all_diag(
     machine walk(
         src: @[u8],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -71,7 +73,7 @@ machine compile_all_diag(
     machine step(
         src: @[u8],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -88,7 +90,7 @@ machine compile_all_diag(
     machine compile_one(
         src: @[u8],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -112,7 +114,7 @@ machine compile_all_diag(
 machine compile_all_machines_to_psi(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -142,17 +144,17 @@ machine span_eq_lit(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? 
     }
 }
 
-machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8]) -> u64 terminates? {
+machine find_machine_lit(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, lit: @[u8]) -> u64 terminates? {
     walk(src, prog, fid, lit, 1)
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 terminates? {
+    machine walk(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64 terminates? {
         transition i <= prog.decl_count && i < |arena|::MAX_DECLS {
             true -> step(src, prog, fid, lit, i),
             _ -> 0
         }
     }
-    machine step(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64
+    machine step(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, lit: @[u8], i: u64) -> u64
     requires i < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[i];
+        let d: |ptab|::Decl = prog.decls[i];
         transition d.kind == |arena|::DECL_MACHINE
             && d.file_id == fid
             && span_eq_lit(src, d.name_start, d.name_len, lit)
@@ -167,7 +169,7 @@ machine find_machine_lit(src: @[u8], prog: @|arena|::ProgramArena, fid: u64, lit
 
 machine g1_direct_file_imports(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -215,7 +217,7 @@ machine g1_direct_file_imports(
     }
     machine g1_part_b(
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -267,7 +269,7 @@ machine g1_direct_file_imports(
 
 machine g2_visibility_and_direct_deps(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -320,7 +322,7 @@ machine g2_visibility_and_direct_deps(
 
 machine g3_public_addresses_across_moves(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -387,7 +389,7 @@ machine g3_public_addresses_across_moves(
 
 machine g4_generated_file_imports(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -619,7 +621,7 @@ machine g5_build_parsing_b(ts: @mutable |lex|::TokenStream) -> bool terminates? 
 
 machine g5_mono_array_field(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -642,7 +644,7 @@ machine g5_mono_array_field(
 
 machine g5_loader_stdlib_and_build_omg(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -652,7 +654,7 @@ machine g5_loader_stdlib_and_build_omg(
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState

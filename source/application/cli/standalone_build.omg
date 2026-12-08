@@ -1,6 +1,8 @@
 // Standalone CLI build plan evaluation, DAG scheduling, and package waves.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
@@ -16,7 +18,7 @@ machine parse_build_call_with_scan(
     ts: @|lex|::TokenStream,
     idx: u64,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     st: @mutable |sa_cor|::BuildScanState
 ) -> u64
 requires idx < 4096 terminates? {
@@ -32,7 +34,7 @@ requires idx < 4096 terminates? {
     }
     machine dispatch_method(
         src: @[u8], ts: @|lex|::TokenStream, idx: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @mutable |sa_cor|::BuildScanState,
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @mutable |sa_cor|::BuildScanState,
         s_bind: @[u8], s_sel: @[u8], s_nat: @[u8], s_eu: @[u8], s_es: @[u8], s_dep: @[u8]
     ) -> u64
     requires idx < 4094 terminates? {
@@ -115,7 +117,7 @@ requires idx < 4096 terminates? {
         i + 7
     }
     // Build::select_provider::<Slot, Impl>(builder [, target])
-    machine do_sel(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, owner_m: u8) -> u64 terminates? {
+    machine do_sel(src: @[u8], ts: @|lex|::TokenStream, i: u64, cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, owner_m: u8) -> u64 terminates? {
         prov.ok = true;
         transition i < 4093 && i + 2 <= ts.count
             && ts.tokens[i].kind == |lex|::TOK_COLON2
@@ -202,7 +204,7 @@ requires idx < 4096 terminates? {
     // Build::enable_unsafe::<Atom>(builder)
     machine do_enable_unsafe(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @|sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @|sa_cor|::BuildScanState
     ) -> u64 terminates? {
         let err_pos: u64 = match i < 4096 && i <= ts.count { true -> ts.tokens[i].start, _ -> 0 };
         transition i < 4093 && i + 2 <= ts.count
@@ -215,7 +217,7 @@ requires idx < 4096 terminates? {
     }
     machine parse_eu_ref(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @|sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @|sa_cor|::BuildScanState
     ) -> u64 terminates? {
         let r: |sa_cor|::TypeRefRes = |sa_cor|::parse_type_ref(ts, i);
         let after_rp: u64 = match r.ok && r.next_tok < 4094 {
@@ -238,7 +240,7 @@ requires idx < 4096 terminates? {
             }
         }
     }
-    machine record_eu(cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, bit: u8, owner_m: u8, is_unq: bool, next_i: u64) -> u64 terminates? {
+    machine record_eu(cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, bit: u8, owner_m: u8, is_unq: bool, next_i: u64) -> u64 terminates? {
         let idx: u64 = cfg.enable_unsafe_count;
         let ok_rec: bool = idx < 16 && |arena|::enable_unsafe_atom(prov, bit);
         transition ok_rec {
@@ -246,7 +248,7 @@ requires idx < 4096 terminates? {
             _ -> fail_unsafe(cfg, prov, 0)
         }
     }
-    machine write_eu(cfg: @mutable |sa_cor|::BuildConfig, prov: @|arena|::ProviderTable, idx: u64, bit: u8, owner_m: u8, is_unq: bool, next_i: u64) -> u64
+    machine write_eu(cfg: @mutable |sa_cor|::BuildConfig, prov: @|ptab|::ProviderTable, idx: u64, bit: u8, owner_m: u8, is_unq: bool, next_i: u64) -> u64
     requires idx < 16 terminates? {
         cfg.enable_unsafe_bit[idx] = bit;
         cfg.enable_unsafe_owner_m[idx] = owner_m;
@@ -255,7 +257,7 @@ requires idx < 4096 terminates? {
         cfg.admitted_unsafe_mask = prov.admitted_unsafe_mask;
         next_i
     }
-    machine fail_unsafe(cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, pos: u64) -> u64 terminates? {
+    machine fail_unsafe(cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, pos: u64) -> u64 terminates? {
         cfg.unsafe_parent_rejected = true;
         prov.ok = false;
         prov.err_code = |arena|::CHK_UNSAFE_NOT_ADMITTED;
@@ -364,7 +366,7 @@ public machine parse_build_file(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     parse_build_file_ex(src, ts, cfg, prov, false)
 }
@@ -373,7 +375,7 @@ public machine parse_build_file_policies(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     parse_build_file_ex(src, ts, cfg, prov, true)
 }
@@ -382,7 +384,7 @@ machine parse_build_file_ex(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     allow_dup_bind: bool
 ) -> bool terminates? {
     |sa_cor|::reset_build_config(cfg);
@@ -396,7 +398,7 @@ machine parse_build_file_ex(
     }
     machine walk(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
     ) -> bool terminates? {
         transition i <= ts.count && i < 4096 {
             true -> step(src, ts, i, cfg, prov, st),
@@ -405,7 +407,7 @@ machine parse_build_file_ex(
     }
     machine step(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
     ) -> bool
     requires i < 4096 terminates? {
         let next_i: u64 = process_tok(src, ts, i, cfg, prov, st);
@@ -416,7 +418,7 @@ machine parse_build_file_ex(
     }
     machine process_tok(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
     ) -> u64
     requires i < 4096 terminates? {
         let t: |lex|::Token = ts.tokens[i];
@@ -739,7 +741,7 @@ machine parse_build_file_ex(
     }
     machine check_dot_retired(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable
     ) -> u64
     requires i < 4095 terminates? {
         let mt: |lex|::Token = ts.tokens[i + 1];
@@ -818,7 +820,7 @@ machine parse_build_file_ex(
     }
     machine check_dot_tok(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
     ) -> u64
     requires i < 4095 terminates? {
         let mt: |lex|::Token = ts.tokens[i + 1];
@@ -920,7 +922,7 @@ machine parse_build_file_ex(
     }
     machine check_build_c2(
         src: @[u8], ts: @|lex|::TokenStream, i: u64,
-        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
+        cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @mutable |sa_cor|::BuildScanState
     ) -> u64
     requires i < 4095 terminates? {
         transition ts.tokens[i + 1].kind == |lex|::TOK_COLON2 {
@@ -928,7 +930,7 @@ machine parse_build_file_ex(
             _ -> (i + 1)
         }
     }
-    machine finish(src: @[u8], cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, st: @|sa_cor|::BuildScanState) -> bool terminates? {
+    machine finish(src: @[u8], cfg: @mutable |sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, st: @|sa_cor|::BuildScanState) -> bool terminates? {
         transition cfg.has_build_machine && cfg.build_machine_idx >= 128 {
             true -> {
                 cfg.err_code = |arena|::CHK_SLAB_CAPACITY;
@@ -1067,12 +1069,12 @@ machine parse_build_file_ex(
             mark_callee(src, st, next_m, ns, nl, m + 1)
         }
     }
-    machine reapply_eu(cfg: @|sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, k: u64) terminates? {
+    machine reapply_eu(cfg: @|sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, k: u64) terminates? {
         transition k < cfg.enable_unsafe_count && k < 16 {
             true -> step_eu(cfg, prov, k),
             _ -> {}
         }
-        machine step_eu(cfg: @|sa_cor|::BuildConfig, prov: @mutable |arena|::ProviderTable, k: u64)
+        machine step_eu(cfg: @|sa_cor|::BuildConfig, prov: @mutable |ptab|::ProviderTable, k: u64)
         requires k < 16 terminates? {
             let om: u8 = cfg.enable_unsafe_owner_m[k];
             let active: bool = |sa_cor|::is_m_reachable(cfg, om);
@@ -1104,12 +1106,12 @@ machine pol_span_ends_with_norm(a: @[u8], as0: u64, al0: u64, suf: @[u8]) -> boo
     }
 }
 
-machine pol_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64) -> bool terminates? {
+machine pol_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64) -> bool terminates? {
     transition fid > 0 && fid <= prog.file_count && fid < |arena|::MAX_FILES {
         true -> chk_fid(bsrc, u, psrc, prog, fid),
         _ -> false
     }
-    machine chk_fid(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64) -> bool
+    machine chk_fid(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64) -> bool
     requires fid < |arena|::MAX_FILES terminates? {
         let u_ok: bool = u.path_start <= 1000000000 && u.path_len <= 1000000000
             && u.path_start <= bsrc.length && u.path_len <= bsrc.length - u.path_start;
@@ -1118,9 +1120,9 @@ machine pol_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8
             _ -> false
         }
     }
-    machine do_chk_fid(bsrc: @[u8], ups: u64, upl: u64, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64) -> bool
+    machine do_chk_fid(bsrc: @[u8], ups: u64, upl: u64, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64) -> bool
     requires fid < |arena|::MAX_FILES, ups <= 1000000000, upl <= 1000000000, ups <= bsrc.length, upl <= bsrc.length - ups terminates? {
-        let sf: |arena|::SourceFile = prog.files[fid];
+        let sf: |ptab|::SourceFile = prog.files[fid];
         let is_omega_pkg: bool = prog.mods.file_pkg_id[fid] == |arena|::PKG_OMEGA;
         let is_om_u: bool = upl >= 8 && |sa_cor|::span_eq(bsrc, ups, 8, "{omega}/");
         let is_sys_u: bool = upl >= 9 && |sa_cor|::span_eq(bsrc, ups, 9, "{system}/");
@@ -1137,12 +1139,12 @@ machine pol_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8
     }
 }
 
-machine pol_has_unqual_matching_fid(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, k: u64) -> bool terminates? {
+machine pol_has_unqual_matching_fid(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, k: u64) -> bool terminates? {
     transition k < cfg.use_count && k < 16 {
         true -> step_uq(bsrc, cfg, psrc, prog, fid, k),
         _ -> false
     }
-    machine step_uq(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, k: u64) -> bool
+    machine step_uq(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, k: u64) -> bool
     requires k < 16 terminates? {
         let u: |sa_cor|::BuildUseEntry = cfg.uses[k];
         transition u.alias_len == 0 && pol_file_matches_use(bsrc, u, psrc, prog, fid) {
@@ -1152,7 +1154,7 @@ machine pol_has_unqual_matching_fid(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, ps
     }
 }
 
-public machine pol_decl_in_ref_scope(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64) -> bool terminates? {
+public machine pol_decl_in_ref_scope(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64) -> bool terminates? {
     transition {
         al0 > 0 -> (use_idx < 16 && pol_file_matches_use(bsrc, cfg.uses[use_idx], psrc, prog, fid)),
         cfg.use_count == 0 -> true,
@@ -1195,7 +1197,7 @@ machine pol_sidx_decl_in_ref_scope(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0
     }
 }
 
-public machine pol_any_prog_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64) -> bool terminates? {
+public machine pol_any_prog_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64) -> bool terminates? {
     transition fid <= prog.file_count && fid < |arena|::MAX_FILES {
         true -> match pol_file_matches_use(bsrc, u, psrc, prog, fid) {
             true -> true,
@@ -1205,14 +1207,14 @@ public machine pol_any_prog_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseE
     }
 }
 
-public machine pol_any_sidx_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, sidx: @|arena|::StreamDeclIndex, i: u64) -> bool terminates? {
+public machine pol_any_sidx_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, sidx: @|pops|::StreamDeclIndex, i: u64) -> bool terminates? {
     transition i <= sidx.count && i < 8192 {
         true -> step_af(bsrc, u, sidx, i),
         _ -> false
     }
-    machine step_af(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, sidx: @|arena|::StreamDeclIndex, i: u64) -> bool
+    machine step_af(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, sidx: @|pops|::StreamDeclIndex, i: u64) -> bool
     requires i < 8192 terminates? {
-        let e: |arena|::StreamDeclSummary = sidx.entries[i];
+        let e: |ptab|::StreamDeclSummary = sidx.entries[i];
         transition pol_sidx_file_matches_use(bsrc, u, e.pkg_id, e.file_path_hash) {
             true -> true,
             _ -> pol_any_sidx_file_matches_use(bsrc, u, sidx, i + 1)
@@ -1220,7 +1222,7 @@ public machine pol_any_sidx_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseE
     }
 }
 
-public machine pol_count_sidx_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|arena|::StreamDeclIndex) -> u64 terminates? {
+public machine pol_count_sidx_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|pops|::StreamDeclIndex) -> u64 terminates? {
     let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
     transition ok_s {
         true -> {
@@ -1230,15 +1232,15 @@ public machine pol_count_sidx_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildCon
         },
         _ -> 0
     }
-    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64 terminates? {
+    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64 terminates? {
         transition cur > 0 && cur < 8192 && steps < 128 {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
             _ -> cnt
         }
     }
-    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64
+    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64
     requires cur < 8192, steps < 128 terminates? {
-        let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
         let ok_k: bool = e.kind == |arena|::DECL_BOUNDARY || e.kind == |arena|::DECL_TRAIT;
         let hit: bool = ok_k && e.name_hash == nh && pol_sidx_decl_in_ref_scope(bsrc, cfg, al0, use_idx, e.pkg_id, e.file_path_hash);
         let nc: u64 = match hit && cnt < |arena|::MAX_DECLS { true -> cnt + 1, _ -> cnt };
@@ -1246,7 +1248,7 @@ public machine pol_count_sidx_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildCon
     }
 }
 
-public machine pol_count_sidx_sat_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|arena|::StreamDeclIndex) -> u64 terminates? {
+public machine pol_count_sidx_sat_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|pops|::StreamDeclIndex) -> u64 terminates? {
     let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
     transition ok_s {
         true -> {
@@ -1256,29 +1258,29 @@ public machine pol_count_sidx_sat_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConf
         },
         _ -> 0
     }
-    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64 terminates? {
+    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64 terminates? {
         transition cur > 0 && cur < 8192 && steps < 128 {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
             _ -> cnt
         }
     }
-    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64
+    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64
     requires cur < 8192, steps < 128 terminates? {
-        let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
         let hit: bool = e.kind == |arena|::DECL_SATISFIES && e.name_hash == nh && pol_sidx_decl_in_ref_scope(bsrc, cfg, al0, use_idx, e.pkg_id, e.file_path_hash);
         let nc: u64 = match hit && cnt < |arena|::MAX_DECLS { true -> cnt + 1, _ -> cnt };
         walk(bsrc, cfg, al0, use_idx, nh, sidx, sidx.next_chain[cur] as u64, steps + 1, nc)
     }
 }
 
-public machine pol_count_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64, cnt: u64) -> u64 terminates? {
+public machine pol_count_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64, cnt: u64) -> u64 terminates? {
     transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> step_cs(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did, cnt),
         _ -> cnt
     }
-    machine step_cs(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64, cnt: u64) -> u64
+    machine step_cs(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64, cnt: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let ok_k: bool = d.kind == |arena|::DECL_BOUNDARY || d.kind == |arena|::DECL_TRAIT;
         let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
         let m: bool = ok_k && in_sc && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len);
@@ -1287,14 +1289,14 @@ public machine pol_count_slot_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, 
     }
 }
 
-public machine pol_find_slot_decl(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+public machine pol_find_slot_decl(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
     transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> step_fs(bsrc, cfg, al0, use_idx, ns, nl, psrc, prog, did),
         _ -> 0
     }
-    machine step_fs(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine step_fs(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let ok_k: bool = d.kind == |arena|::DECL_BOUNDARY || d.kind == |arena|::DECL_TRAIT;
         let in_sc: bool = pol_decl_in_ref_scope(bsrc, cfg, al0, use_idx, psrc, prog, d.file_id);
         transition ok_k && in_sc && |sa_cor|::spans_eq2(bsrc, ns, nl, psrc, d.name_start, d.name_len) {
@@ -1304,15 +1306,15 @@ public machine pol_find_slot_decl(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0:
     }
 }
 
-public machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d: |arena|::Decl, slot_did: u64) -> bool terminates? {
+public machine pol_sat_matches_slot(psrc: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, slot_did: u64) -> bool terminates? {
     transition {
         d.kind != |arena|::DECL_SATISFIES -> false,
         slot_did > 0 && slot_did < |arena|::MAX_DECLS && d.const_val < |arena|::MAX_DECLS -> chk_sat(psrc, prog, d, slot_did),
         _ -> false
     }
-    machine chk_sat(psrc: @[u8], prog: @|arena|::ProgramArena, d: |arena|::Decl, slot_did: u64) -> bool
+    machine chk_sat(psrc: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, slot_did: u64) -> bool
     requires slot_did < |arena|::MAX_DECLS, d.const_val < |arena|::MAX_DECLS terminates? {
-        let sd: |arena|::Decl = prog.decls[slot_did];
+        let sd: |ptab|::Decl = prog.decls[slot_did];
         let has_cv: bool = d.const_val > 0;
         let same_name: bool = match has_cv {
             true -> d.const_val == slot_did || |sa_cor|::spans_eq2(psrc, sd.name_start, sd.name_len, psrc, prog.decls[d.const_val].name_start, prog.decls[d.const_val].name_len),
@@ -1342,7 +1344,7 @@ public machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d
             _ -> psrc.length
         }
     }
-    machine chk_qual(psrc: @[u8], prog: @|arena|::ProgramArena, d: |arena|::Decl, sd: |arena|::Decl, as0: u64) -> bool terminates? {
+    machine chk_qual(psrc: @[u8], prog: @|pops|::ProgramArena, d: |ptab|::Decl, sd: |ptab|::Decl, as0: u64) -> bool terminates? {
         let p2: u64 = find_pipe_before_brace(psrc, as0, 0);
         let al_s: u64 = match p2 > as0 && p2 < psrc.length { true -> |sa_cor|::rec_skip_ws_cmt_lim(psrc, as0, p2), _ -> psrc.length };
         let al_e: u64 = match al_s < p2 && p2 < psrc.length { true -> |sa_cor|::rec_scan_id_end(psrc, al_s), _ -> al_s };
@@ -1360,7 +1362,7 @@ public machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d
         let sf_ok: bool = tn_ok && d.file_id > 0 && d.file_id <= prog.file_count && d.file_id < |arena|::MAX_FILES;
         transition sf_ok {
             true -> {
-                let sf: |arena|::SourceFile = prog.files[d.file_id];
+                let sf: |ptab|::SourceFile = prog.files[d.file_id];
                 let end_s: u64 = match sf.src_start <= psrc.length && sf.src_len <= psrc.length - sf.src_start {
                     true -> sf.src_start + sf.src_len,
                     _ -> 0
@@ -1392,7 +1394,7 @@ public machine pol_sat_matches_slot(psrc: @[u8], prog: @|arena|::ProgramArena, d
     }
 }
 
-public machine pol_count_sidx_bnd_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|arena|::StreamDeclIndex) -> u64 terminates? {
+public machine pol_count_sidx_bnd_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|pops|::StreamDeclIndex) -> u64 terminates? {
     let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
     transition ok_s {
         true -> {
@@ -1402,22 +1404,22 @@ public machine pol_count_sidx_bnd_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConf
         },
         _ -> 0
     }
-    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64 terminates? {
+    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64 terminates? {
         transition cur > 0 && cur < 8192 && steps < 128 {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps, cnt),
             _ -> cnt
         }
     }
-    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64
+    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64, cnt: u64) -> u64
     requires cur < 8192, steps < 128 terminates? {
-        let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
         let hit: bool = e.kind == |arena|::DECL_BOUNDARY && e.name_hash == nh && pol_sidx_decl_in_ref_scope(bsrc, cfg, al0, use_idx, e.pkg_id, e.file_path_hash);
         let nc: u64 = match hit && cnt < |arena|::MAX_DECLS { true -> cnt + 1, _ -> cnt };
         walk(bsrc, cfg, al0, use_idx, nh, sidx, sidx.next_chain[cur] as u64, steps + 1, nc)
     }
 }
 
-public machine pol_find_unique_sidx_bnd(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|arena|::StreamDeclIndex) -> u64 terminates? {
+public machine pol_find_unique_sidx_bnd(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|pops|::StreamDeclIndex) -> u64 terminates? {
     let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
     transition ok_s {
         true -> {
@@ -1427,21 +1429,21 @@ public machine pol_find_unique_sidx_bnd(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig
         },
         _ -> 0
     }
-    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64) -> u64 terminates? {
+    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64) -> u64 terminates? {
         transition cur > 0 && cur < 8192 && steps < 128 {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps),
             _ -> 0
         }
     }
-    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64) -> u64
+    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64) -> u64
     requires cur < 8192, steps < 128 terminates? {
-        let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
         let hit: bool = e.kind == |arena|::DECL_BOUNDARY && e.name_hash == nh && pol_sidx_decl_in_ref_scope(bsrc, cfg, al0, use_idx, e.pkg_id, e.file_path_hash);
         transition hit { true -> cur, _ -> walk(bsrc, cfg, al0, use_idx, nh, sidx, sidx.next_chain[cur] as u64, steps + 1) }
     }
 }
 
-public machine pol_has_sidx_non_bnd_match(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|arena|::StreamDeclIndex) -> bool terminates? {
+public machine pol_has_sidx_non_bnd_match(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, sidx: @|pops|::StreamDeclIndex) -> bool terminates? {
     let ok_s: bool = ns <= 1000000000 && nl <= 1000000000 && ns <= bsrc.length && nl <= bsrc.length - ns && nl > 0;
     transition ok_s {
         true -> {
@@ -1451,15 +1453,15 @@ public machine pol_has_sidx_non_bnd_match(bsrc: @[u8], cfg: @|sa_cor|::BuildConf
         },
         _ -> false
     }
-    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64) -> bool terminates? {
+    machine walk(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64) -> bool terminates? {
         transition cur > 0 && cur < 8192 && steps < 128 {
             true -> step_w(bsrc, cfg, al0, use_idx, nh, sidx, cur, steps),
             _ -> false
         }
     }
-    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|arena|::StreamDeclIndex, cur: u64, steps: u64) -> bool
+    machine step_w(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, nh: u64, sidx: @|pops|::StreamDeclIndex, cur: u64, steps: u64) -> bool
     requires cur < 8192, steps < 128 terminates? {
-        let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+        let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
         let hit: bool = e.kind != |arena|::DECL_BOUNDARY && e.name_hash == nh && pol_sidx_decl_in_ref_scope(bsrc, cfg, al0, use_idx, e.pkg_id, e.file_path_hash);
         transition hit { true -> true, _ -> walk(bsrc, cfg, al0, use_idx, nh, sidx, sidx.next_chain[cur] as u64, steps + 1) }
     }
@@ -1491,13 +1493,13 @@ machine pol_std_bnd_sys_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u
     }
 }
 
-public machine pol_std_excl_mask_for_ref(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, prog: @|arena|::ProgramArena, in_prog: bool) -> u64 terminates? {
+public machine pol_std_excl_mask_for_ref(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, prog: @|pops|::ProgramArena, in_prog: bool) -> u64 terminates? {
     let m: u64 = |sa_cor|::std_mask_for_name(bsrc, ns, nl);
     transition m == 0 {
         true -> 0,
         _ -> check_file(bsrc, cfg, al0, use_idx, ns, nl, prog, in_prog, m)
     }
-    machine check_file(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, prog: @|arena|::ProgramArena, in_prog: bool, m: u64) -> u64 terminates? {
+    machine check_file(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, prog: @|pops|::ProgramArena, in_prog: bool, m: u64) -> u64 terminates? {
         let inline_test_legacy: bool = al0 == 0 && cfg.use_count == 0 && (prog.file_count == 0 || (prog.file_count == 1 && prog.files[1].path_len == 0));
         let sys_vis_ok: bool = in_prog || cfg.use_count == 0 || cfg.has_system_dep;
         let ok: bool = std_ref_file_ok_a(bsrc, cfg, al0, use_idx, inline_test_legacy, m)
@@ -1573,7 +1575,7 @@ public machine pol_std_excl_mask_for_ref(bsrc: @[u8], cfg: @|sa_cor|::BuildConfi
     }
 }
 
-public machine rec_io_call_reach(psrc: @[u8], prog: @|arena|::ProgramArena, ins: |fir|::Inst) -> u64 terminates? {
+public machine rec_io_call_reach(psrc: @[u8], prog: @|pops|::ProgramArena, ins: |fir|::Inst) -> u64 terminates? {
     let ts: u64 = match ins.src_tok > 0 && ins.src_tok < psrc.length { true -> |sa_cor|::rec_skip_alias_q(psrc, ins.src_tok), _ -> 0 };
     let te: u64 = match ts > 0 && ts < psrc.length { true -> |sa_cor|::rec_scan_id_end(psrc, ts), _ -> 0 };
     let tl: u64 = match te >= ts { true -> te - ts, _ -> 0 };
@@ -1660,12 +1662,12 @@ public machine rec_const_sys_std_reach(psrc: @[u8], ins: |fir|::Inst) -> u64 ter
     }
 }
 
-public machine rec_const_sys_call_reach(psrc: @[u8], prog: @|arena|::ProgramArena, ins: |fir|::Inst) -> u64 terminates? {
+public machine rec_const_sys_call_reach(psrc: @[u8], prog: @|pops|::ProgramArena, ins: |fir|::Inst) -> u64 terminates? {
     transition ins.src_tok > 0 && ins.src_tok < psrc.length {
         true -> do_chk(psrc, prog, ins.src_tok),
         _ -> 0
     }
-    machine do_chk(psrc: @[u8], prog: @|arena|::ProgramArena, raw_pos: u64) -> u64
+    machine do_chk(psrc: @[u8], prog: @|pops|::ProgramArena, raw_pos: u64) -> u64
     requires raw_pos < psrc.length terminates? {
         let ts: u64 = |sa_cor|::rec_skip_alias_q(psrc, raw_pos);
         let te: u64 = |sa_cor|::rec_scan_id_end(psrc, ts);
@@ -1687,7 +1689,7 @@ public machine rec_const_sys_call_reach(psrc: @[u8], prog: @|arena|::ProgramAren
         }
     }
     machine attr_sys(
-        psrc: @[u8], prog: @|arena|::ProgramArena,
+        psrc: @[u8], prog: @|pops|::ProgramArena,
         ts: u64, tl: u64, ms: u64, ml: u64,
         is_con: bool, is_econ: bool, is_fs: bool, is_cmd: bool, is_clk: bool
     ) -> u64 terminates? {
@@ -1703,7 +1705,7 @@ public machine rec_const_sys_call_reach(psrc: @[u8], prog: @|arena|::ProgramAren
         };
         op_r | fb_r
     }
-    machine fs_fallback(psrc: @[u8], prog: @|arena|::ProgramArena, ms: u64, ml: u64) -> u64 terminates? {
+    machine fs_fallback(psrc: @[u8], prog: @|pops|::ProgramArena, ms: u64, ml: u64) -> u64 terminates? {
         let r_rd: u64 = |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "FilesystemContentRead");
         let r_wr: u64 = |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "FilesystemContentWrite");
         let r_mq: u64 = |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "FilesystemMetadataQuery");
@@ -1729,14 +1731,14 @@ public machine rec_const_sys_call_reach(psrc: @[u8], prog: @|arena|::ProgramAren
     }
 }
 
-machine rec_match_fid_for_path(psrc: @[u8], prog: @|arena|::ProgramArena, ps: u64, pl: u64, fid: u64) -> u64 terminates? {
+machine rec_match_fid_for_path(psrc: @[u8], prog: @|pops|::ProgramArena, ps: u64, pl: u64, fid: u64) -> u64 terminates? {
     transition fid <= prog.file_count && fid < |arena|::MAX_FILES {
         true -> step_mf(psrc, prog, ps, pl, fid),
         _ -> 0
     }
-    machine step_mf(psrc: @[u8], prog: @|arena|::ProgramArena, ps: u64, pl: u64, fid: u64) -> u64
+    machine step_mf(psrc: @[u8], prog: @|pops|::ProgramArena, ps: u64, pl: u64, fid: u64) -> u64
     requires fid < |arena|::MAX_FILES terminates? {
-        let sf: |arena|::SourceFile = prog.files[fid];
+        let sf: |ptab|::SourceFile = prog.files[fid];
         let is_om: bool = prog.mods.file_pkg_id[fid] == |arena|::PKG_OMEGA;
         let ok_ps: bool = ps <= 1000000000 && ps <= psrc.length && pl <= psrc.length - ps;
         let hit: bool = |sa_cor|::rec_path_suffix_eq(psrc, ps, pl, psrc, sf.path_start, sf.path_len)
@@ -1802,11 +1804,11 @@ requires end_s <= psrc.length terminates? {
     }
 }
 
-machine rec_find_use_path_for_alias(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, as0: u64, al0: u64) -> |sa_cor|::UsePathSpan terminates? {
+machine rec_find_use_path_for_alias(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, as0: u64, al0: u64) -> |sa_cor|::UsePathSpan terminates? {
     transition {
         fid == 0 && prog.file_count == 0 -> rec_find_use_path_lim(psrc, 0, psrc.length, as0, al0),
         fid > 0 && fid <= prog.file_count && fid < |arena|::MAX_FILES -> {
-            let sf: |arena|::SourceFile = prog.files[fid];
+            let sf: |ptab|::SourceFile = prog.files[fid];
             let end_s: u64 = match sf.src_start <= psrc.length && sf.src_len <= psrc.length - sf.src_start {
                 true -> sf.src_start + sf.src_len,
                 _ -> 0
@@ -1820,7 +1822,7 @@ machine rec_find_use_path_for_alias(psrc: @[u8], prog: @|arena|::ProgramArena, f
     }
 }
 
-machine rec_scan_file_uses_for_alias(psrc: @[u8], prog: @|arena|::ProgramArena, cur: u64, end_s: u64, as0: u64, al0: u64) -> u64
+machine rec_scan_file_uses_for_alias(psrc: @[u8], prog: @|pops|::ProgramArena, cur: u64, end_s: u64, as0: u64, al0: u64) -> u64
 requires end_s <= psrc.length terminates? {
     let up: |sa_cor|::UsePathSpan = rec_find_use_path_lim(psrc, cur, end_s, as0, al0);
     transition up.found {
@@ -1829,11 +1831,11 @@ requires end_s <= psrc.length terminates? {
     }
 }
 
-public machine rec_resolve_call_bnd_decl_in_file(psrc: @[u8], prog: @|arena|::ProgramArena, caller_fid: u64, src_tok: u64, cur_pd: u64) -> u64
+public machine rec_resolve_call_bnd_decl_in_file(psrc: @[u8], prog: @|pops|::ProgramArena, caller_fid: u64, src_tok: u64, cur_pd: u64) -> u64
 requires cur_pd > 0, cur_pd < |arena|::MAX_DECLS terminates? {
     let p0: u64 = match src_tok < psrc.length { true -> |sa_cor|::rec_skip_ws_p(psrc, src_tok), _ -> psrc.length };
     let has_al: bool = p0 < psrc.length && psrc[p0] == 124;
-    let pd_d: |arena|::Decl = prog.decls[cur_pd];
+    let pd_d: |ptab|::Decl = prog.decls[cur_pd];
     transition {
         p0 >= psrc.length || caller_fid == 0 || caller_fid > prog.file_count || caller_fid >= 64 -> cur_pd,
         has_al && caller_fid > 0 && caller_fid < 64 -> resolve_alias_bnd(psrc, prog, caller_fid, p0 + 1, pd_d.name_start, pd_d.name_len, cur_pd),
@@ -1842,11 +1844,11 @@ requires cur_pd > 0, cur_pd < |arena|::MAX_DECLS terminates? {
             match loc > 0 { true -> loc, _ -> cur_pd }
         }
     }
-    machine resolve_alias_bnd(psrc: @[u8], prog: @|arena|::ProgramArena, caller_fid: u64, as0: u64, ns: u64, nl: u64, cur_pd: u64) -> u64
+    machine resolve_alias_bnd(psrc: @[u8], prog: @|pops|::ProgramArena, caller_fid: u64, as0: u64, ns: u64, nl: u64, cur_pd: u64) -> u64
     requires caller_fid > 0, caller_fid < 64 terminates? {
         let ae0: u64 = find_pipe_end(psrc, as0, 0);
         let al0: u64 = match ae0 > as0 && ae0 < psrc.length && psrc[ae0] == 124 { true -> ae0 - as0, _ -> 0 };
-        let sf: |arena|::SourceFile = prog.files[caller_fid];
+        let sf: |ptab|::SourceFile = prog.files[caller_fid];
         let end_s: u64 = match sf.src_start <= psrc.length && sf.src_len <= psrc.length - sf.src_start { true -> sf.src_start + sf.src_len, _ -> 0 };
         let tfid: u64 = match al0 > 0 && end_s > sf.src_start {
             true -> rec_scan_file_uses_for_alias(psrc, prog, sf.src_start, end_s, as0, al0),
@@ -2014,7 +2016,7 @@ requires lim <= psrc.length terminates? {
 }
 
 public machine resolve_bnd_ref_scoped(
-    psrc: @[u8], prog: @|arena|::ProgramArena, scope_fid: u64,
+    psrc: @[u8], prog: @|pops|::ProgramArena, scope_fid: u64,
     as0: u64, al0: u64, ns: u64, nl: u64
 ) -> |sa_cor|::BndRefRes terminates? {
     transition {
@@ -2022,7 +2024,7 @@ public machine resolve_bnd_ref_scoped(
         al0 > 0 -> res_qual(psrc, prog, scope_fid, as0, al0, ns, nl),
         _ -> res_unqual(psrc, prog, scope_fid, ns, nl)
     }
-    machine res_qual(psrc: @[u8], prog: @|arena|::ProgramArena, scope_fid: u64, as0: u64, al0: u64, ns: u64, nl: u64) -> |sa_cor|::BndRefRes terminates? {
+    machine res_qual(psrc: @[u8], prog: @|pops|::ProgramArena, scope_fid: u64, as0: u64, al0: u64, ns: u64, nl: u64) -> |sa_cor|::BndRefRes terminates? {
         let up: |sa_cor|::UsePathSpan = rec_find_use_path_for_alias(psrc, prog, scope_fid, as0, al0);
         transition up.found {
             true -> {
@@ -2038,7 +2040,7 @@ public machine resolve_bnd_ref_scoped(
             _ -> |sa_cor|::BndRefRes { bdid: 0, std_mask: 0 }
         }
     }
-    machine res_unqual(psrc: @[u8], prog: @|arena|::ProgramArena, scope_fid: u64, ns: u64, nl: u64) -> |sa_cor|::BndRefRes terminates? {
+    machine res_unqual(psrc: @[u8], prog: @|pops|::ProgramArena, scope_fid: u64, ns: u64, nl: u64) -> |sa_cor|::BndRefRes terminates? {
         let loc: u64 = |sa_cor|::rec_find_bnd_in_fid(psrc, prog, scope_fid, ns, nl, 1);
         transition loc > 0 {
             true -> {
@@ -2058,17 +2060,17 @@ public machine resolve_bnd_ref_scoped(
     }
 }
 
-machine file_uses_core_unsafe(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64) -> bool terminates? {
+machine file_uses_core_unsafe(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64) -> bool terminates? {
     walk_imp(psrc, prog, fid, 1)
-    machine walk_imp(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, k: u64) -> bool terminates? {
+    machine walk_imp(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, k: u64) -> bool terminates? {
         transition k <= prog.import_count && k < |arena|::MAX_IMPORTS {
             true -> step_imp(psrc, prog, fid, k),
             _ -> false
         }
     }
-    machine step_imp(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, k: u64) -> bool
+    machine step_imp(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, k: u64) -> bool
     requires k < |arena|::MAX_IMPORTS terminates? {
-        let imp: |arena|::Import = prog.imports[k];
+        let imp: |ptab|::Import = prog.imports[k];
         let fid_match: bool = (fid == 0 && prog.file_count == 0) || imp.file_id == fid;
         let is_uns: bool = fid_match && (
             |sa_cor|::span_eq(psrc, imp.path_start, imp.path_len, "{omega}/language/core/memory/unsafe.omg")
@@ -2083,14 +2085,14 @@ machine file_uses_core_unsafe(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u6
     }
 }
 
-public machine decl_unsafe_atom_std_reach(psrc: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u64
+public machine decl_unsafe_atom_std_reach(psrc: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u64
 requires did < |arena|::MAX_DECLS terminates? {
     let dr: u64 = prog.effects.decl_reaches[did] & 92u64;
     transition dr == 0 {
         true -> 0,
         _ -> check_atoms(psrc, prog, did, dr)
     }
-    machine check_atoms(psrc: @[u8], prog: @|arena|::ProgramArena, did: u64, dr: u64) -> u64
+    machine check_atoms(psrc: @[u8], prog: @|pops|::ProgramArena, did: u64, dr: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         let uses_core: bool = file_uses_core_unsafe(psrc, prog, prog.decls[did].file_id);
         let r0: u64 = match (dr & |arena|::REACH_BIT_RAW_MEM_READ) != 0 && (uses_core || !|sa_cor|::has_user_bnd_named(psrc, prog, "RawMemoryRead")) {
@@ -2381,15 +2383,15 @@ public machine run_package_waves(q: @mutable |sa_cor|::PackageJobQueue) -> u64 t
 
 // --- M25 Full Interpreted `build.omg` Execution (`cli_eval_build_source`) ---
 
-machine remap_build_host_calls(src: @[u8], prog: @|arena|::ProgramArena, psi_mod: @mutable |pw_cod|::PsiModule) terminates? {
+machine remap_build_host_calls(src: @[u8], prog: @|pops|::ProgramArena, psi_mod: @mutable |pw_cod|::PsiModule) terminates? {
     walk_ops(src, prog, psi_mod, 1);
-    machine walk_ops(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64) terminates? {
+    machine walk_ops(src: @[u8], prog: @|pops|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64) terminates? {
         transition oi <= m.op_count && oi < |psi|::PSI_MAX_OPS {
             true -> step_op(src, prog, m, oi),
             _ -> {}
         }
     }
-    machine step_op(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64)
+    machine step_op(src: @[u8], prog: @|pops|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64)
     requires oi < |psi|::PSI_MAX_OPS terminates? {
         let tag: u8 = m.op_tag[oi];
         let cid: u64 = m.op_arg0[oi];
@@ -2399,9 +2401,9 @@ machine remap_build_host_calls(src: @[u8], prog: @|arena|::ProgramArena, psi_mod
         };
         transition { _ -> walk_ops(src, prog, m, oi + 1) }
     }
-    machine check_remap(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64, cid: u64)
+    machine check_remap(src: @[u8], prog: @|pops|::ProgramArena, m: @mutable |pw_cod|::PsiModule, oi: u64, cid: u64)
     requires oi < |psi|::PSI_MAX_OPS, cid < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[cid];
+        let d: |ptab|::Decl = prog.decls[cid];
         let hid: u64 = |sa_cor|::build_host_id_for_name(src, d.name_start, d.name_len);
         match hid >= |psi|::HOST_BUILD_PRODUCT && hid <= |psi|::HOST_BUILD_OPT_ENABLE {
             true -> { m.op_arg0[oi] = hid; },
@@ -2417,7 +2419,7 @@ public machine cli_eval_build_source(
     budget: u64,
     ticket: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
@@ -2432,7 +2434,7 @@ public machine cli_eval_build_source(
         _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     }
     machine walk(
-        src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState, host: @mutable |pw_cod|::BuildPlanHost,
@@ -2444,14 +2446,14 @@ public machine cli_eval_build_source(
         }
     }
     machine step(
-        src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState, host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64, ticket: u64
     ) -> |pw_cod|::PsiExecResult
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let is_m: bool = d.kind == |arena|::DECL_MACHINE;
         let is_stub: bool = is_m && |sa_cor|::build_host_id_for_name(src, d.name_start, d.name_len) > 0;
         let next_entry: u64 = match is_m && |sa_cor|::is_build_entry_name(src, d.name_start, d.name_len) {
@@ -2470,7 +2472,7 @@ public machine cli_eval_build_source(
         }
     }
     machine run_eval(
-        src: @[u8], prog: @|arena|::ProgramArena, entry_id: u64,
+        src: @[u8], prog: @|pops|::ProgramArena, entry_id: u64,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState, host: @mutable |pw_cod|::BuildPlanHost,
         budget: u64, ticket: u64

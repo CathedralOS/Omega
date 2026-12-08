@@ -1,18 +1,19 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use psi_wire_codec.omg as pw_cod;
 use psi_wire_eval.omg as pw_evl;
 use psi_wire_exec.omg as pw_exe;
 
-public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+public machine encode_psi_module(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
     |pw_cod|::reset_psi_buffer(out);
     transition prog.ok && m.ok && m.machine_count < |pw_cod|::PSI_MAX_MACHINES {
         true -> write_hdr(prog, m, out),
         _ -> fail_enc(out)
     }
-    machine write_type_catalog(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine write_type_catalog(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
         mutable dsz: [u32; 4096];
         init_dsz(m, @mutable dsz, 0);
         mark_machines(prog, m, @mutable dsz, 1);
@@ -37,7 +38,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
                 _ -> {}
             }
         }
-        machine record_decl_ty(prog: @|arena|::ProgramArena, dsz: @mutable [u32; 4096], raw_ty: u16) terminates? {
+        machine record_decl_ty(prog: @|pops|::ProgramArena, dsz: @mutable [u32; 4096], raw_ty: u16) terminates? {
             let st: u16 = match raw_ty > |fir|::TY_QUAL_BASE || raw_ty == |fir|::TY_U32_WRAP || raw_ty == |fir|::TY_U64_WRAP {
                 true -> |fir|::strip_domains(prog, raw_ty),
                 _ -> raw_ty
@@ -47,7 +48,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
                 _ -> {}
             }
         }
-        machine record_did(prog: @|arena|::ProgramArena, dsz: @mutable [u32; 4096], did: u64) terminates? {
+        machine record_did(prog: @|pops|::ProgramArena, dsz: @mutable [u32; 4096], did: u64) terminates? {
             transition did > 0 && did < |arena|::MAX_DECLS {
                 true -> {
                     let psz: u64 = prog.decls[did].byte_size;
@@ -58,7 +59,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
                 _ -> {}
             }
         }
-        machine mark_machines(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], mi: u64) terminates? {
+        machine mark_machines(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], mi: u64) terminates? {
             transition mi <= m.machine_count && mi < |pw_cod|::PSI_MAX_MACHINES {
                 true -> {
                     record_decl_ty(prog, dsz, m.machine_ret_ty[mi]);
@@ -67,19 +68,19 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
                 _ -> {}
             }
         }
-        machine mark_ops(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], oi: u64) terminates? {
+        machine mark_ops(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], oi: u64) terminates? {
             transition oi <= m.op_count && oi < |pw_cod|::PSI_MAX_OPS {
                 true -> step_mo(prog, m, dsz, oi),
                 _ -> {}
             }
         }
-        machine record_did_if(prog: @|arena|::ProgramArena, dsz: @mutable [u32; 4096], cond: bool, did: u64) terminates? {
+        machine record_did_if(prog: @|pops|::ProgramArena, dsz: @mutable [u32; 4096], cond: bool, did: u64) terminates? {
             transition cond {
                 true -> record_did(prog, dsz, did),
                 _ -> {}
             }
         }
-        machine step_mo(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], oi: u64)
+        machine step_mo(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], oi: u64)
         requires oi < |pw_cod|::PSI_MAX_OPS terminates? {
             record_decl_ty(prog, dsz, m.op_res_ty[oi]);
             let tag: u8 = m.op_tag[oi];
@@ -117,7 +118,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
                 _ -> false
             }
         }
-        machine mark_bps(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], k: u64) terminates? {
+        machine mark_bps(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, dsz: @mutable [u32; 4096], k: u64) terminates? {
             transition k < m.big_place_count && k < |pw_cod|::PSI_MAX_BIG_PLACES {
                 true -> {
                     let bty: u16 = m.big_place_ty[k];
@@ -127,13 +128,13 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
                 _ -> {}
             }
         }
-        machine emit_bps(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, k: u64, bp_cnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+        machine emit_bps(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, k: u64, bp_cnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
             transition k < bp_cnt && k < |pw_cod|::PSI_MAX_BIG_PLACES {
                 true -> step_eb(prog, m, k, bp_cnt, out),
                 _ -> true
             }
         }
-        machine step_eb(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, k: u64, bp_cnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
+        machine step_eb(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, k: u64, bp_cnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
         requires k < |pw_cod|::PSI_MAX_BIG_PLACES terminates? {
             let bty: u16 = m.big_place_ty[k];
             let bfc: u64 = match m.big_place_fc[k] > 0 { true -> m.big_place_fc[k] as u64, _ -> 1 };
@@ -161,7 +162,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
             }
         }
     }
-    machine write_hdr(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, out: @mutable |pw_cod|::PsiBuffer) -> bool
+    machine write_hdr(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, out: @mutable |pw_cod|::PsiBuffer) -> bool
     requires m.machine_count < |pw_cod|::PSI_MAX_MACHINES terminates? {
         // Magic "PSITERM\0" + FORMAT_MARKER (321) + VOCABULARY_MARKER (143)
         let ok0: bool = |pw_cod|::w_u8(out, 80) && |pw_cod|::w_u8(out, 83) && |pw_cod|::w_u8(out, 73) && |pw_cod|::w_u8(out, 84)
@@ -190,13 +191,13 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
             _ -> false
         }
     }
-    machine walk_m(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, mi: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine walk_m(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, mi: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
         transition mi <= m.machine_count && mi < |pw_cod|::PSI_MAX_MACHINES {
             true -> step_m(prog, m, mi, out),
             _ -> mark_enc_ok(out)
         }
     }
-    machine step_m(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, mi: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
+    machine step_m(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, mi: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
     requires mi < |pw_cod|::PSI_MAX_MACHINES terminates? {
         let pcnt: u64 = m.machine_param_count[mi];
         let bcnt: u64 = m.machine_blk_count[mi];
@@ -205,7 +206,7 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
             _ -> false
         }
     }
-    machine do_sm(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, mi: u64, pcnt: u64, bcnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
+    machine do_sm(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, mi: u64, pcnt: u64, bcnt: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
     requires mi < |pw_cod|::PSI_MAX_MACHINES, pcnt <= 64, bcnt <= |pw_cod|::PSI_MAX_BLKS terminates? {
         let mid: u64 = m.machine_ids[mi];
         let raw_rty: u16 = m.machine_ret_ty[mi];
@@ -240,19 +241,19 @@ public machine encode_psi_module(prog: @|arena|::ProgramArena, m: @|pw_cod|::Psi
             _ -> false
         }
     }
-    machine walk_blks(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine walk_blks(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
         transition k < bcnt {
             true -> step_b(prog, m, fblk, bcnt, k, out),
             _ -> true
         }
     }
-    machine step_b(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
+    machine step_b(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool terminates? {
         transition fblk < |pw_cod|::PSI_MAX_BLKS && k < |pw_cod|::PSI_MAX_BLKS && k < |pw_cod|::PSI_MAX_BLKS - fblk {
             true -> do_b(prog, m, fblk, bcnt, k, out),
             _ -> false
         }
     }
-    machine do_b(prog: @|arena|::ProgramArena, m: @|pw_cod|::PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
+    machine do_b(prog: @|pops|::ProgramArena, m: @|pw_cod|::PsiModule, fblk: u64, bcnt: u64, k: u64, out: @mutable |pw_cod|::PsiBuffer) -> bool
     requires fblk < |pw_cod|::PSI_MAX_BLKS, k < |pw_cod|::PSI_MAX_BLKS, k < |pw_cod|::PSI_MAX_BLKS - fblk terminates? {
         transition |pw_evl|::encode_blk_row(prog, m, fblk + k, out) {
             true -> walk_blks(prog, m, fblk, bcnt, k + 1, out),
@@ -872,7 +873,7 @@ public machine run_psi_module_with_env(m: @|pw_cod|::PsiModule, env: |pw_cod|::P
 
 // Encode Sections 1..5 via `encode_psi_module` and append optional Section 6 Package Interface Summary.
 public machine encode_psi_with_summary(
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     m: @|pw_cod|::PsiModule,
     summary: @|pw_cod|::PsiInterfaceSummary,
     out: @mutable |pw_cod|::PsiBuffer
@@ -1265,7 +1266,7 @@ public machine admit_psi_execution(
     |pw_cod|::admit_psi_execution(admit_kind, use_kind, host_witness_ok, digest_match)
 }
 
-public machine append_checked_ir_to_psi(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
+public machine append_checked_ir_to_psi(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|chk|::CheckState, m: @mutable |pw_cod|::PsiModule) -> bool terminates? {
     |pw_evl|::append_checked_ir_to_psi(prog, ir, cs, m)
 }
 

@@ -1,6 +1,8 @@
 // Project loader pool, path resolution, and build token inspection.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/driver/declaration_proofs.omg as proofs;
@@ -247,19 +249,19 @@ public machine pool_fail(pool: @mutable ProjectPool, stage: u8) -> bool terminat
     false
 }
 
-public machine begin_file_batch(pool: @ProjectPool, pkg: u16, path: u64, path_len: u64, win_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> u64
+public machine begin_file_batch(pool: @ProjectPool, pkg: u16, path: u64, path_len: u64, win_len: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> u64
 requires win_len <= STREAM_WIN_CAP terminates? {
     let src: @[u8] = @pool.buf[0 .. META_CAP + win_len];
     let fid: u64 = |index|::begin_stream_file_batch(src, pkg, 0, path, path_len, META_CAP, win_len, prog);
     transition fid > 0 && replay(pool, src, ts, prog, 0) { true -> fid, _ -> 0 }
-    machine replay(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool terminates? {
+    machine replay(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, i: u64) -> bool terminates? {
         transition {
             i >= pool.saved_import_count -> true,
             i < |arena|::MAX_IMPORTS -> one(pool, src, ts, prog, i),
             _ -> false
         }
     }
-    machine one(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, i: u64) -> bool
+    machine one(pool: @ProjectPool, src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, i: u64) -> bool
     requires i < |arena|::MAX_IMPORTS terminates? {
         let imp: SavedImport = pool.saved_imports[i];
         transition imp.start < imp.end && imp.end <= src.length && |index|::scan_stream_item(src, imp.start, imp.end, ts, prog) {
@@ -1275,7 +1277,7 @@ public data DepVarBindState {
 
 // The selected file's declaration scope decides which machine receives the
 // plan. A nested machine named build belongs to its parent and cannot receive it.
-public machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> u8 terminates? {
+public machine build_entry_status(src: @[u8], ts: @|lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> u8 terminates? {
     let parsed: bool = |index|::scan_declarations(src, ts, prog);
     let status: u8 = match parsed {
         true -> declared_build_entry(src, prog),
@@ -1293,19 +1295,19 @@ public machine merge_build_entries(previous: u8, batch: u8) -> u8 {
     }
 }
 
-public machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) -> u8 terminates? {
+public machine declared_build_entry(src: @[u8], prog: @|pops|::ProgramArena) -> u8 terminates? {
     find_entry(src, prog, 1, 0)
 
-    machine find_entry(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
+    machine find_entry(src: @[u8], prog: @|pops|::ProgramArena, i: u64, found: u64) -> u8 terminates? {
         transition {
             i <= prog.decl_count && i < |arena|::MAX_DECLS -> inspect(src, prog, i, found),
             found > 0 && found < |arena|::MAX_DECLS -> receiver(prog, found),
             _ -> LOAD_ERR_NO_BUILD_ENTRY
         }
     }
-    machine inspect(src: @[u8], prog: @|arena|::ProgramArena, i: u64, found: u64) -> u8
+    machine inspect(src: @[u8], prog: @|pops|::ProgramArena, i: u64, found: u64) -> u8
     requires i < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[i];
+        let d: |ptab|::Decl = prog.decls[i];
         let free_build: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0
             && d.name_start <= src.length && d.name_len <= src.length - d.name_start
             && slice_eq_lit(@src[d.name_start..d.name_start + d.name_len], "build");
@@ -1315,9 +1317,9 @@ public machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) ->
             _ -> find_entry(src, prog, i + 1, found)
         }
     }
-    machine receiver(prog: @|arena|::ProgramArena, id: u64) -> u8
+    machine receiver(prog: @|pops|::ProgramArena, id: u64) -> u8
     requires id < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[id];
+        let d: |ptab|::Decl = prog.decls[id];
         transition d.body_len > 0 && d.param_count == 1 && d.first_param > 0 && d.first_param < |arena|::MAX_PARAMS {
             true -> match (prog.param_flags[d.first_param] & |arena|::PARAM_ERASED) == 0 { true -> LOAD_ERR_NONE, _ -> LOAD_ERR_BUILD_RECEIVER },
             _ -> LOAD_ERR_BUILD_RECEIVER
@@ -1330,11 +1332,11 @@ public machine declared_build_entry(src: @[u8], prog: @|arena|::ProgramArena) ->
 // All source products admit the indexed mathematical declarations before
 // interpreting or publishing. Streamed declarations own their source spans
 // from the indexing pass. Contiguous projects still have their entire index.
-public machine admit_declarations(pool: @mutable ProjectPool, program: @|arena|::ProgramArena) -> bool terminates? {
+public machine admit_declarations(pool: @mutable ProjectPool, program: @|pops|::ProgramArena) -> bool terminates? {
     let size: u64 = pool.len;
     let collected: bool = pool.streaming_mode || (size <= POOL_CAP && collect_index(pool, program, size));
     collected && |proofs|::verify(@pool.declaration_proofs)
-    machine collect_index(pool: @mutable ProjectPool, program: @|arena|::ProgramArena, size: u64) -> bool
+    machine collect_index(pool: @mutable ProjectPool, program: @|pops|::ProgramArena, size: u64) -> bool
     requires size <= POOL_CAP terminates? {
         mutable targets: |proofs|::ResolvedImports;
         |proofs|::resolve_indexed_imports(@pool.buf[0..size], program, @mutable targets);
@@ -1379,8 +1381,8 @@ public machine dot_bloom_has(b: @DotBloom, h: u64) -> bool terminates? {
 
 public machine materialize_stream_boundaries(
     src: @[u8],
-    prog: @mutable |arena|::ProgramArena,
-    sidx: @|arena|::StreamDeclIndex
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex
 ) terminates? {
     let orig_decls: u64 = prog.decl_count;
     transition prog.effects.dirty != 0 && sidx.active != 0 && sidx.count > 0 && orig_decls > 0 {
@@ -1388,12 +1390,12 @@ public machine materialize_stream_boundaries(
         _ -> {}
     }
 
-    machine walk_decls(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, lim: u64, did: u64) terminates? {
+    machine walk_decls(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, lim: u64, did: u64) terminates? {
         transition did <= lim && did < |arena|::MAX_DECLS {
             true -> step_d(src, prog, sidx, lim, did),
             _ -> {}
         }
-        machine step_d(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, lim: u64, did: u64)
+        machine step_d(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, lim: u64, did: u64)
         requires did < |arena|::MAX_DECLS terminates? {
             let fl: u8 = prog.effects.decl_op_flags[did];
             let rs: u64 = prog.effects.reaches_start[did];
@@ -1484,14 +1486,14 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine scan_list(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, cur: u64, end: u64)
+    machine scan_list(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, cur: u64, end: u64)
     requires end <= src.length terminates? {
         let p: u64 = skip_sep(src, cur, end);
         transition p < end {
             true -> step_item(src, prog, sidx, p, end),
             _ -> {}
         }
-        machine step_item(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, p: u64, end: u64)
+        machine step_item(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, p: u64, end: u64)
         requires p < end, end <= src.length terminates? {
             let ns: u64 = skip_qual(src, p, end);
             let ie: u64 = scan_id(src, ns, end);
@@ -1508,18 +1510,18 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine find_sidx_boundary(sidx: @|arena|::StreamDeclIndex, h: u64) -> u64 terminates? {
+    machine find_sidx_boundary(sidx: @|pops|::StreamDeclIndex, h: u64) -> u64 terminates? {
         let head: u64 = sidx.buckets[h & 8191] as u64;
         walk_b(sidx, h, head, 0)
-        machine walk_b(sidx: @|arena|::StreamDeclIndex, h: u64, slot: u64, steps: u64) -> u64 terminates? {
+        machine walk_b(sidx: @|pops|::StreamDeclIndex, h: u64, slot: u64, steps: u64) -> u64 terminates? {
             transition slot > 0 && slot < 8192 && steps < 64 {
                 true -> step_b(sidx, h, slot, steps),
                 _ -> 0
             }
         }
-        machine step_b(sidx: @|arena|::StreamDeclIndex, h: u64, slot: u64, steps: u64) -> u64
+        machine step_b(sidx: @|pops|::StreamDeclIndex, h: u64, slot: u64, steps: u64) -> u64
         requires slot < 8192, steps < 64 terminates? {
-            let e: |arena|::StreamDeclSummary = sidx.entries[slot];
+            let e: |ptab|::StreamDeclSummary = sidx.entries[slot];
             transition e.kind == |arena|::DECL_BOUNDARY && e.name_hash == h {
                 true -> slot,
                 _ -> walk_b(sidx, h, sidx.next_chain[slot] as u64, steps + 1)
@@ -1527,14 +1529,14 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine has_boundary_decl(src: @[u8], prog: @|arena|::ProgramArena, h: u64, k: u64) -> bool terminates? {
+    machine has_boundary_decl(src: @[u8], prog: @|pops|::ProgramArena, h: u64, k: u64) -> bool terminates? {
         transition k <= prog.decl_count && k < |arena|::MAX_DECLS {
             true -> step_hb(src, prog, h, k),
             _ -> false
         }
-        machine step_hb(src: @[u8], prog: @|arena|::ProgramArena, h: u64, k: u64) -> bool
+        machine step_hb(src: @[u8], prog: @|pops|::ProgramArena, h: u64, k: u64) -> bool
         requires k < |arena|::MAX_DECLS terminates? {
-            let d: |arena|::Decl = prog.decls[k];
+            let d: |ptab|::Decl = prog.decls[k];
             let nh: u64 = match d.name_len > 0 { true -> |arena|::fnv1a_span(src, d.name_start, d.name_len), _ -> d.name_start };
             transition d.kind == |arena|::DECL_BOUNDARY && nh == h {
                 true -> true,
@@ -1543,7 +1545,7 @@ public machine materialize_stream_boundaries(
         }
     }
 
-    machine ensure_boundary(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, ns: u64, nl: u64)
+    machine ensure_boundary(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, ns: u64, nl: u64)
     requires nl > 0, ns <= src.length, nl <= src.length - ns terminates? {
         let h: u64 = |arena|::fnv1a_span(src, ns, nl);
         let ex: bool = has_boundary_decl(src, prog, h, 1);
@@ -1551,7 +1553,7 @@ public machine materialize_stream_boundaries(
             true -> try_add(src, prog, sidx, h, ns, nl),
             _ -> {}
         }
-        machine try_add(src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex, h: u64, ns: u64, nl: u64)
+        machine try_add(src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex, h: u64, ns: u64, nl: u64)
         requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1 terminates? {
             let slot: u64 = find_sidx_boundary(sidx, h);
             transition slot > 0 && slot < 8192 {
@@ -1559,9 +1561,9 @@ public machine materialize_stream_boundaries(
                 _ -> {}
             }
         }
-        machine do_add(src: @[u8], prog: @mutable |arena|::ProgramArena, ns: u64, nl: u64)
+        machine do_add(src: @[u8], prog: @mutable |pops|::ProgramArena, ns: u64, nl: u64)
         requires nl > 0, ns <= src.length, nl <= src.length - ns, prog.decl_count < |arena|::MAX_DECLS - 1 terminates? {
-            let d: |arena|::Decl = |arena|::Decl {
+            let d: |ptab|::Decl = |ptab|::Decl {
                 kind: |arena|::DECL_BOUNDARY,
                 flags: |arena|::FLAG_PUBLIC,
                 copy_kind: 0,
@@ -1765,10 +1767,10 @@ public machine stream_sym_intern(
     }
 }
 
-public machine compute_parent_hash(src: @[u8], prog: @|arena|::ProgramArena, did: u64, depth: u64) -> u64
+public machine compute_parent_hash(src: @[u8], prog: @|pops|::ProgramArena, did: u64, depth: u64) -> u64
 requires did < |arena|::MAX_DECLS terminates? {
     walk_ph(src, prog, did, depth, 0)
-    machine walk_ph(src: @[u8], prog: @|arena|::ProgramArena, cur: u64, depth: u64, acc: u64) -> u64
+    machine walk_ph(src: @[u8], prog: @|pops|::ProgramArena, cur: u64, depth: u64, acc: u64) -> u64
     requires cur < |arena|::MAX_DECLS terminates? {
         let par: u64 = prog.decls[cur].parent_decl;
         transition par > 0 && par < |arena|::MAX_DECLS && depth < 16 {
@@ -1776,16 +1778,16 @@ requires did < |arena|::MAX_DECLS terminates? {
             _ -> acc
         }
     }
-    machine step_ph(src: @[u8], prog: @|arena|::ProgramArena, par: u64, depth: u64, acc: u64) -> u64
+    machine step_ph(src: @[u8], prog: @|pops|::ProgramArena, par: u64, depth: u64, acc: u64) -> u64
     requires par < |arena|::MAX_DECLS, depth < 16 terminates? {
-        let pd: |arena|::Decl = prog.decls[par];
+        let pd: |ptab|::Decl = prog.decls[par];
         let pnh: u64 = |arena|::fnv1a_span(src, pd.name_start, pd.name_len);
         let nacc: u64 = (pnh ^ (acc >> 5) ^ ((acc & 4294967295u64) << 7)) | 1;
         transition { _ -> walk_ph(src, prog, par, depth + 1, nacc) }
     }
 }
 
-public machine is_entry_decl_link(pool: @ProjectPool, src: @[u8], d: |arena|::Decl) -> bool terminates? {
+public machine is_entry_decl_link(pool: @ProjectPool, src: @[u8], d: |ptab|::Decl) -> bool terminates? {
     let es: u64 = pool.entry_name_start;
     let el: u64 = pool.entry_name_len;
     transition {
@@ -1875,7 +1877,7 @@ public machine reset_stream_pass_stats(stats: @mutable StreamPassStats) terminat
 }
 
 public machine publish_batch_ret_sums_to_sidx(
-    src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+    src: @[u8], prog: @|pops|::ProgramArena, sidx: @mutable |pops|::StreamDeclIndex,
     pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
 ) terminates? {
     transition did <= lim && did < |arena|::MAX_DECLS {
@@ -1883,28 +1885,28 @@ public machine publish_batch_ret_sums_to_sidx(
         _ -> {}
     }
     machine step_pub(
-        src: @[u8], prog: @|arena|::ProgramArena, sidx: @mutable |arena|::StreamDeclIndex,
+        src: @[u8], prog: @|pops|::ProgramArena, sidx: @mutable |pops|::StreamDeclIndex,
         pkg_id: u16, fhash: u32, lim: u64, did: u64, cs: @|cst|::CheckState
     ) requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         match d.kind == |arena|::DECL_MACHINE && d.parent_decl == 0 && d.name_len > 0 && (cs.ret_sum_valid[did] & 1) != 0 {
             true -> update_sidx_ret(sidx, |arena|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, cs.ret_sum_lo[did], cs.ret_sum_hi[did], cs.ret_sum_valid[did], cs.ret_ge_param_mask[did], cs.ret_le_param_mask[did]),
             _ -> {}
         };
         transition { _ -> publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, lim, did + 1, cs) }
     }
-    machine update_sidx_ret(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8) terminates? {
+    machine update_sidx_ret(sidx: @mutable |pops|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8) terminates? {
         let head: u64 = sidx.buckets[nh & 8191] as u64;
         walk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, head, 0)
-        machine walk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64) terminates? {
+        machine walk_b(sidx: @mutable |pops|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64) terminates? {
             transition cur > 0 && cur < 8192 && hops < 64 {
                 true -> chk_b(sidx, nh, pkg_id, fhash, lo, hi, valid, ge_mask, le_mask, cur, hops),
                 _ -> {}
             }
         }
-        machine chk_b(sidx: @mutable |arena|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64)
+        machine chk_b(sidx: @mutable |pops|::StreamDeclIndex, nh: u64, pkg_id: u16, fhash: u32, lo: u64, hi: u64, valid: u8, ge_mask: u8, le_mask: u8, cur: u64, hops: u64)
         requires cur < 8192, hops < 64 terminates? {
-            let e: |arena|::StreamDeclSummary = sidx.entries[cur];
+            let e: |ptab|::StreamDeclSummary = sidx.entries[cur];
             let nxt: u64 = sidx.next_chain[cur] as u64;
             transition e.name_hash == nh && e.kind == |arena|::DECL_MACHINE && e.pkg_id == pkg_id && e.file_path_hash == fhash {
                 true -> match e.ret_ty != 100 && e.ret_ty != 6 && e.ret_ty != 0 && e.ret_ty != 1 {

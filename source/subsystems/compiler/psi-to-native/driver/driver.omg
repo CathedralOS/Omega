@@ -2,6 +2,7 @@
 // four backend pipeline phases (`00_admit`, `01_select`, `02_allocate`,
 // `03_emit`). Both x86-64 and ARM64 route through caller-owned `RegAllocPlan`.
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
@@ -19,7 +20,7 @@ use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm6
 
 public machine emit_body_with_plan(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
@@ -38,7 +39,7 @@ public machine emit_body_with_plan(
 
 public machine emit_body_with_plan_stats(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @mutable |ra|::RegAllocPlan,
@@ -57,7 +58,7 @@ public machine emit_body_with_plan_stats(
 
 public machine emit_body_with_ready_plan(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
@@ -76,7 +77,7 @@ public machine emit_body_with_ready_plan(
 
 public machine emit_body_with_ready_plan_stats(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     plan: @|ra|::RegAllocPlan,
@@ -98,7 +99,7 @@ public machine emit_body_with_ready_plan_stats(
 // Register allocation runs once in `02_allocate/03`; `03_emit` consumes the immutable `@RegAllocPlan`.
 public machine emit_body_pipeline_with_stats(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     disable_opt: bool,
@@ -115,7 +116,7 @@ public machine emit_body_pipeline_with_stats(
     machine run_select(
         hdr: |tp|::TargetProgramHeader,
         target: u8,
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cs: @|chk|::CheckState,
         disable_opt: bool,
@@ -134,7 +135,7 @@ public machine emit_body_pipeline_with_stats(
     machine run_alloc(
         hdr: |tp|::TargetProgramHeader,
         target: u8,
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cs: @|chk|::CheckState,
         disable_opt: bool,
@@ -153,7 +154,7 @@ public machine emit_body_pipeline_with_stats(
 
 public machine emit_body(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -164,7 +165,7 @@ public machine emit_body(
 
 public machine emit_body_with_stats(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState,
     out: @mutable |obuf|::OutputBuffer,

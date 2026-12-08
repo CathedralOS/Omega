@@ -1,6 +1,8 @@
 // Psi wire format constants, structs, and low-level LEB128/buffer encoding helpers.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/arena_slab.omg as slab;
 
@@ -767,7 +769,7 @@ public machine is_erased_fir_op(op: u8) -> bool terminates? {
         || op == |fir|::OP_MATH_APP
 }
 
-public machine strip_ir_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+public machine strip_ir_domains(prog: @|pops|::ProgramArena, ty: u16) -> u16 terminates? {
     let s: u16 = |fir|::strip_domains(prog, ty);
     transition s > 0 {
         true -> s,
@@ -775,12 +777,12 @@ public machine strip_ir_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 te
     }
 }
 
-public machine ir_val_is_f64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminates? {
+public machine ir_val_is_f64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool terminates? {
     transition depth < 8 && vid > 0 && vid < 1024 {
         true -> step_f(prog, ir, vid, depth),
         _ -> false
     }
-    machine step_f(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool
+    machine step_f(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, depth: u64) -> bool
     requires vid < 1024, depth < 8 terminates? {
         let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
@@ -802,13 +804,13 @@ public machine ir_val_is_f64(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, v
     }
 }
 
-public machine ir_unqual_scalar_ty(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16 terminates? {
+public machine ir_unqual_scalar_ty(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16 terminates? {
     let fb: u16 = strip_ir_domains(prog, fallback_ty);
     transition fb >= |fir|::TY_QUAL_BASE && fb < |fir|::TY_LAYOUT_BASE && vid > 0 && vid < 1024 && depth < 8 {
         true -> step_u(prog, ir, vid, fb, depth),
         _ -> fb
     }
-    machine step_u(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16
+    machine step_u(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16
     requires vid < 1024, depth < 8 terminates? {
         let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
@@ -856,7 +858,7 @@ public machine count_ir_params(ir: @|fir|::FlatIR) -> u64 terminates? {
 // Keep the field ordinal in the low word. A record store also carries its byte
 // count plus one in the high word, so an empty record is distinct from a scalar.
 // Older artifacts and scalar stores have only the ordinal.
-public machine store_operand(prog: @|arena|::ProgramArena, ty: u16, field: u64) -> u64 terminates? {
+public machine store_operand(prog: @|pops|::ProgramArena, ty: u16, field: u64) -> u64 terminates? {
     let did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ty));
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> {
@@ -891,7 +893,7 @@ data FieldSearchStack [copy] {
     owner_size: [u64; 8];
 }
 
-public machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u64, target_off: u64) -> u64 terminates? {
+public machine resolve_field_size_at(prog: @|pops|::ProgramArena, owner_did: u64, target_off: u64) -> u64 terminates? {
     mutable stk: FieldSearchStack;
     transition owner_did > 0 && owner_did < |arena|::MAX_DECLS {
         true -> {
@@ -905,13 +907,13 @@ public machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u6
         },
         _ -> 0
     }
-    machine loop_fs(prog: @|arena|::ProgramArena, stk: @mutable FieldSearchStack, depth: u64) -> u64 terminates? {
+    machine loop_fs(prog: @|pops|::ProgramArena, stk: @mutable FieldSearchStack, depth: u64) -> u64 terminates? {
         transition depth > 0 && depth <= 8 {
             true -> step_fs(prog, stk, depth - 1),
             _ -> 0
         }
     }
-    machine step_fs(prog: @|arena|::ProgramArena, stk: @mutable FieldSearchStack, top: u64) -> u64
+    machine step_fs(prog: @|pops|::ProgramArena, stk: @mutable FieldSearchStack, top: u64) -> u64
     requires top < 8 terminates? {
         let fm: u64 = stk.fm[top];
         let mc: u64 = stk.mc[top];
@@ -924,10 +926,10 @@ public machine resolve_field_size_at(prog: @|arena|::ProgramArena, owner_did: u6
             _ -> loop_fs(prog, stk, top)
         }
     }
-    machine check_mem(prog: @|arena|::ProgramArena, stk: @mutable FieldSearchStack, top: u64, fr_fm: u64, fr_mc: u64, fr_k: u64, fr_is_mono: bool, fr_target_off: u64, fr_owner_size: u64) -> u64
+    machine check_mem(prog: @|pops|::ProgramArena, stk: @mutable FieldSearchStack, top: u64, fr_fm: u64, fr_mc: u64, fr_k: u64, fr_is_mono: bool, fr_target_off: u64, fr_owner_size: u64) -> u64
     requires top < 8, fr_fm < |arena|::MAX_MEMBERS, fr_k < |arena|::MAX_MEMBERS, fr_fm + fr_k < |arena|::MAX_MEMBERS terminates? {
         let slot_m: u64 = fr_fm + fr_k;
-        let mem: |arena|::Member = prog.members[slot_m];
+        let mem: |ptab|::Member = prog.members[slot_m];
         let m_tid: u64 = mem.type_id as u64;
         let use_pt: bool = !fr_is_mono && m_tid > 0 && m_tid < |arena|::MAX_TYPES;
         let m_flat_ty: u16 = strip_ir_domains(prog, mem.type_id);

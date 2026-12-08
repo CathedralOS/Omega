@@ -1,6 +1,8 @@
 // Standalone CLI core config, diagnostics, and check/run helpers.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
@@ -520,7 +522,7 @@ public machine mark_non_prov_m(st: @mutable BuildScanState) terminates? {
     }
 }
 
-public machine pol_check_eu_lookalikes(cfg: @BuildConfig, psrc: @[u8], prog: @|arena|::ProgramArena) -> bool terminates? {
+public machine pol_check_eu_lookalikes(cfg: @BuildConfig, psrc: @[u8], prog: @|pops|::ProgramArena) -> bool terminates? {
     let uq_mask: u64 = unqual_eu_mask(cfg, 0, 0);
     transition uq_mask == 0 {
         true -> true,
@@ -541,15 +543,15 @@ public machine pol_check_eu_lookalikes(cfg: @BuildConfig, psrc: @[u8], prog: @|a
         };
         unqual_eu_mask(cfg, k + 1, nacc)
     }
-    machine walk_decls(psrc: @[u8], prog: @|arena|::ProgramArena, uq_mask: u64, did: u64) -> bool terminates? {
+    machine walk_decls(psrc: @[u8], prog: @|pops|::ProgramArena, uq_mask: u64, did: u64) -> bool terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_decl(psrc, prog, uq_mask, did),
             _ -> true
         }
     }
-    machine step_decl(psrc: @[u8], prog: @|arena|::ProgramArena, uq_mask: u64, did: u64) -> bool
+    machine step_decl(psrc: @[u8], prog: @|pops|::ProgramArena, uq_mask: u64, did: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let is_user: bool = d.file_id == 0 || (d.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[d.file_id] != |arena|::PKG_OMEGA);
         let is_bnd: bool = d.kind == |arena|::DECL_BOUNDARY && is_user;
         let bit: u8 = match is_bnd { true -> unsafe_atom_bit_for_name(psrc, d.name_start, d.name_len), _ -> 0 };
@@ -679,15 +681,15 @@ public machine pol_norm_path_fnv32(pfx: @[u8], a: @[u8], as0: u64, al0: u64) -> 
     }
 }
 
-public machine pol_has_prov_binding(prov: @|arena|::ProviderTable, slot_did: u64, tgt: u8) -> bool terminates? {
+public machine pol_has_prov_binding(prov: @|ptab|::ProviderTable, slot_did: u64, tgt: u8) -> bool terminates? {
     walk_p(prov, slot_did, tgt, 1)
-    machine walk_p(prov: @|arena|::ProviderTable, sd: u64, tgt: u8, i: u64) -> bool terminates? {
+    machine walk_p(prov: @|ptab|::ProviderTable, sd: u64, tgt: u8, i: u64) -> bool terminates? {
         transition i <= prov.count && i < 64 {
             true -> step_p(prov, sd, tgt, i),
             _ -> false
         }
     }
-    machine step_p(prov: @|arena|::ProviderTable, sd: u64, tgt: u8, i: u64) -> bool
+    machine step_p(prov: @|ptab|::ProviderTable, sd: u64, tgt: u8, i: u64) -> bool
     requires i < 64 terminates? {
         transition prov.slot_decl[i] == sd && prov.slot_arg_hash[i] == 0 && prov.target_id[i] == tgt {
             true -> true,
@@ -712,9 +714,9 @@ public machine pol_push_excl_target(tl: @mutable ExclTargetList, pkg: u16, fh: u
     }
 }
 
-public machine pol_read_bnd_bit(prog: @|arena|::ProgramArena, bdid: u64) -> u8
+public machine pol_read_bnd_bit(prog: @|pops|::ProgramArena, bdid: u64) -> u8
 requires bdid < |arena|::MAX_DECLS terminates? {
-    let d: |arena|::Decl = prog.decls[bdid];
+    let d: |ptab|::Decl = prog.decls[bdid];
     transition d.gparam_count == 0 && d.lifetime_count == 0 {
         true -> prog.effects.boundary_bit[bdid],
         _ -> 0
@@ -835,7 +837,7 @@ public machine std_excl_mask_for_name(src: @[u8], ns: u64, nl: u64) -> u64 termi
     }
 }
 
-public machine cli_missing_unsafe_std_mask(prov: @|arena|::ProviderTable) -> u64 terminates? {
+public machine cli_missing_unsafe_std_mask(prov: @|ptab|::ProviderTable) -> u64 terminates? {
     let adm: u64 = prov.admitted_unsafe_mask;
     let m0: u64 = match (adm & |arena|::REACH_BIT_RAW_MEM_READ) == 0 { true -> (1u64 << (STD_BIT_RAW_MEM_READ as u64)), _ -> 0 };
     let m1: u64 = match (adm & |arena|::REACH_BIT_RAW_MEM_WRITE) == 0 { true -> (1u64 << (STD_BIT_RAW_MEM_WRITE as u64)), _ -> 0 };
@@ -901,17 +903,17 @@ public machine rec_skip_alias_q(psrc: @[u8], p: u64) -> u64 terminates? {
     }
 }
 
-public machine rec_bnd_reach_by_lit(psrc: @[u8], prog: @|arena|::ProgramArena, lit: @[u8]) -> u64 terminates? {
+public machine rec_bnd_reach_by_lit(psrc: @[u8], prog: @|pops|::ProgramArena, lit: @[u8]) -> u64 terminates? {
     walk_b(psrc, prog, lit, 1)
-    machine walk_b(psrc: @[u8], prog: @|arena|::ProgramArena, lit: @[u8], did: u64) -> u64 terminates? {
+    machine walk_b(psrc: @[u8], prog: @|pops|::ProgramArena, lit: @[u8], did: u64) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_b(psrc, prog, lit, did),
             _ -> 0
         }
     }
-    machine step_b(psrc: @[u8], prog: @|arena|::ProgramArena, lit: @[u8], did: u64) -> u64
+    machine step_b(psrc: @[u8], prog: @|pops|::ProgramArena, lit: @[u8], did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_BOUNDARY && span_eq(psrc, d.name_start, d.name_len, lit) {
             true -> {
                 let b: u8 = prog.effects.boundary_bit[did];
@@ -922,35 +924,35 @@ public machine rec_bnd_reach_by_lit(psrc: @[u8], prog: @|arena|::ProgramArena, l
     }
 }
 
-public machine rec_find_bnd_op_reach(psrc: @[u8], prog: @|arena|::ProgramArena, ts: u64, tl: u64, ms: u64, ml: u64) -> u64 terminates? {
+public machine rec_find_bnd_op_reach(psrc: @[u8], prog: @|pops|::ProgramArena, ts: u64, tl: u64, ms: u64, ml: u64) -> u64 terminates? {
     let t_did: u64 = find_bnd(psrc, prog, ts, tl, 1);
     transition t_did > 0 && t_did < |arena|::MAX_DECLS {
         true -> find_op(psrc, prog, t_did, ms, ml, 1),
         _ -> 0
     }
-    machine find_bnd(psrc: @[u8], prog: @|arena|::ProgramArena, ts: u64, tl: u64, did: u64) -> u64 terminates? {
+    machine find_bnd(psrc: @[u8], prog: @|pops|::ProgramArena, ts: u64, tl: u64, did: u64) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_tb(psrc, prog, ts, tl, did),
             _ -> 0
         }
     }
-    machine step_tb(psrc: @[u8], prog: @|arena|::ProgramArena, ts: u64, tl: u64, did: u64) -> u64
+    machine step_tb(psrc: @[u8], prog: @|pops|::ProgramArena, ts: u64, tl: u64, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_BOUNDARY && spans_eq2(psrc, d.name_start, d.name_len, psrc, ts, tl) {
             true -> did,
             _ -> find_bnd(psrc, prog, ts, tl, did + 1)
         }
     }
-    machine find_op(psrc: @[u8], prog: @|arena|::ProgramArena, t_did: u64, ms: u64, ml: u64, did: u64) -> u64 terminates? {
+    machine find_op(psrc: @[u8], prog: @|pops|::ProgramArena, t_did: u64, ms: u64, ml: u64, did: u64) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step_op(psrc, prog, t_did, ms, ml, did),
             _ -> 0
         }
     }
-    machine step_op(psrc: @[u8], prog: @|arena|::ProgramArena, t_did: u64, ms: u64, ml: u64, did: u64) -> u64
+    machine step_op(psrc: @[u8], prog: @|pops|::ProgramArena, t_did: u64, ms: u64, ml: u64, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         transition d.kind == |arena|::DECL_MACHINE && d.parent_decl == t_did && spans_eq2(psrc, d.name_start, d.name_len, psrc, ms, ml) {
             true -> prog.effects.decl_reaches[did],
             _ -> find_op(psrc, prog, t_did, ms, ml, did + 1)
@@ -1100,14 +1102,14 @@ public machine rec_net_std_for_op(psrc: @[u8], ms: u64, ml: u64) -> u64 terminat
     }
 }
 
-public machine rec_find_bnd_in_fid(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64 terminates? {
+public machine rec_find_bnd_in_fid(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64 terminates? {
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_f(psrc, prog, fid, ns, nl, d),
         _ -> 0
     }
-    machine step_f(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64
+    machine step_f(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64
     requires d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         transition dc.kind == |arena|::DECL_BOUNDARY && dc.file_id == fid && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> d,
             _ -> rec_find_bnd_in_fid(psrc, prog, fid, ns, nl, d + 1)
@@ -1115,14 +1117,14 @@ public machine rec_find_bnd_in_fid(psrc: @[u8], prog: @|arena|::ProgramArena, fi
     }
 }
 
-public machine rec_find_trait_or_bnd_in_fid(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64 terminates? {
+public machine rec_find_trait_or_bnd_in_fid(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64 terminates? {
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_f(psrc, prog, fid, ns, nl, d),
         _ -> 0
     }
-    machine step_f(psrc: @[u8], prog: @|arena|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64
+    machine step_f(psrc: @[u8], prog: @|pops|::ProgramArena, fid: u64, ns: u64, nl: u64, d: u64) -> u64
     requires d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         let is_tb: bool = dc.kind == |arena|::DECL_BOUNDARY || dc.kind == |arena|::DECL_TRAIT;
         transition is_tb && dc.file_id == fid && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> d,
@@ -1131,14 +1133,14 @@ public machine rec_find_trait_or_bnd_in_fid(psrc: @[u8], prog: @|arena|::Program
     }
 }
 
-public machine rec_has_pkg_root_bnd_by_name(psrc: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, d: u64) -> bool terminates? {
+public machine rec_has_pkg_root_bnd_by_name(psrc: @[u8], prog: @|pops|::ProgramArena, ns: u64, nl: u64, d: u64) -> bool terminates? {
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_f(psrc, prog, ns, nl, d),
         _ -> false
     }
-    machine step_f(psrc: @[u8], prog: @|arena|::ProgramArena, ns: u64, nl: u64, d: u64) -> bool
+    machine step_f(psrc: @[u8], prog: @|pops|::ProgramArena, ns: u64, nl: u64, d: u64) -> bool
     requires d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         let is_root: bool = dc.file_id == 0 || (dc.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[dc.file_id] != |arena|::PKG_OMEGA);
         transition dc.kind == |arena|::DECL_BOUNDARY && is_root && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> true,
@@ -1289,16 +1291,16 @@ requires lim <= psrc.length terminates? {
     rec_skip_blk_comment_nested(psrc, i, lim, 1)
 }
 
-public machine rec_find_op_in_bnd(psrc: @[u8], prog: @|arena|::ProgramArena, bnd_did: u64, ref_op_did: u64, d: u64) -> u64
+public machine rec_find_op_in_bnd(psrc: @[u8], prog: @|pops|::ProgramArena, bnd_did: u64, ref_op_did: u64, d: u64) -> u64
 requires ref_op_did < |arena|::MAX_DECLS terminates? {
-    let rd: |arena|::Decl = prog.decls[ref_op_did];
+    let rd: |ptab|::Decl = prog.decls[ref_op_did];
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_fo(psrc, prog, bnd_did, ref_op_did, rd.name_start, rd.name_len, d),
         _ -> 0
     }
-    machine step_fo(psrc: @[u8], prog: @|arena|::ProgramArena, bnd_did: u64, ref_op_did: u64, ns: u64, nl: u64, d: u64) -> u64
+    machine step_fo(psrc: @[u8], prog: @|pops|::ProgramArena, bnd_did: u64, ref_op_did: u64, ns: u64, nl: u64, d: u64) -> u64
     requires ref_op_did < |arena|::MAX_DECLS, d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         transition dc.kind == |arena|::DECL_MACHINE && dc.parent_decl == bnd_did && spans_eq2(psrc, dc.name_start, dc.name_len, psrc, ns, nl) {
             true -> d,
             _ -> rec_find_op_in_bnd(psrc, prog, bnd_did, ref_op_did, d + 1)
@@ -1334,17 +1336,17 @@ requires from_d < |arena|::MAX_DECLS, to_d < |arena|::MAX_DECLS, ef.prov_edge_co
     ef.prov_edge_count = c + 1;
 }
 
-public machine has_user_bnd_named(psrc: @[u8], prog: @|arena|::ProgramArena, name: @[u8]) -> bool terminates? {
+public machine has_user_bnd_named(psrc: @[u8], prog: @|pops|::ProgramArena, name: @[u8]) -> bool terminates? {
     walk_d(psrc, prog, name, 1)
-    machine walk_d(psrc: @[u8], prog: @|arena|::ProgramArena, name: @[u8], d: u64) -> bool terminates? {
+    machine walk_d(psrc: @[u8], prog: @|pops|::ProgramArena, name: @[u8], d: u64) -> bool terminates? {
         transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
             true -> step_d(psrc, prog, name, d),
             _ -> false
         }
     }
-    machine step_d(psrc: @[u8], prog: @|arena|::ProgramArena, name: @[u8], d: u64) -> bool
+    machine step_d(psrc: @[u8], prog: @|pops|::ProgramArena, name: @[u8], d: u64) -> bool
     requires d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         let is_user: bool = dc.file_id == 0 || (dc.file_id < |arena|::MAX_FILES && prog.mods.file_pkg_id[dc.file_id] != |arena|::PKG_OMEGA);
         let hit: bool = dc.kind == |arena|::DECL_BOUNDARY && is_user && span_eq(psrc, dc.name_start, dc.name_len, name);
         transition hit {
@@ -1405,7 +1407,7 @@ public data ArgStep [copy] { req: CliRequest; next: u64; }
 public machine cli_check_loaded_prog(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1420,7 +1422,7 @@ public machine cli_run_loaded_prog_psi(
     entry_name_l: u64,
     budget: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
@@ -1437,7 +1439,7 @@ public machine cli_run_loaded_prog_psi(
     result
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -1453,14 +1455,14 @@ public machine cli_run_loaded_prog_psi(
     }
     machine step(
         src: @[u8], efid: u64, ens: u64, enl: u64,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer,
         exec_st: @mutable |pw_cod|::PsiExecState, budget: u64
     ) -> |pw_cod|::PsiExecResult
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, true);
         let next_main: u64 = match is_m && |driver|::decl_matches_entry(src, d, efid, ens, enl) { true -> did, _ -> main_id };
         let ok: bool = match is_m {
@@ -1473,7 +1475,7 @@ public machine cli_run_loaded_prog_psi(
             _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
-    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
+    machine run_encoded(prog: @|pops|::ProgramArena, main_id: u64, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
         psi_mod.entry_machine_id = main_id;
         let ok: bool = main_id > 0
             && |psi|::encode_psi_module(prog, psi_mod, psi_buf)
@@ -1490,7 +1492,7 @@ public machine cli_inspect_loaded_machine_psi(
     src: @[u8],
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule
@@ -1504,7 +1506,7 @@ public machine cli_inspect_loaded_machine_psi(
     }
     machine run_one(
         src: @[u8], did: u64,
-        ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena,
         mt: @mutable |mcor|::MonoTable,
         ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule
@@ -1520,7 +1522,7 @@ public machine cli_inspect_loaded_machine_psi(
 public machine cli_check_source(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1532,7 +1534,7 @@ public machine cli_run_source_psi(
     src: @[u8],
     budget: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
@@ -1548,7 +1550,7 @@ public machine cli_run_source_psi(
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
+    machine walk(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, mt, did, main_id, ir, cs, psi_mod, psi_buf, exec_st, budget),
             _ -> match |chk|::verify_program_termination(prog, cs) {
@@ -1557,9 +1559,9 @@ public machine cli_run_source_psi(
             }
         }
     }
-    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult
+    machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
         let next_main: u64 = match is_m && |driver|::is_main_decl_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
         let ok: bool = match is_m {
@@ -1572,7 +1574,7 @@ public machine cli_run_source_psi(
             _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
         }
     }
-    machine run_encoded(prog: @|arena|::ProgramArena, main_id: u64, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
+    machine run_encoded(prog: @|pops|::ProgramArena, main_id: u64, psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer, exec_st: @mutable |pw_cod|::PsiExecState, budget: u64) -> |pw_cod|::PsiExecResult terminates? {
         psi_mod.entry_machine_id = main_id;
         let ok: bool = main_id > 0
             && |psi|::encode_psi_module(prog, psi_mod, psi_buf)
@@ -1589,7 +1591,7 @@ public machine cli_build_emit_code(
     src: @[u8],
     target: u8,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -1603,7 +1605,7 @@ public machine cli_build_emit_code(
     };
     prog.private_progress_checked = false;
     result
-    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, target, ts, prog, mt, did, main_id, ir, cs, out),
             _ -> match |chk|::verify_program_termination(prog, cs) {
@@ -1611,9 +1613,9 @@ public machine cli_build_emit_code(
             }
         }
     }
-    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64
+    machine step(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         let is_m: bool = |driver|::selects_body(prog, did, false);
         let next_main: u64 = match is_m && |driver|::is_main_decl_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
         let ok: bool = match is_m {
@@ -1625,7 +1627,7 @@ public machine cli_build_emit_code(
             _ -> 0
         }
     }
-    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine emit_for_target(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let lowered: bool = |driver|::check_body(src, prog, mt, did, ts, ir, cs);
         transition lowered {
@@ -2146,7 +2148,7 @@ public machine cli_check_source_diag(
     file_name: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     diag_out: @mutable |diag|::DiagBuffer
@@ -2161,7 +2163,7 @@ public machine cli_check_source_diag(
         file_name: @[u8],
         src: @[u8],
         ts: @|lex|::TokenStream,
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cs: @|cst|::CheckState,
         diag_out: @mutable |diag|::DiagBuffer
@@ -2388,13 +2390,13 @@ public machine is_build_entry_name(src: @[u8], s: u64, l: u64) -> bool terminate
 
 public machine cli_stream_begin_batch(
     src: @[u8], pkg_id: u16, is_gen: u8, path_s: u64, path_l: u64, win_s: u64, win_l: u64,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |pops|::ProgramArena
 ) -> u64 terminates? {
     |index|::begin_stream_file_batch(src, pkg_id, is_gen, path_s, path_l, win_s, win_l, prog)
 }
 
 public machine cli_stream_scan_item(
-    src: @[u8], item_s: u64, item_e: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena
+    src: @[u8], item_s: u64, item_e: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
     transition item_s < item_e && item_e <= src.length {
         true -> |index|::scan_stream_item(src, item_s, item_e, ts, prog),
@@ -2403,7 +2405,7 @@ public machine cli_stream_scan_item(
 }
 
 public machine cli_stream_resolve_const(
-    src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex
+    src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex
 ) terminates? {
     |index|::resolve_stream_const_expr(src, ts, prog, sidx);
 }
@@ -2423,22 +2425,22 @@ public machine cli_stream_skip_ws(src: @[u8], cur: u64, win_end: u64) -> u64 ter
 }
 
 public machine cli_stream_finish_batch(
-    src: @[u8], fid: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena
+    src: @[u8], fid: u64, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
     |index|::finish_stream_file_batch(src, fid, ts, prog)
 }
 
 public machine cli_stream_validate_sat_sidx(
-    src: @[u8], prog: @mutable |arena|::ProgramArena, sidx: @|arena|::StreamDeclIndex
+    src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex
 ) -> bool terminates? {
     |index|::validate_stream_sat_sidx(src, prog, sidx)
 }
 
-public machine cli_stream_resolve_layouts(src: @[u8], prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+public machine cli_stream_resolve_layouts(src: @[u8], prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     |index|::resolve_batch_layouts(src, prog)
 }
 
-public machine cli_stream_prog_near_cap(prog: @|arena|::ProgramArena) -> bool terminates? {
+public machine cli_stream_prog_near_cap(prog: @|pops|::ProgramArena) -> bool terminates? {
     |index|::prog_near_capacity(prog)
 }
 
@@ -2452,9 +2454,9 @@ public machine cli_stream_reset_mono(ms: @mutable CliMonoState) terminates? {
 
 public machine cli_stream_lower_one_prov(
     src: @[u8],
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ms: @mutable CliMonoState,
-    prov: @|arena|::ProviderTable,
+    prov: @|ptab|::ProviderTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR
@@ -2465,7 +2467,7 @@ requires did < |arena|::MAX_DECLS terminates? {
 }
 
 public machine cli_stream_emit_body(
-    target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer
+    target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @|cst|::CheckState, out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     |native|::emit_body(target, prog, ir, cs, out)
 }

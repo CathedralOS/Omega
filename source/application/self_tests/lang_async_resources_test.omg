@@ -22,6 +22,7 @@ nest simultaneously under Windows' 1 MiB stack limit.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
@@ -101,7 +102,7 @@ machine emit_const_u64(ir: @mutable |fir|::FlatIR, val: u64) -> u64 terminates? 
 
 machine g1_suspension(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -154,7 +155,7 @@ machine g1_suspension(
 // --- G2: TaskRuntime::start/try_start (Fixed/Split), authority & linear Task<T> ---
 
 machine g2_task_runtime(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -209,7 +210,7 @@ machine g2_task_runtime(
 
     pos_ok && neg_auth && neg_plan && neg_leak && g2_task_runtime_psi_exec(prog)
 
-    machine g2_task_runtime_psi_exec(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    machine g2_task_runtime_psi_exec(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
         mutable pm: |pw_cod|::PsiModule;
         mutable buf: |pw_cod|::PsiBuffer;
         mutable st: |pw_cod|::PsiExecState;
@@ -266,7 +267,7 @@ machine g2_task_runtime(
 // --- G3: Owned activations (Prepare/StepFixed/Park/Resume), crossing/reply mismatch & tag 1 rejection ---
 
 machine g3_owned_activations(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -338,7 +339,7 @@ machine g3_owned_activations(
 // --- G4: Bounded LIFO activation claims, WCSU addition, out-of-order & escape refusals ---
 
 machine g4_activation_claims(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -403,7 +404,7 @@ machine g4_activation_claims(
 // --- G5: Run<P, T> init/split/merge/extract/ZST ownership & OOB/non-adjacent/leak refusals ---
 
 machine g5_typed_runs(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -475,7 +476,7 @@ machine g5_typed_runs(
 // --- G6: DMA external loans, ordering roles, publication invalidation & real barriers ---
 
 machine g6_device_access(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -544,7 +545,7 @@ machine g6_device_access(
 // --- G7: Content<Owner, A> IntervalSet & CountedQuantity conservation & refusals ---
 
 machine g7_content_custody(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -614,7 +615,7 @@ machine g7_content_custody(
 // --- G8: FixedVec<T, N> bounded growth proofs & unbounded-product/spare-slice refusals ---
 
 machine g8_bounded_growth(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -666,7 +667,7 @@ machine g8_bounded_growth(
 // --- G9: Console::read_line greedy stopping, Invalid refusal & UTF-8 invalidation ---
 
 machine g9_bounded_input(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -724,7 +725,7 @@ machine g9_bounded_input(
 // --- G10: Multi-epoch EntryStack composition, Nestable(0) / missing Body / WCSU limit refusals ---
 
 machine g10_entry_stacks(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -786,7 +787,7 @@ machine g10_entry_stacks(
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -797,31 +798,31 @@ public machine run_all_diag(
         true -> step2(prog, ir, cs, out),
         _ -> 1
     }
-    machine step2(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine step2(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition g2_task_runtime(prog, ir, cs) { true -> step3(prog, ir, cs, out), _ -> 2 }
     }
-    machine step3(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine step3(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition g3_owned_activations(prog, ir, cs) { true -> step4(prog, ir, cs, out), _ -> 3 }
     }
-    machine step4(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine step4(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition g4_activation_claims(prog, ir, cs, out) { true -> step5(prog, ir, cs, out), _ -> 4 }
     }
-    machine step5(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine step5(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition g5_typed_runs(prog, ir, cs) { true -> step6(prog, ir, cs, out), _ -> 5 }
     }
-    machine step6(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
+    machine step6(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {
         transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs), _ -> 6 }
     }
-    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    machine step7(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs), _ -> 7 }
     }
-    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    machine step8(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs), _ -> 8 }
     }
-    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    machine step9(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs), _ -> 9 }
     }
-    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
+    machine step10(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
         transition g10_entry_stacks(prog, ir, cs) { true -> 0, _ -> 10 }
     }
 }
