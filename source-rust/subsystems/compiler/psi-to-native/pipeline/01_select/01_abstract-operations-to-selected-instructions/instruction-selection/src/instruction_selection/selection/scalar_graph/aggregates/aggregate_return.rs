@@ -237,14 +237,20 @@ pub(crate) fn build(
                 return Err(SelectedInstructionError::custody());
             };
             let offset = *value_byte_offset;
+            let expect_vector128 = placement.shape.class
+                == calling_conventions::ValueClass::Vector128
+                && *byte_size == 16;
             let input = builder
                 .transport
                 .fragments
                 .iter()
                 .find(|fragment| {
+                    let is_vector128 =
+                        builder.registers[fragment.register.0 as usize].class != builder.class;
                     fragment.place == place
                         && fragment.byte_offset == offset
                         && fragment.byte_size >= *byte_size
+                        && is_vector128 == expect_vector128
                 })
                 .map(|fragment| fragment.register)
                 .ok_or_else(|| SelectedInstructionError::custody())?;

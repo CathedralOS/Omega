@@ -56,23 +56,40 @@ pub(crate) fn parameter_homes(
         }
     };
     for block in &source.blocks {
-        let mut mark = |place| record(place, None);
         match &block.terminator {
             LegalizedScalarTerminator::StructuralCase {
                 source: LegalizedStructuralCaseSource::Parameter { declaration },
                 ..
-            } => mark(declaration.place),
+            } => record(declaration.place, None),
             LegalizedScalarTerminator::PrivilegeExit {
                 restored_registers: Some(regs),
                 ..
-            } => mark(regs.source),
+            } => record(regs.source, None),
             LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
-                borrowed_call_arguments(call, &mut mark)
+                call_arguments_requiring_home(call, &mut record);
+            }
+            LegalizedScalarTerminator::Return(returned)
+            | LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
+                if let legalized_operations::LegalizedScalarReturnValue::StructuralParameter {
+                    place,
+                } = &returned.value
+                    && let Ok(index) = eligible.binary_search_by_key(place, |&(p, _)| p)
+                {
+                    let parameter = &signature.parameters[eligible[index].1];
+                    let return_class = source
+                        .call_plan
+                        .result
+                        .as_ref()
+                        .map(|placement| placement.shape.class);
+                    if return_class != Some(parameter.target.placement.shape.class) {
+                        record(*place, None);
+                    }
+                }
             }
             _ => {}
         }
         for place in super::super::established_view_input::transferred_places(&block.terminator) {
-            mark(place);
+            record(place, None);
         }
         for (_, call) in block.terminator.cleanup_calls() {
             for argument in &call.arguments {
@@ -311,7 +328,7 @@ pub(crate) fn parameter_homes(
                     mark(operand.source())
                 }
                 LegalizedScalarInstructionKind::Call(call) => {
-                    borrowed_call_arguments(call, &mut mark)
+                    call_arguments_requiring_home(call, &mut record);
                 }
                 LegalizedScalarInstructionKind::NormalizedForeignCall(call) => {
                     for argument in &call.structural_arguments {
@@ -380,15 +397,24 @@ fn owned_parameter_has_incoming_memory(
             ))
 }
 
-fn borrowed_call_arguments(
+fn call_arguments_requiring_home(
     call: &legalized_operations::LegalizedScalarCall,
-    mark: &mut impl FnMut(PlaceId),
+    record: &mut impl FnMut(PlaceId, Option<&target_vocabulary::TargetStructuralArgument>),
 ) {
     for argument in &call.arguments {
-        if let legalized_operations::LegalizedScalarArgument::Structural { semantic, .. } = argument
-            && semantic.access != StructuralAccess::Owned
+        if let legalized_operations::LegalizedScalarArgument::Structural {
+            semantic, target, ..
+        } = argument
         {
-            mark(semantic.place);
+            if semantic.access != StructuralAccess::Owned {
+                record(semantic.place, None);
+            } else if let target_vocabulary::TargetStructuralArgumentSource::Placement(source) =
+                &target.source
+                && (source.shape.class == calling_conventions::ValueClass::Vector128
+                    || target.destination.shape.class == calling_conventions::ValueClass::Vector128)
+            {
+                record(semantic.place, Some(target));
+            }
         }
     }
 }

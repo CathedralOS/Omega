@@ -182,6 +182,7 @@ pub(crate) fn retain_result(
         if reference.is_none()
             && !placement.locations.is_empty()
             && placement.locations.len() == result_registers.len()
+            && placement.shape.class != calling_conventions::ValueClass::Vector128
             && crate::instruction_selection::selection::aggregate_result_input::direct_fragments(
                 placement,
             )
@@ -210,37 +211,6 @@ pub(crate) fn retain_result(
                 else {
                     return Err(SelectedInstructionError::custody());
                 };
-                if placement.shape.class == calling_conventions::ValueClass::Vector128
-                    && *byte_size == 16
-                {
-                    let copy_key = builder
-                        .constraints
-                        .keys
-                        .packed_copy_128_reg
-                        .ok_or_else(|| SelectedInstructionError::custody())?;
-                    let output = super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
-                        builder,
-                        copy_key,
-                        result.place,
-                        *value_byte_offset,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedCopy128Reg,
-                        copy_key,
-                        &[value, output],
-                        Default::default(),
-                    )?;
-                    builder
-                        .transport
-                        .fragments
-                        .push(super::super::structural::TransportFragment {
-                            place: result.place,
-                            byte_offset: *value_byte_offset,
-                            byte_size: *byte_size,
-                            register: output,
-                        });
-                    continue;
-                }
                 let output = super::super::structural::transport_register(
                     builder,
                     result.place,
