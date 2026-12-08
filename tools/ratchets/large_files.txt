@@ -14,4 +14,3 @@
 4501 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/clauses/logical.rs
 4104 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/invocations/clause_calls.rs
 3282 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/supply/subjects.rs
-3670 source/application/construction/alpha_compiler.omg
