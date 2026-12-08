@@ -7,11 +7,21 @@ use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 
 const MAX_HOISTED_PER_LOOP: usize = 16;
 const MAX_HOISTED_VEC_LOADS_PER_LOOP: usize = 16;
-const MAX_HOISTED_SCALAR_LOADS_AARCH64: usize = 6;
-const MAX_HOISTED_SCALAR_LOADS_X86_64: usize = 3;
+const MAX_HOISTED_SCALAR_LOADS_AARCH64: usize = 8;
+const MAX_HOISTED_SCALAR_LOADS_X86_64: usize = 6;
 const VEC_PRESSURE_RESERVE: usize = 4;
 const GPR_PRESSURE_RESERVE: usize = 6;
 const CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE: usize = 2;
+
+fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
+    match kind {
+        SelectedInstructionKind::Load64 { byte_offset } => Some((*byte_offset, 8)),
+        SelectedInstructionKind::Load32 { byte_offset } => Some((*byte_offset, 4)),
+        SelectedInstructionKind::Load16 { byte_offset } => Some((*byte_offset, 2)),
+        SelectedInstructionKind::Load8 { byte_offset } => Some((*byte_offset, 1)),
+        _ => None,
+    }
+}
 
 fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
     matches!(
@@ -544,12 +554,30 @@ fn compute_loop_peak_vec_live(
         }
     };
 
-    // Any vreg defined in or dominating the loop and used outside is treated as live-out at exit blocks.
-    let mut used_outside_loop: HashSet<VirtualRegisterId> = HashSet::new();
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        if loop_blocks.contains(&b_idx) {
-            continue;
+    // Only blocks reachable after exiting the loop can keep values live-out of the loop.
+    // Scanning preheader/entry blocks would falsely mark preheader-only values live-out.
+    let mut exit_reachable: HashSet<usize> = HashSet::new();
+    let mut worklist: Vec<usize> = Vec::new();
+    for &b in loop_blocks {
+        for &s in &succs[b] {
+            if !loop_blocks.contains(&s) && exit_reachable.insert(s) {
+                worklist.push(s);
+            }
         }
+    }
+    while let Some(u) = worklist.pop() {
+        for &v in &succs[u] {
+            if !loop_blocks.contains(&v) && exit_reachable.insert(v) {
+                worklist.push(v);
+            }
+        }
+    }
+
+    // Any vreg defined in or dominating the loop and used in an exit-reachable block
+    // is treated as live-out at exit blocks.
+    let mut used_outside_loop: HashSet<VirtualRegisterId> = HashSet::new();
+    for &b_idx in &exit_reachable {
+        let block = &function.blocks[b_idx];
         for inst in &block.instructions {
             for op in &inst.operands {
                 if !matches!(op.access, RegisterOperandAccess::Def)
@@ -1186,7 +1214,7 @@ pub(super) fn hoist_loop_invariants(
         let mut hoisted_scalar_load_count = 0usize;
         let mut hoisted_vec_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             HashMap::new();
-        let mut hoisted_scalar_loads: HashMap<(LicmPtrRoot, u32), VirtualRegisterId> =
+        let mut hoisted_scalar_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             HashMap::new();
         let mut cse_remap: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
         let mut hoisted_mem_insts: HashSet<SelectedInstructionId> = HashSet::new();
@@ -1390,7 +1418,7 @@ pub(super) fn hoist_loop_invariants(
                     if def_and_meta_ok
                         && !write_summary.has_unknown_write
                         && !obligation_read_insts.contains(&inst.id)
-                        && let SelectedInstructionKind::Load64 { byte_offset } = inst.kind
+                        && let Some((byte_offset, load_width)) = scalar_load_info(&inst.kind)
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
@@ -1421,12 +1449,12 @@ pub(super) fn hoist_loop_invariants(
                                     base_off,
                                 )) => {
                                     let total_off = base_off.checked_add(byte_offset);
-                                    let is_view_descriptor_word =
-                                        view_places.binary_search(&place).is_ok()
-                                            && total_off.is_some_and(|t| matches!(t, 0 | 8))
-                                            && !write_summary
-                                                .written_descriptor_places
-                                                .contains(&place);
+                                    let is_view_descriptor_word = load_width == 8
+                                        && view_places.binary_search(&place).is_ok()
+                                        && total_off.is_some_and(|t| matches!(t, 0 | 8))
+                                        && !write_summary
+                                            .written_descriptor_places
+                                            .contains(&place);
                                     if is_view_descriptor_word {
                                         total_off.map(|t| (root, t))
                                     } else if access == StructuralAccess::SharedBorrow
@@ -1451,7 +1479,7 @@ pub(super) fn hoist_loop_invariants(
                                         .checked_add(byte_offset)
                                         .filter(|t| {
                                             (*t as usize)
-                                                .checked_add(8)
+                                                .checked_add(load_width as usize)
                                                 .is_some_and(|end| end <= slot_size)
                                         })
                                         .map(|t| (root, t))
@@ -1471,7 +1499,7 @@ pub(super) fn hoist_loop_invariants(
                             };
 
                             if let Some((root, total_off)) = safe_load_key {
-                                let cse_key = (root, total_off);
+                                let cse_key = (root, total_off, load_width);
                                 if let Some(&existing) = hoisted_scalar_loads.get(&cse_key)
                                     && !term_used_vregs.contains(&dst_vreg)
                                     && reg_class_map.get(&existing) == reg_class_map.get(&dst_vreg)
@@ -1559,4 +1587,441 @@ pub(super) fn hoist_loop_invariants(
     }
 
     total_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
+    use register_model::RegisterInstructionConstraint;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockOrigin, SelectedBlocks, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionProvenance, SelectedOperand, SelectedSuccessor,
+        SelectedSuccessorRole, VirtualRegister, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, StructuralTypeId,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+    use target_vocabulary::{
+        LegalizedCallUnitParameter, LegalizedStructuralContract, TargetStructuralParameter,
+        TerminalPsiProvenance,
+    };
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration};
+
+    #[test]
+    fn licm_hoists_narrow_scalar_loads_with_width_cse_and_refuses_mutable_store() {
+        let env =
+            register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+                .unwrap();
+        let keys = env.selected_keys();
+        let load64_key = keys.load64.unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let load32_key = keys.load32.unwrap();
+        let load32_row = env.constraint(load32_key).unwrap();
+        let load16_key = keys.load16.unwrap();
+        let load16_row = env.constraint(load16_key).unwrap();
+        let load8_key = keys.load8.unwrap();
+        let load8_row = env.constraint(load8_key).unwrap();
+        let store_key = keys.store.unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let cmp_zero_key = keys.compare_i64_zero;
+        let cmp_zero_row = env.constraint(cmp_zero_key).unwrap();
+        let jump_key = keys.jump;
+        let br_key = keys.conditional_branch;
+        let br_row = env.constraint(br_key).unwrap();
+        let ret_key = keys.return_unit;
+        let vec_class = env
+            .constraint(keys.packed_add_i16x8_reg.unwrap())
+            .unwrap()
+            .operands[2]
+            .class;
+        let gpr_class = load64_row.operands[0].class;
+        let i64_ty = || ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        let op_from = |row: &RegisterInstructionConstraint, idx: usize, vreg: VirtualRegisterId| {
+            SelectedOperand {
+                operand: row.operands[idx].operand,
+                virtual_register: vreg,
+                access: row.operands[idx].access,
+                class: row.operands[idx].class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }
+        };
+
+        let place_ro = PlaceId::new(1).unwrap();
+        let place_rw = PlaceId::new(2).unwrap();
+        let ty_id = StructuralTypeId::new(1).unwrap();
+        let ro_ptr = VirtualRegisterId(0);
+        let rw_ptr = VirtualRegisterId(1);
+        let v_l64 = VirtualRegisterId(2);
+        let v_l32_off0 = VirtualRegisterId(3);
+        let v_l32_off8_a = VirtualRegisterId(4);
+        let v_l32_off8_b = VirtualRegisterId(5);
+        let v_l16 = VirtualRegisterId(6);
+        let v_l8 = VirtualRegisterId(7);
+        let v_rw = VirtualRegisterId(8);
+
+        let mk_param = |place: PlaceId, position: u32, access: StructuralAccess| {
+            let shape = ValueShape {
+                class: ValueClass::Integer,
+                byte_size: 8,
+                alignment: 8,
+            };
+            LegalizedCallUnitParameter {
+                semantic: StructuralParameterDeclaration {
+                    place,
+                    position,
+                    structural_type: ty_id,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access,
+                    qualifications: vec![],
+                    projected_qualifications: vec![],
+                    additional_input_qualifications: vec![],
+                },
+                target: TargetStructuralParameter {
+                    place,
+                    structural_type: ty_id,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access,
+                    projected_qualifications: vec![],
+                    shape,
+                    placement: ValuePlacement {
+                        shape,
+                        locations: vec![],
+                    },
+                },
+            }
+        };
+
+        let body = vec![
+            // Load64 at offset 0 and Load32 at offset 0: distinct widths must NOT CSE together.
+            SelectedInstruction {
+                id: SelectedInstructionId(10),
+                kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                constraint: load64_key,
+                operands: vec![
+                    op_from(load64_row, 0, ro_ptr),
+                    op_from(load64_row, 1, v_l64),
+                ],
+                implicit_uses: load64_row.implicit_uses.clone(),
+                implicit_defs: load64_row.implicit_defs.clone(),
+                clobbers: load64_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(11),
+                kind: SelectedInstructionKind::Load32 { byte_offset: 0 },
+                constraint: load32_key,
+                operands: vec![
+                    op_from(load32_row, 0, ro_ptr),
+                    op_from(load32_row, 1, v_l32_off0),
+                ],
+                implicit_uses: load32_row.implicit_uses.clone(),
+                implicit_defs: load32_row.implicit_defs.clone(),
+                clobbers: load32_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            // Duplicate Load32 at offset 8: second must CSE to first.
+            SelectedInstruction {
+                id: SelectedInstructionId(12),
+                kind: SelectedInstructionKind::Load32 { byte_offset: 8 },
+                constraint: load32_key,
+                operands: vec![
+                    op_from(load32_row, 0, ro_ptr),
+                    op_from(load32_row, 1, v_l32_off8_a),
+                ],
+                implicit_uses: load32_row.implicit_uses.clone(),
+                implicit_defs: load32_row.implicit_defs.clone(),
+                clobbers: load32_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(13),
+                kind: SelectedInstructionKind::Load32 { byte_offset: 8 },
+                constraint: load32_key,
+                operands: vec![
+                    op_from(load32_row, 0, ro_ptr),
+                    op_from(load32_row, 1, v_l32_off8_b),
+                ],
+                implicit_uses: load32_row.implicit_uses.clone(),
+                implicit_defs: load32_row.implicit_defs.clone(),
+                clobbers: load32_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(14),
+                kind: SelectedInstructionKind::Load16 { byte_offset: 12 },
+                constraint: load16_key,
+                operands: vec![
+                    op_from(load16_row, 0, ro_ptr),
+                    op_from(load16_row, 1, v_l16),
+                ],
+                implicit_uses: load16_row.implicit_uses.clone(),
+                implicit_defs: load16_row.implicit_defs.clone(),
+                clobbers: load16_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(15),
+                kind: SelectedInstructionKind::Load8 { byte_offset: 14 },
+                constraint: load8_key,
+                operands: vec![op_from(load8_row, 0, ro_ptr), op_from(load8_row, 1, v_l8)],
+                implicit_uses: load8_row.implicit_uses.clone(),
+                implicit_defs: load8_row.implicit_defs.clone(),
+                clobbers: load8_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            // Negative twin: Load32 from MutableBorrow parameter must NOT hoist.
+            SelectedInstruction {
+                id: SelectedInstructionId(16),
+                kind: SelectedInstructionKind::Load32 { byte_offset: 0 },
+                constraint: load32_key,
+                operands: vec![op_from(load32_row, 0, rw_ptr), op_from(load32_row, 1, v_rw)],
+                implicit_uses: load32_row.implicit_uses.clone(),
+                implicit_defs: load32_row.implicit_defs.clone(),
+                clobbers: load32_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(17),
+                kind: SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                constraint: store_key,
+                operands: vec![
+                    op_from(store_row, 0, rw_ptr),
+                    op_from(store_row, 1, v_l32_off8_b),
+                ],
+                implicit_uses: store_row.implicit_uses.clone(),
+                implicit_defs: store_row.implicit_defs.clone(),
+                clobbers: store_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(18),
+                kind: SelectedInstructionKind::CompareI64Zero,
+                constraint: cmp_zero_key,
+                operands: vec![op_from(cmp_zero_row, 0, v_l32_off8_b)],
+                implicit_uses: cmp_zero_row.implicit_uses.clone(),
+                implicit_defs: cmp_zero_row.implicit_defs.clone(),
+                clobbers: cmp_zero_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let mk_scratch = |id: VirtualRegisterId, inst_id: u32| VirtualRegister {
+            id,
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(inst_id),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let vregs = vec![
+            VirtualRegister {
+                id: ro_ptr,
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_ro,
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: rw_ptr,
+                class: gpr_class,
+                scalar_type: i64_ty(),
+                origin: VirtualRegisterOrigin::StructuralParameter {
+                    place: place_rw,
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            mk_scratch(v_l64, 10),
+            mk_scratch(v_l32_off0, 11),
+            mk_scratch(v_l32_off8_a, 12),
+            mk_scratch(v_l32_off8_b, 13),
+            mk_scratch(v_l16, 14),
+            mk_scratch(v_l8, 15),
+            mk_scratch(v_rw, 16),
+        ];
+
+        let mut func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: Vec::new(),
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: vec![].into(),
+                    parameters: vec![
+                        mk_param(place_ro, 0, StructuralAccess::SharedBorrow),
+                        mk_param(place_rw, 1, StructuralAccess::MutableBorrow),
+                    ],
+                    structural_places: vec![],
+                    entry_claims: vec![],
+                    published_service_ceiling: vec![],
+                }),
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(1),
+                            kind: SelectedInstructionKind::Jump,
+                            constraint: jump_key,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        successor: SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            role: SelectedSuccessorRole::Semantic,
+                            source_target: BlockId::new(2).unwrap(),
+                            psi_edge: Some(EdgeId::new(1).unwrap()),
+                            structural_case: None,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            work: vec![],
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: body,
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(20),
+                            kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                            constraint: br_key,
+                            operands: vec![],
+                            implicit_uses: br_row.implicit_uses.clone(),
+                            implicit_defs: br_row.implicit_defs.clone(),
+                            clobbers: br_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        when_nonzero: SelectedSuccessor {
+                            block: SelectedBlockId(1),
+                            role: SelectedSuccessorRole::Semantic,
+                            source_target: BlockId::new(2).unwrap(),
+                            psi_edge: Some(EdgeId::new(2).unwrap()),
+                            structural_case: None,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            work: vec![],
+                        },
+                        when_zero: SelectedSuccessor {
+                            block: SelectedBlockId(2),
+                            role: SelectedSuccessorRole::Semantic,
+                            source_target: BlockId::new(3).unwrap(),
+                            psi_edge: Some(EdgeId::new(3).unwrap()),
+                            structural_case: None,
+                            bindings: vec![],
+                            structural_bindings: vec![],
+                            work: vec![],
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![],
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(30),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: ret_key,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(4).unwrap(),
+                    },
+                },
+            ]),
+        };
+
+        let changed =
+            hoist_loop_invariants(&mut func, &env, vec_class, &HashMap::new(), &HashSet::new());
+        assert!(changed, "narrow scalar loads from SharedBorrow must hoist");
+
+        let preheader_loads: Vec<&SelectedInstructionKind> = func.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| &i.kind)
+            .filter(|k| {
+                matches!(
+                    k,
+                    SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load32 { .. }
+                        | SelectedInstructionKind::Load16 { .. }
+                        | SelectedInstructionKind::Load8 { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            preheader_loads.len(),
+            5,
+            "expected 5 unique SharedBorrow loads (Load64@0, Load32@0, Load32@8, Load16@12, Load8@14) hoisted with duplicate Load32@8 CSE-deleted, got {preheader_loads:?}"
+        );
+        let remaining_loop_loads: Vec<&SelectedInstructionKind> = func.blocks[1]
+            .instructions
+            .iter()
+            .map(|i| &i.kind)
+            .filter(|k| {
+                matches!(
+                    k,
+                    SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load32 { .. }
+                        | SelectedInstructionKind::Load16 { .. }
+                        | SelectedInstructionKind::Load8 { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            remaining_loop_loads,
+            vec![&SelectedInstructionKind::Load32 { byte_offset: 0 }],
+            "only the MutableBorrow Load32 must remain in the loop body"
+        );
+        let cmp = func.blocks[1]
+            .instructions
+            .iter()
+            .find(|i| matches!(i.kind, SelectedInstructionKind::CompareI64Zero))
+            .unwrap();
+        assert_eq!(
+            cmp.operands[0].virtual_register, v_l32_off8_a,
+            "CSE must rewrite uses of duplicate Load32@8 to the hoisted Load32@8 register"
+        );
+    }
 }
