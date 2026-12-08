@@ -153,6 +153,12 @@ struct PackedRegKeys {
     sub_f64x2_reg: Option<RegisterConstraintKey>,
     mul_f64x2_reg: Option<RegisterConstraintKey>,
     div_f64x2_reg: Option<RegisterConstraintKey>,
+    cmpeq_f32x4_reg: Option<RegisterConstraintKey>,
+    cmplt_f32x4_reg: Option<RegisterConstraintKey>,
+    cmple_f32x4_reg: Option<RegisterConstraintKey>,
+    cmpeq_f64x2_reg: Option<RegisterConstraintKey>,
+    cmplt_f64x2_reg: Option<RegisterConstraintKey>,
+    cmple_f64x2_reg: Option<RegisterConstraintKey>,
     sqrt_f32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f64x2_reg: Option<RegisterConstraintKey>,
     shift_left_i16x8_reg: Option<RegisterConstraintKey>,
@@ -268,6 +274,12 @@ impl PackedRegKeys {
             sub_f64x2_reg: keys.packed_sub_f64x2_reg,
             mul_f64x2_reg: keys.packed_mul_f64x2_reg,
             div_f64x2_reg: keys.packed_div_f64x2_reg,
+            cmpeq_f32x4_reg: keys.packed_cmpeq_f32x4_reg,
+            cmplt_f32x4_reg: keys.packed_cmplt_f32x4_reg,
+            cmple_f32x4_reg: keys.packed_cmple_f32x4_reg,
+            cmpeq_f64x2_reg: keys.packed_cmpeq_f64x2_reg,
+            cmplt_f64x2_reg: keys.packed_cmplt_f64x2_reg,
+            cmple_f64x2_reg: keys.packed_cmple_f64x2_reg,
             sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
             sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
             shift_left_i16x8_reg: keys.packed_shift_left_i16x8_reg,
@@ -500,6 +512,12 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSubF64x2
         | SelectedInstructionKind::PackedMulF64x2
         | SelectedInstructionKind::PackedDivF64x2
+        | SelectedInstructionKind::PackedCmpEqF32x4
+        | SelectedInstructionKind::PackedCmpLtF32x4
+        | SelectedInstructionKind::PackedCmpLeF32x4
+        | SelectedInstructionKind::PackedCmpEqF64x2
+        | SelectedInstructionKind::PackedCmpLtF64x2
+        | SelectedInstructionKind::PackedCmpLeF64x2
         | SelectedInstructionKind::PackedMulHighI16x8
         | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
         | SelectedInstructionKind::PackedAddU64x2

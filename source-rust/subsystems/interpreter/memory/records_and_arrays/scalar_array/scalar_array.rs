@@ -673,6 +673,108 @@ impl TerminalExecution<'_> {
             )?;
             return self.scalar_array_values.publish(result.place, snapshot);
         }
+        if let OperationKind::PackedFloatBinary {
+            operation:
+                op @ (PackedFloatBinaryOperation::CmpEqF32x4
+                | PackedFloatBinaryOperation::CmpLtF32x4
+                | PackedFloatBinaryOperation::CmpLeF32x4),
+            left,
+            right,
+        } = &operation.kind
+        {
+            let ScalarType::Integer(result_int) =
+                terminal_semantics::packed_float_binary_operand_type(
+                    self.structural_types().values(),
+                    result.structural_type,
+                    *op,
+                    PackedFloatRole::Result,
+                )
+                .ok_or(malformed())?
+            else {
+                return Err(malformed());
+            };
+            let l = self.packed_input_f32_lanes(left)?;
+            let r = self.packed_input_f32_lanes(right)?;
+            let elements = (0..4).map(|i| {
+                let matched = match op {
+                    PackedFloatBinaryOperation::CmpEqF32x4 => l[i] == r[i],
+                    PackedFloatBinaryOperation::CmpLtF32x4 => l[i] < r[i],
+                    PackedFloatBinaryOperation::CmpLeF32x4 => l[i] <= r[i],
+                    _ => unreachable!(),
+                };
+                let bits = if matched { u128::from(u32::MAX) } else { 0 };
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(bits),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                4,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
+        if let OperationKind::PackedFloatBinary {
+            operation:
+                op @ (PackedFloatBinaryOperation::CmpEqF64x2
+                | PackedFloatBinaryOperation::CmpLtF64x2
+                | PackedFloatBinaryOperation::CmpLeF64x2),
+            left,
+            right,
+        } = &operation.kind
+        {
+            let ScalarType::Integer(result_int) =
+                terminal_semantics::packed_float_binary_operand_type(
+                    self.structural_types().values(),
+                    result.structural_type,
+                    *op,
+                    PackedFloatRole::Result,
+                )
+                .ok_or(malformed())?
+            else {
+                return Err(malformed());
+            };
+            let l = self.packed_input_f64_lanes(left, |ty| {
+                terminal_semantics::packed_float_binary_operand_type(
+                    self.structural_types().values(),
+                    ty,
+                    *op,
+                    PackedFloatRole::FirstInput,
+                )
+            })?;
+            let r = self.packed_input_f64_lanes(right, |ty| {
+                terminal_semantics::packed_float_binary_operand_type(
+                    self.structural_types().values(),
+                    ty,
+                    *op,
+                    PackedFloatRole::SecondInput,
+                )
+            })?;
+            let elements = (0..2).map(|i| {
+                let matched = match op {
+                    PackedFloatBinaryOperation::CmpEqF64x2 => l[i] == r[i],
+                    PackedFloatBinaryOperation::CmpLtF64x2 => l[i] < r[i],
+                    PackedFloatBinaryOperation::CmpLeF64x2 => l[i] <= r[i],
+                    _ => unreachable!(),
+                };
+                let bits = if matched { u128::from(u64::MAX) } else { 0 };
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(bits),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                2,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
         if let OperationKind::PackedFloatUnary {
             operation: op @ PackedFloatUnaryOperation::SqrtF64x2,
             source,
@@ -725,7 +827,13 @@ impl TerminalExecution<'_> {
                     PackedFloatBinaryOperation::AddF64x2
                     | PackedFloatBinaryOperation::SubF64x2
                     | PackedFloatBinaryOperation::MulF64x2
-                    | PackedFloatBinaryOperation::DivF64x2 => unreachable!(),
+                    | PackedFloatBinaryOperation::DivF64x2
+                    | PackedFloatBinaryOperation::CmpEqF32x4
+                    | PackedFloatBinaryOperation::CmpLtF32x4
+                    | PackedFloatBinaryOperation::CmpLeF32x4
+                    | PackedFloatBinaryOperation::CmpEqF64x2
+                    | PackedFloatBinaryOperation::CmpLtF64x2
+                    | PackedFloatBinaryOperation::CmpLeF64x2 => unreachable!(),
                     PackedFloatBinaryOperation::AddF32x4
                     | PackedFloatBinaryOperation::SubF32x4
                     | PackedFloatBinaryOperation::MulF32x4

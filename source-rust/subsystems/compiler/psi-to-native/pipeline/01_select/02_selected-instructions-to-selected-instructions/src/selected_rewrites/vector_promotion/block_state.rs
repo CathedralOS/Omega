@@ -466,6 +466,7 @@ impl<'a> BlockCtx<'a> {
         self.materialized_zero_xmm = None;
         self.materialized_const_xmm.clear();
         self.materialized_const_gpr.clear();
+        self.materialized_local_addr.clear();
         self.clmul_origin.clear();
         self.bit_and_origin.clear();
         self.bit_andnot_origin.clear();

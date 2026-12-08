@@ -422,6 +422,24 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::DivF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2,
             ),
+            PackedIntegerPrimitive::CmpEqF32x4 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4,
+            ),
+            PackedIntegerPrimitive::CmpLtF32x4 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x4,
+            ),
+            PackedIntegerPrimitive::CmpLeF32x4 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x4,
+            ),
+            PackedIntegerPrimitive::CmpEqF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF64x2,
+            ),
+            PackedIntegerPrimitive::CmpLtF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF64x2,
+            ),
+            PackedIntegerPrimitive::CmpLeF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2,
+            ),
             PackedIntegerPrimitive::SqrtF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4,
             ),

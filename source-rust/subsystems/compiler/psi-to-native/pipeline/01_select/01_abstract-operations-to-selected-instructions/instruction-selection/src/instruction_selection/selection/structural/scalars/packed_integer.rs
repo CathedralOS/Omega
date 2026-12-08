@@ -949,6 +949,60 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     (16, 16),
                 ),
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4 => (
+                    SelectedInstructionKind::PackedCmpEqF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x4 => (
+                    SelectedInstructionKind::PackedCmpLtF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmplt_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x4 => (
+                    SelectedInstructionKind::PackedCmpLeF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmple_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF64x2 => (
+                    SelectedInstructionKind::PackedCmpEqF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF64x2 => (
+                    SelectedInstructionKind::PackedCmpLtF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmplt_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2 => (
+                    SelectedInstructionKind::PackedCmpLeF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmple_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => {
@@ -1679,6 +1733,12 @@ fn packed_reg_equivalent(
         )),
         K::PackedCmpEqU64x2 => Some((K::PackedCmpEqU64x2Reg, keys.packed_cmpeq_u64x2_reg?)),
         K::PackedCmpGtI64x2 => Some((K::PackedCmpGtI64x2Reg, keys.packed_cmpgt_i64x2_reg?)),
+        K::PackedCmpEqF32x4 => Some((K::PackedCmpEqF32x4Reg, keys.packed_cmpeq_f32x4_reg?)),
+        K::PackedCmpLtF32x4 => Some((K::PackedCmpLtF32x4Reg, keys.packed_cmplt_f32x4_reg?)),
+        K::PackedCmpLeF32x4 => Some((K::PackedCmpLeF32x4Reg, keys.packed_cmple_f32x4_reg?)),
+        K::PackedCmpEqF64x2 => Some((K::PackedCmpEqF64x2Reg, keys.packed_cmpeq_f64x2_reg?)),
+        K::PackedCmpLtF64x2 => Some((K::PackedCmpLtF64x2Reg, keys.packed_cmplt_f64x2_reg?)),
+        K::PackedCmpLeF64x2 => Some((K::PackedCmpLeF64x2Reg, keys.packed_cmple_f64x2_reg?)),
         _ => None,
     }
 }
@@ -2073,6 +2133,24 @@ fn packed_consumer_admits_aarch64_vector(
                 }
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => {
                     SelectedInstructionKind::PackedDivF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4 => {
+                    SelectedInstructionKind::PackedCmpEqF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x4 => {
+                    SelectedInstructionKind::PackedCmpLtF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x4 => {
+                    SelectedInstructionKind::PackedCmpLeF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF64x2 => {
+                    SelectedInstructionKind::PackedCmpEqF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF64x2 => {
+                    SelectedInstructionKind::PackedCmpLtF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2 => {
+                    SelectedInstructionKind::PackedCmpLeF64x2
                 }
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8

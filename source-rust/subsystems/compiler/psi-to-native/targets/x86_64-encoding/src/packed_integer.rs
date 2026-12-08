@@ -760,6 +760,18 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vcmpps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+        predicate: u8,
+    },
+    Vcmppd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+        predicate: u8,
+    },
     Vsqrtps {
         destination_xmm: u8,
         source_xmm: u8,
@@ -1677,6 +1689,38 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x5e, destination_xmm, left_xmm, right_xmm),
+            Self::Vcmpps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                predicate,
+            } => (predicate < 32).then_some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0xc2,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(predicate),
+            }),
+            Self::Vcmppd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                predicate,
+            } => (predicate < 32).then_some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0xc2,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(predicate),
+            }),
             Self::Vsqrtps {
                 destination_xmm,
                 source_xmm,
@@ -2168,6 +2212,36 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 0, false, 0xc2) => {
+                    let (&predicate, tail) = after_modrm.split_first()?;
+                    if predicate >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::Vcmpps {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            predicate,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xc2) => {
+                    let (&predicate, tail) = after_modrm.split_first()?;
+                    if predicate >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::Vcmppd {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            predicate,
+                        },
+                        tail,
+                    )
+                }
                 (1, 0, false, 0x51) if vvvv == 0 => (
                     Self::Vsqrtps {
                         destination_xmm: reg,
@@ -4586,6 +4660,42 @@ mod tests {
                         destination_xmm: r0,
                         left_xmm: r1,
                         right_xmm: (r0 + 8) & 15,
+                    },
+                    Vcmpps {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
+                        predicate: 0,
+                    },
+                    Vcmpps {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
+                        predicate: 1,
+                    },
+                    Vcmpps {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
+                        predicate: 2,
+                    },
+                    Vcmppd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
+                        predicate: 0,
+                    },
+                    Vcmppd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
+                        predicate: 1,
+                    },
+                    Vcmppd {
+                        destination_xmm: r0,
+                        left_xmm: r1,
+                        right_xmm: (r0 + 8) & 15,
+                        predicate: 2,
                     },
                     Vsqrtps {
                         destination_xmm: r0,

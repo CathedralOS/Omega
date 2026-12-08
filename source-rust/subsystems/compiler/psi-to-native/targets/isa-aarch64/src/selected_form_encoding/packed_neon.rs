@@ -98,6 +98,12 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF64x2
             | Kind::PackedMulF64x2
             | Kind::PackedDivF64x2
+            | Kind::PackedCmpEqF32x4
+            | Kind::PackedCmpLtF32x4
+            | Kind::PackedCmpLeF32x4
+            | Kind::PackedCmpEqF64x2
+            | Kind::PackedCmpLtF64x2
+            | Kind::PackedCmpLeF64x2
             | Kind::PackedMulHighI16x8
             | Kind::PackedMulHighRoundScaleI16x8
             | Kind::PackedAddU64x2
@@ -203,6 +209,12 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF64x2Reg
             | Kind::PackedMulF64x2Reg
             | Kind::PackedDivF64x2Reg
+            | Kind::PackedCmpEqF32x4Reg
+            | Kind::PackedCmpLtF32x4Reg
+            | Kind::PackedCmpLeF32x4Reg
+            | Kind::PackedCmpEqF64x2Reg
+            | Kind::PackedCmpLtF64x2Reg
+            | Kind::PackedCmpLeF64x2Reg
             | Kind::PackedMulHighI16x8Reg
             | Kind::PackedMulHighRoundScaleI16x8Reg
             | Kind::PackedAddU64x2Reg
@@ -444,6 +456,12 @@ fn encode(
         | Kind::PackedSubF64x2
         | Kind::PackedMulF64x2
         | Kind::PackedDivF64x2
+        | Kind::PackedCmpEqF32x4
+        | Kind::PackedCmpLtF32x4
+        | Kind::PackedCmpLeF32x4
+        | Kind::PackedCmpEqF64x2
+        | Kind::PackedCmpLtF64x2
+        | Kind::PackedCmpLeF64x2
         | Kind::PackedMulHighRoundScaleI16x8
         | Kind::PackedAddU64x2
         | Kind::PackedSubU64x2
@@ -506,6 +524,12 @@ fn encode(
                 Kind::PackedSubF64x2 => (Fam::PackedSubF64x2, 0x4ee1_d400_u32),
                 Kind::PackedMulF64x2 => (Fam::PackedMulF64x2, 0x6e61_dc00_u32),
                 Kind::PackedDivF64x2 => (Fam::PackedDivF64x2, 0x6e61_fc00_u32),
+                Kind::PackedCmpEqF32x4 => (Fam::PackedCmpEqF32x4, 0x4e21_e400_u32),
+                Kind::PackedCmpLtF32x4 => (Fam::PackedCmpLtF32x4, 0x6ea0_e420_u32),
+                Kind::PackedCmpLeF32x4 => (Fam::PackedCmpLeF32x4, 0x6e20_e420_u32),
+                Kind::PackedCmpEqF64x2 => (Fam::PackedCmpEqF64x2, 0x4e61_e400_u32),
+                Kind::PackedCmpLtF64x2 => (Fam::PackedCmpLtF64x2, 0x6ee0_e420_u32),
+                Kind::PackedCmpLeF64x2 => (Fam::PackedCmpLeF64x2, 0x6e60_e420_u32),
                 Kind::PackedMulHighRoundScaleI16x8 => {
                     (Fam::PackedMulHighRoundScaleI16x8, 0x6e61_b400_u32)
                 }
@@ -1558,6 +1582,12 @@ fn encode(
         | Kind::PackedSubF64x2Reg
         | Kind::PackedMulF64x2Reg
         | Kind::PackedDivF64x2Reg
+        | Kind::PackedCmpEqF32x4Reg
+        | Kind::PackedCmpLtF32x4Reg
+        | Kind::PackedCmpLeF32x4Reg
+        | Kind::PackedCmpEqF64x2Reg
+        | Kind::PackedCmpLtF64x2Reg
+        | Kind::PackedCmpLeF64x2Reg
         | Kind::PackedMulHighRoundScaleI16x8Reg
         | Kind::PackedAddU64x2Reg
         | Kind::PackedSubU64x2Reg
@@ -1618,6 +1648,12 @@ fn encode(
                 Kind::PackedSubF64x2Reg => Fam::PackedSubF64x2Reg,
                 Kind::PackedMulF64x2Reg => Fam::PackedMulF64x2Reg,
                 Kind::PackedDivF64x2Reg => Fam::PackedDivF64x2Reg,
+                Kind::PackedCmpEqF32x4Reg => Fam::PackedCmpEqF32x4Reg,
+                Kind::PackedCmpLtF32x4Reg => Fam::PackedCmpLtF32x4Reg,
+                Kind::PackedCmpLeF32x4Reg => Fam::PackedCmpLeF32x4Reg,
+                Kind::PackedCmpEqF64x2Reg => Fam::PackedCmpEqF64x2Reg,
+                Kind::PackedCmpLtF64x2Reg => Fam::PackedCmpLtF64x2Reg,
+                Kind::PackedCmpLeF64x2Reg => Fam::PackedCmpLeF64x2Reg,
                 Kind::PackedMulHighRoundScaleI16x8Reg => Fam::PackedMulHighRoundScaleI16x8Reg,
                 Kind::PackedAddU64x2Reg => Fam::PackedAddU64x2Reg,
                 Kind::PackedSubU64x2Reg => Fam::PackedSubU64x2Reg,
@@ -1691,6 +1727,12 @@ fn encode(
                 Kind::PackedSubF64x2Reg => neon_rrr(0x4ee0_d400, d, l, r),
                 Kind::PackedMulF64x2Reg => neon_rrr(0x6e60_dc00, d, l, r),
                 Kind::PackedDivF64x2Reg => neon_rrr(0x6e60_fc00, d, l, r),
+                Kind::PackedCmpEqF32x4Reg => neon_rrr(0x4e20_e400, d, l, r),
+                Kind::PackedCmpLtF32x4Reg => neon_rrr(0x6ea0_e400, d, r, l),
+                Kind::PackedCmpLeF32x4Reg => neon_rrr(0x6e20_e400, d, r, l),
+                Kind::PackedCmpEqF64x2Reg => neon_rrr(0x4e60_e400, d, l, r),
+                Kind::PackedCmpLtF64x2Reg => neon_rrr(0x6ee0_e400, d, r, l),
+                Kind::PackedCmpLeF64x2Reg => neon_rrr(0x6e60_e400, d, r, l),
                 Kind::PackedMulHighRoundScaleI16x8Reg => neon_rrr(0x6e60_b400, d, l, r),
                 Kind::PackedAddU64x2Reg => neon_rrr(0x4ee0_8400, d, l, r),
                 Kind::PackedSubU64x2Reg => neon_rrr(0x6ee0_8400, d, l, r),

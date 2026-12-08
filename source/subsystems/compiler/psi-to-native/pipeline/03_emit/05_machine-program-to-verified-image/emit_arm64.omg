@@ -2752,6 +2752,12 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             113 -> emit_pk_ushr16(aux, vd, vn, out),                        // vpsrlw: ushr.8h (0x6f100400)
             114 -> emit_pk_shl64(aux, vd, vn, out),                         // vpsllq: shl.2d (0x4f405400)
             115 -> emit_pk_ushr64(aux, vd, vn, out),                        // vpsrlq: ushr.2d (0x6f400400)
+            116 -> emit_word(out, enc_neon_rrr(1310778368u32, vd, vn, vm)), // vcmpeqps: fcmeq.4s (0x4e20e400)
+            117 -> emit_word(out, enc_neon_rrr(1856037888u32, vd, vm, vn)), // vcmpltps: fcmgt.4s vd, vm, vn (0x6ea0e400)
+            118 -> emit_word(out, enc_neon_rrr(1847649280u32, vd, vm, vn)), // vcmpleps: fcmge.4s vd, vm, vn (0x6e20e400)
+            119 -> emit_word(out, enc_neon_rrr(1314972672u32, vd, vn, vm)), // vcmpeqpd: fcmeq.2d (0x4e60e400)
+            120 -> emit_word(out, enc_neon_rrr(1860232192u32, vd, vm, vn)), // vcmpltpd: fcmgt.2d vd, vm, vn (0x6ee0e400)
+            121 -> emit_word(out, enc_neon_rrr(1851843584u32, vd, vm, vn)), // vcmplepd: fcmge.2d vd, vm, vn (0x6e60e400)
             _ -> false
         }
     }

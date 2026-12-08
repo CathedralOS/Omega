@@ -6770,6 +6770,12 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
             113 -> emit_sse2_sh_imm(out, 113, 208, (aux & 15) as u8), // vpsrlw: psrlw xmm0, imm8 (66 0F 71 D0 ib)
             114 -> emit_sse2_sh_imm(out, 115, 240, (aux & 63) as u8), // vpsllq: psllq xmm0, imm8 (66 0F 73 F0 ib)
             115 -> emit_sse2_sh_imm(out, 115, 208, (aux & 63) as u8), // vpsrlq: psrlq xmm0, imm8 (66 0F 73 D0 ib)
+            116 -> (emit_sse_ps_rr(out, 194, 193) && push_u8(out, 0)), // vcmpeqps: cmpps xmm0, xmm1, 0 (0F C2 C1 00)
+            117 -> (emit_sse_ps_rr(out, 194, 193) && push_u8(out, 1)), // vcmpltps: cmpps xmm0, xmm1, 1 (0F C2 C1 01)
+            118 -> (emit_sse_ps_rr(out, 194, 193) && push_u8(out, 2)), // vcmpleps: cmpps xmm0, xmm1, 2 (0F C2 C1 02)
+            119 -> emit_sse2_sh_imm(out, 194, 193, 0),                 // vcmpeqpd: cmppd xmm0, xmm1, 0 (66 0F C2 C1 00)
+            120 -> emit_sse2_sh_imm(out, 194, 193, 1),                 // vcmpltpd: cmppd xmm0, xmm1, 1 (66 0F C2 C1 01)
+            121 -> emit_sse2_sh_imm(out, 194, 193, 2),                 // vcmplepd: cmppd xmm0, xmm1, 2 (66 0F C2 C1 02)
             _ -> false
         }
     }

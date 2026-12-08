@@ -150,6 +150,12 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubF64x2Reg
         | PackedMulF64x2Reg
         | PackedDivF64x2Reg
+        | PackedCmpEqF32x4Reg
+        | PackedCmpLtF32x4Reg
+        | PackedCmpLeF32x4Reg
+        | PackedCmpEqF64x2Reg
+        | PackedCmpLtF64x2Reg
+        | PackedCmpLeF64x2Reg
         | PackedMulHighI16x8Reg
         | PackedMulHighRoundScaleI16x8Reg
         | PackedAddU64x2Reg

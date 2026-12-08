@@ -972,6 +972,32 @@ public machine vsqrtq_f32(a: @Float32x4) -> Float32x4 {
     Float32x4 { lanes: out }
 }
 
+public machine vceqq_f32(a: @Float32x4, b: @Float32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vcmpeqps out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vcltq_f32(a: @Float32x4, b: @Float32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vcmpltps out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vcleq_f32(a: @Float32x4, b: @Float32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vcmpleps out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vcgtq_f32(a: @Float32x4, b: @Float32x4) -> Uint32x4 {
+    vcltq_f32(b, a)
+}
+
+public machine vcgeq_f32(a: @Float32x4, b: @Float32x4) -> Uint32x4 {
+    vcleq_f32(b, a)
+}
+
 public machine vaddq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
     mutable out: [f64; 2];
     asm { vaddpd out, a.lanes, b.lanes }
@@ -1000,6 +1026,32 @@ public machine vsqrtq_f64(a: @Float64x2) -> Float64x2 {
     mutable out: [f64; 2];
     asm { vsqrtpd out, a.lanes }
     Float64x2 { lanes: out }
+}
+
+public machine vceqq_f64(a: @Float64x2, b: @Float64x2) -> Uint64x2 {
+    mutable out: [u64; 2];
+    asm { vcmpeqpd out, a.lanes, b.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vcltq_f64(a: @Float64x2, b: @Float64x2) -> Uint64x2 {
+    mutable out: [u64; 2];
+    asm { vcmpltpd out, a.lanes, b.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vcleq_f64(a: @Float64x2, b: @Float64x2) -> Uint64x2 {
+    mutable out: [u64; 2];
+    asm { vcmplepd out, a.lanes, b.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vcgtq_f64(a: @Float64x2, b: @Float64x2) -> Uint64x2 {
+    vcltq_f64(b, a)
+}
+
+public machine vcgeq_f64(a: @Float64x2, b: @Float64x2) -> Uint64x2 {
+    vcleq_f64(b, a)
 }
 
 // Arm ACLE operand order: acc + a * b with single rounding.

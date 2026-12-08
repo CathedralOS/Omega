@@ -331,6 +331,30 @@ pub fn packed_float_binary_operand_type<'types>(
             AddF32x8 | SubF32x8 | MulF32x8,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat),
+        (
+            CmpEqF32x4 | CmpLtF32x4 | CmpLeF32x4,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput,
+        ) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
+        (CmpEqF32x4 | CmpLtF32x4 | CmpLeF32x4, PackedFloatRole::Result) => packed_array_lane_type(
+            types,
+            root,
+            semantic_vocabulary::IntegerSign::Unsigned,
+            32,
+            4,
+        )
+        .map(ScalarType::Integer),
+        (
+            CmpEqF64x2 | CmpLtF64x2 | CmpLeF64x2,
+            PackedFloatRole::FirstInput | PackedFloatRole::SecondInput,
+        ) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
+        (CmpEqF64x2 | CmpLtF64x2 | CmpLeF64x2, PackedFloatRole::Result) => packed_array_lane_type(
+            types,
+            root,
+            semantic_vocabulary::IntegerSign::Unsigned,
+            64,
+            2,
+        )
+        .map(ScalarType::Integer),
         (_, PackedFloatRole::ThirdInput) => None,
     }
 }

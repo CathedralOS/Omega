@@ -302,6 +302,12 @@ pub enum SelectedInstructionKind {
     PackedSubF64x2,
     PackedMulF64x2,
     PackedDivF64x2,
+    PackedCmpEqF32x4,
+    PackedCmpLtF32x4,
+    PackedCmpLeF32x4,
+    PackedCmpEqF64x2,
+    PackedCmpLtF64x2,
+    PackedCmpLeF64x2,
     PackedMulHighI16x8,
     PackedMulHighRoundScaleI16x8,
     PackedAddU64x2,
@@ -441,6 +447,12 @@ pub enum SelectedInstructionKind {
     PackedSubF64x2Reg,
     PackedMulF64x2Reg,
     PackedDivF64x2Reg,
+    PackedCmpEqF32x4Reg,
+    PackedCmpLtF32x4Reg,
+    PackedCmpLeF32x4Reg,
+    PackedCmpEqF64x2Reg,
+    PackedCmpLtF64x2Reg,
+    PackedCmpLeF64x2Reg,
     PackedMulHighI16x8Reg,
     PackedMulHighRoundScaleI16x8Reg,
     PackedAddU64x2Reg,
@@ -867,6 +879,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF64x2
             | $crate::SelectedInstructionKind::PackedMulF64x2
             | $crate::SelectedInstructionKind::PackedDivF64x2
+            | $crate::SelectedInstructionKind::PackedCmpEqF32x4
+            | $crate::SelectedInstructionKind::PackedCmpLtF32x4
+            | $crate::SelectedInstructionKind::PackedCmpLeF32x4
+            | $crate::SelectedInstructionKind::PackedCmpEqF64x2
+            | $crate::SelectedInstructionKind::PackedCmpLtF64x2
+            | $crate::SelectedInstructionKind::PackedCmpLeF64x2
             | $crate::SelectedInstructionKind::PackedMulHighI16x8
             | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8
             | $crate::SelectedInstructionKind::PackedAddU64x2
@@ -979,6 +997,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF64x2Reg
             | $crate::SelectedInstructionKind::PackedMulF64x2Reg
             | $crate::SelectedInstructionKind::PackedDivF64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpLtF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpLeF32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqF64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpLtF64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpLeF64x2Reg
             | $crate::SelectedInstructionKind::PackedMulHighI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
             | $crate::SelectedInstructionKind::PackedAddU64x2Reg

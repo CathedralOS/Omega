@@ -28,12 +28,16 @@ use crate::register_model::{
     X86_64_PACKED_BIT_XOR_U32X4, X86_64_PACKED_BIT_XOR_U32X4_REG, X86_64_PACKED_BIT_XOR_U64X2,
     X86_64_PACKED_BIT_XOR_U64X2_REG, X86_64_PACKED_CLMUL_STEP_U64X2,
     X86_64_PACKED_CLMUL_STEP_U64X2_REG, X86_64_PACKED_CLMUL_XOR_U64X2_REG,
-    X86_64_PACKED_CMPEQ_I16X8, X86_64_PACKED_CMPEQ_I16X8_REG, X86_64_PACKED_CMPEQ_U8X16,
-    X86_64_PACKED_CMPEQ_U8X16_REG, X86_64_PACKED_CMPEQ_U32X4, X86_64_PACKED_CMPEQ_U32X4_REG,
-    X86_64_PACKED_CMPEQ_U64X2, X86_64_PACKED_CMPEQ_U64X2_REG, X86_64_PACKED_CMPGT_I8X16,
-    X86_64_PACKED_CMPGT_I8X16_REG, X86_64_PACKED_CMPGT_I16X8, X86_64_PACKED_CMPGT_I16X8_REG,
-    X86_64_PACKED_CMPGT_I32X4, X86_64_PACKED_CMPGT_I32X4_REG, X86_64_PACKED_CMPGT_I64X2,
-    X86_64_PACKED_CMPGT_I64X2_REG, X86_64_PACKED_CONCAT_U8X8, X86_64_PACKED_CONCAT_U8X8_REG,
+    X86_64_PACKED_CMPEQ_F32X4, X86_64_PACKED_CMPEQ_F32X4_REG, X86_64_PACKED_CMPEQ_F64X2,
+    X86_64_PACKED_CMPEQ_F64X2_REG, X86_64_PACKED_CMPEQ_I16X8, X86_64_PACKED_CMPEQ_I16X8_REG,
+    X86_64_PACKED_CMPEQ_U8X16, X86_64_PACKED_CMPEQ_U8X16_REG, X86_64_PACKED_CMPEQ_U32X4,
+    X86_64_PACKED_CMPEQ_U32X4_REG, X86_64_PACKED_CMPEQ_U64X2, X86_64_PACKED_CMPEQ_U64X2_REG,
+    X86_64_PACKED_CMPGT_I8X16, X86_64_PACKED_CMPGT_I8X16_REG, X86_64_PACKED_CMPGT_I16X8,
+    X86_64_PACKED_CMPGT_I16X8_REG, X86_64_PACKED_CMPGT_I32X4, X86_64_PACKED_CMPGT_I32X4_REG,
+    X86_64_PACKED_CMPGT_I64X2, X86_64_PACKED_CMPGT_I64X2_REG, X86_64_PACKED_CMPLE_F32X4,
+    X86_64_PACKED_CMPLE_F32X4_REG, X86_64_PACKED_CMPLE_F64X2, X86_64_PACKED_CMPLE_F64X2_REG,
+    X86_64_PACKED_CMPLT_F32X4, X86_64_PACKED_CMPLT_F32X4_REG, X86_64_PACKED_CMPLT_F64X2,
+    X86_64_PACKED_CMPLT_F64X2_REG, X86_64_PACKED_CONCAT_U8X8, X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_COPY_128_REG, X86_64_PACKED_COPY_256_REG, X86_64_PACKED_DEINTERLEAVE3_U8X16,
     X86_64_PACKED_DEINTERLEAVE3_U8X16_MEM_TO_REGS, X86_64_PACKED_DEINTERLEAVE4_U8X16,
     X86_64_PACKED_DEINTERLEAVE4_U8X16_MEM_TO_REGS, X86_64_PACKED_DIV_F32X4,
@@ -1501,6 +1505,36 @@ pub fn x86_64_register_constraint_catalog(
             xmm0_xmm1.clone(),
         ),
         (
+            X86_64_PACKED_CMPEQ_F32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_CMPLT_F32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_CMPLE_F32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_CMPEQ_F64X2,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_CMPLT_F64X2,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_CMPLE_F64X2,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
             X86_64_PACKED_MUL_HIGH_I16X8,
             super::operand_lane(3, 3),
             xmm0_xmm1.clone(),
@@ -2156,6 +2190,54 @@ pub fn x86_64_register_constraint_catalog(
         ),
         (
             X86_64_PACKED_DIV_F64X2_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_CMPEQ_F32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_CMPLT_F32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_CMPLE_F32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_CMPEQ_F64X2_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_CMPLT_F64X2_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_CMPLE_F64X2_REG,
             vec![
                 allocatable(0, Access::Use, VECTOR128),
                 allocatable(1, Access::Use, VECTOR128),
