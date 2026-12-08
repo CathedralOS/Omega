@@ -460,7 +460,7 @@ impl<'a> Replay<'a> {
             }
             Origin::IncomingContents(query, projection) => {
                 let (position, _, root_type) = self.parameter(machine, query.root)?;
-                let tip = query.selected_type(self.types, root_type)?;
+                let tip = query.selected_type_indexed(&self.type_index, root_type)?;
                 Some(DescriptorStoredOrigin::IncomingContents {
                     position,
                     steps: query.steps.clone(),
@@ -1014,7 +1014,7 @@ impl<'a> Replay<'a> {
             .collect::<BTreeSet<_>>();
         for query in contents {
             let (parameter, _, root_type) = self.parameter(machine, query.root)?;
-            query.validate(self.types, root_type)?;
+            query.validate_indexed(&self.type_index, root_type)?;
             let mut origins = OriginSet::new();
             for exit in &machine.normal_exits {
                 if let Some(state) = completed.get(exit) {
@@ -1122,7 +1122,7 @@ impl<'a> Replay<'a> {
                 Some(DescriptorCallOrigin::Argument {
                     source: query.root,
                     projection: query
-                        .conservative_projection(self.types, root_type)?
+                        .conservative_projection_indexed(&self.type_index, root_type)?
                         .then(&held.projection),
                 })
             }
@@ -1143,7 +1143,7 @@ impl<'a> Replay<'a> {
                 Some(DescriptorCallOrigin::Argument {
                     source: query.root,
                     projection: query
-                        .conservative_projection(self.types, root_type)?
+                        .conservative_projection_indexed(&self.type_index, root_type)?
                         .then(&projection),
                 })
             }
