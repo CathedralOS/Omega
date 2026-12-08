@@ -237,7 +237,12 @@ pub(crate) fn lower(
                 {
                     value
                 }
-                Some(_) => return Err(LoweringError::IntegerExactCastTypeMismatch(*result)),
+                Some(_) => {
+                    return Err(LoweringError::IntegerOperandTypeMismatch {
+                        operation: crate::target_lowering::IntegerOperandMismatchKind::ExactCast,
+                        value: *result,
+                    });
+                }
                 None => return Err(LoweringError::UnknownValue(*operand)),
             };
             provenance.operations.push(*psi_operation);

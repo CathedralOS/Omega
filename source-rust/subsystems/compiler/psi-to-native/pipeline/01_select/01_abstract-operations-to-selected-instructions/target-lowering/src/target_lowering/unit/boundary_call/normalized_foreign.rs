@@ -496,9 +496,10 @@ pub(crate) fn lower_normalized_foreign_scalar_arguments_with_result(
                     || callback.application.shape != callback.application.placement.shape
                     || callback_placement != Some(&callback.application.placement)
                 {
-                    return Err(LoweringError::InvalidNativeCallbackArgument(
-                        callback.terminal_operation,
-                    ));
+                    return Err(LoweringError::NativeCallbackArgument {
+                        operation: callback.terminal_operation,
+                        kind: crate::target_lowering::NativeCallbackArgumentErrorKind::Invalid,
+                    });
                 }
             }
             calling_conventions::validate_boundary_entry_plan_with_callback_materializations(

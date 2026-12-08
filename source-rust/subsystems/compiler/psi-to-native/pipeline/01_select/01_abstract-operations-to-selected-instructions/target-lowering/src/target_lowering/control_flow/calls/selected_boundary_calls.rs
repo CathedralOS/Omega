@@ -1,4 +1,4 @@
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
 use crate::target_lowering::selected_boundary_calls::SelectedBoundaryCall;
 use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractStructuralCallResult,
@@ -21,16 +21,18 @@ pub(crate) fn resolve(
         completion_receipts,
     } = operation
     else {
-        return Err(LoweringError::SelectedBoundaryCallEvidenceMismatch {
+        return Err(LoweringError::SelectedBoundaryCall {
             machine: installed.caller,
             operation: installed.invocation_site,
             boundary: installed.boundary,
+            kind: SelectedBoundaryCallErrorKind::EvidenceMismatch,
         });
     };
-    let invalid = || LoweringError::SelectedBoundaryCallShapeMismatch {
+    let invalid = || LoweringError::SelectedBoundaryCall {
         machine: installed.caller,
-        operation: *psi_operation,
+        operation: (*psi_operation).into(),
         boundary: *boundary,
+        kind: SelectedBoundaryCallErrorKind::ShapeMismatch,
     };
     if result != &installed.result {
         return Err(invalid());
@@ -134,22 +136,22 @@ pub(crate) fn retain_origin(
         },
     ] = operations
     else {
-        return Err(LoweringError::SelectedBoundaryCallShapeMismatch {
+        return Err(LoweringError::SelectedBoundaryCall {
             machine: installed.caller,
-            operation: installed.invocation_site.operation().ok_or(
-                LoweringError::BoundaryRealizationMismatch(installed.boundary),
-            )?,
+            operation: installed.invocation_site,
             boundary: installed.boundary,
+            kind: SelectedBoundaryCallErrorKind::ShapeMismatch,
         });
     };
     if semantic_vocabulary::InvocationSite::Operation(*psi_operation) != installed.invocation_site
         || *target != target_operations::NativeCallTarget::Machine(installed.callee)
         || *actual != target_operations::NativeCallOrigin::Authored
     {
-        return Err(LoweringError::SelectedBoundaryCallEvidenceMismatch {
+        return Err(LoweringError::SelectedBoundaryCall {
             machine: installed.caller,
             operation: installed.invocation_site,
             boundary: installed.boundary,
+            kind: SelectedBoundaryCallErrorKind::EvidenceMismatch,
         });
     }
     *actual = origin;

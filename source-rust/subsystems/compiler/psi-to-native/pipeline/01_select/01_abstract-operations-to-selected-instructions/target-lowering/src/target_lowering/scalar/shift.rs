@@ -1,5 +1,5 @@
 use super::{KnownInteger, KnownScalar};
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{IntegerOperandMismatchKind, LoweringError};
 use crate::target_lowering::control_flow::observations::ScalarValues;
 use abstract_operations::{IntegerShiftDirection, IntegerShiftPolicy};
 use semantic_vocabulary::{IntegerType, ValueId};
@@ -17,9 +17,9 @@ pub(in crate::target_lowering::scalar) fn lower_shift(
     direction: IntegerShiftDirection,
     psi_operation: semantic_vocabulary::OperationId,
 ) -> Result<KnownInteger, LoweringError> {
-    let mismatch = match policy {
-        IntegerShiftPolicy::Wrapping => LoweringError::WrappingShiftOperandTypeMismatch(result),
-        IntegerShiftPolicy::Exact { .. } => LoweringError::ExactShiftOperandTypeMismatch(result),
+    let mismatch = LoweringError::IntegerOperandTypeMismatch {
+        operation: IntegerOperandMismatchKind::Shift(policy),
+        value: result,
     };
     let operand = |id, expected_type| match values.get(&id) {
         Some(KnownScalar::Integer { scalar_type, value }) if scalar_type == expected_type => {

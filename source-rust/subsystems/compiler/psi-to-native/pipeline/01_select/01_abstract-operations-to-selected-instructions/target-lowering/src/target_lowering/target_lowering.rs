@@ -56,7 +56,8 @@ pub(crate) use function_signature::{scalar_abi, structural_signature, structural
 
 pub use model::{
     AdmittedBoundaryExecution, AdmittedBoundarySettlement, AdmittedNativeCallbackArgument,
-    LoweringError,
+    IntegerOperandMismatchKind, LoweringError, NativeCallbackArgumentErrorKind,
+    SelectedBoundaryCallErrorKind,
 };
 pub(crate) use optimized::lower_native_body;
 pub use optimized::{OptimizedTargetLoweringRequest, require_lowering_context};

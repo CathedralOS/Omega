@@ -97,30 +97,11 @@ pub enum LoweringError {
     },
     EntryFunctionMissing(MachineId),
     ProviderInstallationIdentityMismatch,
-    DuplicateSelectedBoundaryCall {
+    SelectedBoundaryCall {
         machine: MachineId,
         operation: semantic_vocabulary::InvocationSite,
         boundary: BoundaryMachineId,
-    },
-    UnknownSelectedBoundaryCall {
-        machine: MachineId,
-        operation: semantic_vocabulary::InvocationSite,
-        boundary: BoundaryMachineId,
-    },
-    SelectedBoundaryCallEvidenceMismatch {
-        machine: MachineId,
-        operation: semantic_vocabulary::InvocationSite,
-        boundary: BoundaryMachineId,
-    },
-    SelectedBoundaryCallShapeMismatch {
-        machine: MachineId,
-        operation: OperationId,
-        boundary: BoundaryMachineId,
-    },
-    InstalledProviderClaimTransferMismatch {
-        machine: MachineId,
-        operation: OperationId,
-        boundary: BoundaryMachineId,
+        kind: SelectedBoundaryCallErrorKind,
     },
     BoundarySettlementOverlapsInstalledProvider(BoundaryMachineId),
     PartialInstalledProviderBoundary {
@@ -143,17 +124,8 @@ pub enum LoweringError {
         boundary: BoundaryMachineId,
     },
     ProviderExecutionBinding(String),
-    OperationAfterReturn(MachineId),
-    FunctionHasNoReturn(MachineId),
-    FunctionResultMismatch(MachineId),
-    FunctionResultKindMismatch(MachineId),
     FixedIntegerScalarAbiPlanMissingResult(MachineId),
     UnitFunctionHasScalarParameters(MachineId),
-    UnitFunctionNotStraightLine(MachineId),
-    UnitOperationInScalarFunction {
-        machine: MachineId,
-        operation: OperationId,
-    },
     ResultBearingBoundarySettlementRequiresNativeRealization {
         machine: MachineId,
         operation: OperationId,
@@ -163,10 +135,6 @@ pub enum LoweringError {
         machine: MachineId,
         operation: OperationId,
         boundary: BoundaryMachineId,
-    },
-    HostedExitProcessUnsupportedTarget {
-        machine: MachineId,
-        target: NativeTarget,
     },
     LinuxWriteLineUnsupportedOrInvalid {
         machine: MachineId,
@@ -195,27 +163,19 @@ pub enum LoweringError {
         operation: OperationId,
         reason: &'static str,
     },
-    DuplicateNativeCallbackArgument(OperationId),
-    MultipleNativeCallbackArguments,
-    UnknownNativeCallbackArgument(OperationId),
-    InvalidNativeCallbackArgument(OperationId),
+    NativeCallbackArgument {
+        operation: OperationId,
+        kind: NativeCallbackArgumentErrorKind,
+    },
     InvalidInstalledInterrupt {
         machine: MachineId,
         operation: OperationId,
         reason: &'static str,
     },
-    MissingNativeCallbackArgument(OperationId),
-    IeeeFloatFmaOperandMismatch(ValueId),
     UnsupportedWriteOnlyPrimitiveStore {
         machine: MachineId,
         operation: OperationId,
     },
-    UnsupportedStructuralReturn(MachineId),
-    UnsupportedStructuralReturnShape {
-        machine: MachineId,
-        byte_size: u16,
-    },
-    UnsupportedStructuralReturnPlacement(MachineId),
     UnitCallTargetKindMismatch(MachineId),
     UnitScalarCallTargetShapeUnsupported(MachineId),
     UnitScalarCallIntegerTypeUnsupported(ValueId),
@@ -259,8 +219,6 @@ pub enum LoweringError {
     UnknownStructuralType(StructuralTypeId),
     RecursiveStructuralType(StructuralTypeId),
     EmptyStructuralType(StructuralTypeId),
-    RelevantOpaqueStructuralField(StructuralTypeId),
-    UnsupportedStructuralByteSequence(StructuralTypeId),
     UnsupportedStructuralSum(StructuralTypeId),
     UnsupportedStructuralArray(StructuralTypeId),
     InvalidOwnedStructuralArgument {
@@ -273,9 +231,6 @@ pub enum LoweringError {
     UnclosedTargetLayout(StructuralTypeId),
     UnclosedArrayExtent(StructuralTypeId),
     StructuralTypeTooLarge(StructuralTypeId),
-    ConditionalControlFlowRequiresBlockLowering(MachineId),
-    ConditionalConditionMustBeBoolean(ValueId),
-    ConditionalArmBindingTypeMismatch(semantic_vocabulary::EdgeId),
     DuplicateValue(ValueId),
     UnknownCallTarget(MachineId),
     CallArgumentCountMismatch {
@@ -289,26 +244,12 @@ pub enum LoweringError {
     },
     UnknownValue(ValueId),
     ValueTypeMismatch(ValueId),
-    UnsupportedRuntimeBooleanCondition(ValueId),
     IntegerConstantHasNonIntegerType(ValueId),
     IntegerConstantOutsideType(ValueId),
-    IntegerBitwiseOperandTypeMismatch(ValueId),
-    IntegerWidenTypeMismatch(ValueId),
-    IntegerExactCastTypeMismatch(ValueId),
-    WrappingShiftOperandTypeMismatch(ValueId),
-    ExactShiftOperandTypeMismatch(ValueId),
-    WrappingAddOperandTypeMismatch(ValueId),
-    SaturatingAddOperandTypeMismatch(ValueId),
-    WrappingSubtractOperandTypeMismatch(ValueId),
-    SaturatingSubtractOperandTypeMismatch(ValueId),
-    WrappingMultiplyOperandTypeMismatch(ValueId),
-    SaturatingMultiplyOperandTypeMismatch(ValueId),
-    ExactDivideOperandTypeMismatch(ValueId),
-    ExactRemainderOperandTypeMismatch(ValueId),
-    WrappingDivideOperandTypeMismatch(ValueId),
-    WrappingRemainderOperandTypeMismatch(ValueId),
-    SaturatingDivideOperandTypeMismatch(ValueId),
-    SaturatingRemainderOperandTypeMismatch(ValueId),
+    IntegerOperandTypeMismatch {
+        operation: IntegerOperandMismatchKind,
+        value: ValueId,
+    },
     ParameterWidthNotNativelySupported {
         value: ValueId,
         bits: u16,
@@ -319,6 +260,30 @@ pub enum LoweringError {
         expected: usize,
         actual: usize,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectedBoundaryCallErrorKind {
+    Duplicate,
+    Unknown,
+    EvidenceMismatch,
+    ShapeMismatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeCallbackArgumentErrorKind {
+    Duplicate,
+    Unknown,
+    Invalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegerOperandMismatchKind {
+    Bitwise,
+    Widen,
+    ExactCast,
+    Shift(abstract_operations::IntegerShiftPolicy),
+    Arithmetic(abstract_operations::IntegerArithmetic),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-use crate::target_lowering::LoweringError;
+use crate::target_lowering::{LoweringError, NativeCallbackArgumentErrorKind};
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use calling_conventions::validate_boundary_entry_plan_with_callback_materializations;
 use calling_conventions::{CallSignature, NativePlace, ValueShape};
@@ -31,9 +31,10 @@ pub(crate) fn bind_native_callback_arguments(
             .count()
             != 1
         {
-            return Err(LoweringError::DuplicateNativeCallbackArgument(
-                admitted.terminal_operation,
-            ));
+            return Err(LoweringError::NativeCallbackArgument {
+                operation: admitted.terminal_operation,
+                kind: NativeCallbackArgumentErrorKind::Duplicate,
+            });
         }
         let matching_calls = plan
             .functions
@@ -47,9 +48,10 @@ pub(crate) fn bind_native_callback_arguments(
             })
             .count();
         if matching_calls != 1 {
-            return Err(LoweringError::UnknownNativeCallbackArgument(
-                admitted.terminal_operation,
-            ));
+            return Err(LoweringError::NativeCallbackArgument {
+                operation: admitted.terminal_operation,
+                kind: NativeCallbackArgumentErrorKind::Unknown,
+            });
         }
         if admitted.callback_function.callback_thunk_placement_index()
             != Some(admitted.placement_index)
@@ -57,9 +59,10 @@ pub(crate) fn bind_native_callback_arguments(
             || admitted.registrar_application_commitment == [0; 32]
             || !native_callback_application_is_exact(admitted, target)
         {
-            return Err(LoweringError::InvalidNativeCallbackArgument(
-                admitted.terminal_operation,
-            ));
+            return Err(LoweringError::NativeCallbackArgument {
+                operation: admitted.terminal_operation,
+                kind: NativeCallbackArgumentErrorKind::Invalid,
+            });
         }
         native_callbacks_by_operation
             .entry((admitted.registrar_machine, admitted.terminal_operation))
