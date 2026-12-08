@@ -13,8 +13,8 @@
 // returned identity from the atomically published tree.
 
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::custody::lock::CacheEntryLock;
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid, read_bounded_cache_record};
+use crate::source_acquisition::custody::lock::StorageEntryLock;
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody_invalid, read_bounded_cache_record};
 use crate::source_acquisition::error::{cache_invalid, git_tree_invalid};
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
@@ -61,7 +61,7 @@ pub(crate) fn resolve_git_snapshot(
     let publication_exists = snapshots.publication_exists(&publication)?;
     let result = resolve_git_snapshot_in_collection(
         executor,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &snapshots.path,
         &snapshots.directory,
         tree,
@@ -84,7 +84,7 @@ pub(crate) fn publish_git_member_snapshot(
     lane.verify_path_identity()?;
 
     let lock_name = format!("tree-{tree}.lock");
-    let entry_lock = CacheEntryLock::acquire_local_from_parent(
+    let entry_lock = StorageEntryLock::acquire_local_from_parent(
         lane.path(),
         lane.directory(),
         OsStr::new(&lock_name),
@@ -94,7 +94,7 @@ pub(crate) fn publish_git_member_snapshot(
 
     let result = resolve_git_snapshot_in_collection(
         executor,
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         lane.path(),
         lane.directory(),
         tree,
@@ -115,7 +115,7 @@ pub(crate) fn publish_git_member_snapshot(
 #[allow(clippy::too_many_arguments)]
 fn resolve_git_snapshot_in_collection(
     executor: &GitExecutor,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     collection_path: &Path,
     collection: &CapabilityDirectory,
     tree: &str,
@@ -223,7 +223,7 @@ fn resolve_git_snapshot_in_collection(
 }
 
 fn snapshot_publication_exists(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     collection: &CapabilityDirectory,
     publication_name: &str,
     publication: &Path,
@@ -330,7 +330,7 @@ fn release_git_blob_payloads(entries: &mut [GitTreeEntry]) {
 }
 
 fn verify_git_snapshot(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     publication: &Path,
     expected: &GitSnapshotMetadata,
     entries: &[GitTreeEntry],

@@ -2,7 +2,7 @@
 // directory identity replacements and externally writable local snapshot lanes.
 
 use super::{
-    CacheCustodyKind, LocalSourceLimits, SourceResolveError, SourceResolver,
+    StorageCustodyKind, LocalSourceLimits, SourceResolveError, SourceResolver,
     external_local_storage_lane, open_absolute_directory_nofollow, open_cache_custody_directory,
     resolve_local_source_snapshot, temp_root,
 };
@@ -12,11 +12,11 @@ use std::path::Path;
 #[cfg(unix)]
 #[test]
 fn git_cache_custody_does_not_follow_replaced_directory_leaf() {
-    assert_cache_custody_does_not_follow_replaced_directory_leaf(CacheCustodyKind::Git);
+    assert_cache_custody_does_not_follow_replaced_directory_leaf(StorageCustodyKind::Git);
 }
 
 #[cfg(unix)]
-fn assert_cache_custody_does_not_follow_replaced_directory_leaf(kind: CacheCustodyKind) {
+fn assert_cache_custody_does_not_follow_replaced_directory_leaf(kind: StorageCustodyKind) {
     let cache = temp_root("cache-nofollow-replaced-directory");
     std::fs::create_dir_all(cache.join("classified")).expect("create classified directory");
     std::fs::create_dir_all(cache.join("replacement")).expect("create replacement directory");
@@ -42,10 +42,10 @@ fn assert_cache_custody_does_not_follow_replaced_directory_leaf(kind: CacheCusto
     assert!(matches!(
         (kind, error),
         (
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
             SourceResolveError::GitCacheInvalid { .. }
         ) | (
-            CacheCustodyKind::LocalSnapshot,
+            StorageCustodyKind::LocalSnapshot,
             SourceResolveError::LocalSnapshotInvalid { .. }
         )
     ));
@@ -73,7 +73,7 @@ fn cache_custody_rejects_replaced_concrete_directory_identity() {
         Path::new("classified"),
         &canonical_cache.join("classified"),
         &classified,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
     )
     .expect_err("cache custody must reject a different concrete directory identity");
     assert!(matches!(

@@ -22,7 +22,7 @@ use crate::source_acquisition::custody::publication::{
     ProvisionalCacheDirectory, create_private_cache_directory, retain_private_cache_directory,
 };
 use crate::source_acquisition::custody::tree::{
-    CacheCustodyKind, git_cache_custody_byte_limit, read_bounded_cache_record_from_open_directory,
+    StorageCustodyKind, git_cache_custody_byte_limit, read_bounded_cache_record_from_open_directory,
     verify_cache_custody_from_open_root,
 };
 use crate::source_acquisition::git::cache::replace_canonical_git_control_file_from_open_repository;
@@ -132,7 +132,7 @@ impl VerifiedGitRepository {
         let cache_root = self.entry_root.parent().ok_or_else(|| {
             cache_invalid(&self.entry_root, "Git cache entry has no retained parent")
         })?;
-        verify_retained_cache_parent_path(CacheCustodyKind::Git, cache_root, &self.cache_parent)?;
+        verify_retained_cache_parent_path(StorageCustodyKind::Git, cache_root, &self.cache_parent)?;
         verify_retained_git_directory_identity(
             &self.cache_parent,
             &self.entry_name,
@@ -167,11 +167,11 @@ impl VerifiedGitRepository {
         verify_cache_custody_from_open_root(
             &self.entry_root,
             self.entry.try_clone().at(&self.entry_root)?,
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
             git_cache_custody_byte_limit(limits),
         )?;
         let actual_metadata = read_bounded_cache_record_from_open_directory(
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
             &self.entry,
             &self.entry_root,
             Path::new(GIT_CACHE_METADATA),
@@ -202,7 +202,7 @@ impl VerifiedGitRepository {
     pub(crate) fn read_canonical_config(&self) -> Result<Vec<u8>, SourceResolveError> {
         let config_path = self.repository_path.join("config");
         let config = read_bounded_cache_record_from_open_directory(
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
             &self.repository,
             &self.repository_path,
             Path::new("config"),
@@ -259,12 +259,12 @@ impl VerifiedGitRepository {
                     "Git snapshot collection is not a concrete directory",
                 )?;
                 verify_capability_cache_node_owner_and_mode(
-                    CacheCustodyKind::Git,
+                    StorageCustodyKind::Git,
                     &path,
                     &identity,
                 )?;
                 verify_macos_open_cache_extended_acl_custody(
-                    CacheCustodyKind::Git,
+                    StorageCustodyKind::Git,
                     &path,
                     &directory.try_clone().at(&path)?.into_std_file(),
                 )?;
@@ -274,7 +274,7 @@ impl VerifiedGitRepository {
                 create_private_cache_directory(&self.entry, name).at(&path)?;
                 let provisional = ProvisionalCacheDirectory::new(&self.entry, name);
                 let directory = retain_private_cache_directory(
-                    CacheCustodyKind::Git,
+                    StorageCustodyKind::Git,
                     &self.entry,
                     name,
                     &path,

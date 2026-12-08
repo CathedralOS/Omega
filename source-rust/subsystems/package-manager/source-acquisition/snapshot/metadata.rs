@@ -3,7 +3,7 @@
 // routing-key inspection (`local_snapshot_content_identity`).
 
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, read_bounded_cache_record};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, read_bounded_cache_record};
 use crate::source_acquisition::error::local_snapshot_invalid;
 use crate::source_acquisition::identity::digest::append_framed_bytes;
 use crate::source_acquisition::limits::{
@@ -76,7 +76,7 @@ pub(crate) fn verify_local_snapshot(
     let source = publication.join(LOCAL_SNAPSHOT_SOURCE);
     let metadata_path = publication.join(LOCAL_SNAPSHOT_METADATA);
     let metadata = read_bounded_cache_record(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         publication,
         Path::new(LOCAL_SNAPSHOT_METADATA),
         512,
@@ -91,7 +91,7 @@ pub(crate) fn verify_local_snapshot(
     let publication_directory = open_absolute_directory_nofollow(publication)
         .map_err(|error| local_snapshot_invalid(publication, error.to_string()))?;
     verify_open_snapshot_tree_modes(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &publication_directory,
         publication,
     )?;
@@ -122,7 +122,7 @@ pub(crate) fn local_snapshot_content_identity(
 ) -> Result<String, SourceResolveError> {
     let metadata_path = publication.join(LOCAL_SNAPSHOT_METADATA);
     let bytes = read_bounded_cache_record(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         publication,
         Path::new(LOCAL_SNAPSHOT_METADATA),
         512,

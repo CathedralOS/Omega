@@ -74,7 +74,7 @@ isolated custody boundary. On Windows, `verify_path_identity` reconciles the
 parent root before and after verifying direct child lane identities.
 */
 
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::git::executable::selection::{PrimaryGitSelection, resolver_package_controlled_roots};
 use crate::source_acquisition::storage::{RetainedStorageLane, RetainedStorageRoot, current_user_cache_base};
 use std::path::{Path, PathBuf};
@@ -181,11 +181,11 @@ impl SourceResolver {
         let primary_git =
             PrimaryGitSelection::capture_optional(explicit_primary_git, &excluded_roots)?;
 
-        let git_sources = root.create_lane(GIT_SOURCES, CacheCustodyKind::Git)?;
+        let git_sources = root.create_lane(GIT_SOURCES, StorageCustodyKind::Git)?;
         let workspace_members =
-            root.create_lane(WORKSPACE_MEMBERS, CacheCustodyKind::LocalSnapshot)?;
+            root.create_lane(WORKSPACE_MEMBERS, StorageCustodyKind::LocalSnapshot)?;
         let external_local_sources =
-            root.create_lane(EXTERNAL_LOCAL_SOURCES, CacheCustodyKind::LocalSnapshot)?;
+            root.create_lane(EXTERNAL_LOCAL_SOURCES, StorageCustodyKind::LocalSnapshot)?;
         root.verify_path_identity()?;
         Ok(Self {
             root,

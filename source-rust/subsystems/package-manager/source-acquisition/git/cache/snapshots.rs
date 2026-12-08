@@ -8,7 +8,7 @@ use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::publication::direct_cache_child_name;
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::limits::GIT_CACHE_SNAPSHOTS;
 use crate::source_acquisition::tree::filesystem::io_error;
 
@@ -39,7 +39,7 @@ impl RetainedGitSnapshots {
         publication: &Path,
     ) -> Result<bool, SourceResolveError> {
         self.verify_identity()?;
-        let name = direct_cache_child_name(CacheCustodyKind::Git, &self.path, publication)?;
+        let name = direct_cache_child_name(StorageCustodyKind::Git, &self.path, publication)?;
         match self.directory.symlink_metadata(name) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
                 Err(cache_invalid(

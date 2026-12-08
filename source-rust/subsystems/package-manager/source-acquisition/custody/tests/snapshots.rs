@@ -4,7 +4,7 @@
 #[cfg(unix)]
 use super::open_absolute_directory_nofollow;
 use super::{
-    CacheCustodyKind, GIT_CACHE_SNAPSHOTS, PendingMaterializedSnapshot, SourceResolveError,
+    StorageCustodyKind, GIT_CACHE_SNAPSHOTS, PendingMaterializedSnapshot, SourceResolveError,
     make_tree_owner_writable, open_verified_git_repository, primed_git_cache, remove_fixture,
     temp_root, write_snapshot_file_from_open_root,
 };
@@ -22,7 +22,7 @@ fn materialized_snapshot_writes_and_cleanup_remain_bound_to_the_open_stage() {
     let retained_parent = root.join("retained-snapshots");
     create_private_dir_all(&snapshots).expect("create snapshot parent");
     let pending = PendingMaterializedSnapshot::create(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &snapshots,
         ".source-test.stage",
     )
@@ -32,7 +32,7 @@ fn materialized_snapshot_writes_and_cleanup_remain_bound_to_the_open_stage() {
     std::fs::rename(&snapshots, &retained_parent).expect("replace snapshot parent path");
     create_private_dir(&snapshots).expect("create replacement snapshot parent");
     write_snapshot_file_from_open_root(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         pending.directory().expect("retain stage directory"),
         Path::new("payload"),
         &pending.root,
@@ -86,7 +86,7 @@ fn git_snapshot_bootstrap_and_staging_remain_bound_to_the_retained_entry() {
     std::fs::rename(&verified.entry_root, &displaced_entry).expect("displace retained cache entry");
     std::fs::create_dir(&verified.entry_root).expect("create replacement cache entry");
     let pending = PendingMaterializedSnapshot::create_from_open_parent(
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &snapshots.path,
         &snapshots.directory,
         ".tree-retained.stage",
@@ -121,7 +121,7 @@ fn materialized_snapshot_publication_rejects_a_replaced_stage_name() {
     let snapshots = root.join("snapshots");
     create_private_dir_all(&snapshots).expect("create snapshot parent");
     let mut pending =
-        PendingMaterializedSnapshot::create(CacheCustodyKind::Git, &snapshots, ".tree-test.stage")
+        PendingMaterializedSnapshot::create(StorageCustodyKind::Git, &snapshots, ".tree-test.stage")
             .expect("create retained materialization stage");
     let displaced = snapshots.join("displaced-stage");
     std::fs::rename(&pending.root, &displaced).expect("displace retained stage name");
@@ -159,7 +159,7 @@ fn materialized_snapshot_write_rejects_a_nested_directory_symlink_substitution()
         .expect("substitute nested directory symlink");
 
     let error = write_snapshot_file_from_open_root(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &stage_directory,
         Path::new("nested/payload"),
         &stage,

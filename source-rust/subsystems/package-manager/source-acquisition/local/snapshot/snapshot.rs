@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use super::observation::issue_local_source_resolution_observation;
 use super::resolution_observations::{ResolvedLocalSnapshot, ResolvedLocalSource};
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::tree::verify_local_cache_custody;
 #[cfg(test)]
 use crate::source_acquisition::custody::tree::verify_local_cache_root_custody;
@@ -44,17 +44,17 @@ use crate::source_acquisition::tree::filesystem::io_error;
 pub(crate) fn publish_local_snapshot(
     requested_root: PathBuf,
     captured: CapturedLocalTree,
-    cache_dir: &Path,
+    store_dir: &Path,
     limits: LocalSourceLimits,
 ) -> Result<ResolvedLocalSnapshot, SourceResolveError> {
-    let canonical_cache_dir =
-        validate_local_snapshot_topology(&captured.normalized.root, cache_dir)?;
+    let canonical_store_dir =
+        validate_local_snapshot_topology(&captured.normalized.root, store_dir)?;
     // Custody refuses a group-writable cache, so the cache must not take its
     // mode from the test host's umask.
-    crate::source_acquisition::test_support::create_private_dir_all(&canonical_cache_dir).at(&canonical_cache_dir)?;
-    let snapshots = canonical_cache_dir.join(LOCAL_CACHE_SNAPSHOTS);
+    crate::source_acquisition::test_support::create_private_dir_all(&canonical_store_dir).at(&canonical_store_dir)?;
+    let snapshots = canonical_store_dir.join(LOCAL_CACHE_SNAPSHOTS);
     crate::source_acquisition::test_support::create_private_dir_all(&snapshots).at(&snapshots)?;
-    verify_local_cache_root_custody(&canonical_cache_dir)?;
+    verify_local_cache_root_custody(&canonical_store_dir)?;
     verify_local_cache_root_custody(&snapshots)?;
 
     let identity = captured.normalized.content_identity.clone();
@@ -62,7 +62,7 @@ pub(crate) fn publish_local_snapshot(
     let address = LocalSnapshotAddress::new(&captured.normalized.root, &content);
     let publication = snapshots.join(address.publication_name());
     let lock_path = snapshots.join(address.lock_name());
-    let entry_lock = CacheEntryLock::acquire_local(&lock_path, LOCAL_SNAPSHOT_LOCK_TIMEOUT)?;
+    let entry_lock = StorageEntryLock::acquire_local(&lock_path, LOCAL_SNAPSHOT_LOCK_TIMEOUT)?;
 
     let normalized = if publication.exists() {
         verify_local_snapshot(&publication, &identity, limits)?
@@ -79,7 +79,7 @@ pub(crate) fn publish_local_snapshot(
         limits,
         || {
             entry_lock.verify_path_identity()?;
-            verify_local_cache_root_custody(&canonical_cache_dir)?;
+            verify_local_cache_root_custody(&canonical_store_dir)?;
             verify_local_cache_root_custody(&snapshots)
         },
     )?;
@@ -159,7 +159,7 @@ fn publish_local_snapshot_in_retained_collection(
     let publication = snapshots.path().join(&publication_name);
     let lock_name = address.lock_name();
     let result = (|| {
-        let entry_lock = CacheEntryLock::acquire_local_from_parent(
+        let entry_lock = StorageEntryLock::acquire_local_from_parent(
             snapshots.path(),
             snapshots.directory(),
             OsStr::new(&lock_name),
@@ -276,33 +276,33 @@ pub(super) fn verify_requested_local_root(
 #[cfg(test)]
 fn validate_local_snapshot_topology(
     canonical_live_root: &Path,
-    cache_dir: &Path,
+    store_dir: &Path,
 ) -> Result<PathBuf, SourceResolveError> {
-    let canonical_cache_dir = canonicalize_prospective_path(cache_dir)?;
+    let canonical_store_dir = canonicalize_prospective_path(store_dir)?;
     let snapshot_collection =
-        canonicalize_prospective_path(&canonical_cache_dir.join(LOCAL_CACHE_SNAPSHOTS))?;
-    if canonical_cache_dir.starts_with(canonical_live_root)
+        canonicalize_prospective_path(&canonical_store_dir.join(LOCAL_CACHE_SNAPSHOTS))?;
+    if canonical_store_dir.starts_with(canonical_live_root)
         || canonical_live_root.starts_with(&snapshot_collection)
     {
         return Err(SourceResolveError::LocalSnapshotCacheOverlapsSource {
             canonical_live_root: canonical_live_root.to_path_buf(),
-            canonical_cache_dir,
+            canonical_store_dir,
         });
     }
-    Ok(canonical_cache_dir)
+    Ok(canonical_store_dir)
 }
 
 fn validate_retained_local_snapshot_topology(
     canonical_live_root: &Path,
-    canonical_cache_dir: &Path,
+    canonical_store_dir: &Path,
 ) -> Result<(), SourceResolveError> {
-    let snapshot_collection = canonical_cache_dir.join(LOCAL_CACHE_SNAPSHOTS);
-    if canonical_cache_dir.starts_with(canonical_live_root)
+    let snapshot_collection = canonical_store_dir.join(LOCAL_CACHE_SNAPSHOTS);
+    if canonical_store_dir.starts_with(canonical_live_root)
         || canonical_live_root.starts_with(&snapshot_collection)
     {
         return Err(SourceResolveError::LocalSnapshotCacheOverlapsSource {
             canonical_live_root: canonical_live_root.to_path_buf(),
-            canonical_cache_dir: canonical_cache_dir.to_path_buf(),
+            canonical_store_dir: canonical_store_dir.to_path_buf(),
         });
     }
     Ok(())

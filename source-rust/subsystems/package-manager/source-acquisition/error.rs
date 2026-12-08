@@ -120,7 +120,7 @@ pub enum SourceResolveError {
     },
     LocalSnapshotCacheOverlapsSource {
         canonical_live_root: PathBuf,
-        canonical_cache_dir: PathBuf,
+        canonical_store_dir: PathBuf,
     },
 }
 
@@ -310,11 +310,11 @@ impl fmt::Display for SourceResolveError {
             ),
             Self::LocalSnapshotCacheOverlapsSource {
                 canonical_live_root,
-                canonical_cache_dir,
+                canonical_store_dir,
             } => write!(
                 output,
                 "local snapshot cache `{}` overlaps live source `{}`",
-                canonical_cache_dir.display(),
+                canonical_store_dir.display(),
                 canonical_live_root.display()
             ),
         }

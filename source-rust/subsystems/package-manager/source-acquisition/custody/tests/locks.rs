@@ -2,7 +2,7 @@
 // contention, lock wait deadlines, and namespace/invalidation error precedence.
 
 use super::{
-    CacheCustodyKind, CacheEntryLock, SourceResolveError, create_private_dir,
+    StorageCustodyKind, StorageEntryLock, SourceResolveError, create_private_dir,
     create_private_dir_all, open_absolute_directory_nofollow, temp_root,
     verify_cache_lock_path_identity, verify_cache_lock_path_identity_for_test,
 };
@@ -19,13 +19,13 @@ fn git_cache_rejects_a_replaced_locked_path() {
     create_private_dir_all(&cache).expect("create cache");
     let lock_path = cache.join("entry.lock");
     let displaced_path = cache.join("entry.lock.displaced");
-    let file = CacheEntryLock::open_git(&lock_path).expect("open cache lock");
+    let file = StorageEntryLock::open_git(&lock_path).expect("open cache lock");
     file.lock().expect("lock cache entry");
     std::fs::rename(&lock_path, &displaced_path).expect("displace locked path");
     std::fs::write(&lock_path, []).expect("replace lock path");
 
     assert!(matches!(
-        verify_cache_lock_path_identity_for_test(CacheCustodyKind::Git, &lock_path, &file),
+        verify_cache_lock_path_identity_for_test(StorageCustodyKind::Git, &lock_path, &file),
         Err(SourceResolveError::GitCacheInvalid { .. })
     ));
 
@@ -40,15 +40,15 @@ fn git_cache_rejects_a_replaced_locked_path() {
 )]
 fn cache_lock_identity_rejects_a_replaced_parent_path() {
     for (name, kind) in [
-        ("git", CacheCustodyKind::Git),
-        ("local", CacheCustodyKind::LocalSnapshot),
+        ("git", StorageCustodyKind::Git),
+        ("local", StorageCustodyKind::LocalSnapshot),
     ] {
         let root = temp_root(&format!("cache-lock-parent-replaced-{name}"));
         let cache = root.join("cache");
         let retained = root.join("retained");
         create_private_dir_all(&cache).expect("create cache lock parent");
         let lock_path = cache.join("entry.lock");
-        let (file, parent, lock_name) = CacheEntryLock::open_retained(kind, &lock_path)
+        let (file, parent, lock_name) = StorageEntryLock::open_retained(kind, &lock_path)
             .expect("open lock through retained parent");
         file.lock().expect("lock retained cache entry");
 
@@ -60,10 +60,10 @@ fn cache_lock_identity_rejects_a_replaced_parent_path() {
         assert!(matches!(
             (kind, error),
             (
-                CacheCustodyKind::Git,
+                StorageCustodyKind::Git,
                 SourceResolveError::GitCacheInvalid { .. }
             ) | (
-                CacheCustodyKind::LocalSnapshot,
+                StorageCustodyKind::LocalSnapshot,
                 SourceResolveError::LocalSnapshotInvalid { .. }
             )
         ));
@@ -90,7 +90,7 @@ fn contended_cold_cache_lock_creation_admits_every_acquirer() {
                 .map(|_| {
                     scope.spawn(|| {
                         start.wait();
-                        CacheEntryLock::acquire_local_from_parent(
+                        StorageEntryLock::acquire_local_from_parent(
                             &root,
                             &parent,
                             &lock_name,
@@ -124,12 +124,12 @@ fn local_cache_lock_wait_has_a_fail_closed_deadline() {
     let root = temp_root("local-lock-budget");
     create_private_dir_all(&root).expect("create lock budget root");
     let lock_path = root.join("entry.lock");
-    let held = CacheEntryLock::acquire_local(&lock_path, Duration::from_secs(1))
+    let held = StorageEntryLock::acquire_local(&lock_path, Duration::from_secs(1))
         .expect("hold local cache lock");
     let timeout = Duration::from_millis(30);
     let started = Instant::now();
 
-    let result = CacheEntryLock::acquire_local(&lock_path, timeout);
+    let result = StorageEntryLock::acquire_local(&lock_path, timeout);
 
     assert!(matches!(
         result,
@@ -154,7 +154,7 @@ fn git_cache_lock_wait_obeys_the_whole_resolution_budget() {
     let root = temp_root("git-lock-budget");
     create_private_dir_all(&root).expect("create lock budget root");
     let lock_path = root.join("entry.lock");
-    let held = CacheEntryLock::acquire(&lock_path).expect("hold cache lock");
+    let held = StorageEntryLock::acquire(&lock_path).expect("hold cache lock");
     let fake_git = root.join("git");
     std::fs::write(&fake_git, b"#!/bin/sh\nexit 0\n").expect("write fake Git");
     std::fs::set_permissions(&fake_git, std::fs::Permissions::from_mode(0o700))
@@ -163,7 +163,7 @@ fn git_cache_lock_wait_obeys_the_whole_resolution_budget() {
         .expect("capture time-bounded Git");
 
     assert!(matches!(
-        CacheEntryLock::acquire_within(&lock_path, &executor),
+        StorageEntryLock::acquire_within(&lock_path, &executor),
         Err(SourceResolveError::GitResolutionTimedOut { .. })
     ));
 

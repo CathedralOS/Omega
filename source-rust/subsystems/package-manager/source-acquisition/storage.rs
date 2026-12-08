@@ -3,7 +3,7 @@
 
 use super::SourceResolveError;
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
-use super::custody::tree::{CacheCustodyKind, verify_retained_cache_custody_root};
+use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_root};
 use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::{OsStr, OsString};
@@ -38,7 +38,7 @@ impl RetainedStorageRoot {
                 Err(error) => return Err(io_error(&root, error)),
             }
             directory = retain_private_cache_directory(
-                CacheCustodyKind::Git,
+                StorageCustodyKind::Git,
                 &directory,
                 OsStr::new(component),
                 &root,
@@ -58,7 +58,7 @@ impl RetainedStorageRoot {
     pub(crate) fn create_lane(
         &self,
         name: &str,
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
     ) -> Result<RetainedStorageLane, SourceResolveError> {
         RetainedStorageLane::create(&self.path, &self.directory, name, kind)
     }
@@ -66,7 +66,7 @@ impl RetainedStorageRoot {
     pub(crate) fn verify_path_identity(&self) -> Result<(), SourceResolveError> {
         verify_retained_cache_custody_root(
             &self.path,
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
             &self.directory,
             "private resolver root pathname no longer identifies its retained directory",
         )
@@ -77,7 +77,7 @@ impl RetainedStorageRoot {
 pub struct RetainedStorageLane {
     path: PathBuf,
     directory: CapabilityDirectory,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
 }
 
 impl RetainedStorageLane {
@@ -85,7 +85,7 @@ impl RetainedStorageLane {
         root: &Path,
         root_directory: &CapabilityDirectory,
         name: &str,
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
     ) -> Result<Self, SourceResolveError> {
         let path = root.join(name);
         match create_private_cache_directory(root_directory, name) {

@@ -1,5 +1,5 @@
 /*
-Per-entry cache lock acquisition and path-identity verification (`CacheEntryLock`
+Per-entry cache lock acquisition and path-identity verification (`StorageEntryLock`
 and `CacheLockBudget`).
 
 `open_verified_cache_lock` opens or creates the lock file beneath its retained
@@ -16,7 +16,7 @@ use super::platform::{
 };
 #[cfg(test)]
 use super::publication::direct_cache_child_name;
-use super::tree::{CacheCustodyKind, cache_custody_invalid, verify_cache_custody_root};
+use super::tree::{StorageCustodyKind, cache_custody_invalid, verify_cache_custody_root};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::limits::PROCESS_POLL_INTERVAL;
 use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
@@ -32,17 +32,17 @@ pub(crate) trait CacheLockBudget {
     fn remaining_cache_lock_time(&self) -> Result<Duration, SourceResolveError>;
 }
 
-pub(crate) struct CacheEntryLock {
+pub(crate) struct StorageEntryLock {
     pub(crate) file: File,
     pub(crate) parent: CapabilityDirectory,
-    pub(crate) kind: CacheCustodyKind,
+    pub(crate) kind: StorageCustodyKind,
     pub(crate) path: PathBuf,
     pub(crate) lock_name: OsString,
 }
 
-impl CacheEntryLock {
+impl StorageEntryLock {
     fn open_from_retained_parent(
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
         parent_path: &Path,
         retained_parent: &CapabilityDirectory,
         lock_name: &OsStr,
@@ -56,7 +56,7 @@ impl CacheEntryLock {
 
     #[cfg(test)]
     pub(crate) fn open_retained(
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
         path: &Path,
     ) -> Result<(File, CapabilityDirectory, OsString), SourceResolveError> {
         let parent_path = path.parent().ok_or_else(|| {
@@ -72,15 +72,15 @@ impl CacheEntryLock {
 
     #[cfg(test)]
     pub(crate) fn open_git(path: &Path) -> Result<File, SourceResolveError> {
-        let (file, _, _) = Self::open_retained(CacheCustodyKind::Git, path)?;
+        let (file, _, _) = Self::open_retained(StorageCustodyKind::Git, path)?;
         Ok(file)
     }
 
     #[cfg(all(test, unix))]
     pub(crate) fn acquire(path: &Path) -> Result<Self, SourceResolveError> {
-        let opened = Self::open_retained(CacheCustodyKind::Git, path)?;
+        let opened = Self::open_retained(StorageCustodyKind::Git, path)?;
         opened.0.lock().at(path)?;
-        Self::verified(CacheCustodyKind::Git, path.to_path_buf(), opened)
+        Self::verified(StorageCustodyKind::Git, path.to_path_buf(), opened)
     }
 
     #[cfg(all(test, unix))]
@@ -88,9 +88,9 @@ impl CacheEntryLock {
         path: &Path,
         budget: &impl CacheLockBudget,
     ) -> Result<Self, SourceResolveError> {
-        let opened = Self::open_retained(CacheCustodyKind::Git, path)?;
+        let opened = Self::open_retained(StorageCustodyKind::Git, path)?;
         wait_within_budget(&opened.0, path, budget)?;
-        Self::verified(CacheCustodyKind::Git, path.to_path_buf(), opened)
+        Self::verified(StorageCustodyKind::Git, path.to_path_buf(), opened)
     }
 
     pub(crate) fn acquire_from_parent(
@@ -99,7 +99,7 @@ impl CacheEntryLock {
         lock_name: &OsStr,
         budget: &impl CacheLockBudget,
     ) -> Result<Self, SourceResolveError> {
-        let kind = CacheCustodyKind::Git;
+        let kind = StorageCustodyKind::Git;
         let path = parent_path.join(lock_name);
         let opened =
             Self::open_from_retained_parent(kind, parent_path, retained_parent, lock_name)?;
@@ -112,9 +112,9 @@ impl CacheEntryLock {
         path: &Path,
         timeout: Duration,
     ) -> Result<Self, SourceResolveError> {
-        let opened = Self::open_retained(CacheCustodyKind::LocalSnapshot, path)?;
+        let opened = Self::open_retained(StorageCustodyKind::LocalSnapshot, path)?;
         wait_within_timeout(&opened.0, path, timeout)?;
-        Self::verified(CacheCustodyKind::LocalSnapshot, path.to_path_buf(), opened)
+        Self::verified(StorageCustodyKind::LocalSnapshot, path.to_path_buf(), opened)
     }
 
     pub(crate) fn acquire_local_from_parent(
@@ -123,7 +123,7 @@ impl CacheEntryLock {
         lock_name: &OsStr,
         timeout: Duration,
     ) -> Result<Self, SourceResolveError> {
-        let kind = CacheCustodyKind::LocalSnapshot;
+        let kind = StorageCustodyKind::LocalSnapshot;
         let path = parent_path.join(lock_name);
         let opened =
             Self::open_from_retained_parent(kind, parent_path, retained_parent, lock_name)?;
@@ -133,7 +133,7 @@ impl CacheEntryLock {
 
     // A held lock counts only while the parent still names the locked inode.
     fn verified(
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
         path: PathBuf,
         (file, parent, lock_name): (File, CapabilityDirectory, OsString),
     ) -> Result<Self, SourceResolveError> {
@@ -163,7 +163,7 @@ impl CacheEntryLock {
 }
 
 fn open_verified_cache_lock(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     parent: &CapabilityDirectory,
     lock_name: &OsStr,
@@ -202,7 +202,7 @@ fn local_snapshot_lock_timed_out(path: &Path, timeout: Duration) -> SourceResolv
 }
 
 pub(crate) fn verify_cache_lock_path_identity(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     parent: &CapabilityDirectory,
     lock_name: &OsStr,
@@ -236,7 +236,7 @@ pub(crate) fn verify_cache_lock_path_identity(
 }
 
 pub(crate) fn verify_retained_cache_parent_path(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     parent_path: &Path,
     retained_parent: &CapabilityDirectory,
 ) -> Result<(), SourceResolveError> {
@@ -296,7 +296,7 @@ pub(crate) fn same_std_and_capability_file_identity(
 
 #[cfg(test)]
 pub(crate) fn verify_cache_lock_path_identity_for_test(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     file: &File,
 ) -> Result<(), SourceResolveError> {
@@ -308,7 +308,7 @@ pub(crate) fn verify_cache_lock_path_identity_for_test(
     verify_cache_lock_path_identity(kind, &canonical_path, &parent, lock_name, file)
 }
 
-impl Drop for CacheEntryLock {
+impl Drop for StorageEntryLock {
     fn drop(&mut self) {
         let _ = self.file.unlock();
     }

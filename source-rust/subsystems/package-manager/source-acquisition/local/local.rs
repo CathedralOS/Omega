@@ -36,7 +36,7 @@ use std::sync::Arc;
 use crate::source_acquisition::SourceResolveError;
 #[cfg(test)]
 use crate::source_acquisition::SourceResolver;
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::local_snapshot_invalid;
 use crate::source_acquisition::identity::SourceContentDigest;
 use crate::source_acquisition::limits::LocalSourceLimits;
@@ -162,7 +162,7 @@ pub fn capture_verified_package_source_snapshot(
 ) -> Result<Vec<VerifiedPackageSourceEntry>, SourceResolveError> {
     let directory = open_absolute_directory_nofollow(root)
         .map_err(|error| local_snapshot_invalid(root, error.to_string()))?;
-    verify_open_snapshot_tree_modes(CacheCustodyKind::LocalSnapshot, &directory, root)?;
+    verify_open_snapshot_tree_modes(StorageCustodyKind::LocalSnapshot, &directory, root)?;
     let captured = capture_local_source_from_open_root(
         root.to_path_buf(),
         directory,

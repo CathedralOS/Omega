@@ -18,7 +18,7 @@ use cap_std::fs::{
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, open_cache_custody_directory};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, open_cache_custody_directory};
 use crate::source_acquisition::limits::{CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT};
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
@@ -96,7 +96,7 @@ pub(super) fn verify_git_repository_tree_from_open_root(
             &relative_path,
             &path,
             &classified,
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
         )?;
         for child in directory.entries().at(&path)? {
             let child = child.at(&path)?;

@@ -2,7 +2,7 @@
 // roots, nodes, locks, or reused snapshots are rejected.
 
 use super::{
-    CacheCustodyKind, LocalSourceLimits, OpenOptions, SourceResolveError, change_macos_acl,
+    StorageCustodyKind, LocalSourceLimits, OpenOptions, SourceResolveError, change_macos_acl,
     git_cache_entry_root, open_absolute_directory_nofollow, primed_git_cache,
     resolve_git_source_from_hardened_base, resolve_local_source_snapshot_from_hardened_base,
     temp_root, verify_cache_custody, verify_cache_custody_root,
@@ -24,10 +24,10 @@ fn cache_ancestry_rejects_an_extended_acl_allow_entry_on_a_parent() {
         std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
             .expect("make directory private");
     }
-    verify_cache_custody_root(&root, CacheCustodyKind::Git).expect("private ancestry verifies");
+    verify_cache_custody_root(&root, StorageCustodyKind::Git).expect("private ancestry verifies");
 
     change_macos_acl(&parent, &["+a", "everyone allow write"]);
-    let error = verify_cache_custody_root(&root, CacheCustodyKind::Git)
+    let error = verify_cache_custody_root(&root, StorageCustodyKind::Git)
         .expect_err("an allow ACL on an ancestor must reject the cache below it");
     assert!(
         matches!(
@@ -59,7 +59,7 @@ fn cache_ancestry_walk_rejects_an_ancestor_replaced_after_classification() {
     change_macos_acl(&ancestor, &["+a", "everyone allow write"]);
 
     let error = verify_macos_cache_ancestor_acl_custody(
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &ancestor,
         &classified,
         Some(&verified_parent),
@@ -90,7 +90,7 @@ fn cache_ancestry_acl_open_rejects_classified_directory_replacement() {
     change_macos_acl(&cache, &["+a", "everyone allow write"]);
 
     let error =
-        verify_macos_open_cache_directory_acl_custody(CacheCustodyKind::Git, &cache, &classified)
+        verify_macos_open_cache_directory_acl_custody(StorageCustodyKind::Git, &cache, &classified)
             .expect_err("different directory identity must reject before its ACL can contribute");
     assert!(matches!(
         error,
@@ -119,7 +119,7 @@ fn cache_custody_rejects_extended_acl_allow_entries_on_root_and_nodes() {
         .expect("make cache payload private");
 
     change_macos_acl(&cache, &["+a", "everyone allow write"]);
-    let root_error = verify_cache_custody(&cache, CacheCustodyKind::Git, 1024)
+    let root_error = verify_cache_custody(&cache, StorageCustodyKind::Git, 1024)
         .expect_err("extended ACL allow on cache root must reject");
     assert!(matches!(
         &root_error,
@@ -129,7 +129,7 @@ fn cache_custody_rejects_extended_acl_allow_entries_on_root_and_nodes() {
     change_macos_acl(&cache, &["-N"]);
 
     change_macos_acl(&payload, &["+a", "everyone allow write"]);
-    let node_error = verify_cache_custody(&cache, CacheCustodyKind::Git, 1024)
+    let node_error = verify_cache_custody(&cache, StorageCustodyKind::Git, 1024)
         .expect_err("extended ACL allow on cache node must reject");
     assert!(
         matches!(
@@ -141,7 +141,7 @@ fn cache_custody_rejects_extended_acl_allow_entries_on_root_and_nodes() {
     );
     change_macos_acl(&payload, &["-N"]);
     change_macos_acl(&payload, &["+a", "everyone deny write"]);
-    verify_cache_custody(&cache, CacheCustodyKind::Git, 1024)
+    verify_cache_custody(&cache, StorageCustodyKind::Git, 1024)
         .expect("deny-only ACL does not broaden cache custody");
 
     change_macos_acl(&payload, &["-N"]);
@@ -155,8 +155,8 @@ fn cache_locks_reject_extended_acl_allow_entries() {
     std::fs::create_dir_all(&root).expect("create cache lock root");
 
     for (name, kind) in [
-        ("git.lock", CacheCustodyKind::Git),
-        ("local.lock", CacheCustodyKind::LocalSnapshot),
+        ("git.lock", StorageCustodyKind::Git),
+        ("local.lock", StorageCustodyKind::LocalSnapshot),
     ] {
         let path = root.join(name);
         let file = OpenOptions::new()
@@ -172,9 +172,9 @@ fn cache_locks_reject_extended_acl_allow_entries() {
         assert!(
             matches!(
                 (&kind, &error),
-                (CacheCustodyKind::Git, SourceResolveError::GitCacheInvalid { message, .. })
+                (StorageCustodyKind::Git, SourceResolveError::GitCacheInvalid { message, .. })
                     | (
-                        CacheCustodyKind::LocalSnapshot,
+                        StorageCustodyKind::LocalSnapshot,
                         SourceResolveError::LocalSnapshotInvalid { message, .. }
                     ) if message.contains("extended ACL allow")
             ),

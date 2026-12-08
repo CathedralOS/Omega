@@ -3,7 +3,7 @@
 
 #[cfg(unix)]
 use super::read_bounded_cache_record;
-use super::{CacheCustodyKind, SourceResolveError, temp_root, verify_cache_custody};
+use super::{StorageCustodyKind, SourceResolveError, temp_root, verify_cache_custody};
 #[cfg(unix)]
 use std::path::Path;
 
@@ -14,7 +14,7 @@ fn cache_custody_rejects_logical_resident_byte_overflow() {
     std::fs::write(cache.join("oversized"), b"12345").expect("write cache payload");
 
     assert!(matches!(
-        verify_cache_custody(&cache, CacheCustodyKind::Git, 4),
+        verify_cache_custody(&cache, StorageCustodyKind::Git, 4),
         Err(SourceResolveError::GitCacheInvalid { .. })
     ));
 
@@ -31,7 +31,7 @@ fn bounded_cache_record_read_does_not_follow_a_symlink_leaf() {
     std::os::unix::fs::symlink(&target, cache.join("record")).expect("create cache record symlink");
 
     let error = read_bounded_cache_record(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &cache,
         Path::new("record"),
         64,

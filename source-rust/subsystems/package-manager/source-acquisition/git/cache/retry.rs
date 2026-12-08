@@ -11,7 +11,7 @@
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::tree::{
-    CacheCustodyKind, git_cache_custody_byte_limit, verify_cache_custody_from_open_root,
+    StorageCustodyKind, git_cache_custody_byte_limit, verify_cache_custody_from_open_root,
 };
 use crate::source_acquisition::limits::{GIT_CACHE_METADATA, LocalSourceLimits};
 use crate::source_acquisition::snapshot::permissions::make_open_tree_owner_writable;
@@ -45,7 +45,7 @@ pub(crate) fn discard_incomplete_entry(
     verify_cache_custody_from_open_root(
         entry_root,
         entry.try_clone().at(entry_root)?,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         git_cache_custody_byte_limit(limits),
     )?;
     verify_retained_git_directory_identity(

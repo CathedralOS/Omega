@@ -2,7 +2,7 @@
 // post-helper storage measurement and enforced entry, byte, and depth limits
 // accepted by the final capability-rooted cache traversal.
 
-use crate::source_acquisition::custody::tree::{CacheCustodyMeasurement, git_cache_custody_byte_limit};
+use crate::source_acquisition::custody::tree::{StorageCustodyMeasurement, git_cache_custody_byte_limit};
 use crate::source_acquisition::limits::{CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT, LocalSourceLimits};
 use std::path::{Path, PathBuf};
 
@@ -46,7 +46,7 @@ impl GitRetainedStorageCustody {
 pub(crate) fn git_retained_storage_custody(
     root: &Path,
     limits: LocalSourceLimits,
-    measurement: CacheCustodyMeasurement,
+    measurement: StorageCustodyMeasurement,
 ) -> GitRetainedStorageCustody {
     GitRetainedStorageCustody {
         root: root.to_path_buf(),

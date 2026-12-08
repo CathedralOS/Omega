@@ -10,7 +10,7 @@ recreates the original path to verify that the retained leaf comparison rejects.
 
 use crate::source_acquisition::custody::platform::retain_verified_windows_cache_ancestor;
 use crate::source_acquisition::custody::tree::{
-    CacheCustodyKind, verify_cache_custody_root, verify_retained_cache_custody_root,
+    StorageCustodyKind, verify_cache_custody_root, verify_retained_cache_custody_root,
 };
 use crate::source_acquisition::test_support::temp_root;
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
@@ -24,7 +24,7 @@ fn windows_ancestry_accepts_deep_concrete_directories() {
     let retained = open_absolute_directory_nofollow(&leaf).unwrap();
     verify_retained_cache_custody_root(
         &leaf,
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &retained,
         "retained leaf changed",
     )
@@ -44,7 +44,7 @@ fn windows_ancestry_rejects_replaced_child_after_classification() {
     std::fs::rename(&child, root.join("old-child")).unwrap();
     std::fs::create_dir(&child).unwrap();
     let error = retain_verified_windows_cache_ancestor(
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &child,
         &classified,
         Some(&parent),
@@ -66,7 +66,7 @@ fn windows_ancestry_reconciles_retained_leaf_after_parent_replacement() {
     std::fs::create_dir_all(&leaf).unwrap();
     let error = verify_retained_cache_custody_root(
         &leaf,
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &retained,
         "retained leaf changed",
     )
@@ -92,7 +92,7 @@ fn windows_ancestry_rejects_child_from_a_different_parent() {
     std::fs::create_dir_all(&child_path).unwrap();
     let classified = std::fs::symlink_metadata(&child_path).unwrap();
     let error = retain_verified_windows_cache_ancestor(
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &child_path,
         &classified,
         Some(&parent),
@@ -121,7 +121,7 @@ fn windows_ancestry_rejects_junction_parent() {
         "{}",
         String::from_utf8_lossy(&created.stderr)
     );
-    let error = verify_cache_custody_root(&junction.join("cache"), CacheCustodyKind::Git)
+    let error = verify_cache_custody_root(&junction.join("cache"), StorageCustodyKind::Git)
         .expect_err("an ancestor junction must not redirect cache custody");
     assert!(error.to_string().contains("non-directory") || error.to_string().contains("reparse"));
     std::fs::remove_dir(&junction).unwrap();
