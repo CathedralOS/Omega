@@ -247,7 +247,7 @@ impl<'a> super::super::Storage<'a> {
         &self,
         parameter: &terminal_psi::StructuralParameterDeclaration,
     ) -> BorrowedResource {
-        if terminal_semantics::borrowed_view_payload_parameter(parameter, self.types.iter()) {
+        if terminal_semantics::borrowed_view_payload_parameter(parameter, self.type_index) {
             BorrowedResource::ViewPayload
         } else {
             BorrowedResource::Storage
@@ -830,7 +830,7 @@ impl<'a> super::super::Storage<'a> {
                 ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
             };
             terminal_semantics::reference_source_projection_accessible(
-                self.types.iter(),
+                self.type_index,
                 actual.structural_type,
                 actual.multiplicity,
                 actual.access,
@@ -1354,13 +1354,7 @@ impl<'a> super::super::Storage<'a> {
             ));
         }
         let root_type = self.root_type(source, concerns)?;
-        if terminal_semantics::inline_descriptor_type(
-            self.module.types.structural_types.iter(),
-            root_type,
-            path,
-        )
-        .is_none()
-        {
+        if terminal_semantics::inline_descriptor_type(self.type_index, root_type, path).is_none() {
             return Err(self.foreign(concerns, "reference release names no descriptor"));
         }
         // Disposition consumes the descriptor stored in this home, never its

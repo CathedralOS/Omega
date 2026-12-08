@@ -569,7 +569,7 @@ impl<'a> Storage<'a> {
             (source.multiplicity, source.access)
         };
         Ok(terminal_semantics::reference_source_projection_accessible(
-            self.types.iter(),
+            self.type_index,
             self.root_type(root, concerns)?,
             multiplicity,
             authority,

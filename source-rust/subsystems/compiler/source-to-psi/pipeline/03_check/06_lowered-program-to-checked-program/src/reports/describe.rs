@@ -1092,7 +1092,7 @@ pub(crate) fn counterexample(
     };
     // Deduplicate identical `(name, value)` pairs while keeping distinct values
     // that happen to share a source name.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
     counterexample
         .assignments
         .iter()

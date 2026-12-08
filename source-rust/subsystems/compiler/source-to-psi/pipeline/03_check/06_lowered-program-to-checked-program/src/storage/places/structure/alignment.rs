@@ -53,7 +53,7 @@ impl<'a> Storage<'a> {
                 .collect::<Option<Vec<_>>>()
                 && let Ok(root_type) = self.root_type(backed_place.root, concerns)
                 && let Some(path) = terminal_semantics::canonical_structural_storage_path(
-                    self.types.iter(),
+                    self.type_index,
                     root_type,
                     &steps,
                 )
@@ -162,7 +162,7 @@ impl<'a> Storage<'a> {
         let actual_path = self.static_alignment_path(root, location);
         if !actual.segments.is_empty() {
             let mut geometry =
-                terminal_semantics::ReferenceStorageGeometry::new(self.types.iter(), |id| {
+                terminal_semantics::ReferenceStorageGeometry::new(self.type_index, |id| {
                     Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
                         id,
                     ))
@@ -206,7 +206,7 @@ impl<'a> Storage<'a> {
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?;
-        terminal_semantics::canonical_structural_storage_path(self.types.iter(), root, &steps)
+        terminal_semantics::canonical_structural_storage_path(self.type_index, root, &steps)
     }
 
     pub(in crate::storage::places) fn known_alignment_term(

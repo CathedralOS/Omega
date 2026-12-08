@@ -9,7 +9,7 @@ use semantic_vocabulary::{
     ScalarBitOperation, ScalarQualificationSetId, ScalarType, ValueId,
 };
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use terminal_check_tables::compilation::TerminalCompilation;
 use terminal_check_tables::edges::{Actual, Callee};
 use terminal_check_tables::obligations::ObligationKind;
@@ -1324,8 +1324,10 @@ fn number_global_values(
     let protected = protected_values(machine, tables, scalar_qualifications);
     let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
     let mut has_aliases = false;
+    let mut seen: arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId> =
+        arena::HandleKeyMap::default();
     for block in &machine.blocks {
-        let mut seen: HashMap<(PureExprKey, QualifiedScalarType), ValueId> = HashMap::new();
+        seen.clear();
         for operation in &block.operations {
             let Some(result) = operation.result.scalar() else {
                 continue;

@@ -554,7 +554,7 @@ impl<'a> Storage<'a> {
         }
         let window = if typed {
             // Reject typed element views of raw byte arrays; use byte descriptors instead.
-            if terminal_semantics::fixed_byte_extent(self.types.iter(), selected.id).is_some() {
+            if terminal_semantics::fixed_byte_extent(self.type_index, selected.id).is_some() {
                 return Err(self.foreign(concerns, "a byte array forms a typed element view"));
             }
             terminal_semantics::fixed_collection_storage_window(
@@ -570,7 +570,7 @@ impl<'a> Storage<'a> {
                 &source.path,
             )
             .filter(|window| {
-                terminal_semantics::fixed_byte_extent(self.types.iter(), selected.id)
+                terminal_semantics::fixed_byte_extent(self.type_index, selected.id)
                     == Some(window.backing_length)
             })
         }

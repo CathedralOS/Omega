@@ -122,7 +122,7 @@ impl<'a> Storage<'a> {
             let matches_type = match self.shape(&captured, concerns)? {
                 Shape::Typed(actual_type) => {
                     terminal_semantics::borrowed_referent_presentation(
-                        self.types.iter(),
+                        self.type_index,
                         actual_type,
                         formal.structural_type,
                     ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)

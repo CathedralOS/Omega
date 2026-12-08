@@ -231,7 +231,7 @@ fn accept_compilation(
     if !diagnostics.is_empty() {
         // A template and its applications can report the same error at the
         // same authored site. Keep the first occurrence in traversal order.
-        let mut reported = std::collections::HashSet::new();
+        let mut reported = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
         diagnostics.retain(|diagnostic| {
             diagnostic
                 .source_span

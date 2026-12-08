@@ -408,10 +408,7 @@ impl<'a> Storage<'a> {
         let entry = (self.graph.entry(), 0);
         for parameter in &self.lowered.structural_parameters {
             if parameter.access != StructuralAccess::Owned
-                && !terminal_semantics::borrowed_view_payload_parameter(
-                    parameter,
-                    self.types.iter(),
-                )
+                && !terminal_semantics::borrowed_view_payload_parameter(parameter, self.type_index)
             {
                 incoming.push(self.stored_at(parameter.place, &[], concerns)?);
             }

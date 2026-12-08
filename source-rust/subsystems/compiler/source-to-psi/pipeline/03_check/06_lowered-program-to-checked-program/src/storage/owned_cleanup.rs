@@ -58,11 +58,14 @@ pub(crate) fn inputs(
     cleanup.module_invocation().declared()
 }
 
-fn subject_path(
-    module: &terminal_psi::TerminalModule,
+fn subject_path<'a, T>(
+    types: T,
     machine: &terminal_psi::TerminalMachine,
     argument: &StructuralArgument,
-) -> Checked<Vec<terminal_check_tables::bindings::Segment>> {
+) -> Checked<Vec<terminal_check_tables::bindings::Segment>>
+where
+    T: terminal_semantics::StructuralDeclarations<'a>,
+{
     let fail = || {
         crate::refusal(
             RefusalReason::ForeignIdentity,
@@ -74,24 +77,20 @@ fn subject_path(
     let root = machine
         .structural_place_type(argument.place)
         .ok_or_else(fail)?;
-    terminal_semantics::canonical_inline_region(
-        module.types.structural_types.iter(),
-        root,
-        &argument.path,
-    )
-    .ok_or_else(fail)?
-    .into_iter()
-    .map(|segment| {
-        use semantic_vocabulary::CanonicalStructuralPathSegment as C;
-        use terminal_check_tables::bindings::Segment;
-        match segment {
-            C::Field(field) => Ok(Segment::Field(field)),
-            C::Case(case) => Ok(Segment::Case(case)),
-            C::FixedIndex(index) => Ok(Segment::FixedIndex(index)),
-            C::Referent => Err(fail()),
-        }
-    })
-    .collect()
+    terminal_semantics::canonical_inline_region(types, root, &argument.path)
+        .ok_or_else(fail)?
+        .into_iter()
+        .map(|segment| {
+            use semantic_vocabulary::CanonicalStructuralPathSegment as C;
+            use terminal_check_tables::bindings::Segment;
+            match segment {
+                C::Field(field) => Ok(Segment::Field(field)),
+                C::Case(case) => Ok(Segment::Case(case)),
+                C::FixedIndex(index) => Ok(Segment::FixedIndex(index)),
+                C::Referent => Err(fail()),
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn exact_place(
@@ -109,7 +108,7 @@ pub(crate) fn exact_place(
         )
     };
     let mut place = *tables.roots.get(argument.place).ok_or_else(fail)?;
-    for segment in subject_path(module, machine, argument)? {
+    for segment in subject_path(module.types.structural_types.iter(), machine, argument)? {
         let row = tables.places.get(place).ok_or_else(fail)?;
         place = row.child(&tables.places, segment).ok_or_else(fail)?;
     }
@@ -117,7 +116,7 @@ pub(crate) fn exact_place(
 }
 
 fn intern_actual(
-    module: &terminal_psi::TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &terminal_psi::TerminalMachine,
     tables: &mut MachineTables,
     argument: &StructuralArgument,
@@ -130,7 +129,7 @@ fn intern_actual(
             "cleanup actual has no owned root",
         )
     })?;
-    for segment in subject_path(module, machine, argument)? {
+    for segment in subject_path(type_index, machine, argument)? {
         place = terminal_check_tables::bindings::intern_projection(
             machine.id,
             &mut tables.places,
@@ -199,6 +198,9 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
         }
     }
     drop(catalog);
+    if pending.is_empty() {
+        return Ok(());
+    }
     let mut site_counts = elaboration.tables.machines.map(|_, tables| {
         let mut counts = std::collections::BTreeMap::new();
         for call in tables.invocations.values() {
@@ -256,7 +258,10 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
                     "cleanup caller lost its exact source position",
                 )
             })?;
-        let actual = intern_actual(&elaboration.module, caller, tables, &cleanup.subject)?;
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &elaboration.module.types.structural_types,
+        );
+        let actual = intern_actual(&type_index, caller, tables, &cleanup.subject)?;
         site_counts
             .get_mut(id)
             .expect("the machine was indexed")
@@ -455,7 +460,7 @@ pub(crate) fn writes(
                     .into_iter()
                     .any(|access| {
                         terminal_semantics::reference_source_projection_accessible(
-                            module.types.structural_types.iter(),
+                            type_index,
                             cleanup.structural_type,
                             terminal_psi::StructuralMultiplicity::Affine,
                             terminal_psi::StructuralAccess::Owned,
@@ -515,7 +520,7 @@ pub(crate) fn writes(
                     let mut actual_path = cleanup.subject.path.clone();
                     actual_path.extend(path);
                     if !terminal_semantics::reference_source_projection_accessible(
-                        module.types.structural_types.iter(),
+                        type_index,
                         root,
                         terminal_psi::StructuralMultiplicity::Affine,
                         terminal_psi::StructuralAccess::Owned,
@@ -702,7 +707,7 @@ pub(crate) fn writes(
                     .into_iter()
                     .any(|access| {
                         terminal_semantics::reference_source_projection_accessible(
-                            module.types.structural_types.iter(),
+                            type_index,
                             cleanup.structural_type,
                             terminal_psi::StructuralMultiplicity::Affine,
                             terminal_psi::StructuralAccess::Owned,
@@ -747,7 +752,7 @@ pub(crate) fn writes(
                     let mut path = actual_path;
                     path.push(terminal_psi::StructuralPathSegment::Referent);
                     if !terminal_semantics::reference_source_projection_accessible(
-                        module.types.structural_types.iter(),
+                        type_index,
                         root,
                         terminal_psi::StructuralMultiplicity::Affine,
                         terminal_psi::StructuralAccess::Owned,
