@@ -437,6 +437,27 @@ pub fn resolve_with_geometry(
                 .ok_or(Error::ArtifactMismatch)?;
             i64::try_from(displacement).map_err(|_| Error::ArtifactMismatch)?
         }
+        Address::LoadFrame {
+            slot:
+                FrameStorageSlotId::Incoming {
+                    abi_stack_byte_offset,
+                    ..
+                },
+            byte_offset,
+            byte_size,
+        } if matches!(byte_size, 1 | 2 | 4 | 8 | 16) => {
+            let base_bytes = incoming_frame_base_bytes(function, geometry)?;
+            let displacement = base_bytes
+                .checked_add(u64::from(abi_stack_byte_offset))
+                .and_then(|offset| offset.checked_add(u64::from(byte_offset)))
+                .filter(|offset| {
+                    offset
+                        .checked_add(u64::from(byte_size))
+                        .is_some_and(|end| end <= i32::MAX as u64)
+                })
+                .ok_or(Error::ArtifactMismatch)?;
+            i64::try_from(displacement).map_err(|_| Error::ArtifactMismatch)?
+        }
         Address::SaveFloatingControl { .. }
         | Address::RestoreFloatingControl { .. }
         | Address::HostedWriteByteI32 { .. }
@@ -584,6 +605,30 @@ pub fn validate_address_with_geometry(
             if incoming_offset != Some(i64::from(abi_stack_byte_offset))
                 || !(0..=i64::from(i32::MAX)).contains(&candidate.displacement)
             {
+                return Err(Error::ArtifactMismatch);
+            }
+            Ok(())
+        }
+        Address::LoadFrame {
+            slot:
+                FrameStorageSlotId::Incoming {
+                    abi_stack_byte_offset,
+                    ..
+                },
+            byte_offset,
+            byte_size,
+        } if matches!(byte_size, 1 | 2 | 4 | 8 | 16) => {
+            let base_bytes = incoming_frame_base_bytes(function, geometry)?;
+            let expected = base_bytes
+                .checked_add(u64::from(abi_stack_byte_offset))
+                .and_then(|offset| offset.checked_add(u64::from(byte_offset)))
+                .filter(|offset| {
+                    offset
+                        .checked_add(u64::from(byte_size))
+                        .is_some_and(|end| end <= i32::MAX as u64)
+                })
+                .ok_or(Error::ArtifactMismatch)?;
+            if i64::try_from(expected).ok() != Some(candidate.displacement) {
                 return Err(Error::ArtifactMismatch);
             }
             Ok(())
@@ -1461,5 +1506,80 @@ mod tests {
         frame.functions[0].stable_address_loans = vec![spill];
         assert!(resolve(&function, Some(&frame), &instruction).is_err());
         assert!(validate_address(&function, Some(&frame), &instruction, resolved).is_err());
+    }
+
+    #[test]
+    fn incoming_load_frame_binds_entry_bias_frame_size_and_width() {
+        let (function, mut frame, mut instruction) = fixture();
+        let incoming_slot = FrameStorageSlotId::Incoming {
+            parameter_index: 8,
+            abi_stack_byte_offset: 32,
+        };
+        instruction.address = Some(Box::new(Address::LoadFrame {
+            slot: incoming_slot,
+            byte_offset: 8,
+            byte_size: 8,
+        }));
+        let resolved = resolve(&function, Some(&frame), &instruction)
+            .unwrap()
+            .unwrap();
+        // frame_size_bytes (16) + caller return address (8) + abi_stack_byte_offset (32) + byte_offset (8)
+        assert_eq!(resolved.displacement, 64);
+        assert_eq!(resolved.frame_alignment_bytes, 1);
+        validate_address(&function, Some(&frame), &instruction, Some(resolved)).unwrap();
+
+        // Wrong displacement and non-unit frame alignment must be rejected.
+        assert_rejected(
+            &function,
+            Some(&frame),
+            &instruction,
+            ResolvedPhysicalAddress {
+                displacement: 65,
+                ..resolved
+            },
+        );
+        assert_rejected(
+            &function,
+            Some(&frame),
+            &instruction,
+            ResolvedPhysicalAddress {
+                frame_alignment_bytes: 16,
+                ..resolved
+            },
+        );
+
+        // SavedLinkRegister (AArch64) has zero caller-stack return address bias.
+        frame.functions[0].return_address =
+            machine_code::ReturnAddressFrameCustody::SavedLinkRegister {
+                view: register_model::RegisterViewId(30),
+                frame_offset_bytes: 8,
+                size_bytes: 8,
+            };
+        let arm_resolved = resolve(&function, Some(&frame), &instruction)
+            .unwrap()
+            .unwrap();
+        assert_eq!(arm_resolved.displacement, 56);
+        validate_address(&function, Some(&frame), &instruction, Some(arm_resolved)).unwrap();
+
+        // Unsupported load width and any store to an incoming slot must be rejected.
+        instruction.address = Some(Box::new(Address::LoadFrame {
+            slot: incoming_slot,
+            byte_offset: 0,
+            byte_size: 3,
+        }));
+        assert!(resolve(&function, Some(&frame), &instruction).is_err());
+
+        instruction.address = Some(Box::new(Address::StoreFrame {
+            slot: incoming_slot,
+            byte_offset: 0,
+            byte_size: 8,
+        }));
+        assert!(resolve(&function, Some(&frame), &instruction).is_err());
+
+        instruction.address = Some(Box::new(Address::Store64 {
+            slot: incoming_slot,
+            byte_offset: 0,
+        }));
+        assert!(resolve(&function, Some(&frame), &instruction).is_err());
     }
 }

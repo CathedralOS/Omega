@@ -48,6 +48,19 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         .iter()
         .map(|s| (s.id, (s.byte_size, s.alignment)))
         .collect();
+    let outgoing_slot_info: HashMap<selected_instructions::OutgoingArgumentSlotId, (u32, u16)> =
+        function
+            .outgoing_arguments
+            .iter()
+            .map(|s| (s.id, (s.byte_size, s.alignment)))
+            .collect();
+    let mut protected_foreign_sites: Vec<semantic_vocabulary::InvocationSite> = function
+        .normalized_foreign_calls
+        .iter()
+        .map(|call| call.invocation_site)
+        .collect();
+    protected_foreign_sites.sort_unstable();
+    protected_foreign_sites.dedup();
 
     // Protect instructions belonging to NormalizedForeignCall operations and
     // primitive-local establishment pairs referenced by `SelectedMemoryAccessRole::AddressLocal`.
@@ -160,7 +173,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         // Global single-def SSA maps (safe across blocks because `!multi_def_vregs`
         // guarantees single definition and SSA dominance guarantees the base register
         // cannot be redefined on any path from the producer to any use of the result).
-        let mut global_frame_addr: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> =
+        let mut global_frame_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
             HashMap::new();
         let mut global_addr_off: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
             HashMap::new();
@@ -178,13 +191,20 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         for block in &function.blocks {
             for inst in &block.instructions {
                 match inst.kind {
-                    SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local),
-                        byte_offset,
-                    } if inst.operands.len() == 1 => {
+                    SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                        if inst.operands.len() == 1
+                            && match slot {
+                                FrameStorageSlotId::Local(_) => true,
+                                FrameStorageSlotId::Incoming { .. } => byte_offset == 0,
+                                FrameStorageSlotId::Outgoing(out) => protected_foreign_sites
+                                    .binary_search(&out.invocation_site)
+                                    .is_err(),
+                                FrameStorageSlotId::ActivationBase => false,
+                            } =>
+                    {
                         let dst = inst.operands[0].virtual_register;
                         if !multi_def_vregs.contains(&dst) {
-                            global_frame_addr.insert(dst, (local, byte_offset));
+                            global_frame_addr.insert(dst, (slot, byte_offset));
                         }
                     }
                     SelectedInstructionKind::AddressOffset { byte_offset }
@@ -285,7 +305,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             }
 
             // Local per-block maps also cover multi-def vregs safely within one block.
-            let mut local_frame_addr: HashMap<VirtualRegisterId, (LocalStorageSlotId, u32)> =
+            let mut local_frame_addr: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> =
                 HashMap::new();
             let mut local_addr_off: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> =
                 HashMap::new();
@@ -333,8 +353,8 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     && !touches_abi_transport
                     && !protected_structural_obs_insts.contains(&inst.id)
                 {
-                    // 1. FrameAddress(Local(slot), off1) + AddressOffset(off2)
-                    //    -> FrameAddress(Local(slot), off1 + off2)
+                    // 1. FrameAddress(Local/Outgoing(slot), off1) + AddressOffset(off2)
+                    //    -> FrameAddress(slot, off1 + off2)
                     if allow_address_offset_fold
                         && let SelectedInstructionKind::AddressOffset { byte_offset: off2 } =
                             inst.kind
@@ -345,16 +365,22 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(&(local, off1)) = local_frame_addr
+                        if let Some(&(slot, off1)) = local_frame_addr
                             .get(&ptr)
                             .or_else(|| global_frame_addr.get(&ptr))
                             && let Some(sum) = off1.checked_add(off2)
-                            && local_slot_info
-                                .get(&local)
-                                .is_some_and(|&(sz, _)| sum <= sz)
+                            && match slot {
+                                FrameStorageSlotId::Local(local) => local_slot_info
+                                    .get(&local)
+                                    .is_some_and(|&(sz, _)| sum <= sz),
+                                FrameStorageSlotId::Outgoing(out) => outgoing_slot_info
+                                    .get(&out)
+                                    .is_some_and(|&(sz, _)| sum < sz),
+                                _ => false,
+                            }
                         {
                             inst.kind = SelectedInstructionKind::FrameAddress {
-                                slot: FrameStorageSlotId::Local(local),
+                                slot,
                                 byte_offset: sum,
                             };
                             inst.constraint = fa_key;
@@ -485,199 +511,224 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
 
-                    // 3. FrameAddress(Local(slot), off1) + Load/Store -> direct frame form
+                    // 3. FrameAddress(Local/Incoming/Outgoing, off1) + Load/Store -> direct frame form
                     if inst.operands.len() == 2 {
                         let ptr = inst.operands[0].virtual_register;
                         let val_or_dst = inst.operands[1].virtual_register;
-                        if let Some(&(local, off1)) = local_frame_addr
+                        if let Some(&(slot, off1)) = local_frame_addr
                             .get(&ptr)
                             .or_else(|| global_frame_addr.get(&ptr))
-                            && let Some(&(slot_size, slot_align)) = local_slot_info.get(&local)
-                            && (is_aarch64 || slot_align <= 16)
                         {
-                            let slot = FrameStorageSlotId::Local(local);
-                            let in_frame_range = |sum: u32, width: u32| -> bool {
-                                sum.checked_add(width).is_some_and(|e| e <= slot_size)
-                                    && (!is_x86_64 || sum <= i32::MAX as u32)
+                            let slot_bounds = match slot {
+                                FrameStorageSlotId::Local(local) => local_slot_info
+                                    .get(&local)
+                                    .copied()
+                                    .map(|(sz, al)| (Some(sz), al, true)),
+                                FrameStorageSlotId::Outgoing(out) => outgoing_slot_info
+                                    .get(&out)
+                                    .copied()
+                                    .map(|(sz, al)| (Some(sz), al, true)),
+                                FrameStorageSlotId::Incoming { .. } => Some((None, 8u16, false)),
+                                FrameStorageSlotId::ActivationBase => None,
                             };
-                            let rewritten_frame = match inst.kind {
-                                SelectedInstructionKind::Load8 { byte_offset } => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        in_frame_range(sum, 1)
-                                            .then(|| {
-                                                keys.load8_frame.map(|k| {
-                                                    (
-                                                        SelectedInstructionKind::Load8Frame {
-                                                            slot,
-                                                            byte_offset: sum,
-                                                        },
-                                                        k,
-                                                    )
-                                                })
-                                            })
-                                            .flatten()
-                                    })
-                                }
-                                SelectedInstructionKind::Load16 { byte_offset } => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        in_frame_range(sum, 2)
-                                            .then(|| {
-                                                keys.load16_frame.map(|k| {
-                                                    (
-                                                        SelectedInstructionKind::Load16Frame {
-                                                            slot,
-                                                            byte_offset: sum,
-                                                        },
-                                                        k,
-                                                    )
-                                                })
-                                            })
-                                            .flatten()
-                                    })
-                                }
-                                SelectedInstructionKind::Load32 { byte_offset } => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        in_frame_range(sum, 4)
-                                            .then(|| {
-                                                keys.load32_frame.map(|k| {
-                                                    (
-                                                        SelectedInstructionKind::Load32Frame {
-                                                            slot,
-                                                            byte_offset: sum,
-                                                        },
-                                                        k,
-                                                    )
-                                                })
-                                            })
-                                            .flatten()
-                                    })
-                                }
-                                SelectedInstructionKind::Load64 { byte_offset } => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        in_frame_range(sum, 8)
-                                            .then(|| {
-                                                keys.load64_frame.map(|k| {
-                                                    (
-                                                        SelectedInstructionKind::Load64Frame {
-                                                            slot,
-                                                            byte_offset: sum,
-                                                        },
-                                                        k,
-                                                    )
-                                                })
-                                            })
-                                            .flatten()
-                                    })
-                                }
-                                SelectedInstructionKind::Store {
-                                    byte_offset,
-                                    byte_size,
-                                } if !(is_protected_addr_op && byte_offset == 0 && off1 == 0) => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        let width = u32::from(byte_size);
-                                        if !in_frame_range(sum, width) {
-                                            return None;
-                                        }
-                                        match byte_size {
-                                            1 => keys.store8_frame.map(|k| {
-                                                (
-                                                    SelectedInstructionKind::Store8Frame {
-                                                        slot,
-                                                        byte_offset: sum,
-                                                    },
-                                                    k,
-                                                )
-                                            }),
-                                            2 => keys.store16_frame.map(|k| {
-                                                (
-                                                    SelectedInstructionKind::Store16Frame {
-                                                        slot,
-                                                        byte_offset: sum,
-                                                    },
-                                                    k,
-                                                )
-                                            }),
-                                            4 => keys.store32_frame.map(|k| {
-                                                (
-                                                    SelectedInstructionKind::Store32Frame {
-                                                        slot,
-                                                        byte_offset: sum,
-                                                    },
-                                                    k,
-                                                )
-                                            }),
-                                            8 if (is_x86_64 && slot_align <= 16)
-                                                || (is_aarch64
-                                                    && slot_align >= 8
-                                                    && sum.is_multiple_of(8)) =>
-                                            {
-                                                keys.store64.map(|k| {
-                                                    (
-                                                        SelectedInstructionKind::Store64 {
-                                                            slot,
-                                                            byte_offset: sum,
-                                                        },
-                                                        k,
-                                                    )
-                                                })
-                                            }
-                                            _ => None,
-                                        }
-                                    })
-                                }
-                                SelectedInstructionKind::PackedLoad128 { byte_offset } => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        in_frame_range(sum, 16)
-                                            .then(|| {
-                                                keys.packed_load_128_frame.map(|k| {
-                                                    (
-                                                    SelectedInstructionKind::PackedLoad128Frame {
-                                                        slot,
-                                                        byte_offset: sum,
-                                                    },
-                                                    k,
-                                                )
-                                                })
-                                            })
-                                            .flatten()
-                                    })
-                                }
-                                SelectedInstructionKind::PackedStore128 { byte_offset } => {
-                                    off1.checked_add(byte_offset).and_then(|sum| {
-                                        in_frame_range(sum, 16)
-                                            .then(|| {
-                                                keys.packed_store_128_frame.map(|k| {
-                                                    (
-                                                    SelectedInstructionKind::PackedStore128Frame {
-                                                        slot,
-                                                        byte_offset: sum,
-                                                    },
-                                                    k,
-                                                )
-                                                })
-                                            })
-                                            .flatten()
-                                    })
-                                }
-                                _ => None,
-                            };
-                            if let Some((new_kind, new_key)) = rewritten_frame
-                                && let Some(new_row) = environment.constraint(new_key)
-                                && !clobbers_live_unit(new_row, &inst.clobbers)
+                            if let Some((slot_size, slot_align, allow_store)) = slot_bounds
+                                && (is_aarch64 || slot_align <= 16)
                             {
-                                let vregs: Vec<VirtualRegisterId> = if new_row.operands.len() == 2 {
-                                    let scratch = alloc_scratch(inst.id, 1);
-                                    vec![val_or_dst, scratch]
-                                } else {
-                                    vec![val_or_dst]
+                                let in_frame_range = |sum: u32, width: u32| -> bool {
+                                    let within_size = match slot_size {
+                                        Some(sz) => sum.checked_add(width).is_some_and(|e| e <= sz),
+                                        None => sum
+                                            .checked_add(width)
+                                            .is_some_and(|e| e <= i32::MAX as u32),
+                                    };
+                                    within_size && (!is_x86_64 || sum <= i32::MAX as u32)
                                 };
-                                inst.kind = new_kind;
-                                inst.constraint = new_key;
-                                inst.operands = make_operands(new_row, &vregs);
-                                inst.implicit_uses = new_row.implicit_uses.clone();
-                                inst.implicit_defs = new_row.implicit_defs.clone();
-                                inst.clobbers = new_row.clobbers.clone();
-                                pass_changed = true;
+                                let rewritten_frame = match inst.kind {
+                                    SelectedInstructionKind::Load8 { byte_offset } => {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            in_frame_range(sum, 1)
+                                                .then(|| {
+                                                    keys.load8_frame.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::Load8Frame {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                })
+                                                .flatten()
+                                        })
+                                    }
+                                    SelectedInstructionKind::Load16 { byte_offset } => {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            in_frame_range(sum, 2)
+                                                .then(|| {
+                                                    keys.load16_frame.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::Load16Frame {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                })
+                                                .flatten()
+                                        })
+                                    }
+                                    SelectedInstructionKind::Load32 { byte_offset } => {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            in_frame_range(sum, 4)
+                                                .then(|| {
+                                                    keys.load32_frame.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::Load32Frame {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                })
+                                                .flatten()
+                                        })
+                                    }
+                                    SelectedInstructionKind::Load64 { byte_offset } => {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            in_frame_range(sum, 8)
+                                                .then(|| {
+                                                    keys.load64_frame.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::Load64Frame {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                })
+                                                .flatten()
+                                        })
+                                    }
+                                    SelectedInstructionKind::Store {
+                                        byte_offset,
+                                        byte_size,
+                                    } if allow_store
+                                        && !(is_protected_addr_op
+                                            && byte_offset == 0
+                                            && off1 == 0) =>
+                                    {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            let width = u32::from(byte_size);
+                                            if !in_frame_range(sum, width) {
+                                                return None;
+                                            }
+                                            match byte_size {
+                                                1 => keys.store8_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Store8Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                }),
+                                                2 => keys.store16_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Store16Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                }),
+                                                4 => keys.store32_frame.map(|k| {
+                                                    (
+                                                        SelectedInstructionKind::Store32Frame {
+                                                            slot,
+                                                            byte_offset: sum,
+                                                        },
+                                                        k,
+                                                    )
+                                                }),
+                                                8 if (is_x86_64 && slot_align <= 16)
+                                                    || (is_aarch64
+                                                        && slot_align >= 8
+                                                        && sum.is_multiple_of(8)) =>
+                                                {
+                                                    keys.store64.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::Store64 {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                }
+                                                _ => None,
+                                            }
+                                        })
+                                    }
+                                    SelectedInstructionKind::PackedLoad128 { byte_offset } => {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            in_frame_range(sum, 16)
+                                                .then(|| {
+                                                    keys.packed_load_128_frame.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::PackedLoad128Frame {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                })
+                                                .flatten()
+                                        })
+                                    }
+                                    SelectedInstructionKind::PackedStore128 { byte_offset }
+                                        if allow_store =>
+                                    {
+                                        off1.checked_add(byte_offset).and_then(|sum| {
+                                            in_frame_range(sum, 16)
+                                                .then(|| {
+                                                    keys.packed_store_128_frame.map(|k| {
+                                                        (
+                                                            SelectedInstructionKind::PackedStore128Frame {
+                                                                slot,
+                                                                byte_offset: sum,
+                                                            },
+                                                            k,
+                                                        )
+                                                    })
+                                                })
+                                                .flatten()
+                                        })
+                                    }
+                                    _ => None,
+                                };
+                                if let Some((new_kind, new_key)) = rewritten_frame
+                                    && let Some(new_row) = environment.constraint(new_key)
+                                    && !clobbers_live_unit(new_row, &inst.clobbers)
+                                {
+                                    let vregs: Vec<VirtualRegisterId> =
+                                        if new_row.operands.len() == 2 {
+                                            let scratch = alloc_scratch(inst.id, 1);
+                                            vec![val_or_dst, scratch]
+                                        } else {
+                                            vec![val_or_dst]
+                                        };
+                                    inst.kind = new_kind;
+                                    inst.constraint = new_key;
+                                    inst.operands = make_operands(new_row, &vregs);
+                                    inst.implicit_uses = new_row.implicit_uses.clone();
+                                    inst.implicit_defs = new_row.implicit_defs.clone();
+                                    inst.clobbers = new_row.clobbers.clone();
+                                    pass_changed = true;
+                                }
                             }
                         }
                     }
@@ -915,12 +966,19 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
 
                 // Record new local definitions.
                 match inst.kind {
-                    SelectedInstructionKind::FrameAddress {
-                        slot: FrameStorageSlotId::Local(local),
-                        byte_offset,
-                    } if inst.operands.len() == 1 => {
+                    SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                        if inst.operands.len() == 1
+                            && match slot {
+                                FrameStorageSlotId::Local(_) => true,
+                                FrameStorageSlotId::Incoming { .. } => byte_offset == 0,
+                                FrameStorageSlotId::Outgoing(out) => protected_foreign_sites
+                                    .binary_search(&out.invocation_site)
+                                    .is_err(),
+                                FrameStorageSlotId::ActivationBase => false,
+                            } =>
+                    {
                         local_frame_addr
-                            .insert(inst.operands[0].virtual_register, (local, byte_offset));
+                            .insert(inst.operands[0].virtual_register, (slot, byte_offset));
                     }
                     SelectedInstructionKind::AddressOffset { byte_offset }
                         if inst.operands.len() == 2 =>

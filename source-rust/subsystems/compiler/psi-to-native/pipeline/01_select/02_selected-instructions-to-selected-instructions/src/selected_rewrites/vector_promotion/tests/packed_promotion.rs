@@ -2929,3 +2929,324 @@ fn promotes_packed_movemask_and_fuses_single_use_or_chains_while_keeping_multi_u
         );
     }
 }
+
+#[test]
+fn folds_incoming_loads_and_non_foreign_outgoing_slots_while_protecting_incoming_stores_and_foreign_calls()
+ {
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let fa_key = keys.frame_address.unwrap();
+        let ao_key = keys.address_offset.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let ret_key = keys.return_unit;
+
+        let fa_row = env.constraint(fa_key).unwrap();
+        let ao_row = env.constraint(ao_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let gpr = fa_row.operands[0].class;
+
+        let v_val = VirtualRegisterId(0);
+        let v_in_addr = VirtualRegisterId(1);
+        let v_in_loaded = VirtualRegisterId(2);
+        let v_out_addr = VirtualRegisterId(3);
+        let v_out_off = VirtualRegisterId(4);
+        let v_foreign_addr = VirtualRegisterId(5);
+        let v_in_store_addr = VirtualRegisterId(6);
+
+        let vreg = |id: VirtualRegisterId, origin: VirtualRegisterOrigin| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+
+        let incoming_slot = FrameStorageSlotId::Incoming {
+            parameter_index: 8,
+            abi_stack_byte_offset: 16,
+        };
+        let internal_site = semantic_vocabulary::InvocationSite::Operation(
+            semantic_vocabulary::OperationId::new(1).unwrap(),
+        );
+        let foreign_op = semantic_vocabulary::OperationId::new(2).unwrap();
+        let foreign_site = semantic_vocabulary::InvocationSite::Operation(foreign_op);
+
+        let internal_out = selected_instructions::OutgoingArgumentSlotId {
+            invocation_site: internal_site,
+            argument_index: 0,
+            role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+        };
+        let foreign_out = selected_instructions::OutgoingArgumentSlotId {
+            invocation_site: foreign_site,
+            argument_index: 0,
+            role: selected_instructions::OutgoingArgumentSlotRole::Argument,
+        };
+
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         key: register_model::RegisterConstraintKey,
+                         row: &RegisterInstructionConstraint,
+                         regs: &[VirtualRegisterId],
+                         provenance: SelectedInstructionProvenance| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands: regs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &r)| op_from(row, i, r))
+                    .collect(),
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance,
+            }
+        };
+
+        let foreign_prov = SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![foreign_op],
+                ..Default::default()
+            },
+        );
+
+        let vregs = vec![
+            vreg(
+                v_val,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            vreg(
+                v_in_addr,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 0,
+                },
+            ),
+            vreg(
+                v_in_loaded,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 0,
+                },
+            ),
+            vreg(
+                v_out_addr,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(3),
+                    operand: 0,
+                },
+            ),
+            vreg(
+                v_out_off,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(4),
+                    operand: 0,
+                },
+            ),
+            vreg(
+                v_foreign_addr,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(6),
+                    operand: 0,
+                },
+            ),
+            vreg(
+                v_in_store_addr,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(8),
+                    operand: 0,
+                },
+            ),
+        ];
+
+        let insts = vec![
+            // Positive 1: Incoming FrameAddress + Load64 -> Load64Frame(Incoming)
+            make_inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: incoming_slot,
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[v_in_addr],
+                SelectedInstructionProvenance::default(),
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                load64_key,
+                load64_row,
+                &[v_in_addr, v_in_loaded],
+                SelectedInstructionProvenance::default(),
+            ),
+            // Positive 2: Non-foreign Outgoing FrameAddress + AddressOffset + Store(8) -> Store64(Outgoing)
+            make_inst(
+                3,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Outgoing(internal_out),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[v_out_addr],
+                SelectedInstructionProvenance::default(),
+            ),
+            make_inst(
+                4,
+                SelectedInstructionKind::AddressOffset { byte_offset: 8 },
+                ao_key,
+                ao_row,
+                &[v_out_addr, v_out_off],
+                SelectedInstructionProvenance::default(),
+            ),
+            make_inst(
+                5,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[v_out_off, v_in_loaded],
+                SelectedInstructionProvenance::default(),
+            ),
+            // Negative 1: Foreign-call Outgoing FrameAddress + Store(8) must NOT fold
+            make_inst(
+                6,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Outgoing(foreign_out),
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[v_foreign_addr],
+                foreign_prov.clone(),
+            ),
+            make_inst(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[v_foreign_addr, v_val],
+                foreign_prov.clone(),
+            ),
+            // Anchor a NormalizedForeignCall on `foreign_op` so `protected_foreign_ops` guards it.
+            SelectedInstruction {
+                id: SelectedInstructionId(10),
+                kind: SelectedInstructionKind::NormalizedForeignCall {
+                    boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                    ordinal: 0,
+                },
+                constraint: ret_key,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: foreign_prov,
+            },
+            // Negative 2: Incoming FrameAddress + Store(8) must NEVER fold to Store64(Incoming)
+            make_inst(
+                8,
+                SelectedInstructionKind::FrameAddress {
+                    slot: incoming_slot,
+                    byte_offset: 0,
+                },
+                fa_key,
+                fa_row,
+                &[v_in_store_addr],
+                SelectedInstructionProvenance::default(),
+            ),
+            make_inst(
+                9,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[v_in_store_addr, v_val],
+                SelectedInstructionProvenance::default(),
+            ),
+        ];
+
+        let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(11), ret_key);
+        Arc::make_mut(&mut func.contracts).outgoing_arguments = vec![
+            selected_instructions::SelectedOutgoingArgumentSlot {
+                id: internal_out,
+                byte_size: 16,
+                alignment: 8,
+                abi_stack_byte_offset: 0,
+            },
+            selected_instructions::SelectedOutgoingArgumentSlot {
+                id: foreign_out,
+                byte_size: 16,
+                alignment: 8,
+                abi_stack_byte_offset: 16,
+            },
+        ];
+
+        let multi_def =
+            crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(
+                &func,
+            );
+        assert!(
+            crate::selected_rewrites::vector_promotion::address_mode_fold::fold_load_store_addressing_modes_with_policy(
+                &mut func,
+                &env,
+                &keys,
+                gpr,
+                &multi_def,
+                true,
+            ),
+            "expected incoming/outgoing folds on {target:?}"
+        );
+
+        let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        assert!(
+            kinds.contains(&SelectedInstructionKind::Load64Frame {
+                slot: incoming_slot,
+                byte_offset: 8,
+            }),
+            "expected Load64Frame(Incoming) on {target:?}, got {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Outgoing(internal_out),
+                byte_offset: 8,
+            }),
+            "expected Store64(Outgoing(internal_out)) on {target:?}, got {kinds:?}"
+        );
+        assert!(
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Outgoing(out),
+                    ..
+                } if *out == foreign_out
+            )),
+            "foreign-call outgoing slot must not fold on {target:?}, got {kinds:?}"
+        );
+        assert!(
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Incoming { .. },
+                    ..
+                }
+            )),
+            "incoming slot store must never fold on {target:?}, got {kinds:?}"
+        );
+    }
+}
