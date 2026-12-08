@@ -41,8 +41,10 @@ digests natively in Rust, and validates the dashboard JSON):
 mbx build --release -p omega
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run
 
-# Run suite/v1 (--mode build), runtime/v1, or both in one command
+# Run suite/v1 (--mode build), real-app compiler suite (apps), runtime/v1, or all
 mbx xtask bench suite --mode build --runs 3
+mbx xtask bench apps --list
+mbx xtask bench apps --mode build --runs 3
 mbx xtask bench runtime --runs 5
 mbx xtask bench all --data-file wiki/benchmarks/data/<host>.json --build-wall-s <sec>
 

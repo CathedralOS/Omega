@@ -1,0 +1,688 @@
+//! Real-application compiler throughput benchmark runner (`xtask bench apps`).
+//!
+//! Benchmarks real, multi-package Omega applications registered in
+//! `tools/bench/apps.json` (`omega_self_host`, `omega_prism`, `squalr`) so
+//! compiler-stage performance is measured on realistic program shapes rather
+//! than small synthetic samples dominated by fixed startup overhead.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+use serde_json::Value;
+
+#[derive(Debug, Clone)]
+pub(super) struct AppEntry {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub source: AppSource,
+    pub manifest: String,
+    pub private: bool,
+    pub posix_only: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum AppSource {
+    InTree,
+    Git {
+        repo: String,
+        https_repo: Option<String>,
+        revision: String,
+        sibling_dir: Option<String>,
+    },
+}
+
+pub(super) struct AppsRunOptions<'a> {
+    pub omega: &'a Path,
+    pub out_dir: &'a Path,
+    pub out_file: Option<&'a str>,
+    pub mode: &'a str,
+    pub runs: u64,
+    pub warmup: Option<u64>,
+    pub stage_runs: Option<u64>,
+    pub only: Option<&'a str>,
+    pub target: Option<&'a str>,
+    pub list_only: bool,
+    pub use_local_head: bool,
+    pub app_dirs: &'a BTreeMap<String, PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+struct StageSample {
+    scope: String,
+    stage: String,
+    elapsed_us: u64,
+    measurements: u64,
+    input_units: Option<u64>,
+    input_kind: String,
+    output_units: Option<u64>,
+    output_kind: String,
+}
+
+#[derive(Debug, Default, Clone)]
+struct WorkCounters {
+    kernel_verifications: u64,
+    join_prepares: u64,
+    join_plan_discards: u64,
+    result_summary_evals: u64,
+    compile_time_judgments: u64,
+    lowered_machines: u64,
+}
+
+enum ResolvedApp {
+    Ready(PathBuf),
+    Skipped(String),
+}
+
+pub(super) fn load_apps_manifest(root: &Path) -> Result<Vec<AppEntry>, String> {
+    let manifest_path = root.join("tools/bench/apps.json");
+    let raw = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+    parse_apps_manifest(&raw)
+}
+
+pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
+    let doc: Value = serde_json::from_str(raw).map_err(|e| format!("parse apps.json: {e}"))?;
+    let schema = doc
+        .get("schema")
+        .and_then(Value::as_str)
+        .ok_or("apps.json missing `schema`")?;
+    if schema != "omega-bench-apps/1" {
+        return Err(format!(
+            "unsupported apps.json schema `{schema}` (expected `omega-bench-apps/1`)"
+        ));
+    }
+    let apps = doc
+        .get("apps")
+        .and_then(Value::as_array)
+        .ok_or("apps.json missing `apps` array")?;
+    let mut entries = Vec::with_capacity(apps.len());
+    for (idx, item) in apps.iter().enumerate() {
+        let req_str = |key: &str| -> Result<String, String> {
+            item.get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("apps[{idx}] missing string `{key}`"))
+        };
+        let id = req_str("id")?;
+        let name = req_str("name")?;
+        let summary = req_str("summary")?;
+        let manifest = req_str("manifest")?;
+        let private = item.get("private").and_then(Value::as_bool).unwrap_or(false);
+        let posix_only = item
+            .get("posix_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let source = match req_str("source")?.as_str() {
+            "in_tree" => AppSource::InTree,
+            "git" => AppSource::Git {
+                repo: req_str("repo")?,
+                https_repo: item
+                    .get("https_repo")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                revision: req_str("revision")?,
+                sibling_dir: item
+                    .get("sibling_dir")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            },
+            other => {
+                return Err(format!(
+                    "apps[{idx}] ({id}) has unknown source `{other}` (expected `in_tree` or `git`)"
+                ));
+            }
+        };
+        entries.push(AppEntry {
+            id,
+            name,
+            summary,
+            source,
+            manifest,
+            private,
+            posix_only,
+        });
+    }
+    Ok(entries)
+}
+
+pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf, String> {
+    let entries = load_apps_manifest(root)?;
+    if opts.list_only {
+        println!("Registered real-app compiler benchmarks (tools/bench/apps.json):");
+        for entry in &entries {
+            let loc = match &entry.source {
+                AppSource::InTree => "in-tree".to_owned(),
+                AppSource::Git { repo, revision, .. } => {
+                    let short = &revision[..revision.len().min(11)];
+                    format!("{repo} @ {short}")
+                }
+            };
+            let priv_tag = if entry.private { " [private]" } else { "" };
+            println!("  {:<18} {}{}", entry.id, entry.summary, priv_tag);
+            println!("                     manifest: {} ({loc})", entry.manifest);
+        }
+        return Ok(opts.out_dir.to_path_buf());
+    }
+
+    let selected: Vec<&AppEntry> = match opts.only {
+        Some(filter) => {
+            let found: Vec<&AppEntry> = entries.iter().filter(|e| e.id == filter).collect();
+            if found.is_empty() {
+                let names: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+                return Err(format!(
+                    "unknown app `{filter}` (expected one of: {})",
+                    names.join(", ")
+                ));
+            }
+            found
+        }
+        None => entries.iter().collect(),
+    };
+
+    fs::create_dir_all(opts.out_dir)
+        .map_err(|e| format!("create output dir {}: {e}", opts.out_dir.display()))?;
+    let out_dir_abs = opts
+        .out_dir
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", opts.out_dir.display()))?;
+    let tsv_name = opts
+        .out_file
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("apps_{}.tsv", opts.mode));
+    let tsv_path = out_dir_abs.join(&tsv_name);
+
+    let warmup = opts.warmup.unwrap_or(if opts.runs >= 2 { 1 } else { 0 });
+    let stage_runs = opts.stage_runs.unwrap_or_else(|| opts.runs.min(3));
+
+    let mut tsv_lines = vec![
+        "# omega-bench-results/1".to_owned(),
+        format!(
+            "# suite=apps/1\tmode={}\truns={}\twarmup={}\tstage_runs={}",
+            opts.mode, opts.runs, warmup, stage_runs
+        ),
+    ];
+
+    println!(
+        "=== Real-App Compiler Benchmarks (mode={}, runs={}, warmup={}, stage_runs={}) ===",
+        opts.mode, opts.runs, warmup, stage_runs
+    );
+
+    let mut failures = Vec::new();
+    for entry in selected {
+        if entry.posix_only && cfg!(windows) {
+            println!("  [SKIP] {} — POSIX-only manifest on Windows host", entry.id);
+            continue;
+        }
+        let app_root = match resolve_app_root(root, entry, opts.app_dirs, opts.use_local_head)? {
+            ResolvedApp::Ready(path) => path,
+            ResolvedApp::Skipped(reason) => {
+                println!("  [SKIP] {} — {reason}", entry.id);
+                continue;
+            }
+        };
+        let manifest_path = app_root.join(&entry.manifest);
+        if !manifest_path.is_file() {
+            return Err(format!(
+                "app `{}` manifest not found at {}",
+                entry.id,
+                manifest_path.display()
+            ));
+        }
+
+        println!("\n--- {} ({}) ---", entry.name, entry.id);
+        println!("  manifest: {}", manifest_path.display());
+
+        let scratch_root = out_dir_abs.join(format!("app_scratch_{}", entry.id));
+
+        // Warmup runs (discarded)
+        for w in 0..warmup {
+            let build_dir = scratch_root.join(format!("warmup_{w}"));
+            if let Err(err) = run_omega_once(
+                root,
+                opts.omega,
+                opts.mode,
+                opts.target,
+                &manifest_path,
+                &build_dir,
+                false,
+            ) {
+                eprintln!("  [FAIL] {} warmup failed: {err}", entry.id);
+                failures.push(entry.id.clone());
+                break;
+            }
+        }
+        if failures.last().is_some_and(|id| id == &entry.id) {
+            continue;
+        }
+
+        // Pass 1: uninstrumented wall times
+        let mut wall_ns_samples = Vec::with_capacity(opts.runs as usize);
+        let mut failed = false;
+        for r in 0..opts.runs {
+            let build_dir = scratch_root.join(format!("run_{r}"));
+            match run_omega_once(
+                root,
+                opts.omega,
+                opts.mode,
+                opts.target,
+                &manifest_path,
+                &build_dir,
+                false,
+            ) {
+                Ok((wall_ns, _)) => wall_ns_samples.push(wall_ns),
+                Err(err) => {
+                    eprintln!("  [FAIL] {} run {r} failed: {err}", entry.id);
+                    failures.push(entry.id.clone());
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if failed {
+            continue;
+        }
+
+        // Pass 2: instrumented --timings-tsv runs
+        let mut stage_runs_samples: Vec<(Vec<StageSample>, WorkCounters)> =
+            Vec::with_capacity(stage_runs as usize);
+        for s in 0..stage_runs {
+            let build_dir = scratch_root.join(format!("stage_{s}"));
+            match run_omega_once(
+                root,
+                opts.omega,
+                opts.mode,
+                opts.target,
+                &manifest_path,
+                &build_dir,
+                true,
+            ) {
+                Ok((_, stderr)) => {
+                    let parsed = parse_timings_stderr(&stderr);
+                    stage_runs_samples.push(parsed);
+                }
+                Err(err) => {
+                    eprintln!("  [FAIL] {} stage run {s} failed: {err}", entry.id);
+                    failures.push(entry.id.clone());
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&scratch_root);
+        if failed {
+            continue;
+        }
+
+        wall_ns_samples.sort_unstable();
+        let wall_min = wall_ns_samples[0];
+        let wall_max = *wall_ns_samples.last().unwrap();
+        let wall_med = wall_ns_samples[wall_ns_samples.len() / 2];
+        let spread_pct = if wall_med > 0 {
+            ((wall_max - wall_min) as f64 / wall_med as f64) * 100.0
+        } else {
+            0.0
+        };
+        println!(
+            "  wall: median={:.1} ms  min={:.1} ms  max={:.1} ms  spread={:.1}%",
+            wall_med as f64 / 1e6,
+            wall_min as f64 / 1e6,
+            wall_max as f64 / 1e6,
+            spread_pct
+        );
+
+        let (median_stages, counters) = aggregate_stage_medians(&stage_runs_samples);
+        tsv_lines.push(format!(
+            "W\t{}\tPASS\t{wall_med}\t0\t0\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{stage_runs}\t{wall_min}\t{wall_max}",
+            entry.id,
+            counters.kernel_verifications,
+            counters.join_prepares,
+            counters.join_plan_discards,
+            counters.result_summary_evals,
+            counters.compile_time_judgments,
+            counters.lowered_machines,
+            opts.runs,
+        ));
+
+        println!(
+            "  {:<12} {:<36} {:>9} {:>14} {:>14}",
+            "scope", "stage", "wall_ms", "input_work", "rate"
+        );
+        for st in &median_stages {
+            let ms = st.elapsed_us as f64 / 1000.0;
+            let input_col = match st.input_units {
+                Some(u) if !st.input_kind.is_empty() => format!("{u} {}", st.input_kind),
+                Some(u) => format!("{u}"),
+                None => "-".to_owned(),
+            };
+            let rate_col = match st.input_units {
+                Some(u) if st.elapsed_us > 0 => {
+                    let rate = (u as f64) / (st.elapsed_us as f64 / 1e6);
+                    if rate >= 1_000_000.0 {
+                        format!("{:.2}M {}/s", rate / 1e6, st.input_kind)
+                    } else if rate >= 1_000.0 {
+                        format!("{:.1}k {}/s", rate / 1e3, st.input_kind)
+                    } else {
+                        format!("{:.1} {}/s", rate, st.input_kind)
+                    }
+                }
+                _ => "-".to_owned(),
+            };
+            println!(
+                "  {:<12} {:<36} {:>8.1}ms {:>14} {:>14}",
+                st.scope, st.stage, ms, input_col, rate_col
+            );
+            tsv_lines.push(format!(
+                "S\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                entry.id,
+                st.scope,
+                st.stage,
+                st.elapsed_us,
+                st.measurements,
+                st.input_units.map(|u| u.to_string()).unwrap_or_default(),
+                st.input_kind,
+                st.output_units.map(|u| u.to_string()).unwrap_or_default(),
+                st.output_kind,
+            ));
+        }
+    }
+
+    fs::write(&tsv_path, tsv_lines.join("\n") + "\n")
+        .map_err(|e| format!("write {}: {e}", tsv_path.display()))?;
+    println!("\nWrote real-app benchmark TSV to {}", tsv_path.display());
+
+    if !failures.is_empty() {
+        return Err(format!("failed app benchmark(s): {}", failures.join(", ")));
+    }
+    Ok(tsv_path)
+}
+
+fn resolve_app_root(
+    root: &Path,
+    entry: &AppEntry,
+    overrides: &BTreeMap<String, PathBuf>,
+    use_local_head: bool,
+) -> Result<ResolvedApp, String> {
+    if let Some(explicit) = overrides.get(&entry.id) {
+        let resolved = if explicit.is_absolute() {
+            explicit.clone()
+        } else {
+            root.join(explicit)
+        };
+        if !resolved.is_dir() {
+            return Err(format!(
+                "--app-dir {}={} does not exist",
+                entry.id,
+                resolved.display()
+            ));
+        }
+        return Ok(ResolvedApp::Ready(resolved));
+    }
+
+    match &entry.source {
+        AppSource::InTree => Ok(ResolvedApp::Ready(root.to_path_buf())),
+        AppSource::Git {
+            repo,
+            https_repo,
+            revision,
+            sibling_dir,
+        } => {
+            let sibling_path = sibling_dir
+                .as_deref()
+                .map(|rel| root.join(rel))
+                .filter(|p| p.is_dir());
+            if use_local_head && let Some(ref sibling) = sibling_path {
+                return Ok(ResolvedApp::Ready(sibling.clone()));
+            }
+            let cache_dir = root.join(".agents/bench-apps").join(&entry.id);
+            match ensure_git_checkout(
+                &cache_dir,
+                repo,
+                https_repo.as_deref(),
+                revision,
+                sibling_path.as_deref(),
+            ) {
+                Ok(()) => Ok(ResolvedApp::Ready(cache_dir)),
+                Err(err) if entry.private => Ok(ResolvedApp::Skipped(format!(
+                    "private repo unavailable ({err})"
+                ))),
+                Err(err) => Err(format!("fetch `{}`: {err}", entry.id)),
+            }
+        }
+    }
+}
+
+fn ensure_git_checkout(
+    cache_dir: &Path,
+    repo: &str,
+    https_repo: Option<&str>,
+    revision: &str,
+    sibling_ref: Option<&Path>,
+) -> Result<(), String> {
+    if let Some(parent) = cache_dir.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    if !cache_dir.join(".git").exists() {
+        let urls: Vec<&str> = std::iter::once(repo).chain(https_repo).collect();
+        let mut last_err = String::new();
+        let mut cloned = false;
+        for url in urls {
+            let mut cmd = Command::new("git");
+            cmd.stdin(Stdio::null()).arg("clone").arg("--no-checkout");
+            if let Some(ref_dir) = sibling_ref {
+                cmd.arg("--reference-if-able").arg(ref_dir);
+            }
+            cmd.arg(url).arg(cache_dir);
+            let output = cmd.output().map_err(|e| format!("spawn git clone: {e}"))?;
+            if output.status.success() {
+                cloned = true;
+                break;
+            }
+            last_err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let _ = fs::remove_dir_all(cache_dir);
+        }
+        if !cloned {
+            return Err(last_err);
+        }
+    }
+
+    // Check if revision is already present locally; fetch if not.
+    let have_rev = Command::new("git")
+        .current_dir(cache_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .args(["cat-file", "-e", &format!("{revision}^{{commit}}")])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !have_rev {
+        let fetch = Command::new("git")
+            .current_dir(cache_dir)
+            .stdin(Stdio::null())
+            .args(["fetch", "--depth", "1", "origin", revision])
+            .output()
+            .map_err(|e| format!("spawn git fetch: {e}"))?;
+        if !fetch.status.success() {
+            // Fall back to full fetch when server doesn't allow shallow SHA fetch.
+            let fetch2 = Command::new("git")
+                .current_dir(cache_dir)
+                .stdin(Stdio::null())
+                .args(["fetch", "origin"])
+                .output()
+                .map_err(|e| format!("spawn git fetch origin: {e}"))?;
+            if !fetch2.status.success() {
+                return Err(String::from_utf8_lossy(&fetch2.stderr).trim().to_owned());
+            }
+        }
+    }
+
+    let checkout = Command::new("git")
+        .current_dir(cache_dir)
+        .stdin(Stdio::null())
+        .args(["checkout", "--force", "--detach", revision])
+        .output()
+        .map_err(|e| format!("spawn git checkout: {e}"))?;
+    if !checkout.status.success() {
+        return Err(String::from_utf8_lossy(&checkout.stderr).trim().to_owned());
+    }
+    Ok(())
+}
+
+fn run_omega_once(
+    root: &Path,
+    omega: &Path,
+    mode: &str,
+    target: Option<&str>,
+    manifest: &Path,
+    build_dir: &Path,
+    timings_tsv: bool,
+) -> Result<(u64, String), String> {
+    if build_dir.exists() {
+        let _ = fs::remove_dir_all(build_dir);
+    }
+    let mut cmd = Command::new(omega);
+    cmd.current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .stdin(Stdio::null());
+    if mode == "check" {
+        cmd.arg("--check");
+    } else {
+        cmd.arg(mode);
+    }
+    if timings_tsv {
+        cmd.arg("--timings-tsv");
+    }
+    if mode == "build" {
+        cmd.arg("--build-dir").arg(build_dir);
+    }
+    if let Some(t) = target {
+        cmd.arg("--target").arg(t);
+    }
+    cmd.arg(manifest);
+
+    let start = Instant::now();
+    let output = cmd.output().map_err(|e| format!("spawn omega: {e}"))?;
+    let wall_ns = start.elapsed().as_nanos() as u64;
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if !output.status.success() {
+        let excerpt: String = stderr.lines().take(12).collect::<Vec<_>>().join("\n");
+        return Err(format!("exit {}\n{excerpt}", output.status));
+    }
+    Ok((wall_ns, stderr))
+}
+
+fn parse_timings_stderr(stderr: &str) -> (Vec<StageSample>, WorkCounters) {
+    let mut stages = Vec::new();
+    let mut counters = WorkCounters::default();
+    let mut in_stages = false;
+    let mut in_counters = false;
+
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed == "# omega-timings-tsv/1" {
+            in_stages = true;
+            in_counters = false;
+            continue;
+        }
+        if trimmed == "# omega-timings-counters/1" {
+            in_stages = false;
+            in_counters = true;
+            continue;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('\t').collect();
+        if in_stages && cols.len() >= 4 {
+            if cols[0] == "scope" {
+                continue;
+            }
+            let Ok(elapsed_us) = cols[2].parse::<u64>() else {
+                continue;
+            };
+            let measurements = cols[3].parse::<u64>().unwrap_or(1);
+            let input_units = cols.get(4).and_then(|s| s.parse::<u64>().ok());
+            let input_kind = cols.get(5).copied().unwrap_or("").to_owned();
+            let output_units = cols.get(6).and_then(|s| s.parse::<u64>().ok());
+            let output_kind = cols.get(7).copied().unwrap_or("").to_owned();
+            stages.push(StageSample {
+                scope: cols[0].to_owned(),
+                stage: cols[1].to_owned(),
+                elapsed_us,
+                measurements,
+                input_units,
+                input_kind,
+                output_units,
+                output_kind,
+            });
+        } else if in_counters && cols.len() >= 2 {
+            let val = cols[1].parse::<u64>().unwrap_or(0);
+            match cols[0] {
+                "kernel_verifications" => counters.kernel_verifications = val,
+                "join_prepares" => counters.join_prepares = val,
+                "join_plan_discards" => counters.join_plan_discards = val,
+                "result_summary_evals" => counters.result_summary_evals = val,
+                "compile_time_judgments" => counters.compile_time_judgments = val,
+                "lowered_machines" => counters.lowered_machines = val,
+                _ => {}
+            }
+        }
+    }
+    (stages, counters)
+}
+
+fn aggregate_stage_medians(
+    runs: &[(Vec<StageSample>, WorkCounters)],
+) -> (Vec<StageSample>, WorkCounters) {
+    let Some((first_stages, first_counters)) = runs.first() else {
+        return (Vec::new(), WorkCounters::default());
+    };
+    let mut out = Vec::with_capacity(first_stages.len());
+    for (idx, base) in first_stages.iter().enumerate() {
+        let mut us_vals: Vec<u64> = runs
+            .iter()
+            .filter_map(|(stages, _)| stages.get(idx).map(|s| s.elapsed_us))
+            .collect();
+        us_vals.sort_unstable();
+        let med_us = us_vals.get(us_vals.len() / 2).copied().unwrap_or(base.elapsed_us);
+        let mut sample = base.clone();
+        sample.elapsed_us = med_us;
+        out.push(sample);
+    }
+    (out, first_counters.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_manifest_parses_checked_in_schema() {
+        let root = crate::repo_root().expect("repo root");
+        let entries = load_apps_manifest(&root).expect("load tools/bench/apps.json");
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, vec!["omega_self_host", "omega_prism", "squalr"]);
+    }
+
+    #[test]
+    fn parse_timings_stderr_extracts_stages_and_counters() {
+        let stderr = "\
+# omega-timings-tsv/1
+scope\tstage\telapsed_us\tmeasurements\tinput_units\tinput_kind\toutput_units\toutput_kind
+psi\t00_lex\t1200\t1\t50000\tbytes\t9000\ttokens
+native\t03_allocate\t45000\t1\t12000\tinsns\t12000\tinsns
+# omega-timings-counters/1
+lowered_machines\t42
+";
+        let (stages, counters) = parse_timings_stderr(stderr);
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0].stage, "00_lex");
+        assert_eq!(stages[0].input_units, Some(50000));
+        assert_eq!(stages[1].elapsed_us, 45000);
+        assert_eq!(counters.lowered_machines, 42);
+    }
+}

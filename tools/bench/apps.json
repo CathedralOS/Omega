@@ -1,0 +1,40 @@
+{
+  "schema": "omega-bench-apps/1",
+  "apps": [
+    {
+      "id": "omega_self_host",
+      "name": "Omega Self-Host",
+      "summary": "Full Omega-written compiler application (source/application/build.omg)",
+      "source": "in_tree",
+      "manifest": "source/application/build.omg",
+      "private": false,
+      "posix_only": false
+    },
+    {
+      "id": "omega_prism",
+      "name": "Omega-Prism CLI",
+      "summary": "40+ media codec, DSP, and container packages (cli/build.omg)",
+      "source": "git",
+      "repo": "git@github.com:CathedralOS/omega-prism.git",
+      "https_repo": "https://github.com/CathedralOS/omega-prism.git",
+      "revision": "0575f396f99b576c9d169918ebe3dd914c9d221c",
+      "sibling_dir": "../omega-prism",
+      "manifest": "cli/build.omg",
+      "private": true,
+      "posix_only": false
+    },
+    {
+      "id": "squalr",
+      "name": "Squalr-Omega Scanning",
+      "summary": "Verified memory scanner engine (squalr-engine-scanning/build.omg)",
+      "source": "git",
+      "repo": "https://github.com/CathedralOS/Squalr-Omega.git",
+      "https_repo": "https://github.com/CathedralOS/Squalr-Omega.git",
+      "revision": "aea4ce07112749ef154ac45c29be17e99deb725e",
+      "sibling_dir": "../Squalr-Omega",
+      "manifest": "squalr-engine-scanning/build.omg",
+      "private": false,
+      "posix_only": false
+    }
+  ]
+}
