@@ -29,6 +29,5 @@
 5575 source/subsystems/compiler/foundation/program.omg
 7488 source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg
 3861 source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg
-11375 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg
 3638 source/subsystems/compiler/source-to-psi/representations/mono.omg
 6761 source/subsystems/interpreter/psi_wire.omg
