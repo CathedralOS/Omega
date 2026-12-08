@@ -93,10 +93,10 @@ pub(super) fn check_affine(
     // first deciding refusal and the noted machines are those one pass meets.
     let plans = plan_affine_machines(analyses, &reference_ends);
     for (machine, planned) in plans {
-        let plan = match planned {
-            Some(Ok((plan, received))) => {
-                claims.push((machine, received));
-                plan
+        let (unavailable, borrowed_header_ends) = match planned {
+            Some(Ok(verified)) => {
+                claims.push((machine, verified.claims));
+                (verified.unavailable, verified.borrowed_header_ends)
             }
             Some(Err(AffineRefusal::Unsupported(refused))) => {
                 unsupported.note(machine, refused);
@@ -125,10 +125,10 @@ pub(super) fn check_affine(
                 "affine machine has no source correspondence",
             ))
         })?;
-        if plan.unavailable.is_empty() && !plan.borrowed_header_ends.is_empty() {
-            verified_borrow_ends.push((machine, plan.borrowed_header_ends));
+        if unavailable.is_empty() && !borrowed_header_ends.is_empty() {
+            verified_borrow_ends.push((machine, borrowed_header_ends));
         }
-        for unavailable in plan.unavailable {
+        for unavailable in unavailable {
             let at = match unavailable.site {
                 terminal_semantics::plain_affine::Site::Operation(operation) => {
                     Construct::Operation(operation)
@@ -199,6 +199,16 @@ impl AffineRefusal {
     }
 }
 
+/// Compact per-machine output retained across `plan_affine_machines`.
+/// Drops the rest of `plain_affine::Plan` (`cleanup`, `stores`, `reference_ends`,
+/// root sets, `graphed_machines`, and `claims` wrapper) on the worker thread
+/// before collecting across the module.
+struct VerifiedMachineAffine {
+    unavailable: Vec<terminal_semantics::plain_affine::Unavailable>,
+    borrowed_header_ends: Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
+    claims: crate::minted::ReceivedClaims,
+}
+
 /// The affine plan of every machine of the bundle's module, in machine
 /// order. Each plan reads only the shared analyses and that machine's
 /// reference-end candidates, so the machines are planned on the invocation's
@@ -210,15 +220,7 @@ fn plan_affine_machines(
     reference_ends: &arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
 ) -> Vec<(
     MachineId,
-    Option<
-        Result<
-            (
-                terminal_semantics::plain_affine::Plan,
-                crate::minted::ReceivedClaims,
-            ),
-            AffineRefusal,
-        >,
-    >,
+    Option<Result<VerifiedMachineAffine, AffineRefusal>>,
 )> {
     let plan = |machine: MachineId| affine_plan(analyses, machine, reference_ends.get(machine));
     let machines = &analyses.module().machines;
@@ -263,13 +265,7 @@ fn affine_plan(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: MachineId,
     candidates: Option<&terminal_semantics::reference_ends::Candidates>,
-) -> Result<
-    (
-        terminal_semantics::plain_affine::Plan,
-        crate::minted::ReceivedClaims,
-    ),
-    AffineRefusal,
-> {
+) -> Result<VerifiedMachineAffine, AffineRefusal> {
     let candidates = candidates.ok_or_else(|| {
         AffineRefusal::Decided(Err(refusal(
             RefusalReason::ForeignIdentity,
@@ -297,8 +293,12 @@ fn affine_plan(
     let (plan, received) = walks
         .verify_with_claims()
         .map_err(|error| AffineRefusal::of(crate::minted::affine_refusal(machine, error)))?;
-    let received = received.map_err(|error| crate::minted::affine_refusal(machine, error));
-    Ok((plan, received))
+    let claims = received.map_err(|error| crate::minted::affine_refusal(machine, error));
+    Ok(VerifiedMachineAffine {
+        unavailable: plan.unavailable,
+        borrowed_header_ends: plan.borrowed_header_ends,
+        claims,
+    })
 }
 
 #[cfg(test)]

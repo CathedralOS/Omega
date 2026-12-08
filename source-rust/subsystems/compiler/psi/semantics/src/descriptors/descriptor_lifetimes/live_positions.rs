@@ -8,11 +8,30 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const SMALL_LOC_LINEAR_LIMIT: usize = 8;
 
+const OCC_EMPTY_KEY: u64 = u64::MAX;
+const OCC_INITIAL_CAPACITY: usize = 64;
+const SCRATCH_RETENTION_LIMIT: usize = 16_384;
+
+#[inline]
+fn occ_key(pos_idx: u32, loc_idx: u32) -> u64 {
+    ((loc_idx as u64) << 32) | (pos_idx as u64)
+}
+
+#[inline]
+fn occ_hash(key: u64, mask: usize) -> usize {
+    let mixed = key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    ((mixed ^ (mixed >> 32)) as usize) & mask
+}
+
 struct LivePositionsScratch {
     pos_count: usize,
     stamp: u32,
-    occ_stamp: Vec<u32>,
-    occ_id: Vec<u32>,
+    /// Flat open-addressing hash slab mapping `(loc_idx << 32) | pos_idx` to
+    /// dense occurrence IDs (`0..occ_pos.len()`), sizing memory to actual
+    /// visited `(pos, loc)` pairs instead of `|locs| * |positions|`.
+    occ_keys: Vec<u64>,
+    occ_vals: Vec<u32>,
+    occ_count: usize,
     locs: Vec<DescriptorLocation>,
     loc_root_bits: Vec<u64>,
     loc_ids: BTreeMap<DescriptorLocation, u32>,
@@ -36,8 +55,9 @@ impl LivePositionsScratch {
         Self {
             pos_count: 0,
             stamp: 0,
-            occ_stamp: Vec::new(),
-            occ_id: Vec::new(),
+            occ_keys: Vec::new(),
+            occ_vals: Vec::new(),
+            occ_count: 0,
             locs: Vec::new(),
             loc_root_bits: Vec::new(),
             loc_ids: BTreeMap::new(),
@@ -72,22 +92,77 @@ impl LivePositionsScratch {
         self.outputs.clear();
         self.observed.clear();
         self.touched_live_pos.clear();
+        if self.occ_count > 0 {
+            self.occ_keys.fill(OCC_EMPTY_KEY);
+            self.occ_count = 0;
+        }
 
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 || self.pos_count != pos_count {
             self.pos_count = pos_count;
             self.stamp = 1;
-            self.occ_stamp.clear();
-            self.occ_id.clear();
-            if self.occ_stamp.capacity() > 1_048_576 {
-                self.occ_stamp.shrink_to(0);
-                self.occ_id.shrink_to(0);
-            }
             self.live_pos_stamp.clear();
             self.live_pos_stamp.resize(pos_count, 0);
             self.escaped_pos_stamp.clear();
             self.escaped_pos_stamp.resize(pos_count, 0);
         }
+    }
+
+    /// Releases oversized slabs after a large machine finishes so Rayon
+    /// worker threads do not retain multi-megabyte thread-local scratch.
+    fn release_oversized(&mut self) {
+        self.locs.clear();
+        self.loc_root_bits.clear();
+        self.loc_ids.clear();
+        if self.locs.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.locs = Vec::new();
+            self.loc_root_bits = Vec::new();
+        }
+        if self.occ_keys.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.occ_keys = Vec::new();
+            self.occ_vals = Vec::new();
+            self.occ_count = 0;
+        }
+        if self.occ_pos.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.occ_pos = Vec::new();
+            self.occ_loc = Vec::new();
+            self.pred_head = Vec::new();
+            self.pending = Vec::new();
+            self.observations = Vec::new();
+            self.observed = Vec::new();
+        }
+        if self.pred_src.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.pred_src = Vec::new();
+            self.pred_next = Vec::new();
+        }
+        if self.live_pos_stamp.capacity() > SCRATCH_RETENTION_LIMIT {
+            self.pos_count = 0;
+            self.stamp = 0;
+            self.live_pos_stamp = Vec::new();
+            self.escaped_pos_stamp = Vec::new();
+            self.touched_live_pos = Vec::new();
+            self.escaped = Vec::new();
+        }
+    }
+
+    fn grow_occ_table(&mut self, new_cap: usize) {
+        debug_assert!(new_cap.is_power_of_two());
+        let mut new_keys = vec![OCC_EMPTY_KEY; new_cap];
+        let mut new_vals = vec![u32::MAX; new_cap];
+        let mask = new_cap - 1;
+        for (&key, &val) in self.occ_keys.iter().zip(&self.occ_vals) {
+            if key == OCC_EMPTY_KEY {
+                continue;
+            }
+            let mut idx = occ_hash(key, mask);
+            while new_keys[idx] != OCC_EMPTY_KEY {
+                idx = (idx + 1) & mask;
+            }
+            new_keys[idx] = key;
+            new_vals[idx] = val;
+        }
+        self.occ_keys = new_keys;
+        self.occ_vals = new_vals;
     }
 
     fn intern_loc(&mut self, loc: DescriptorLocation) -> u32 {
@@ -116,23 +191,33 @@ impl LivePositionsScratch {
     }
 
     fn intern_occ(&mut self, pos_idx: u32, loc_idx: u32) -> u32 {
-        let slot = loc_idx as usize * self.pos_count + pos_idx as usize;
-        if slot >= self.occ_stamp.len() {
-            let new_len = (loc_idx as usize + 1) * self.pos_count;
-            self.occ_stamp.resize(new_len, 0);
-            self.occ_id.resize(new_len, u32::MAX);
+        let key = occ_key(pos_idx, loc_idx);
+        if self.occ_keys.is_empty() {
+            self.occ_keys = vec![OCC_EMPTY_KEY; OCC_INITIAL_CAPACITY];
+            self.occ_vals = vec![u32::MAX; OCC_INITIAL_CAPACITY];
+        } else if (self.occ_count + 1) * 2 > self.occ_keys.len() {
+            self.grow_occ_table(self.occ_keys.len() * 2);
         }
-        if self.occ_stamp[slot] == self.stamp {
-            return self.occ_id[slot];
+        let mask = self.occ_keys.len() - 1;
+        let mut idx = occ_hash(key, mask);
+        loop {
+            let existing = self.occ_keys[idx];
+            if existing == key {
+                return self.occ_vals[idx];
+            }
+            if existing == OCC_EMPTY_KEY {
+                let id = self.occ_pos.len() as u32;
+                self.occ_keys[idx] = key;
+                self.occ_vals[idx] = id;
+                self.occ_count += 1;
+                self.occ_pos.push(pos_idx);
+                self.occ_loc.push(loc_idx);
+                self.pred_head.push(u32::MAX);
+                self.pending.push(id);
+                return id;
+            }
+            idx = (idx + 1) & mask;
         }
-        let id = self.occ_pos.len() as u32;
-        self.occ_stamp[slot] = self.stamp;
-        self.occ_id[slot] = id;
-        self.occ_pos.push(pos_idx);
-        self.occ_loc.push(loc_idx);
-        self.pred_head.push(u32::MAX);
-        self.pending.push(id);
-        id
     }
 
     fn mark_live(&mut self, pos_idx: u32) {
@@ -255,7 +340,11 @@ pub(super) fn location_live_positions(
     };
     LIVE_POSITIONS_SCRATCH
         .try_with(|cell| match cell.try_borrow_mut() {
-            Ok(mut scratch) => Some(run(&mut scratch)),
+            Ok(mut scratch) => {
+                let demand = run(&mut scratch);
+                scratch.release_oversized();
+                Some(demand)
+            }
             Err(_) => None,
         })
         .ok()

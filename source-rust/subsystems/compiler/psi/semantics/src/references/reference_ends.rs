@@ -569,30 +569,43 @@ fn candidates_with(
 
         // Phase 2: compute local disposal candidates in parallel across all
         // active machines, scheduling the largest bodies first (LPT) so
-        // multi-hundred-block machines overlap across cores.
+        // multi-hundred-block machines overlap across cores. Move each
+        // machine's `PreparedFlow` into its job so its slab drops immediately
+        // once `machine_candidates` completes instead of staying pinned across
+        // the whole module.
         use rayon::prelude::*;
-        let mut active_slots: Vec<usize> = (0..n).filter(|&slot| needs_analysis[slot]).collect();
-        active_slots.sort_unstable_by(|&a, &b| {
+        let mut owned_flows: Vec<Option<Result<PreparedFlow, Error>>> = slot_flows
+            .into_iter()
+            .map(std::sync::OnceLock::into_inner)
+            .collect();
+        let mut active_jobs: Vec<(usize, Option<Result<PreparedFlow, Error>>)> = (0..n)
+            .filter(|&slot| needs_analysis[slot])
+            .map(|slot| (slot, owned_flows[slot].take()))
+            .collect();
+        drop(owned_flows);
+        active_jobs.sort_unstable_by(|&(a, _), &(b, _)| {
             module.machines[b]
                 .blocks
                 .len()
                 .cmp(&module.machines[a].blocks.len())
                 .then_with(|| a.cmp(&b))
         });
-        let computed: Vec<(usize, Result<Candidates, Error>)> = active_slots
+        let computed: Vec<(usize, Result<Candidates, Error>)> = active_jobs
             .into_par_iter()
             .with_max_len(1)
-            .map_init(fresh_analysis, |analysis, slot| {
+            .map_init(fresh_analysis, |analysis, (slot, flow_entry)| {
                 let machine = &module.machines[slot];
-                let res = match slot_flows[slot].get() {
+                let res = match flow_entry {
                     Some(Ok(flow)) => match graph.machine(machine.id) {
                         Some(prepared) => {
-                            analysis.install_prepared_flow(machine.id, std::sync::Arc::clone(flow));
+                            analysis
+                                .install_prepared_flow(machine.id, std::sync::Arc::clone(&flow));
                             let res = machine_candidates(
-                                module, type_index, machine, prepared, flow, analysis,
+                                module, type_index, machine, prepared, &flow, analysis,
                             );
                             analysis.release_storage_snapshots();
                             analysis.clear_prepared_flows();
+                            drop(flow);
                             res
                         }
                         None => Err(Error {
@@ -604,13 +617,7 @@ fn candidates_with(
                                 .into(),
                         }),
                     },
-                    Some(Err(err)) => Err(Error {
-                        machine: err.machine,
-                        operation: err.operation,
-                        edge: err.edge,
-                        block: err.block,
-                        detail: err.detail.clone(),
-                    }),
+                    Some(Err(err)) => Err(err),
                     None => Ok(Candidates::new()),
                 };
                 (slot, res)

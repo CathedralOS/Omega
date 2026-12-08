@@ -348,14 +348,35 @@ impl TransportScratch {
             self.established.clear();
             self.established_stamp.clear();
             self.in_worklist.clear();
-            if self.established.capacity() > 65_536 {
-                self.established.shrink_to(0);
-                self.established_stamp.shrink_to(0);
-                self.in_worklist.shrink_to(0);
+            if self.established.capacity() > 16_384 {
+                self.established = Vec::new();
+                self.established_stamp = Vec::new();
+                self.in_worklist = Vec::new();
             }
             self.established.resize(pos_count, LocSet::EMPTY);
             self.established_stamp.resize(pos_count, 0);
             self.in_worklist.resize(pos_count, false);
+        }
+    }
+
+    fn release_oversized(&mut self) {
+        self.locs.clear();
+        self.loc_root_bits.clear();
+        self.loc_ids.clear();
+        self.candidates.clear();
+        if self.locs.capacity() > 16_384 {
+            self.locs = Vec::new();
+            self.loc_root_bits = Vec::new();
+        }
+        if self.established.capacity() > 16_384 {
+            self.pos_count = 0;
+            self.stamp = 0;
+            self.established = Vec::new();
+            self.established_stamp = Vec::new();
+            self.in_worklist = Vec::new();
+            self.touched = Vec::new();
+            self.worklist = VecDeque::new();
+            self.must_seeds = Vec::new();
         }
     }
 
@@ -529,19 +550,23 @@ pub(super) fn transported_locations_with_predecessors(
     let mut surviving = surviving;
     TRANSPORT_SCRATCH
         .try_with(|cell| match cell.try_borrow_mut() {
-            Ok(mut scratch) => Some(transported_locations_with_scratch(
-                &mut scratch,
-                steps,
-                index,
-                cutoff,
-                same_block_max,
-                birth,
-                descriptor,
-                start,
-                invalidate_containers,
-                pad_empty_positions,
-                surviving.as_deref_mut(),
-            )),
+            Ok(mut scratch) => {
+                let result = transported_locations_with_scratch(
+                    &mut scratch,
+                    steps,
+                    index,
+                    cutoff,
+                    same_block_max,
+                    birth,
+                    descriptor,
+                    start,
+                    invalidate_containers,
+                    pad_empty_positions,
+                    surviving.as_deref_mut(),
+                );
+                scratch.release_oversized();
+                Some(result)
+            }
             Err(_) => None,
         })
         .ok()
