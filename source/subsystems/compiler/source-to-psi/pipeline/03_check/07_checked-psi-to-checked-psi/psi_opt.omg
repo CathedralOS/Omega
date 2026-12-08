@@ -298,7 +298,7 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16], start_idx: 
             || op == |fir|::OP_DEREF_WRITE || op == |fir|::OP_IO_CALL || op == |fir|::OP_PROCESS_EXIT
             || op == |fir|::OP_ADMIT_DOMAIN || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_DOMAIN_ASSERT
             || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS
-            || op == |fir|::OP_BYTE_OBS || op == |fir|::OP_INT_BIT_OP;
+            || op == |fir|::OP_BYTE_OBS || op == |fir|::OP_INT_BIT_OP || op == |fir|::OP_SIMD_PACKED;
         let a1_is_val: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
             || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ
             || op == |fir|::OP_CMP_NEQ || op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP
@@ -307,7 +307,7 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16], start_idx: 
             || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR || op == |fir|::OP_ADD_WRAP
             || op == |fir|::OP_SUB_WRAP || op == |fir|::OP_BIT_XOR || op == |fir|::OP_INDEX_READ
             || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_READ || op == |fir|::OP_SLICE_WRITE
-            || op == |fir|::OP_IO_CALL;
+            || op == |fir|::OP_IO_CALL || op == |fir|::OP_SIMD_PACKED;
         let na0: u64 = match a0_is_val { true -> resolve_alias(alias, ins.arg0), _ -> ins.arg0 };
         let na1: u64 = match a1_is_val { true -> resolve_alias(alias, ins.arg1), _ -> ins.arg1 };
         let nimm: u64 = match op == |fir|::OP_MAKE_SUBSLICE {
@@ -316,7 +316,19 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16], start_idx: 
                 let sub_hi: u64 = resolve_alias(alias, ins.imm & 65535);
                 ((sub_lo & 65535) << 16) | (sub_hi & 65535)
             },
-            _ -> match op == |fir|::OP_SELECT { true -> resolve_alias(alias, ins.imm), _ -> ins.imm }
+            _ -> match op == |fir|::OP_SELECT || op == |fir|::OP_FFMA {
+                true -> resolve_alias(alias, ins.imm),
+                _ -> match op == |fir|::OP_SIMD_PACKED && |fir|::simd_pk_shape(ins.imm & 255) == 4 {
+                    true -> {
+                        let aux_r: u64 = resolve_alias(alias, ins.imm >> 8);
+                        match aux_r < |fir|::MAX_VALS {
+                            true -> ((aux_r << 8) | (ins.imm & 255)),
+                            _ -> ins.imm
+                        }
+                    },
+                    _ -> ins.imm
+                }
+            }
         };
         let chg0: u32 = match na0 != ins.arg0 { true -> 1, _ -> 0 };
         let chg1: u32 = match na1 != ins.arg1 { true -> 1, _ -> 0 };
@@ -1149,27 +1161,254 @@ public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutabl
     }
 }
 
-// --- Pass (3): GlobalValueNumbering (GVN) ---
+// --- Pass (3): GlobalValueNumbering (Dominator-Tree GVN) ---
+
+data GvnOp [copy] {
+    is_const: u8; // 0 = ValId, 1 = literal constant
+    ty: u16;      // constant type_id when is_const == 1
+    val: u64;     // ValId or literal imm
+}
 
 data GvnTable {
     count: u64;
     op: [u8; 64];
     ty: [u16; 64];
-    a0: [u16; 64];
-    a1: [u16; 64];
+    k0: [u8; 64];
+    k1: [u8; 64];
+    ty0: [u16; 64];
+    ty1: [u16; 64];
+    a0: [u64; 64];
+    a1: [u64; 64];
+    imm: [u64; 64];
     dst: [u16; 64];
+}
+
+data GvnDfsStack {
+    sp: u64;
+    kind: [u8; 512]; // 0 = Enter(blk), 1 = Leave(mark)
+    blk: [u16; 512];
+    mark: [u16; 512];
+}
+
+machine gvn_resolve_op(ir: @|fir|::FlatIR, alias: @[u16], v: u64) -> GvnOp terminates? {
+    let r: u64 = resolve_alias(alias, v);
+    transition r > 0 && r < |fir|::MAX_VALS {
+        true -> check_const(ir, r),
+        _ -> GvnOp { is_const: 0, ty: 0, val: r }
+    }
+    machine check_const(ir: @|fir|::FlatIR, r: u64) -> GvnOp
+    requires r < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[r].def_inst;
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> inspect_def(ir, r, di),
+            _ -> GvnOp { is_const: 0, ty: 0, val: r }
+        }
+    }
+    machine inspect_def(ir: @|fir|::FlatIR, r: u64, di: u64) -> GvnOp
+    requires di < |fir|::MAX_INSTS terminates? {
+        let def: |fir|::Inst = ir.insts[di];
+        let is_er: bool = (ir.inst_flags[di] & |fir|::INST_ERASED) != 0;
+        transition !is_er && def.op == |fir|::OP_CONST_INT && def.arg0 == 0 {
+            true -> GvnOp { is_const: 1, ty: def.type_id, val: def.imm },
+            _ -> GvnOp { is_const: 0, ty: 0, val: r }
+        }
+    }
+}
+
+machine gvn_op_lt(a: GvnOp, b: GvnOp) -> bool terminates? {
+    a.is_const < b.is_const
+        || (a.is_const == b.is_const && a.ty < b.ty)
+        || (a.is_const == b.is_const && a.ty == b.ty && a.val < b.val)
+}
+
+machine gvn_resolve_imm(alias: @[u16], ins: |fir|::Inst) -> u64 terminates? {
+    let pk: u64 = ins.imm & 255;
+    let aux: u64 = ins.imm >> 8;
+    transition ins.op == |fir|::OP_SIMD_PACKED && |fir|::simd_pk_shape(pk) == 4 {
+        true -> {
+            let ar: u64 = resolve_alias(alias, aux);
+            match ar < |fir|::MAX_VALS {
+                true -> ((ar << 8) | pk),
+                _ -> ins.imm
+            }
+        },
+        _ -> ins.imm
+    }
+}
+
+// Compute immediate dominators on FlatIR's topological DAG (every edge u -> v has u < v).
+// Returns false if any back-edge or out-of-range block layout is encountered.
+machine gvn_dag_idom(ir: @|fir|::FlatIR, idom: @mutable [u16; 256]) -> bool terminates? {
+    transition ir.block_count >= 1 && ir.block_count < 256 {
+        true -> {
+            idom[1] = 1;
+            scan_u(ir, idom, 1)
+        },
+        _ -> false
+    }
+    machine scan_u(ir: @|fir|::FlatIR, idom: @mutable [u16; 256], u: u64) -> bool terminates? {
+        transition u <= ir.block_count && u < 256 {
+            true -> step_u(ir, idom, u),
+            _ -> true
+        }
+    }
+    machine step_u(ir: @|fir|::FlatIR, idom: @mutable [u16; 256], u: u64) -> bool
+    requires u < 256 terminates? {
+        let reached: bool = u == 1 || idom[u] != 0;
+        let blk: |fir|::Block = ir.blocks[u];
+        let ti: u64 = match blk.term_inst > 0 && blk.term_inst < |fir|::MAX_INSTS {
+            true -> blk.term_inst,
+            _ -> match blk.inst_count > 0 && blk.first_inst < |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS - blk.first_inst {
+                true -> (blk.first_inst + blk.inst_count - 1),
+                _ -> 0
+            }
+        };
+        let ok: bool = match !reached {
+            true -> true,
+            _ -> match ti > 0 && ti < |fir|::MAX_INSTS {
+                true -> apply_term(ir, idom, u, ti),
+                _ -> (ir.block_count == 1)
+            }
+        };
+        transition ok {
+            true -> scan_u(ir, idom, u + 1),
+            _ -> false
+        }
+    }
+    machine apply_term(ir: @|fir|::FlatIR, idom: @mutable [u16; 256], u: u64, ti: u64) -> bool
+    requires u < 256, ti < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[ti];
+        let erased: bool = (ir.inst_flags[ti] & |fir|::INST_ERASED) != 0;
+        transition erased {
+            true -> false,
+            _ -> match ins.op {
+                12 -> merge_succ(ir.block_count, idom, u, ins.arg0), // OP_JUMP
+                11 -> (merge_succ(ir.block_count, idom, u, ins.arg1) && merge_succ(ir.block_count, idom, u, ins.imm)), // OP_BRANCH
+                6  -> true, // OP_RETURN
+                47 -> true, // OP_UNREACHABLE
+                62 -> true, // OP_PROCESS_EXIT
+                _ -> false
+            }
+        }
+    }
+    machine merge_succ(bc: u64, idom: @mutable [u16; 256], u: u64, tgt: u64) -> bool
+    requires u < 256 terminates? {
+        transition {
+            tgt == 0 -> false,
+            tgt <= u -> false,
+            tgt <= bc && tgt < 256 -> do_merge(idom, u, tgt),
+            _ -> false
+        }
+    }
+    machine do_merge(idom: @mutable [u16; 256], u: u64, tgt: u64) -> bool
+    requires u < 256, tgt < 256 terminates? {
+        let cur: u64 = idom[tgt] as u64;
+        let lca: u64 = dag_lca(idom, cur, u, 0);
+        idom[tgt] = match cur == 0 {
+            true -> (u as u16),
+            _ -> match lca < 256 { true -> (lca as u16), _ -> 1 }
+        };
+        true
+    }
+    machine dag_lca(idom: @[u16; 256], a: u64, b: u64, steps: u64) -> u64 terminates? {
+        transition a != b && a > 0 && a < 256 && b > 0 && b < 256 && steps < 256 {
+            true -> step_lca(idom, a, b, steps),
+            _ -> match a == b { true -> a, _ -> 1 }
+        }
+    }
+    machine step_lca(idom: @[u16; 256], a: u64, b: u64, steps: u64) -> u64
+    requires a < 256, b < 256, steps < 256 terminates? {
+        let na: u64 = match a > b { true -> (idom[a] as u64), _ -> a };
+        let nb: u64 = match b > a { true -> (idom[b] as u64), _ -> b };
+        dag_lca(idom, na, nb, steps + 1)
+    }
 }
 
 public machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16]) terminates? {
     clr_u16_slice(alias, 1, ir.val_count);
     mutable tbl: GvnTable;
+    mutable idom: [u16; 256];
     mutable any_elim: bool = false;
-    walk_blks(ir, alias, @mutable tbl, @mutable any_elim, stats, 1);
+    let dag_ok: bool = gvn_dag_idom(ir, @mutable idom);
+    match dag_ok {
+        true -> {
+            mutable stk: GvnDfsStack;
+            stk.sp = 1;
+            stk.kind[0] = 0;
+            stk.blk[0] = 1;
+            walk_dfs(ir, alias, @idom, @mutable stk, @mutable tbl, @mutable any_elim, stats, 0);
+        },
+        _ -> walk_blks(ir, alias, @mutable tbl, @mutable any_elim, stats, 1)
+    };
     match any_elim {
         true -> { _ = rewrite_inst_uses(ir, alias, 1); },
         _ -> {}
     };
 
+    machine walk_dfs(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], idom: @[u16; 256], stk: @mutable GvnDfsStack, tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, steps: u64) terminates? {
+        transition stk.sp > 0 && stk.sp <= 512 && steps < 1024 {
+            true -> step_dfs(ir, alias, idom, stk, tbl, any_e, stats, steps),
+            _ -> {}
+        }
+    }
+    machine step_dfs(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], idom: @[u16; 256], stk: @mutable GvnDfsStack, tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, steps: u64)
+    requires stk.sp > 0, stk.sp <= 512, steps < 1024 terminates? {
+        let top: u64 = stk.sp - 1;
+        stk.sp = top;
+        let k: u8 = stk.kind[top];
+        let b: u64 = stk.blk[top] as u64;
+        let m: u64 = stk.mark[top] as u64;
+        match k == 0 && b > 0 && b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+            true -> enter_blk(ir, alias, idom, stk, tbl, any_e, stats, b),
+            _ -> { tbl.count = m; }
+        };
+        transition { _ -> walk_dfs(ir, alias, idom, stk, tbl, any_e, stats, steps + 1) }
+    }
+    machine enter_blk(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], idom: @[u16; 256], stk: @mutable GvnDfsStack, tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64)
+    requires b < |fir|::MAX_BLOCKS terminates? {
+        let mark: u64 = tbl.count;
+        let sp0: u64 = stk.sp;
+        match sp0 < 512 {
+            true -> {
+                stk.kind[sp0] = 1;
+                stk.blk[sp0] = 0;
+                stk.mark[sp0] = (mark & 65535) as u16;
+                stk.sp = sp0 + 1;
+            },
+            _ -> {}
+        };
+        let blk: |fir|::Block = ir.blocks[b];
+        let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
+        match ok_rng {
+            true -> walk_i(ir, alias, tbl, any_e, stats, blk.first_inst, blk.first_inst + blk.inst_count),
+            _ -> {}
+        };
+        let bc: u64 = ir.block_count;
+        match bc < 256 && bc > b {
+            true -> push_children(idom, stk, b, bc),
+            _ -> {}
+        };
+    }
+    machine push_children(idom: @[u16; 256], stk: @mutable GvnDfsStack, parent: u64, c: u64) terminates? {
+        transition c > parent && c < 256 {
+            true -> step_ch(idom, stk, parent, c),
+            _ -> {}
+        }
+    }
+    machine step_ch(idom: @[u16; 256], stk: @mutable GvnDfsStack, parent: u64, c: u64)
+    requires c > parent, c < 256 terminates? {
+        let sp: u64 = stk.sp;
+        match (idom[c] as u64) == parent && sp < 512 {
+            true -> {
+                stk.kind[sp] = 0;
+                stk.blk[sp] = c as u16;
+                stk.mark[sp] = 0;
+                stk.sp = sp + 1;
+            },
+            _ -> {}
+        };
+        transition { _ -> push_children(idom, stk, parent, c - 1) }
+    }
     machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64) terminates? {
         transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
             true -> step_b(ir, alias, tbl, any_e, stats, b),
@@ -1205,28 +1444,31 @@ public machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiO
     }
     machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.dst < alias.length terminates? {
-        let r0: u64 = resolve_alias(alias, ins.arg0);
-        let r1: u64 = match ins.op == |fir|::OP_INT_BIT_OP { true -> ins.imm, _ -> resolve_alias(alias, ins.arg1) };
-        let comm: bool = is_commutative_op(ins.op);
-        let c0: u16 = (match comm && r1 < r0 { true -> r1, _ -> r0 } & 65535) as u16;
-        let c1: u16 = (match comm && r1 < r0 { true -> r0, _ -> r1 } & 65535) as u16;
-        let found: u64 = lookup_gvn(tbl, ins.op, ins.type_id, c0, c1, 0);
+        let o0: GvnOp = gvn_resolve_op(ir, alias, ins.arg0);
+        let o1: GvnOp = gvn_resolve_op(ir, alias, ins.arg1);
+        let swap: bool = is_commutative_op(ins.op) && gvn_op_lt(o1, o0);
+        let c0: GvnOp = match swap { true -> o1, _ -> o0 };
+        let c1: GvnOp = match swap { true -> o0, _ -> o1 };
+        let imm_k: u64 = gvn_resolve_imm(alias, ins);
+        let found: u64 = lookup_gvn(tbl, ins.op, ins.type_id, c0, c1, imm_k, 0);
         transition found > 0 && found < |fir|::MAX_VALS {
             true -> elim_dup(ir, alias, any_e, stats, idx, ins.dst, found),
-            _ -> insert_gvn(tbl, ins.op, ins.type_id, c0, c1, ins.dst)
+            _ -> insert_gvn(tbl, ins.op, ins.type_id, c0, c1, imm_k, ins.dst)
         }
     }
-    machine lookup_gvn(tbl: @GvnTable, op: u8, ty: u16, c0: u16, c1: u16, i: u64) -> u64 terminates? {
+    machine lookup_gvn(tbl: @GvnTable, op: u8, ty: u16, c0: GvnOp, c1: GvnOp, imm_k: u64, i: u64) -> u64 terminates? {
         transition i < tbl.count && i < 64 {
-            true -> step_lk(tbl, op, ty, c0, c1, i),
+            true -> step_lk(tbl, op, ty, c0, c1, imm_k, i),
             _ -> 0
         }
     }
-    machine step_lk(tbl: @GvnTable, op: u8, ty: u16, c0: u16, c1: u16, i: u64) -> u64
+    machine step_lk(tbl: @GvnTable, op: u8, ty: u16, c0: GvnOp, c1: GvnOp, imm_k: u64, i: u64) -> u64
     requires i < 64 terminates? {
-        transition tbl.op[i] == op && tbl.ty[i] == ty && tbl.a0[i] == c0 && tbl.a1[i] == c1 {
+        transition tbl.op[i] == op && tbl.ty[i] == ty && tbl.imm[i] == imm_k
+            && tbl.k0[i] == c0.is_const && tbl.ty0[i] == c0.ty && tbl.a0[i] == c0.val
+            && tbl.k1[i] == c1.is_const && tbl.ty1[i] == c1.ty && tbl.a1[i] == c1.val {
             true -> (tbl.dst[i] as u64),
-            _ -> lookup_gvn(tbl, op, ty, c0, c1, i + 1)
+            _ -> lookup_gvn(tbl, op, ty, c0, c1, imm_k, i + 1)
         }
     }
     machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, dst: u64, canon: u64)
@@ -1236,20 +1478,25 @@ public machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiO
         $any_e = true;
         stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
     }
-    machine insert_gvn(tbl: @mutable GvnTable, op: u8, ty: u16, c0: u16, c1: u16, dst: u64)
+    machine insert_gvn(tbl: @mutable GvnTable, op: u8, ty: u16, c0: GvnOp, c1: GvnOp, imm_k: u64, dst: u64)
     requires dst < |fir|::MAX_VALS terminates? {
         let n: u64 = tbl.count;
         transition n < 64 {
-            true -> wr_g(tbl, n, op, ty, c0, c1, dst),
+            true -> wr_g(tbl, n, op, ty, c0, c1, imm_k, dst),
             _ -> {}
         }
     }
-    machine wr_g(tbl: @mutable GvnTable, n: u64, op: u8, ty: u16, c0: u16, c1: u16, dst: u64)
+    machine wr_g(tbl: @mutable GvnTable, n: u64, op: u8, ty: u16, c0: GvnOp, c1: GvnOp, imm_k: u64, dst: u64)
     requires n < 64, dst < |fir|::MAX_VALS terminates? {
         tbl.op[n] = op;
         tbl.ty[n] = ty;
-        tbl.a0[n] = c0;
-        tbl.a1[n] = c1;
+        tbl.k0[n] = c0.is_const;
+        tbl.ty0[n] = c0.ty;
+        tbl.a0[n] = c0.val;
+        tbl.k1[n] = c1.is_const;
+        tbl.ty1[n] = c1.ty;
+        tbl.a1[n] = c1.val;
+        tbl.imm[n] = imm_k;
         tbl.dst[n] = dst as u16;
         tbl.count = n + 1;
     }
