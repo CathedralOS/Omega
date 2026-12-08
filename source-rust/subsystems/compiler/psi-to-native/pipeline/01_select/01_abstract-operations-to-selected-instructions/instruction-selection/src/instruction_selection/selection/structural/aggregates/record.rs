@@ -700,11 +700,13 @@ pub(crate) fn write_fields(
                     super::super::fragmented_scalar::write(
                         builder,
                         row,
-                        destination,
-                        pointer,
+                        super::super::fragmented_scalar::StorageTarget::place(
+                            destination,
+                            pointer,
+                            &[],
+                        ),
                         offset,
                         fragments,
-                        &[],
                         *value,
                     )?;
                     continue;

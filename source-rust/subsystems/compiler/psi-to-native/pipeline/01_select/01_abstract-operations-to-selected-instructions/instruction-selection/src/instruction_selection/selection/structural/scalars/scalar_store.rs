@@ -235,11 +235,13 @@ pub(crate) fn emit(
         return super::super::fragmented_scalar::write(
             builder,
             row,
-            destination.place(),
-            address,
+            super::super::fragmented_scalar::StorageTarget::place(
+                destination.place(),
+                address,
+                leaf_indices,
+            ),
             byte_offset,
             fragments,
-            leaf_indices,
             value.value,
         );
     }

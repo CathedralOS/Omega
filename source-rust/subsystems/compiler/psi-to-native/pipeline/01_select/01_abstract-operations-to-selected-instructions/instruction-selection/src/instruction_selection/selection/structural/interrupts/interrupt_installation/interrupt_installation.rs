@@ -195,14 +195,16 @@ pub(crate) fn emit(
         scalar::write_register(
             builder,
             row,
-            arguments[0].place,
-            table,
+            scalar::StorageTarget {
+                place: arguments[0].place,
+                pointer: table,
+                storage: StorageAccess::Place {
+                    indices: &indices[0],
+                    byte_offset: prefix,
+                },
+            },
             address_layout.envelope_offset,
             &address_layout.fragments,
-            StorageAccess::Place {
-                indices: &indices[0],
-                byte_offset: prefix,
-            },
             pointer,
             None,
         )?;
@@ -289,6 +291,11 @@ fn publish(
     let slot = LocalStorageSlotId::Boundary {
         operation: row.operation,
     };
+    let local_target = scalar::StorageTarget {
+        place: anchor,
+        pointer: home,
+        storage: StorageAccess::Local(slot),
+    };
     for (offset, value) in [
         (root::STATE, 0),
         (root::INVOCATION, 0),
@@ -297,63 +304,33 @@ fn publish(
         (root::COMPLETION, completion),
     ] {
         let value = scalar::constant(builder, row, anchor, value)?;
-        scalar::store_container(
-            builder,
-            row,
-            anchor,
-            home,
-            offset,
-            8,
-            StorageAccess::Local(slot),
-            value,
-            None,
-        )?;
+        scalar::store_container(builder, row, local_target, offset, 8, value, None)?;
     }
+    scalar::store_container(builder, row, local_target, root::PROVIDER, 8, provider, None)?;
     scalar::store_container(
         builder,
         row,
-        anchor,
-        home,
-        root::PROVIDER,
-        8,
-        StorageAccess::Local(slot),
-        provider,
-        None,
-    )?;
-    scalar::store_container(
-        builder,
-        row,
-        anchor,
-        home,
+        local_target,
         root::CONTEXT,
         8,
-        StorageAccess::Local(slot),
         checked.context,
         None,
     )?;
     scalar::store_container(
         builder,
         row,
-        arguments[3].place,
-        checked.timer_root_word,
+        scalar::StorageTarget {
+            place: arguments[3].place,
+            pointer: checked.timer_root_word,
+            storage: StorageAccess::Backing,
+        },
         0,
         8,
-        StorageAccess::Backing,
         home,
         None,
     )?;
     let active = scalar::constant(builder, row, anchor, root::ACTIVE)?;
-    scalar::store_container(
-        builder,
-        row,
-        anchor,
-        home,
-        root::STATE,
-        8,
-        StorageAccess::Local(slot),
-        active,
-        None,
-    )?;
+    scalar::store_container(builder, row, local_target, root::STATE, 8, active, None)?;
     crate::instruction_selection::selection::construction::scalar_graph::structural::memory(
         builder,
         row,

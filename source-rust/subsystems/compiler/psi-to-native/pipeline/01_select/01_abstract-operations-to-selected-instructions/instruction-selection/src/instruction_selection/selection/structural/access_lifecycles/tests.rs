@@ -704,14 +704,9 @@ fn resident_fragment_transfer_preserves_unrelated_output_bits() {
             fragmented_scalar::write_register(
                 builder,
                 row,
-                destination,
-                pointer,
+                fragmented_scalar::StorageTarget::place(destination, pointer, &[]),
                 2,
                 &output,
-                fragmented_scalar::StorageAccess::Place {
-                    indices: &[],
-                    byte_offset: 0,
-                },
                 decoded,
                 None,
             )

@@ -1,12 +1,12 @@
 //! Tests selection for sum rows the target plan already stores.
 //!
 //! Each scenario builds the target row directly, prepares it with stage 04's
-//! fixture builders and runs selection. Selection no longer removes copies and
-//! dead stores: that cleanup is part of the opt-in Stage 06 rewrite
-//! `SelectedPackedVectorPromotion`. The row carries the tag, offset, layout,
-//! pointer chase, and referent-region size that stage 02 records. The expected
-//! text pins the selected opcodes, tags, sizes and memory accesses for that
-//! geometry.
+//! fixture builders and runs selection. Stage 05 dead-store elimination removes
+//! unread stores to strictly non-escaping local structural slots, so
+//! `establish-case` observes its constructed sum through a `StructuralCase`
+//! dispatch. The row carries the tag, offset, layout, pointer chase, and
+//! referent-region size that stage 02 records. The expected text pins the
+//! selected opcodes, tags, sizes and memory accesses for that geometry.
 
 use abstract_operations::{
     AbstractOperation, AbstractOperationPlan, AbstractStructuralCaseSuccessor,
@@ -456,23 +456,99 @@ fn establish(names: TerminalIdentityTableBuilder, sum: StructuralTypeDeclaration
         result_case: case_id(1),
         fields: fields.clone(),
     });
-    operations.push(AbstractOperation::ReturnUnit {
-        psi_edge: edge(1),
-        cleanup_actions: Vec::new(),
+    let arms = vec![
+        AbstractStructuralCaseSuccessor {
+            psi_edge: edge(1),
+            target: block_id(2),
+            case: case_id(1),
+            payloads: Vec::new(),
+            structural_bindings: Vec::new(),
+            cleanup_actions: Vec::new(),
+        },
+        AbstractStructuralCaseSuccessor {
+            psi_edge: edge(2),
+            target: block_id(3),
+            case: case_id(2),
+            payloads: Vec::new(),
+            structural_bindings: Vec::new(),
+            cleanup_actions: Vec::new(),
+        },
+    ];
+    operations.push(AbstractOperation::StructuralCase {
+        psi_block: block_id(1),
+        source: place(1),
+        path: Vec::new(),
+        cases: arms.clone(),
     });
     let plan = plan(
         names,
         vec![sum],
-        function_with_body(Vec::new(), vec![entry(1, operations)]),
+        function_with_body(
+            Vec::new(),
+            vec![
+                entry(1, operations),
+                entry(
+                    2,
+                    vec![AbstractOperation::ReturnUnit {
+                        psi_edge: edge(3),
+                        cleanup_actions: Vec::new(),
+                    }],
+                ),
+                entry(
+                    3,
+                    vec![AbstractOperation::ReturnUnit {
+                        psi_edge: edge(4),
+                        cleanup_actions: Vec::new(),
+                    }],
+                ),
+            ],
+        ),
     );
     let layout = sum_layout(&plan, ty(1));
+    let result_home = home(
+        operation,
+        &result,
+        TargetStructuralHomeLayout::Sum(layout.clone()),
+    );
     lowered.push(TargetUnitOperation::EstablishCase {
         psi_operation: operation,
-        result_home: home(operation, &result, TargetStructuralHomeLayout::Sum(layout)),
+        result_home: result_home.clone(),
         result_case: case_id(1),
         fields,
     });
-    let target = target_plan(&plan, vec![block(1, lowered, return_unit(1))]);
+    let terminator = TargetControlTerminator::StructuralCase {
+        psi_block: block_id(1),
+        indices: Vec::new(),
+        source: TargetStructuralCaseSource::Home(result_home),
+        path: Vec::new(),
+        byte_offset: 0,
+        region_byte_size: layout.shape.byte_size,
+        cases: arms
+            .iter()
+            .enumerate()
+            .map(|(ordinal, arm)| TargetControlCaseSuccessor {
+                psi_edge: arm.psi_edge,
+                case: arm.case,
+                case_tag: layout.case_selector(ordinal).unwrap(),
+                target: arm.target,
+                payloads: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_indices: Vec::new(),
+                work: Vec::new(),
+                cleanup_actions: Vec::new(),
+            })
+            .collect(),
+        layout,
+        pointer_slots: Vec::new(),
+    };
+    let target = target_plan(
+        &plan,
+        vec![
+            block(1, lowered, terminator),
+            block(2, Vec::new(), return_unit(3)),
+            block(3, Vec::new(), return_unit(4)),
+        ],
+    );
     select("establish-case", &plan, target)
 }
 

@@ -218,31 +218,58 @@ fn container_offset(
         .ok_or_else(invalid)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct StorageTarget<'indices> {
+    pub(crate) place: PlaceId,
+    pub(crate) pointer: VirtualRegisterId,
+    pub(crate) storage: StorageAccess<'indices>,
+}
+
+impl<'indices> StorageTarget<'indices> {
+    pub(crate) fn place(
+        place: PlaceId,
+        pointer: VirtualRegisterId,
+        indices: &'indices [LegalizedRuntimeIndexOperand],
+    ) -> Self {
+        Self {
+            place,
+            pointer,
+            storage: StorageAccess::Place {
+                indices,
+                byte_offset: 0,
+            },
+        }
+    }
+}
+
 pub(crate) fn load_container(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
+    target: StorageTarget<'_>,
     offset: u32,
     width: u32,
-    storage: StorageAccess<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     if width > 8 {
         return Err(SelectedInstructionError::custody_because(
             "scalar container exceeds its register carrier",
         ));
     }
-    let mut container = constant(builder, row, place, 0)?;
+    let mut container = constant(builder, row, target.place, 0)?;
     for position in 0..width {
         let byte_offset = offset.checked_add(position).ok_or_else(invalid)?;
-        let (address, displacement) =
-            super::super::memory_pointer(builder, row, place, pointer, byte_offset, 1)?;
-        let byte = transport_register(builder, place, byte_offset)?;
-        storage.footprint(
+        let (address, displacement) = super::super::memory_pointer(
             builder,
             row,
-            place,
+            target.place,
+            target.pointer,
+            byte_offset,
+            1,
+        )?;
+        let byte = transport_register(builder, target.place, byte_offset)?;
+        target.storage.footprint(
+            builder,
+            row,
+            target.place,
             byte_offset,
             1,
             super::super::runtime_address::Written::None,
@@ -255,11 +282,18 @@ pub(crate) fn load_container(
             &[address, byte],
             provenance(row),
         )?;
-        let byte = shift(builder, row, place, byte, u64::from(position) * 8, true)?;
+        let byte = shift(
+            builder,
+            row,
+            target.place,
+            byte,
+            u64::from(position) * 8,
+            true,
+        )?;
         container = binary(
             builder,
             row,
-            place,
+            target.place,
             SelectedInstructionKind::BitwiseOrI64,
             container,
             byte,
@@ -268,15 +302,12 @@ pub(crate) fn load_container(
     Ok(container)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
+    target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
-    indices: &[LegalizedRuntimeIndexOperand],
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let definition = row.result.ok_or_else(invalid)?;
     if !matches!(
@@ -286,18 +317,7 @@ pub(crate) fn read(
     ) {
         return Err(invalid());
     }
-    let value = read_register(
-        builder,
-        row,
-        place,
-        pointer,
-        envelope_offset,
-        fragments,
-        StorageAccess::Place {
-            indices,
-            byte_offset: 0,
-        },
-    )?;
+    let value = read_register(builder, row, target, envelope_offset, fragments)?;
     let output = builder.register(
         definition.value,
         definition.definition_site,
@@ -312,36 +332,40 @@ pub(crate) fn read(
     Ok(output)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read_register(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
+    target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
-    storage: StorageAccess<'_>,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let prefix = prefix_offset(envelope_offset, fragments)?;
-    let mut value = constant(builder, row, place, 0)?;
+    let mut value = constant(builder, row, target.place, 0)?;
     for fragment in fragments.fragments() {
         let width = container_width(fragment)?;
         let offset = container_offset(prefix, fragment)?;
-        let container = load_container(builder, row, place, pointer, offset, width, storage)?;
+        let container = load_container(builder, row, target, offset, width)?;
         let payload = shift(
             builder,
             row,
-            place,
+            target.place,
             container,
             fragment.destination_lsb,
             false,
         )?;
-        let payload = mask_low_bits(builder, row, place, payload, fragment.width)?;
-        let payload = shift(builder, row, place, payload, fragment.source_lsb, true)?;
+        let payload = mask_low_bits(builder, row, target.place, payload, fragment.width)?;
+        let payload = shift(
+            builder,
+            row,
+            target.place,
+            payload,
+            fragment.source_lsb,
+            true,
+        )?;
         value = binary(
             builder,
             row,
-            place,
+            target.place,
             SelectedInstructionKind::BitwiseOrI64,
             value,
             payload,
@@ -350,15 +374,12 @@ pub(crate) fn read_register(
     Ok(value)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
+    target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
-    indices: &[LegalizedRuntimeIndexOperand],
     value: ValueId,
 ) -> Result<(), SelectedInstructionError> {
     let (_, value_register, _, scalar) = builder.resolve(value).ok_or_else(invalid)?;
@@ -372,28 +393,20 @@ pub(crate) fn write(
     write_register(
         builder,
         row,
-        place,
-        pointer,
+        target,
         envelope_offset,
         fragments,
-        StorageAccess::Place {
-            indices,
-            byte_offset: 0,
-        },
         value_register,
         Some(value),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_register(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
+    target: StorageTarget<'_>,
     envelope_offset: u32,
     fragments: &AuthoredBitFragments,
-    storage: StorageAccess<'_>,
     value_register: VirtualRegisterId,
     value: Option<ValueId>,
 ) -> Result<(), SelectedInstructionError> {
@@ -401,16 +414,16 @@ pub(crate) fn write_register(
     for fragment in fragments.fragments() {
         let width = container_width(fragment)?;
         let offset = container_offset(prefix, fragment)?;
-        let container = load_container(builder, row, place, pointer, offset, width, storage)?;
+        let container = load_container(builder, row, target, offset, width)?;
         let source_mask_bits = mask(fragment.width)?;
         let destination_mask = source_mask_bits
             .checked_shl(u32::try_from(fragment.destination_lsb).map_err(|_| invalid())?)
             .ok_or_else(invalid)?;
-        let keep = constant(builder, row, place, !destination_mask)?;
+        let keep = constant(builder, row, target.place, !destination_mask)?;
         let preserved = binary(
             builder,
             row,
-            place,
+            target.place,
             SelectedInstructionKind::BitwiseAndI64,
             container,
             keep,
@@ -418,45 +431,47 @@ pub(crate) fn write_register(
         let payload = shift(
             builder,
             row,
-            place,
+            target.place,
             value_register,
             fragment.source_lsb,
             false,
         )?;
-        let source_mask = constant(builder, row, place, source_mask_bits)?;
+        let source_mask = constant(builder, row, target.place, source_mask_bits)?;
         let payload = binary(
             builder,
             row,
-            place,
+            target.place,
             SelectedInstructionKind::BitwiseAndI64,
             payload,
             source_mask,
         )?;
-        let payload = shift(builder, row, place, payload, fragment.destination_lsb, true)?;
+        let payload = shift(
+            builder,
+            row,
+            target.place,
+            payload,
+            fragment.destination_lsb,
+            true,
+        )?;
         let merged = binary(
             builder,
             row,
-            place,
+            target.place,
             SelectedInstructionKind::BitwiseOrI64,
             preserved,
             payload,
         )?;
-        store_container(
-            builder, row, place, pointer, offset, width, storage, merged, value,
-        )?;
+        store_container(builder, row, target, offset, width, merged, value)?;
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn store_container(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
-    place: PlaceId,
-    pointer: VirtualRegisterId,
+    target: StorageTarget<'_>,
     offset: u32,
     width: u32,
-    storage: StorageAccess<'_>,
     bits: VirtualRegisterId,
     value: Option<ValueId>,
 ) -> Result<(), SelectedInstructionError> {
@@ -467,13 +482,26 @@ pub(crate) fn store_container(
     }
     for position in 0..width {
         let byte_offset = offset.checked_add(position).ok_or_else(invalid)?;
-        let payload = shift(builder, row, place, bits, u64::from(position) * 8, false)?;
-        let (address, displacement) =
-            super::super::memory_pointer(builder, row, place, pointer, byte_offset, 1)?;
-        storage.footprint(
+        let payload = shift(
             builder,
             row,
-            place,
+            target.place,
+            bits,
+            u64::from(position) * 8,
+            false,
+        )?;
+        let (address, displacement) = super::super::memory_pointer(
+            builder,
+            row,
+            target.place,
+            target.pointer,
+            byte_offset,
+            1,
+        )?;
+        target.storage.footprint(
+            builder,
+            row,
+            target.place,
             byte_offset,
             1,
             value.map_or(
