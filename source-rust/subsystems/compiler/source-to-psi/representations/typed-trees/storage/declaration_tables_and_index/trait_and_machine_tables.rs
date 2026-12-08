@@ -787,28 +787,53 @@ impl TypedTrees {
     }
 
     pub fn machine_holding_state(&self, state_symbol: SymbolHandle) -> Option<&machine::Machine> {
+        use crate::source_state::spelled_declarations::roster_offset;
         if !state_symbol.is_valid() {
+            return None;
+        }
+        let candidates = self.tables.machine_states.handles_for_symbol(state_symbol);
+        if candidates.is_empty() {
+            return None;
+        }
+        let machine_roster = self.roots.machines;
+        let live_machines = self.tables.machines.span_or_empty(machine_roster).len() as u32;
+        if live_machines == 0 {
             return None;
         }
         let symbol = self.symbols.get(state_symbol);
         let parent = symbol.parent;
         let parent_machine_position = self.machine_position_by_symbol(parent);
-        self.with_state_positions_for_symbol(state_symbol, |positions| {
-            let mut other = None;
-            for (machine_position, _) in positions {
-                let machine = self.machines().at(*machine_position as usize);
-                if parent_machine_position == Some(*machine_position as usize) {
+        let mut min_other: Option<(u32, &machine::Machine)> = None;
+        for &state_handle in candidates {
+            for &machine_handle in self.tables.machines.machines_owning_state(state_handle) {
+                let Some(machine_offset) =
+                    roster_offset(machine_roster, live_machines, machine_handle)
+                else {
+                    continue;
+                };
+                let machine = self.tables.machines.get(machine_handle);
+                let live_states = self
+                    .tables
+                    .machine_states
+                    .span_or_empty(machine.states)
+                    .len() as u32;
+                if roster_offset(machine.states, live_states, state_handle).is_none() {
+                    continue;
+                }
+                if parent_machine_position == Some(machine_offset as usize) {
                     return Some(machine);
                 }
-                if other.is_none() && machine.symbol != parent {
-                    other = Some(machine);
+                if machine.symbol != parent
+                    && min_other.is_none_or(|(best, _)| machine_offset < best)
+                {
+                    min_other = Some((machine_offset, machine));
                 }
             }
-            if !self.may_name_stored_state(symbol) {
-                return None;
-            }
-            other
-        })
+        }
+        if !self.may_name_stored_state(symbol) {
+            return None;
+        }
+        min_other.map(|(_, machine)| machine)
     }
 
     pub fn may_name_stored_state(&self, symbol: &symbols::Symbol) -> bool {

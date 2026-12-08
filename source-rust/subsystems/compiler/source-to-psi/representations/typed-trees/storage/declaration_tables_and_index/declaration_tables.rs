@@ -977,6 +977,15 @@ impl TypedTrees {
         self.operators().get(position)
     }
 
+    pub fn operator_definitions_by_symbol(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> impl Iterator<Item = &crate::source_state::operator::OperatorDefinition> + '_ {
+        self.tables
+            .operators
+            .definitions_in_roster_by_symbol(self.roots.operators, symbol)
+    }
+
     pub fn push_machine_token_binding(
         &mut self,
         view: crate::source_state::operator::OperatorDefinition,
@@ -1003,6 +1012,15 @@ impl TypedTrees {
             .operators
             .first_position_for_symbol(self.roots.machine_token_bindings, symbol)?;
         self.machine_token_bindings().get(position)
+    }
+
+    pub fn machine_token_bindings_by_symbol(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> impl Iterator<Item = &crate::source_state::operator::OperatorDefinition> + '_ {
+        self.tables
+            .operators
+            .definitions_in_roster_by_symbol(self.roots.machine_token_bindings, symbol)
     }
 
     pub fn all_operators(

@@ -28,10 +28,8 @@ pub fn named_expression_call_candidates<'program>(
     }
     if call.target_symbol.is_valid() {
         return program
-            .operators()
-            .iter()
-            .chain(program.machine_token_bindings())
-            .filter(|operator| operator.symbol == call.target_symbol)
+            .operator_definitions_by_symbol(call.target_symbol)
+            .chain(program.machine_token_bindings_by_symbol(call.target_symbol))
             .collect();
     }
     let static_segments = expression_static_receiver_segments(program, call);
@@ -168,9 +166,7 @@ pub fn named_statement_call_candidates<'program>(
     }
     if call.target_symbol.is_valid() {
         return program
-            .operators()
-            .iter()
-            .filter(|operator| operator.symbol == call.target_symbol)
+            .operator_definitions_by_symbol(call.target_symbol)
             .collect();
     }
     let static_segments = statement_static_receiver_segments(program, call);
