@@ -1933,7 +1933,7 @@ fn promote_function(
         &folded_ext_load_ids,
     );
 
-    // Hoist loop-invariant constants, bit-transfers, and immutable vector loads
+    // Hoist loop-invariant constants, bit-transfers, and immutable vector/scalar loads
     // out of call-free natural loops.
     if licm::hoist_loop_invariants(
         function,
