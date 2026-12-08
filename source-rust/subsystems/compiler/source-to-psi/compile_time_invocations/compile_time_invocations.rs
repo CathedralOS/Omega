@@ -227,7 +227,7 @@ pub(crate) fn evaluate_specialized_const_arguments(
         program,
         demand,
         &mut [&mut arguments],
-        dependencies,
+        std::sync::Arc::new(dependencies),
         None,
         Some(std::sync::Arc::new(demanded)),
         accounting,
@@ -264,11 +264,12 @@ pub(crate) fn evaluate_specialized_layouts(
         return Ok(None);
     }
     let mut evaluated = program.clone();
+    let shared_dependencies = std::sync::Arc::new(dependencies);
     settle_in_demand_order(
         &mut evaluated,
         demand,
         &mut [&mut layouts],
-        dependencies,
+        shared_dependencies,
         None,
         Some(std::sync::Arc::new(checked)),
         accounting,
@@ -306,7 +307,22 @@ pub(crate) fn evaluate_demanded_values_with_timings(
     })?;
     let mut layouts =
         fixed_layouts::Layouts::demanded(program, demand.layout_scopes, &demanded, &dependencies)?;
-    let mut plans = domain_access_plans::AccessPlans::demanded(program, &demanded);
+    let mut layout_roots = Vec::new();
+    for value in 0..layouts.len() {
+        layout_roots.extend_from_slice((&layouts as &dyn DemandedValues).roots(value));
+    }
+    let mut plans = domain_access_plans::AccessPlans::demanded(
+        program,
+        demand.compilation,
+        demand.layout_scopes,
+        &layout_roots,
+        &dependencies,
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+        ]
+    })?;
     let mut arguments =
         constants::Arguments::demanded(program, &demanded, demand.constant_providers);
     let mut initializers = constants::Initializers::demanded(
@@ -333,6 +349,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         );
     }
     let demanded_shared = std::sync::Arc::new(demanded);
+    let shared_dependencies = std::sync::Arc::new(dependencies);
     let first_program = timings.record_result(
         StageMeta::new(
             "preparation / check layout policies",
@@ -349,12 +366,13 @@ pub(crate) fn evaluate_demanded_values_with_timings(
                     demand.compilation.purpose,
                     demand.source_consent.clone(),
                 )?
-                .with_demanded(Some(std::sync::Arc::clone(&demanded_shared)));
+                .with_demanded(Some(std::sync::Arc::clone(&demanded_shared)))
+                .with_source_dependencies(Some(std::sync::Arc::clone(&shared_dependencies)));
                 let precompiled = layouts.precompile_plans(
                     program,
                     &bootstrap,
                     &non_layout_holders,
-                    &dependencies,
+                    &shared_dependencies,
                 );
                 bootstrap.precompile_layout_policies(precompiled);
                 Some(bootstrap)
@@ -365,7 +383,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         program,
         demand,
         &mut [&mut layouts, &mut plans, &mut arguments, &mut initializers],
-        dependencies,
+        shared_dependencies,
         first_program,
         Some(std::sync::Arc::clone(&demanded_shared)),
         accounting,
@@ -380,8 +398,8 @@ pub(crate) fn evaluate_demanded_values_with_timings(
             .map(|(symbol, reached)| (*symbol, reached.clone())),
     );
     inputs.extend(constants);
-    let demanded = std::sync::Arc::try_unwrap(demanded_shared)
-        .unwrap_or_else(|shared| (*shared).clone());
+    let demanded =
+        std::sync::Arc::try_unwrap(demanded_shared).unwrap_or_else(|shared| (*shared).clone());
     Ok(EvaluatedValues {
         inputs,
         constant_reaches,

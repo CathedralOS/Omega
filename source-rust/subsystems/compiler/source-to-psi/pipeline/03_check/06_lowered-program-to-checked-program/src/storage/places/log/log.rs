@@ -1389,6 +1389,13 @@ impl<'a> Storage<'a> {
                         predecessors,
                     )
                 });
+        let mut log_by_pos: Vec<(BlockId, usize, usize)> = self
+            .log
+            .iter()
+            .enumerate()
+            .map(|(idx, row)| (row.block, row.position, idx))
+            .collect();
+        log_by_pos.sort_unstable_by_key(|&(block, position, _)| (block, position));
         let mut writes = Vec::new();
         for block in &self.lowered.blocks {
             for (reg_pos, operation) in block.operations.iter().enumerate() {
@@ -1485,10 +1492,13 @@ impl<'a> Storage<'a> {
                         continue;
                     }
                     let already_written_at = |block: BlockId, position: usize| {
-                        self.log.iter().any(|row| {
-                            row.block == block
-                                && row.position == position
-                                && backing.address_count() > 0
+                        let start =
+                            log_by_pos.partition_point(|&(b, p, _)| (b, p) < (block, position));
+                        let end =
+                            log_by_pos.partition_point(|&(b, p, _)| (b, p) <= (block, position));
+                        log_by_pos[start..end].iter().any(|&(_, _, row_idx)| {
+                            let row = &self.log[row_idx];
+                            backing.address_count() > 0
                                 && (0..backing.address_count()).all(|bi| {
                                     let target = backing.address(bi);
                                     (0..row.backing.address_count()).any(|wi| {

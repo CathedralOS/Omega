@@ -308,7 +308,7 @@ pub(super) fn settle_in_demand_order(
     program: &mut TypedTrees,
     demand: &ValueDemand<'_>,
     kinds: &mut [&mut dyn DemandedValues],
-    dependencies: ComputationDependencyRows,
+    dependencies: Arc<ComputationDependencyRows>,
     mut first_program: Option<PreparedBuildMachineProgram>,
     demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
     accounting: &mut SourceCompletionAccounting,
@@ -330,7 +330,6 @@ pub(super) fn settle_in_demand_order(
         kinds[kind].reaches(program, value, &source);
         reads.push(executed);
     }
-    drop(dependencies);
     let mut order = {
         let holders = places
             .iter()
@@ -367,6 +366,7 @@ pub(super) fn settle_in_demand_order(
                 demand.source_consent.clone(),
             )?
             .with_demanded(demanded.clone())
+            .with_source_dependencies(Some(Arc::clone(&dependencies)))
             .with_shared_layouts(shared_layouts.clone()),
         };
         let mut judged = RoundProgram::from_calls(calls, number);

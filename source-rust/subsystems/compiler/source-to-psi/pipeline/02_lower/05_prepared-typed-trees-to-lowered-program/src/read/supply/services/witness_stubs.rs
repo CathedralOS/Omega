@@ -77,6 +77,7 @@ impl Program<'_> {
                 .any(|parameter| self.value_has_borrowed_leaf(*parameter));
         if signature.result.is_some_and(|result| {
             self.value_has_borrowed_leaf(result)
+                && !summary.all_result_lifetimes_derived_from_inputs
                 && (takes_borrow || !self.value_borrowed_leaves_are_shared_byte_views(result))
         }) {
             return Ok(false);

@@ -1132,11 +1132,16 @@ fn only_the_checked_issuer_can_make_a_pair_of_funded_reply_handles() {
             &mut SourceCompletionAccounting::default(),
         )
         .expect("evaluate the actual reply issuance policy");
+        let checked_domain = if fixture == "negative/take_from_protected_record" {
+            "Received::Sealed"
+        } else {
+            "Publication::Issued"
+        };
         let policy = typed
             .domain_definitions
             .iter()
             .map(|(_, d)| d)
-            .find(|d| d.name.as_str() == "Publication::Issued")
+            .find(|d| d.name.as_str() == checked_domain)
             .and_then(|d| d.access_policy.as_ref())
             .unwrap();
         assert!(
@@ -4077,4 +4082,667 @@ reaches SecretSink {
     judge_activation_with_layouts(negative_secret, &["launch_bad_secret"]).expect_err(
         "passing a write-restricted Secret across an opaque boundary call must be refused",
     );
+}
+
+#[test]
+fn signature_only_and_unreferenced_supply_domains_stay_unevaluated_while_uses_are_checked() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data UsedBox { value: u64; }
+public domain UsedBox::Checked access UsedAccess;
+public UsedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public data PassThroughBox { tag: u64; }
+public domain PassThroughBox::SignatureOnly access SigOnlyAccess;
+public SigOnlyAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public data Wrapper { inner: PassThroughBox in PassThroughBox::SignatureOnly; }
+
+public data UnreachedBox { flag: u64; }
+public domain UnreachedBox::Unreached access UnreachedAccess;
+public UnreachedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public boundary trait UnusedService {
+    machine touch(x: UnreachedBox in UnreachedBox::Unreached) -> u64 reaches none;
+}
+
+public UnusedServiceImpl satisfies UnusedService {
+    machine touch(x: UnreachedBox in UnreachedBox::Unreached) -> u64
+    satisfies UnusedService::touch reaches none {
+        x.flag
+    }
+}
+
+public machine relay_whole(item: Wrapper) -> Wrapper
+reaches none {
+    move item
+}
+
+public machine main(item: Wrapper) -> Wrapper
+reaches none {
+    let box_val: UsedBox in UsedBox::Checked = UsedBox { value: 7u64 } as + UsedBox::Checked;
+    let _v: u64 = box_val.value;
+    relay_whole(move item)
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("demand-scoped access plan evaluation should succeed");
+
+    let plan_of = |name: &str| {
+        typed
+            .domain_definitions
+            .iter()
+            .map(|(_, d)| d)
+            .find(|d| d.name.as_str() == name)
+            .and_then(|d| d.access_policy.as_ref())
+            .map(|p| p.plan.clone())
+            .unwrap()
+    };
+    assert!(
+        matches!(
+            plan_of("UsedBox::Checked"),
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "reachable `as +` and governed field read must check UsedBox::Checked"
+    );
+    assert_eq!(
+        plan_of("PassThroughBox::SignatureOnly"),
+        crate::source_state::domain::AccessPlanJudgment::Unevaluated,
+        "whole-value signature transport must not trigger AccessPolicy::plan evaluation"
+    );
+    assert_eq!(
+        plan_of("UnreachedBox::Unreached"),
+        crate::source_state::domain::AccessPlanJudgment::Unevaluated,
+        "unreferenced provider implementations must not trigger AccessPolicy::plan evaluation"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("whole-value signature transport with unevaluated plan must still lower and check");
+
+    // Contrast: reading a governed inner field (`item.inner.tag`) must demand
+    // `PassThroughBox::SignatureOnly` and preserve refusal if the policy cannot be judged.
+    let unjudged_field_read = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data PassThroughBox { tag: u64; }
+public domain PassThroughBox::SignatureOnly access UnjudgedAccess;
+public UnjudgedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+public data Wrapper { inner: PassThroughBox in PassThroughBox::SignatureOnly; }
+
+public machine read_inner(item: Wrapper) -> u64 reaches none {
+    item.inner.tag
+}
+"#;
+    let mut bad_typed = typed_source(unjudged_field_read);
+    let read_sym = bad_typed
+        .realized_machine_named("read_inner")
+        .unwrap()
+        .symbol;
+    let bad_req = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[read_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    // Remove AccessPolicy evaluation by leaving plan Unevaluated or evaluating directly:
+    // evaluating `bad_req` must demand `PassThroughBox::SignatureOnly` because `item.inner.tag`
+    // opens a governed field; without evaluating it, `judge_terminal_source` must refuse.
+    let unevaluated_prepared =
+        preparation::prepare_typed_trees(bad_typed.clone(), &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        unevaluated_prepared,
+        bad_req,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("governed inner field read with unevaluated plan must still be refused");
+
+    evaluate(
+        &mut bad_typed,
+        bad_req,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("demand-scoped evaluation should evaluate reached inner-field domain");
+    let evaluated_plan = bad_typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| d.name.as_str() == "PassThroughBox::SignatureOnly")
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            evaluated_plan,
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "reading governed inner field `item.inner.tag` must demand PassThroughBox::SignatureOnly"
+    );
+}
+
+#[test]
+fn run_custody_type_argument_domain_is_demanded_and_checked() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data SlotItem { count: u64; }
+public domain SlotItem::ZeroedPlacement access PlacementPolicy;
+public PlacementPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(
+            @mutable plan,
+            |reflect|::field(SlotItem::count),
+            |layout|::FieldAccess::Stable {
+                read: true,
+                take: true,
+                write: true,
+                swap: true,
+                exposure: |layout|::Exposure::Exported
+            }
+        );
+        plan
+    }
+}
+
+public machine main(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> u64
+reaches none {
+    mutable work: |run|::Run<SlotItem in SlotItem::ZeroedPlacement, SlotItem> in |run|::Run::Live<SlotItem in SlotItem::ZeroedPlacement, SlotItem> =
+        |run|::Run::initialize_zeroed::<SlotItem in SlotItem::ZeroedPlacement, SlotItem>(move storage);
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain::<SlotItem in SlotItem::ZeroedPlacement, SlotItem>(move work);
+    let raw: |extent|::Extent = retired as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    let { base, length } = raw;
+    let _b: address = base;
+    length
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("Run::initialize_zeroed P type-argument domain must evaluate cleanly");
+
+    let placement_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| d.name.as_str() == "SlotItem::ZeroedPlacement")
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            placement_plan,
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "Run::initialize_zeroed::<SlotItem in SlotItem::ZeroedPlacement, _> must demand SlotItem::ZeroedPlacement"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("checked Run custody P placement domain must lower and check");
+}
+
+#[test]
+fn zero_initialized_nested_record_field_domain_is_demanded_and_checked() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Inner { val: u64; }
+public domain Inner::ZeroPolicy access InnerAccess;
+public InnerAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+public data Outer { inner: Inner in Inner::ZeroPolicy; }
+
+public machine main() -> u64 reaches none {
+    mutable outer: Outer;
+    outer.inner.val
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    let unevaluated = preparation::prepare_typed_trees(typed.clone(), &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        unevaluated,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("uninitialized mutable outer with unevaluated nested field plan must refuse");
+
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("nested zero-init record field domain must evaluate cleanly");
+
+    let inner_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| d.name.as_str() == "Inner::ZeroPolicy")
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            inner_plan,
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "uninitialized `mutable outer: Outer` must recursively demand nested `Inner::ZeroPolicy`"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("checked nested field domain on zero-initialized outer must lower and check");
+}
+
+#[test]
+fn match_and_transition_nested_pattern_domains_are_demanded_and_checked() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Inner { tag: u64; }
+public domain Inner::PatternPolicy access InnerPatternAccess;
+public InnerPatternAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+public data Outer { inner: Inner in Inner::PatternPolicy; }
+
+public machine inspect_nested_pattern(o: Outer, use_transition: bool) -> u64 reaches none {
+    transition use_transition {
+        true -> check_transition(o),
+        false -> check_match(o)
+    }
+    machine check_transition(o: Outer) -> u64 {
+        transition o {
+            Outer { inner } -> dispatch_inner(inner)
+        }
+    }
+    machine dispatch_inner(inner: Inner in Inner::PatternPolicy) -> u64 {
+        transition inner {
+            Inner { tag: 1u64 } -> done(1u64),
+            Inner { tag } -> done(tag)
+        }
+    }
+    machine check_match(o: Outer) -> u64 {
+        match o {
+            Outer { inner } ->
+                match inner {
+                    Inner { tag: 2u64 } -> 2u64,
+                    Inner { tag } -> tag,
+                },
+        }
+    }
+    machine done(v: u64) -> u64 { v }
+}
+"#;
+    let mut typed = typed_source(source);
+    let inspect_sym = typed
+        .realized_machine_named("inspect_nested_pattern")
+        .unwrap()
+        .symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[inspect_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+    let unevaluated = preparation::prepare_typed_trees(typed.clone(), &[], &[]).unwrap();
+    assert!(
+        judge_lowered_source::judge_terminal_source(
+            unevaluated,
+            request,
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .is_err(),
+        "nested pattern destructuring with unevaluated field plan must refuse"
+    );
+
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("nested pattern field domain must evaluate cleanly");
+
+    let pattern_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| d.name.as_str() == "Inner::PatternPolicy")
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            pattern_plan,
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "nested pattern destructuring must demand `Inner::PatternPolicy`"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("checked nested pattern domain must lower and check");
+}
+
+#[test]
+fn unprojected_boundary_entry_parameters_do_not_demand_extent_granted() {
+    let source = r#"use {omega}/language/core/memory/extent.omg;
+
+public boundary trait FakeStorageEntry {
+    machine enter(
+        image: |extent|::Extent in |extent|::Extent::Granted,
+        initial_storage: |extent|::Extent in |extent|::Extent::Granted
+    ) -> i64 reaches none;
+}
+
+public machine main() -> i64 reaches none {
+    0i64
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let trait_def = typed
+        .traits()
+        .iter()
+        .find(|t| t.name.as_str() == "FakeStorageEntry")
+        .unwrap();
+    let trait_sym = trait_def.symbol;
+    let enter_req = typed
+        .tables
+        .trait_machine_signatures
+        .span_or_empty(trait_def.machines)
+        .iter()
+        .find(|req| req.name.as_str() == "enter")
+        .unwrap()
+        .symbol;
+    let binding = crate::source_state::callable_signature_shapes::BoundCallableShape {
+        slot: "test::FakeStorageEntry".to_owned(),
+        arrival_description: "hosted `ProgramEntry` exposes no arrival parameters",
+        source_span: None,
+        implementation: main_sym,
+        semantic_schema_symbol: trait_sym,
+        requirement_symbol: enter_req,
+        semantic_schema: crate::source_symbols::retain_declaration(&typed.symbols, trait_sym)
+            .unwrap(),
+        requirement: crate::source_symbols::retain_declaration(&typed.symbols, enter_req).unwrap(),
+        visible_parameters: Vec::new(),
+        address_model: None,
+    };
+    let bindings = [binding];
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &bindings,
+        supplies: &[],
+    };
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("entry with unprojected Extent::Granted parameters must prepare cleanly");
+
+    let granted_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| typed.symbols.name(d.symbol).ends_with("Extent::Granted"))
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .expect("Extent::Granted must be present in core");
+    assert!(
+        matches!(
+            granted_plan,
+            crate::source_state::domain::AccessPlanJudgment::Unevaluated
+        ),
+        "unprojected boundary entry parameters must leave Extent::Granted unevaluated, got {granted_plan:?}"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("entry with unprojected Extent::Granted parameters must lower and check");
+}
+
+#[test]
+fn projected_boundary_entry_parameter_demands_and_checks_domain_policy() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Packet { val: i64; }
+public domain Packet::EntryPolicy access PacketAccess;
+public PacketAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public boundary trait CustomStorageEntry {
+    machine enter(
+        packet: Packet in Packet::EntryPolicy,
+        unused: |extent|::Extent in |extent|::Extent::Granted
+    ) -> i64 reaches none;
+}
+
+public machine main(packet: Packet in Packet::EntryPolicy) -> i64 reaches none {
+    packet.val
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let trait_def = typed
+        .traits()
+        .iter()
+        .find(|t| t.name.as_str() == "CustomStorageEntry")
+        .unwrap();
+    let trait_sym = trait_def.symbol;
+    let enter_sig = typed
+        .tables
+        .trait_machine_signatures
+        .span_or_empty(trait_def.machines)
+        .iter()
+        .find(|req| req.name.as_str() == "enter")
+        .unwrap();
+    let enter_req = enter_sig.symbol;
+    let packet_param = typed.state_signature_parameters(enter_sig)[0].symbol;
+    let binding = crate::source_state::callable_signature_shapes::BoundCallableShape {
+        slot: "test::CustomStorageEntry".to_owned(),
+        arrival_description: "the installed entry supplies its declared arrival parameters",
+        source_span: None,
+        implementation: main_sym,
+        semantic_schema_symbol: trait_sym,
+        requirement_symbol: enter_req,
+        semantic_schema: crate::source_symbols::retain_declaration(&typed.symbols, trait_sym)
+            .unwrap(),
+        requirement: crate::source_symbols::retain_declaration(&typed.symbols, enter_req).unwrap(),
+        visible_parameters: vec![symbols::ParameterOccurrence {
+            ordinal: 0,
+            symbol: packet_param,
+        }],
+        address_model: None,
+    };
+    let bindings = [binding];
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &bindings,
+        supplies: &[],
+    };
+    let unevaluated = preparation::prepare_typed_trees(typed.clone(), &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        unevaluated,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("projected entry parameter with unevaluated Packet::EntryPolicy must refuse");
+
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("projected entry parameter domain must evaluate cleanly");
+
+    let packet_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| d.name.as_str() == "Packet::EntryPolicy")
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            packet_plan,
+            crate::source_state::domain::AccessPlanJudgment::Checked(_)
+        ),
+        "projected parameter domain Packet::EntryPolicy must be Checked(_), got {packet_plan:?}"
+    );
+    let granted_plan = typed
+        .domain_definitions
+        .iter()
+        .map(|(_, d)| d)
+        .find(|d| typed.symbols.name(d.symbol).ends_with("Extent::Granted"))
+        .and_then(|d| d.access_policy.as_ref())
+        .map(|p| p.plan.clone())
+        .unwrap();
+    assert!(
+        matches!(
+            granted_plan,
+            crate::source_state::domain::AccessPlanJudgment::Unevaluated
+        ),
+        "unprojected second parameter must still leave Extent::Granted Unevaluated, got {granted_plan:?}"
+    );
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("projected entry parameter with evaluated Packet::EntryPolicy must lower and check");
 }

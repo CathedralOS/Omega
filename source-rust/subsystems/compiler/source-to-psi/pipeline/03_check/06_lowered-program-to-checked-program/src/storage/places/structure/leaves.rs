@@ -122,7 +122,9 @@ impl Storage<'_> {
         {
             return Ok(false);
         }
-        if matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(_)) {
+        if matches!(declaration.shape, StructuralTypeShape::PrimitiveScalar(_))
+            || is_shared_view(&declaration.shape)
+        {
             return Ok(true);
         }
         let slot = index(element.get());
@@ -145,13 +147,16 @@ impl Storage<'_> {
                     if field.relevance.is_erased() {
                         continue;
                     }
-                    match field.field_type {
+                    match &field.field_type {
                         StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::BoundedInteger(_)
+                        | StructuralFieldType::RefinedScalar(_)
                         | StructuralFieldType::IeeeFloat(_)
                         | StructuralFieldType::Atomic(_)
                         | StructuralFieldType::AtomicBoundedInteger(_) => {}
+                        stored if is_stored_view(stored) => {}
                         StructuralFieldType::Structural(nested)
-                            if self.inline_array_element(nested, concerns, known)? => {}
+                            if self.inline_array_element(*nested, concerns, known)? => {}
                         _ => return Ok(false),
                     }
                 }

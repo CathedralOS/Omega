@@ -74,7 +74,7 @@ impl super::FixedLayoutTargetScope {
     }
 
     /// The supplies of every provider this target selected or defaulted to.
-    fn selected_supplies(&self) -> impl Iterator<Item = Supply> + '_ {
+    pub(super) fn selected_supplies(&self) -> impl Iterator<Item = Supply> + '_ {
         self.provider_declarations
             .iter()
             .flat_map(crate::compile_product::provider_settlement::selected_supplies)

@@ -36,7 +36,29 @@ impl Inputs {
         model: Option<&CallableAddressModel>,
         member_arena: &mut Arena<SymbolHandle>,
     ) -> Checked<Self> {
-        if parameters.len() != origins.len() {
+        Self::prepare_selected(
+            typed,
+            machine,
+            parameters,
+            origins,
+            None,
+            model,
+            member_arena,
+        )
+    }
+
+    fn prepare_selected(
+        typed: &TypedTrees,
+        machine: MachineId,
+        parameters: arena::RootRows<'_, StateParameter>,
+        origins: &[usize],
+        included: Option<&[bool]>,
+        model: Option<&CallableAddressModel>,
+        member_arena: &mut Arena<SymbolHandle>,
+    ) -> Checked<Self> {
+        if parameters.len() != origins.len()
+            || included.is_some_and(|flags| flags.len() != parameters.len())
+        {
             return Err(identity(
                 machine,
                 "logical input projection arity does not match parameter count",
@@ -63,6 +85,10 @@ impl Inputs {
                 },
                 projected_from: *origin,
             });
+            if included.is_some_and(|flags| !flags[ordinal]) {
+                result.parameter_mutable.push(false);
+                continue;
+            }
             let mut expanding = Vec::new();
             let mut ctx = InputExpansionContext {
                 typed,
@@ -1445,6 +1471,37 @@ fn collect_nominal_domain_keys(
     seen.pop();
 }
 
+fn contract_requires_only_hidden_parameters(
+    typed: &TypedTrees,
+    contract: &crate::source_state::signature::SignatureContract,
+    parameters: arena::RootRows<'_, StateParameter>,
+    is_visible: impl Fn(usize, SymbolHandle) -> bool,
+) -> bool {
+    if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
+        || contract.binding.is_some()
+    {
+        return false;
+    }
+    let facts = typed.proof_facts.span_or_empty(contract.facts);
+    !facts.is_empty()
+        && facts.iter().all(|fact| {
+            let crate::source_state::domain::ProofFact::Membership(membership) = fact else {
+                return false;
+            };
+            if !membership.domain_arguments.is_empty() {
+                return false;
+            }
+            let mut fields = Vec::new();
+            let Some(root) = source_fields(typed, membership.value, &mut fields) else {
+                return false;
+            };
+            parameters
+                .iter()
+                .enumerate()
+                .any(|(ordinal, parameter)| parameter.symbol == root && !is_visible(ordinal, root))
+        })
+}
+
 pub(crate) fn projected_arrival(
     typed: &TypedTrees,
     purpose: source_provenance::DependencyScope,
@@ -1478,12 +1535,52 @@ pub(crate) fn projected_arrival(
         }
         previous = Some(occurrence.ordinal);
     }
+    let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
+    if required_contracts.len() != required.contracts.len() {
+        return Err(identity(entry, "incomplete logical callable inventory"));
+    }
+    let retained_required_contracts: Vec<_> = required_contracts
+        .into_iter()
+        .filter(|contract| {
+            !contract.is_crashes()
+                && !contract_requires_only_hidden_parameters(
+                    typed,
+                    contract,
+                    required_parameters,
+                    |ordinal, symbol| {
+                        projection.iter().any(|occurrence| {
+                            occurrence.ordinal == ordinal && occurrence.symbol == symbol
+                        })
+                    },
+                )
+        })
+        .collect();
+    let only_projected_contracts = retained_required_contracts.iter().all(|contract| {
+        contract_requires_only_hidden_parameters(
+            typed,
+            contract,
+            required_parameters,
+            |ordinal, symbol| {
+                !projection
+                    .iter()
+                    .any(|occurrence| occurrence.ordinal == ordinal && occurrence.symbol == symbol)
+            },
+        )
+    });
+    let included_required = only_projected_contracts.then(|| {
+        let mut flags = vec![false; required_parameters.len()];
+        for occurrence in projection {
+            flags[occurrence.ordinal] = true;
+        }
+        flags
+    });
     let mut member_arena = Arena::new();
-    let required_inputs = Inputs::prepare(
+    let required_inputs = Inputs::prepare_selected(
         typed,
         entry,
         required_parameters,
         &(0..required_parameters.len()).collect::<Vec<_>>(),
+        included_required.as_deref(),
         model,
         &mut member_arena,
     )?;
@@ -1598,7 +1695,6 @@ pub(crate) fn projected_arrival(
         model,
         &mut member_arena,
     )?;
-    let required_contracts: Vec<_> = typed.state_signature_contracts(required).iter().collect();
     let mut atoms: Vec<_> = required_inputs
         .memberships
         .iter()
@@ -1610,7 +1706,7 @@ pub(crate) fn projected_arrival(
         typed,
         &required_inputs,
         &member_arena,
-        &required_contracts,
+        &retained_required_contracts,
         &mut atoms,
     );
     collect_nominal_contract_keys(
@@ -1660,7 +1756,7 @@ pub(crate) fn projected_arrival(
         observation: ContentPlaceVersion::Entry,
         atoms: &atoms,
     }
-    .signature(&mut program, required.symbol, &required_contracts)?;
+    .signature(&mut program, required.symbol, &retained_required_contracts)?;
     let (callee_signature, mut callee_names) = LogicalScope {
         type_arguments: &[],
         carrier_arguments: &[],

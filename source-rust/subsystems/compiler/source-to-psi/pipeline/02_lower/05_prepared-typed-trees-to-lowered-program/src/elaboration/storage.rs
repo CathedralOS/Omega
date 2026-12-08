@@ -15,10 +15,11 @@ pub(super) fn finish_storage(
     diagnostic: MachineId,
     elaboration: &mut Elaboration,
     further: &mut Vec<Refusal>,
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     parallel: bool,
 ) -> Checked<()> {
     elaboration.with_provisional_provider_candidates(|elaboration| {
-        finish_storage_inner(diagnostic, elaboration, further, parallel)
+        finish_storage_inner(diagnostic, elaboration, further, carried, parallel)
     })
 }
 
@@ -26,6 +27,7 @@ fn finish_storage_inner(
     diagnostic: MachineId,
     elaboration: &mut Elaboration,
     further: &mut Vec<Refusal>,
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     parallel: bool,
 ) -> Checked<()> {
     let mut unsupported: Vec<Refusal> = Vec::new();
@@ -38,7 +40,7 @@ fn finish_storage_inner(
         &elaboration.nominal_calls,
         tables,
         sources,
-        None,
+        carried,
         Vec::new(),
         None,
         parallel,

@@ -2,7 +2,7 @@
 
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::source_state::TypedTrees;
-use crate::source_state::expression::ExpressionNode;
+use crate::source_state::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_state::references::StaticArgumentCall;
 use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
 use schema_reflection::{CallableDescription, SemanticSchemaGraph};
@@ -85,90 +85,131 @@ pub(super) fn symbol_dependency_scope(
         .map(|file| file.dependency_scope)
 }
 
+/// Scans `typed.expression_table` starting at `start_arena_index` and collects
+/// expression handles calling any symbol in `callable_targets`, returning the
+/// discovered sites and the next arena index to scan in subsequent rounds.
+pub(super) fn collect_callable_sites_from(
+    typed: &TypedTrees,
+    callable_targets: &[SymbolHandle],
+    start_arena_index: usize,
+) -> (Vec<ExpressionHandle>, usize) {
+    if callable_targets.is_empty() {
+        return (Vec::new(), start_arena_index);
+    }
+    let mut sites = Vec::new();
+    let mut next_index = start_arena_index;
+    for (expression, node) in typed
+        .expression_table
+        .iter_expressions_from(start_arena_index)
+    {
+        next_index = next_index.max(expression.arena_index() as usize + 1);
+        if let ExpressionNode::Call(call) = node
+            && callable_targets.contains(&call.target_symbol)
+        {
+            sites.push(expression);
+        }
+    }
+    (sites, next_index)
+}
+
+fn describe_callable_site(
+    typed: &TypedTrees,
+    expression: ExpressionHandle,
+) -> Result<Option<Description>, String> {
+    let Some(call) = typed.expression_table.call_node(expression) else {
+        return Ok(None);
+    };
+    // Read the query as Psi 05 does (`read/reflection.rs`,
+    // `declaration_query`): one declaration path as its only argument,
+    // described for the call's lexical author.
+    if call.authored_machine_application.is_valid()
+        && !typed
+            .expression_table
+            .static_machine_application_is_valid(call.authored_machine_application)
+    {
+        return Ok(None);
+    }
+    let [operand] = typed.expression_table.expression_handles(call.arguments) else {
+        return Ok(None);
+    };
+    let Ok(selected) = typed.declaration_operand_from_expression(*operand) else {
+        return Ok(None);
+    };
+    let owner = StaticArgumentCall::Expression(expression, call).lexical_owner(typed);
+    let in_scope = typed
+        .symbols
+        .symbol_provenance_source_span(owner)
+        .is_some_and(|author| {
+            selected.symbol.is_valid()
+                && typed
+                    .symbols
+                    .source_reference_may_select_symbol(author, selected.symbol)
+        });
+    // A query Psi 05 would refuse produces no description either.
+    let Ok((requirement, identities)) =
+        crate::source_state::reflection::construction::callable_description_identity(
+            typed, &selected, owner,
+        )
+    else {
+        return Ok(None);
+    };
+    if !in_scope {
+        return Ok(None);
+    }
+    let route = if requirement {
+        let (owner, _) = typed
+            .trait_machine_signature(selected.symbol)
+            .ok_or("a requirement description lost its trait")?;
+        if owner.is_boundary {
+            DomainEstablishmentRoute::BoundaryRequirement {
+                boundary_trait: owner.symbol,
+                requirement: selected.symbol,
+            }
+        } else {
+            DomainEstablishmentRoute::CheckedRequirement {
+                trait_definition: owner.symbol,
+                requirement: selected.symbol,
+            }
+        }
+    } else {
+        let machine = typed
+            .machine_by_symbol(selected.symbol)
+            .or_else(|| typed.machine_holding_state(selected.symbol))
+            .ok_or("a machine description lost its declaration")?;
+        DomainEstablishmentRoute::ExactMachine {
+            machine: machine.symbol,
+        }
+    };
+    Ok(Some(Description {
+        scope: symbol_dependency_scope(typed, selected.symbol),
+        route,
+        callable: (requirement, identities),
+    }))
+}
+
+/// Builds descriptions solely for pre-indexed `reflect::callable` expression sites.
+pub(super) fn callable_descriptions_for_sites(
+    typed: &TypedTrees,
+    sites: &[ExpressionHandle],
+) -> Result<Vec<Description>, String> {
+    let mut descriptions = Vec::new();
+    for &expression in sites {
+        if let Some(description) = describe_callable_site(typed, expression)? {
+            descriptions.push(description);
+        }
+    }
+    Ok(descriptions)
+}
+
 /// Every callable description the program's checked `reflect::callable`
 /// queries produce. A plan's route is accepted only as one of these: the
 /// bytes alone grant nothing (`reflect.omg`, `CallableInfo`).
+#[cfg(test)]
+#[allow(dead_code)]
 pub(super) fn callable_descriptions(typed: &TypedTrees) -> Result<Vec<Description>, String> {
     let callable_targets = super::super::reflect_callable_targets(typed);
-    if callable_targets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut descriptions = Vec::new();
-    for (expression, node) in typed.expression_table.iter_expressions() {
-        let ExpressionNode::Call(call) = node else {
-            continue;
-        };
-        if !callable_targets.contains(&call.target_symbol) {
-            continue;
-        }
-        // Read the query as Psi 05 does (`read/reflection.rs`,
-        // `declaration_query`): one declaration path as its only argument,
-        // described for the call's lexical author.
-        if call.authored_machine_application.is_valid()
-            && !typed
-                .expression_table
-                .static_machine_application_is_valid(call.authored_machine_application)
-        {
-            continue;
-        }
-        let [operand] = typed.expression_table.expression_handles(call.arguments) else {
-            continue;
-        };
-        let Ok(selected) = typed.declaration_operand_from_expression(*operand) else {
-            continue;
-        };
-        let owner = StaticArgumentCall::Expression(expression, call).lexical_owner(typed);
-        let in_scope = typed
-            .symbols
-            .symbol_provenance_source_span(owner)
-            .is_some_and(|author| {
-                selected.symbol.is_valid()
-                    && typed
-                        .symbols
-                        .source_reference_may_select_symbol(author, selected.symbol)
-            });
-        // A query Psi 05 would refuse produces no description either.
-        let Ok((requirement, identities)) =
-            crate::source_state::reflection::construction::callable_description_identity(
-                typed, &selected, owner,
-            )
-        else {
-            continue;
-        };
-        if !in_scope {
-            continue;
-        }
-        let route = if requirement {
-            let (owner, _) = typed
-                .trait_machine_signature(selected.symbol)
-                .ok_or("a requirement description lost its trait")?;
-            if owner.is_boundary {
-                DomainEstablishmentRoute::BoundaryRequirement {
-                    boundary_trait: owner.symbol,
-                    requirement: selected.symbol,
-                }
-            } else {
-                DomainEstablishmentRoute::CheckedRequirement {
-                    trait_definition: owner.symbol,
-                    requirement: selected.symbol,
-                }
-            }
-        } else {
-            let machine = typed
-                .machine_by_symbol(selected.symbol)
-                .or_else(|| typed.machine_holding_state(selected.symbol))
-                .ok_or("a machine description lost its declaration")?;
-            DomainEstablishmentRoute::ExactMachine {
-                machine: machine.symbol,
-            }
-        };
-        descriptions.push(Description {
-            scope: symbol_dependency_scope(typed, selected.symbol),
-            route,
-            callable: (requirement, identities),
-        });
-    }
-    Ok(descriptions)
+    let (sites, _) = collect_callable_sites_from(typed, &callable_targets, 0);
+    callable_descriptions_for_sites(typed, &sites)
 }
 
 /// The declaration a returned `CallableInfo` names, matched on every byte
