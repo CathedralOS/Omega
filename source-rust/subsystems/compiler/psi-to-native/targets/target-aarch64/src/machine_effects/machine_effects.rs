@@ -222,6 +222,10 @@ fn declaration(
                 | MachineSemanticKind::Load16Indexed
                 | MachineSemanticKind::Load32Indexed
                 | MachineSemanticKind::Load64Indexed
+                | MachineSemanticKind::LoadIndexed8
+                | MachineSemanticKind::LoadIndexed16
+                | MachineSemanticKind::LoadIndexed32
+                | MachineSemanticKind::LoadIndexed64
         ) || packed_load_width(semantic).is_some()
         {
             MachineMemoryEffect::ReadPointerV1
@@ -415,7 +419,9 @@ fn declaration(
             MachineMemoryEffect::PackedUnary16To4BytesV1
         } else if matches!(
             semantic,
-            MachineSemanticKind::Store | MachineSemanticKind::StorePacked
+            MachineSemanticKind::Store
+                | MachineSemanticKind::StorePacked
+                | MachineSemanticKind::StoreIndexed
         ) {
             MachineMemoryEffect::WritePointerV1
         } else {
@@ -434,6 +440,11 @@ fn declaration(
                 | MachineSemanticKind::Load16Indexed
                 | MachineSemanticKind::Load32Indexed
                 | MachineSemanticKind::Load64Indexed
+                | MachineSemanticKind::LoadIndexed8
+                | MachineSemanticKind::LoadIndexed16
+                | MachineSemanticKind::LoadIndexed32
+                | MachineSemanticKind::LoadIndexed64
+                | MachineSemanticKind::StoreIndexed
                 | MachineSemanticKind::Store64
                 | MachineSemanticKind::Load8Frame
                 | MachineSemanticKind::Load16Frame
@@ -768,6 +779,32 @@ fn encoded_effects(
                 pointer_operand: 0,
                 index_operand: 1,
                 byte_count: 1,
+            },
+        ),
+        S::LoadIndexed8 | S::LoadIndexed16 | S::LoadIndexed32 | S::LoadIndexed64 => {
+            let byte_count = match semantic {
+                S::LoadIndexed8 => 1,
+                S::LoadIndexed16 => 2,
+                S::LoadIndexed32 => 4,
+                S::LoadIndexed64 => 8,
+                _ => unreachable!(),
+            };
+            memory(
+                vec![0, 1],
+                vec![2],
+                MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    byte_count,
+                },
+            )
+        }
+        S::StoreIndexed => memory(
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
             },
         ),
         S::Store => memory(
@@ -1613,11 +1650,6 @@ fn encoded_effects(
         | S::PackedMulF32x8Reg
         | S::PackedFmaF32x8Reg
         | S::PackedHsumF32x8ToF32Reg
-        | S::LoadIndexed8
-        | S::LoadIndexed16
-        | S::LoadIndexed32
-        | S::LoadIndexed64
-        | S::StoreIndexed
         | S::CompareMemI64
         | S::CompareMemByteImmediate
         | S::CompareMemI64Immediate

@@ -3481,3 +3481,100 @@ fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
         );
     }
 }
+
+#[test]
+fn indexed_load_and_store_encode_all_aarch64_forms_and_reject_invalid_modes() {
+    let p = crate::validated_aarch64_physical_register_model();
+    let ops = vs(p, &["x0", "x1", "x2"]);
+
+    let load_cases = [
+        (1u8, 1u8, Fam::LoadIndexed8, 0x3861_6802_u32),
+        (2, 1, Fam::LoadIndexed16, 0x7861_6802),
+        (2, 2, Fam::LoadIndexed16, 0x7861_7802),
+        (4, 1, Fam::LoadIndexed32, 0xb861_6802),
+        (4, 4, Fam::LoadIndexed32, 0xb861_7802),
+        (8, 1, Fam::LoadIndexed64, 0xf861_6802),
+        (8, 8, Fam::LoadIndexed64, 0xf861_7802),
+    ];
+    for (byte_size, scale, family, expected) in load_cases {
+        let kind = Kind::LoadIndexed {
+            byte_offset: 0,
+            byte_size,
+            scale,
+        };
+        let encoded = encode_aarch64_selected_memory_form(p, kind, key(family), &ops, 0)
+            .expect("encode AArch64 LoadIndexed");
+        assert_eq!(encoded.bytes(), expected.to_le_bytes());
+        reject_every_bit_flip(encoded.bytes(), "aarch64 load indexed", |b| {
+            validate_aarch64_selected_memory_form(p, kind, key(family), &ops, 0, b).is_err()
+        });
+    }
+
+    let store_cases = [
+        (1u8, 1u8, 0x3821_6802_u32),
+        (2, 1, 0x7821_6802),
+        (2, 2, 0x7821_7802),
+        (4, 1, 0xb821_6802),
+        (4, 4, 0xb821_7802),
+        (8, 1, 0xf821_6802),
+        (8, 8, 0xf821_7802),
+    ];
+    for (byte_size, scale, expected) in store_cases {
+        let kind = Kind::StoreIndexed {
+            byte_offset: 0,
+            byte_size,
+            scale,
+        };
+        let encoded = encode_aarch64_selected_memory_form(p, kind, key(Fam::StoreIndexed), &ops, 0)
+            .expect("encode AArch64 StoreIndexed");
+        assert_eq!(encoded.bytes(), expected.to_le_bytes());
+        reject_every_bit_flip(encoded.bytes(), "aarch64 store indexed", |b| {
+            validate_aarch64_selected_memory_form(p, kind, key(Fam::StoreIndexed), &ops, 0, b)
+                .is_err()
+        });
+    }
+
+    // Reject nonzero byte_offset / disp and unsupported scale/width combinations.
+    assert!(
+        encode_aarch64_selected_memory_form(
+            p,
+            Kind::StoreIndexed {
+                byte_offset: 8,
+                byte_size: 8,
+                scale: 8,
+            },
+            key(Fam::StoreIndexed),
+            &ops,
+            8,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_aarch64_selected_memory_form(
+            p,
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 8,
+                scale: 4,
+            },
+            key(Fam::LoadIndexed64),
+            &ops,
+            0,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_aarch64_selected_memory_form(
+            p,
+            Kind::StoreIndexed {
+                byte_offset: 0,
+                byte_size: 1,
+                scale: 2,
+            },
+            key(Fam::StoreIndexed),
+            &ops,
+            0,
+        )
+        .is_err()
+    );
+}

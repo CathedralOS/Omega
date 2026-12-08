@@ -3951,3 +3951,214 @@ fn if_convert_diamonds_handles_branch_if_zero_and_operation_join() {
     assert_eq!(instruction.constraint, keys.conditional_branch);
     assert!(instruction.operands.is_empty());
 }
+
+#[test]
+fn address_mode_fold_aarch64_indexed_stores_unscaled_loads_and_shifted_alu() {
+    use selected_instructions::{ShiftDirection, ShiftedAluOp};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("arm64 env");
+    let keys = env.selected_keys();
+    let add_row = env.constraint(keys.add_i64).unwrap();
+    let store_key = keys.store.unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let load64_key = keys.load64.unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let ret_row = env.constraint(keys.return_i64).unwrap();
+    let gpr_class = add_row.operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   regs: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: regs
+            .iter()
+            .enumerate()
+            .map(|(i, &vr)| op_from(row, i, vr))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let v_base = VirtualRegisterId(0);
+    let v_idx = VirtualRegisterId(1);
+    let v_val = VirtualRegisterId(2);
+    let v_addr_unscaled = VirtualRegisterId(3);
+    let v_addr_lsl3 = VirtualRegisterId(4);
+    let v_addr_lsl2 = VirtualRegisterId(5);
+    let v_loaded = VirtualRegisterId(6);
+
+    let mut func = base_function(
+        vec![],
+        vec![],
+        vec![],
+        SelectedInstructionId(999),
+        keys.return_unit,
+    );
+    func.virtual_registers = (0..=6)
+        .map(|i| VirtualRegister {
+            id: VirtualRegisterId(i),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: i as u16,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+    func.blocks = SelectedBlocks::from(vec![SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        instructions: vec![
+            mk_inst(
+                0,
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                add_row,
+                &[v_base, v_idx, v_addr_unscaled],
+            ),
+            mk_inst(
+                1,
+                SelectedInstructionKind::ShiftedAluI64 {
+                    op: ShiftedAluOp::Add,
+                    shift_kind: ShiftDirection::Left,
+                    shift: 3,
+                },
+                keys.add_i64,
+                add_row,
+                &[v_base, v_idx, v_addr_lsl3],
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::ShiftedAluI64 {
+                    op: ShiftedAluOp::Add,
+                    shift_kind: ShiftDirection::Left,
+                    shift: 2,
+                },
+                keys.add_i64,
+                add_row,
+                &[v_base, v_idx, v_addr_lsl2],
+            ),
+            // Positive: unscaled byte store -> StoreIndexed { 0, 1, 1 }
+            mk_inst(
+                3,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 1,
+                },
+                store_key,
+                store_row,
+                &[v_addr_unscaled, v_val],
+            ),
+            // Positive: scaled 8-byte store via ShiftedAluI64 -> StoreIndexed { 0, 8, 8 }
+            mk_inst(
+                4,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[v_addr_lsl3, v_val],
+            ),
+            // Positive: unscaled 8-byte load -> LoadIndexed { 0, 8, 1 }
+            mk_inst(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[v_addr_unscaled, v_loaded],
+            ),
+            // Negative: nonzero byte_offset must stay Store on AArch64
+            mk_inst(
+                6,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[v_addr_unscaled, v_val],
+            ),
+            // Negative: scale 4 != byte_size 8 must stay Store on AArch64
+            mk_inst(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[v_addr_lsl2, v_val],
+            ),
+        ],
+        terminator: SelectedTerminator::Return {
+            instruction: mk_inst(
+                8,
+                SelectedInstructionKind::ReturnScalar,
+                keys.return_i64,
+                ret_row,
+                &[v_loaded],
+            ),
+            psi_return_edge: EdgeId::new(1).unwrap(),
+        },
+    }]);
+
+    let changed = super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut func,
+        &env,
+        &keys,
+        gpr_class,
+        &HashSet::new(),
+    );
+    assert!(changed);
+    let insts = &func.blocks[0].instructions;
+    assert_eq!(
+        insts[3].kind,
+        SelectedInstructionKind::StoreIndexed {
+            byte_offset: 0,
+            byte_size: 1,
+            scale: 1,
+        }
+    );
+    assert_eq!(
+        insts[4].kind,
+        SelectedInstructionKind::StoreIndexed {
+            byte_offset: 0,
+            byte_size: 8,
+            scale: 8,
+        }
+    );
+    assert_eq!(
+        insts[5].kind,
+        SelectedInstructionKind::LoadIndexed {
+            byte_offset: 0,
+            byte_size: 8,
+            scale: 1,
+        }
+    );
+    assert_eq!(
+        insts[6].kind,
+        SelectedInstructionKind::Store {
+            byte_offset: 8,
+            byte_size: 8,
+        }
+    );
+    assert_eq!(
+        insts[7].kind,
+        SelectedInstructionKind::Store {
+            byte_offset: 0,
+            byte_size: 8,
+        }
+    );
+}

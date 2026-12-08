@@ -715,8 +715,9 @@ fn expected_size(
             | Store16Frame | Store32Frame | PackedLoad128Frame | PackedStore128Frame => {
                 resolved(4, 2_072)
             }
-            Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | Load8
-            | Load16 | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
+            Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | LoadIndexed8
+            | LoadIndexed16 | LoadIndexed32 | LoadIndexed64 | StoreIndexed | Load8 | Load16
+            | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected memory rule"),
         },
     }
@@ -728,11 +729,12 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let (model, convention, catalog, keys) = abi_case_context(&environment, case);
         let memory_rules = selected_memory_rules(&environment);
-        // Both targets select all 28 memory rules, including the nine direct frame forms.
+        // AArch64 selects 33 memory rules (including LoadIndexed* and StoreIndexed);
+        // x86-64 adds 4 memory-operand ALU/compare forms for 37 total.
         assert_eq!(
             memory_rules.len(),
             if case.target.architecture == Architecture::Aarch64 {
-                28
+                33
             } else {
                 37
             },

@@ -2216,12 +2216,15 @@ fn promote_function(
     Ok(())
 }
 
-pub(crate) fn normalize_baseline_x86_addressing(
+pub(crate) fn normalize_baseline_addressing(
     program: &mut selected_instructions::SelectedProgram,
     environment: &ValidatedTargetRegisterEnvironment,
     selections: &optimization_core::OptimizationSelections,
 ) -> Result<(), StructuralRewriteError> {
-    if environment.physical().model().architecture != target::Architecture::X86_64 {
+    if !matches!(
+        environment.physical().model().architecture,
+        target::Architecture::X86_64 | target::Architecture::Aarch64
+    ) {
         return Ok(());
     }
     let keys = environment.selected_keys();
