@@ -265,6 +265,68 @@ public machine get_place_reg(plan: @RegAllocPlan, pid: u64) -> u8 terminates? {
     }
 }
 
+// Tail-duplication gate (ported from Rust #10192): in a frameless leaf function,
+// return `blk.term_inst` when `target_blk` contains only `OP_NOP`/erased ops
+// followed by `OP_RETURN`, so callers can emit the leaf return inline instead
+// of jumping to a return trampoline. Framed functions return `0` to keep the
+// shared epilogue compact.
+public machine leaf_return_trampoline_inst(ir: @|fir|::FlatIR, plan: @RegAllocPlan, target_blk: u64) -> u64 terminates? {
+    transition plan.is_leaf_frameless != 0 && target_blk > 0 && target_blk <= ir.block_count && target_blk < |fir|::MAX_BLOCKS {
+        true -> chk_blk(ir, target_blk),
+        _ -> 0
+    }
+    machine chk_blk(ir: @|fir|::FlatIR, target_blk: u64) -> u64
+    requires target_blk < |fir|::MAX_BLOCKS terminates? {
+        let blk: |fir|::Block = ir.blocks[target_blk];
+        let ok_rng: bool = blk.first_inst <= |fir|::MAX_INSTS
+            && blk.inst_count <= |fir|::MAX_INSTS
+            && blk.first_inst <= |fir|::MAX_INSTS - blk.inst_count;
+        transition ok_rng {
+            true -> chk_term(ir, blk.first_inst, blk.first_inst + blk.inst_count, blk.term_inst),
+            _ -> 0
+        }
+    }
+    machine chk_term(ir: @|fir|::FlatIR, start_i: u64, end_i: u64, term_i: u64) -> u64
+    requires end_i <= |fir|::MAX_INSTS terminates? {
+        transition term_i >= start_i && term_i < end_i && term_i < |fir|::MAX_INSTS {
+            true -> chk_ret_op(ir, start_i, end_i, term_i),
+            _ -> 0
+        }
+    }
+    machine chk_ret_op(ir: @|fir|::FlatIR, start_i: u64, end_i: u64, term_i: u64) -> u64
+    requires end_i <= |fir|::MAX_INSTS, term_i < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[term_i];
+        let ret_v: u64 = ins.arg0;
+        let ret_ok: bool = ins.op == |fir|::OP_RETURN && (ret_v == 0 || (ret_v < |fir|::MAX_VALS && chk_ret_def(ir, ret_v, start_i, end_i)));
+        transition ret_ok && all_nonterm_empty(ir, start_i, end_i, term_i) {
+            true -> term_i,
+            _ -> 0
+        }
+    }
+    machine chk_ret_def(ir: @|fir|::FlatIR, ret_v: u64, start_i: u64, end_i: u64) -> bool
+    requires ret_v < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[ret_v].def_inst;
+        di < start_i || di >= end_i
+    }
+    machine all_nonterm_empty(ir: @|fir|::FlatIR, cur: u64, end_i: u64, term_i: u64) -> bool
+    requires end_i <= |fir|::MAX_INSTS terminates? {
+        transition cur < end_i && cur < |fir|::MAX_INSTS {
+            true -> step_ne(ir, cur, end_i, term_i),
+            _ -> true
+        }
+    }
+    machine step_ne(ir: @|fir|::FlatIR, cur: u64, end_i: u64, term_i: u64) -> bool
+    requires end_i <= |fir|::MAX_INSTS, cur < |fir|::MAX_INSTS terminates? {
+        let is_empty: bool = cur == term_i
+            || ir.insts[cur].op == |fir|::OP_NOP
+            || (ir.inst_flags[cur] & |fir|::INST_ERASED) != 0;
+        transition is_empty {
+            true -> all_nonterm_empty(ir, cur + 1, end_i, term_i),
+            _ -> false
+        }
+    }
+}
+
 // Pool lookup tables:
 // x86-64 Win64 caller-saved (6): [r10(10), r11(11), r8(8), r9(9), rcx(1), rdx(2)]
 // x86-64 Win64 callee-saved (7): [rbx(3), r12(12), r13(13), r14(14), r15(15), rsi(6), rdi(7)]
