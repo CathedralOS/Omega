@@ -249,6 +249,14 @@ field!(
             bytes.u8(31);
             bytes.u8(*control);
         }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftLeftI32x4 { count } => {
+            bytes.u8(32);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 { count } => {
+            bytes.u8(33);
+            bytes.u8(*count);
+        }
     }
 );
 field!(
@@ -358,6 +366,21 @@ field!(
         }
         semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => bytes.u8(70),
         semantic_vocabulary::PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => bytes.u8(71),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndI32x4 => bytes.u8(72),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotI32x4 => bytes.u8(73),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrI32x4 => bytes.u8(74),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI32x4 => bytes.u8(75),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrI16x8 => bytes.u8(76),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI16x8 => bytes.u8(77),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndU16x8 => bytes.u8(78),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotU16x8 => bytes.u8(79),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrU16x8 => bytes.u8(80),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorU16x8 => bytes.u8(81),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndI8x16 => bytes.u8(82),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotI8x16 => bytes.u8(83),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitOrI8x16 => bytes.u8(84),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI8x16 => bytes.u8(85),
+        semantic_vocabulary::PackedIntegerBinaryOperation::BitAndNotU8x16 => bytes.u8(86),
     }
 );
 field!(

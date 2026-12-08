@@ -243,10 +243,23 @@ pub(crate) fn establish(
                             })
                         })
             });
-            let (Some(home), None) = (homes.next().cloned(), homes.next()) else {
+            if let (Some(home), None) = (homes.next().cloned(), homes.next()) {
+                address(builder, row, home.id, 0, home.byte_size, false)?
+            } else if home.is_some_and(|(operation, _)| {
+                builder
+                    .publication
+                    .is_some_and(|pub_fn| pub_fn.byte_literal(operation).is_some())
+            }) {
+                builder
+                    .transport
+                    .pointers
+                    .iter()
+                    .find(|(place, _)| *place == source.place)
+                    .map(|(_, pointer)| *pointer)
+                    .ok_or_else(invalid)?
+            } else {
                 return Err(invalid());
-            };
-            address(builder, row, home.id, 0, home.byte_size, false)?
+            }
         };
         let base = if element_count == terminal_semantics::CollectionExtent::Fixed(0)
             && matches!(

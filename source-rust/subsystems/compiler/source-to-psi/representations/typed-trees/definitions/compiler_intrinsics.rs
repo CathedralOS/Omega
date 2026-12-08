@@ -906,6 +906,10 @@ fn packed_integer_header(
     let table = &program.type_reference_table;
     let i16_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::signed(16));
+    let u16_atom =
+        symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(16));
+    let i8_atom =
+        symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::signed(8));
     let u8_atom = symbols::BuiltinTypeAtom::U8;
     let u32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
@@ -943,6 +947,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpEqU8x16
             | PackedIntegerPrimitive::CmpGtI8x16
             | PackedIntegerPrimitive::BitAndU8x16
+            | PackedIntegerPrimitive::BitAndNotU8x16
             | PackedIntegerPrimitive::SaturatingAddU8x16
             | PackedIntegerPrimitive::SaturatingSubU8x16
             | PackedIntegerPrimitive::SaturatingAddI8x16
@@ -1030,7 +1035,21 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::RoundingShiftRightI32x4
             | PackedIntegerPrimitive::AbsI32x4
             | PackedIntegerPrimitive::ConvertI32x4ToF32x4
-            | PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i32_atom, 4),
+            | PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating
+            | PackedIntegerPrimitive::BitAndI32x4
+            | PackedIntegerPrimitive::BitAndNotI32x4
+            | PackedIntegerPrimitive::BitOrI32x4
+            | PackedIntegerPrimitive::BitXorI32x4
+            | PackedIntegerPrimitive::ShiftLeftI32x4
+            | PackedIntegerPrimitive::ShiftRightLogicalI32x4 => (i32_atom, 4),
+            PackedIntegerPrimitive::BitAndU16x8
+            | PackedIntegerPrimitive::BitAndNotU16x8
+            | PackedIntegerPrimitive::BitOrU16x8
+            | PackedIntegerPrimitive::BitXorU16x8 => (u16_atom, 8),
+            PackedIntegerPrimitive::BitAndI8x16
+            | PackedIntegerPrimitive::BitAndNotI8x16
+            | PackedIntegerPrimitive::BitOrI8x16
+            | PackedIntegerPrimitive::BitXorI8x16 => (i8_atom, 16),
             PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
             PackedIntegerPrimitive::WidenU8x4ToI16x8
             | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
@@ -1052,6 +1071,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::CmpEqU8x16
             | PackedIntegerPrimitive::CmpGtI8x16
             | PackedIntegerPrimitive::BitAndU8x16
+            | PackedIntegerPrimitive::BitAndNotU8x16
             | PackedIntegerPrimitive::SaturatingAddU8x16
             | PackedIntegerPrimitive::SaturatingSubU8x16
             | PackedIntegerPrimitive::SaturatingAddI8x16
@@ -1143,7 +1163,21 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WidenLowI16x8ToI32x4
             | PackedIntegerPrimitive::WidenHighI16x8ToI32x4
             | PackedIntegerPrimitive::AbsI32x4
-            | PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating => (i32_atom, 4),
+            | PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating
+            | PackedIntegerPrimitive::BitAndI32x4
+            | PackedIntegerPrimitive::BitAndNotI32x4
+            | PackedIntegerPrimitive::BitOrI32x4
+            | PackedIntegerPrimitive::BitXorI32x4
+            | PackedIntegerPrimitive::ShiftLeftI32x4
+            | PackedIntegerPrimitive::ShiftRightLogicalI32x4 => (i32_atom, 4),
+            PackedIntegerPrimitive::BitAndU16x8
+            | PackedIntegerPrimitive::BitAndNotU16x8
+            | PackedIntegerPrimitive::BitOrU16x8
+            | PackedIntegerPrimitive::BitXorU16x8 => (u16_atom, 8),
+            PackedIntegerPrimitive::BitAndI8x16
+            | PackedIntegerPrimitive::BitAndNotI8x16
+            | PackedIntegerPrimitive::BitOrI8x16
+            | PackedIntegerPrimitive::BitXorI8x16 => (i8_atom, 16),
             PackedIntegerPrimitive::NarrowI16x8ToU8x8Saturating => (u8_atom, 8),
             PackedIntegerPrimitive::NarrowI16x8ToU8x4Saturating => (u8_atom, 4),
             PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i16_atom, 4),
@@ -1214,6 +1248,8 @@ fn packed_immediate_contracts(
             | PackedIntegerPrimitive::RoundingShiftRightI32x4
             | PackedIntegerPrimitive::ShiftLeftU32x4
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+            | PackedIntegerPrimitive::ShiftLeftI32x4
+            | PackedIntegerPrimitive::ShiftRightLogicalI32x4
     ) {
         32
     } else {

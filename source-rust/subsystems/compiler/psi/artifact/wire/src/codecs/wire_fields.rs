@@ -306,6 +306,21 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UnpackHighDoublewordsI32x4 => writer.u8(69),
             UnpackLowQuadwordsI32x4 => writer.u8(70),
             UnpackHighQuadwordsI32x4 => writer.u8(71),
+            BitAndI32x4 => writer.u8(72),
+            BitAndNotI32x4 => writer.u8(73),
+            BitOrI32x4 => writer.u8(74),
+            BitXorI32x4 => writer.u8(75),
+            BitOrI16x8 => writer.u8(76),
+            BitXorI16x8 => writer.u8(77),
+            BitAndU16x8 => writer.u8(78),
+            BitAndNotU16x8 => writer.u8(79),
+            BitOrU16x8 => writer.u8(80),
+            BitXorU16x8 => writer.u8(81),
+            BitAndI8x16 => writer.u8(82),
+            BitAndNotI8x16 => writer.u8(83),
+            BitOrI8x16 => writer.u8(84),
+            BitXorI8x16 => writer.u8(85),
+            BitAndNotU8x16 => writer.u8(86),
         }
         Ok(())
     }
@@ -402,6 +417,21 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             69 => UnpackHighDoublewordsI32x4,
             70 => UnpackLowQuadwordsI32x4,
             71 => UnpackHighQuadwordsI32x4,
+            72 => BitAndI32x4,
+            73 => BitAndNotI32x4,
+            74 => BitOrI32x4,
+            75 => BitXorI32x4,
+            76 => BitOrI16x8,
+            77 => BitXorI16x8,
+            78 => BitAndU16x8,
+            79 => BitAndNotU16x8,
+            80 => BitOrU16x8,
+            81 => BitXorU16x8,
+            82 => BitAndI8x16,
+            83 => BitAndNotI8x16,
+            84 => BitOrI8x16,
+            85 => BitXorI8x16,
+            86 => BitAndNotU8x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -482,6 +512,14 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             ShuffleU32x4 { control } => {
                 writer.u8(31);
                 writer.u8(*control);
+            }
+            ShiftLeftI32x4 { count } => {
+                writer.u8(32);
+                writer.u8(*count);
+            }
+            ShiftRightLogicalI32x4 { count } => {
+                writer.u8(33);
+                writer.u8(*count);
             }
         }
         Ok(())
@@ -613,6 +651,24 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             31 => ShuffleU32x4 {
                 control: reader.u8()?,
             },
+            32 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftLeftI32x4 { count }
+            }
+            33 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightLogicalI32x4 { count }
+            }
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

@@ -96,6 +96,8 @@ impl<'t> Program<'t> {
                             | PackedIntegerPrimitive::RoundingShiftRightI32x4
                             | PackedIntegerPrimitive::ShiftLeftU32x4
                             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+                            | PackedIntegerPrimitive::ShiftLeftI32x4
+                            | PackedIntegerPrimitive::ShiftRightLogicalI32x4
                     ) {
                         32
                     } else {
@@ -402,6 +404,18 @@ impl<'t> Program<'t> {
                     },
                 )
             }
+            PackedIntegerPrimitive::ShiftLeftI32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftLeftI32x4 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
+            PackedIntegerPrimitive::ShiftRightLogicalI32x4 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightLogicalI32x4 {
+                        count: shift_count("packed shift")?,
+                    },
+                )
+            }
             PackedIntegerPrimitive::BitAndU32x4 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitAndU32x4,
             ),
@@ -413,6 +427,51 @@ impl<'t> Program<'t> {
             ),
             PackedIntegerPrimitive::BitOrU32x4 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU32x4,
+            ),
+            PackedIntegerPrimitive::BitAndI32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndI32x4,
+            ),
+            PackedIntegerPrimitive::BitAndNotI32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndNotI32x4,
+            ),
+            PackedIntegerPrimitive::BitOrI32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrI32x4,
+            ),
+            PackedIntegerPrimitive::BitXorI32x4 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorI32x4,
+            ),
+            PackedIntegerPrimitive::BitOrI16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrI16x8,
+            ),
+            PackedIntegerPrimitive::BitXorI16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorI16x8,
+            ),
+            PackedIntegerPrimitive::BitAndU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndU16x8,
+            ),
+            PackedIntegerPrimitive::BitAndNotU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndNotU16x8,
+            ),
+            PackedIntegerPrimitive::BitOrU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrU16x8,
+            ),
+            PackedIntegerPrimitive::BitXorU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorU16x8,
+            ),
+            PackedIntegerPrimitive::BitAndI8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndI8x16,
+            ),
+            PackedIntegerPrimitive::BitAndNotI8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndNotI8x16,
+            ),
+            PackedIntegerPrimitive::BitOrI8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrI8x16,
+            ),
+            PackedIntegerPrimitive::BitXorI8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitXorI8x16,
+            ),
+            PackedIntegerPrimitive::BitAndNotU8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndNotU8x16,
             ),
             PackedIntegerPrimitive::AddF32x8 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8,
