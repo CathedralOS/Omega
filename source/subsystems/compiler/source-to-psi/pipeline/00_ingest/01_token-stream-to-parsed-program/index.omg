@@ -7,11 +7,12 @@ use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_layouts.omg as ilay;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_decls.omg as idcl;
 
-public machine lifecycle_example() -> bool terminates? {
-    mutable ts: |lex|::TokenStream;
-    mutable prog: |pops|::ProgramArena;
+public machine lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool terminates? {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    let ok: bool = scan_file(@src[..], @mutable ts, @mutable prog);
+    let ok: bool = scan_file(@src[..], ts, prog);
     ok && prog.decl_count == 1 && prog.decls[1].kind == |arena|::DECL_MACHINE && ts.count == 0
 }
 

@@ -2617,7 +2617,7 @@ machine test_check_independent_contract_guards_neg(ts: @mutable |lex|::TokenStre
 
 public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> u64 terminates? {
     transition {
-        !|chk|::lifecycle_example() -> 1,
+        !|chk|::lifecycle_example(prog, ir, cs) -> 1,
         !test_check_named_callable_factory(ts, prog, mono, ir, cs) -> 99,
         !test_check_evidence_binder_parity(ts, prog, mono, ir, cs) -> 100,
         !test_check_nested_machine_unification(ts, prog, mono, ir, cs) -> 101,

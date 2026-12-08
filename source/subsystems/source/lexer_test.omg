@@ -204,7 +204,7 @@ machine test_lex_use_digit_prefixed_segments(ts: @mutable |lex|::TokenStream) ->
 }
 
 public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
-    |lex|::lifecycle_example()
+    |lex|::lifecycle_example(ts)
         && test_lex_empty(ts)
         && test_lex_basic(ts)
         && test_lex_keyword_prefixes_and_retired(ts)

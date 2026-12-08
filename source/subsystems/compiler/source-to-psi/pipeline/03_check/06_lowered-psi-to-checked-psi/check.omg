@@ -17,17 +17,20 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_domains_proofs.omg as 
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_runtime_ops.omg as crt;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_cfg.omg as ccfg;
 
-public machine lifecycle_example() -> bool terminates? {
-    mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
-    mutable cs: |cst|::CheckState;
+public machine lifecycle_example(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState
+) -> bool terminates? {
+    |arena|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_U8;
-    _ = |fir|::push_val(@mutable ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(@mutable ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(@mutable ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: 1, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U8, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
     ir.ok = true;
-    check_machine(@mutable prog, @ir, @mutable cs) && cs.ok && cs.val_lo[1] == 42 && cs.val_hi[1] == 42
+    check_machine(prog, ir, cs) && cs.ok && cs.val_lo[1] == 42 && cs.val_hi[1] == 42
 }
 
 public machine reset_check_state(cs: @mutable |cst|::CheckState) terminates? {

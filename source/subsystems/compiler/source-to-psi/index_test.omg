@@ -414,7 +414,7 @@ machine test_index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @
 }
 
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
-    |index|::lifecycle_example()
+    |index|::lifecycle_example(ts, prog)
         && test_index_file(ts, prog)
         && test_index_bare_use_empty_data_void_machine(ts, prog)
         && test_index_braces_in_strings_and_comments(ts, prog)

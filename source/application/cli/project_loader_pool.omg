@@ -1633,7 +1633,7 @@ public const STREAM_FAIL_LOWER_DETAIL: u8 = 6;
 public const STREAM_CODE_CAP: u64    = 16777216; // 16 MiB of linked machine code across all emitted batches
 public const STREAM_MAX_SYMS: u64    = 16384;    // Global symbol-offset table (1..16383)
 public const STREAM_SYM_BUCKETS: u64 = 32768;    // Power-of-2 hash buckets
-public const STREAM_MAX_FIXUPS: u64  = 131072;   // Global cross-batch and import fixups
+public const STREAM_MAX_FIXUPS: u64  = 65536;    // Global cross-batch and import fixups
 
 public data StreamLinkView {
     file: |fs|::File;

@@ -361,7 +361,7 @@ machine test_emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @muta
 }
 
 public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
-    transition |emit|::lifecycle_example() { false -> 1, _ -> t2(ts, prog, mono, ir, cs, out) }
+    transition |emit|::lifecycle_example(prog, ir, cs, out) { false -> 1, _ -> t2(ts, prog, mono, ir, cs, out) }
     machine t2(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_emit_add_consts(ts, prog, mono, ir, cs, out) { false -> 2, _ -> t3(ts, prog, mono, ir, cs, out) }
     }

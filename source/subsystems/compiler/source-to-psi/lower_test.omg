@@ -239,7 +239,7 @@ machine test_lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @
 }
 
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    |lower|::lifecycle_example()
+    |lower|::lifecycle_example(ts, prog, ir)
         && test_lower_add_consts(ts, prog, mono, ir)
         && test_lower_params_locals_assign(ts, prog, mono, ir)
         && test_lower_void_machine(ts, prog, mono, ir)
