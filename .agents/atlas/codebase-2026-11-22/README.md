@@ -147,7 +147,7 @@ and `source-rust/` (`application/...`).
 
 ## How it was made
 
-1. **Units.** `plan.py` assigned the 3,768 files (every `.rs` under `source-rust/` and `tools/`, every
+1. **Units.** `plan/build.omg` (`omega run`) assigned the 3,768 files (every `.rs` under `source-rust/` and `tools/`, every
    `.omg` under `source/`) to 218 crates and 17 areas, and cut them in path order into 90 units of at most
    22,000 lines: 1,834,954 lines in all. A longer file was split by line range; a unit may hold files of
    two or more adjacent areas.
@@ -203,7 +203,7 @@ Nothing was built, compiled or run.
 ## Layout
 
 - `README.md`: this file.
-- `plan.py`: the script that cut crates, areas and units.
+- `plan/` (`build.omg`, `main.omg`): the `omega run` package that cuts crates, areas and units.
 - `crates.tsv`, `areas.tsv`, `units.tsv`: crate, area and unit tables for the first pass.
 - `crate_map_brief.md`, `reader_brief.md`, `digest_brief.md`, `coordinator_brief.md`: the instructions each
   kind of agent followed.
