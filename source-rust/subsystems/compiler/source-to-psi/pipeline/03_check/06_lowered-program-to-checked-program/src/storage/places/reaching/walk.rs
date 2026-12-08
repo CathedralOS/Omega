@@ -391,7 +391,7 @@ impl<'a> Storage<'a> {
                 }
                 let root = self.root_type(source, concerns)?;
                 let Some(window) =
-                    projection.captured_array_window(self.types.iter(), root, |(block, index)| {
+                    projection.captured_array_window(self.type_index, root, |(block, index)| {
                         self.block(block)
                             .is_ok_and(|block| (index as usize) < block.operations.len())
                     })

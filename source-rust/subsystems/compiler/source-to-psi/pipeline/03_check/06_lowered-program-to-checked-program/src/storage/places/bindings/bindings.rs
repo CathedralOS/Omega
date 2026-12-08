@@ -69,7 +69,7 @@ impl<'a> Storage<'a> {
         formal: StructuralTypeId,
     ) -> bool {
         terminal_semantics::descriptor_reborrow_matches(
-            self.types.iter(),
+            self.type_index,
             actual,
             StructuralAccess::SharedBorrow,
             Some(StructuralAccess::SharedBorrow),

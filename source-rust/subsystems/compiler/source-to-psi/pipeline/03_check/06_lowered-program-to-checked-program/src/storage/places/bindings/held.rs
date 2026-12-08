@@ -309,7 +309,7 @@ impl Held<'_, '_> {
                     .collect::<Option<Vec<_>>>()
                     && let Ok(root_type) = self.storage.root_type(backed.root, self.concerns)
                     && let Some(path) = terminal_semantics::canonical_structural_storage_path(
-                        self.storage.types.iter(),
+                        self.storage.type_index,
                         root_type,
                         &steps,
                     )

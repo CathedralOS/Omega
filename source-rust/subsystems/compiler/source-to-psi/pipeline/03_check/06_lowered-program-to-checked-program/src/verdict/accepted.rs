@@ -184,7 +184,7 @@ fn impossible_authored_arms<'a>(
             .ok()
             .map(|position| by_block[position])
     };
-    let mut excluded: std::collections::HashSet<_> = branches
+    let mut excluded: std::collections::HashSet<_, arena::BuildIndexHasher> = branches
         .iter()
         .filter(|branch| refutation(branch.block).is_none())
         .filter_map(|branch| branch.arm.span())
@@ -384,15 +384,15 @@ pub(super) fn accept_proof_callables(
     if !non_tail_ranked_decls.is_empty() {
         non_tail_ranked_decls.sort_unstable();
         non_tail_ranked_decls.dedup();
-        let mut already_recorded = std::collections::BTreeSet::new();
+        let mut already_recorded = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
         for (_, component) in scope.recursive_components.iter() {
             for &member in scope.recursive_members.span_or_empty(component.members) {
-                already_recorded.insert(member);
+                already_recorded.insert(member.0);
             }
         }
         let fresh: Vec<_> = non_tail_ranked_decls
             .into_iter()
-            .filter(|decl| !already_recorded.contains(decl))
+            .filter(|decl| !already_recorded.contains(&decl.0))
             .collect();
         if !fresh.is_empty() {
             let mut recorded_calls = Vec::new();

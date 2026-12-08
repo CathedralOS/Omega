@@ -44,7 +44,6 @@ impl<'a> Storage<'a> {
             written_segments = &written_segments[1..];
             selected_segments = &selected_segments[1..];
         }
-        let types = self.module.types.structural_types.iter();
         let to_structural =
             |segments: &[Segment]| -> Option<Vec<terminal_psi::StructuralPathSegment>> {
                 let mut path = Vec::with_capacity(segments.len());
@@ -52,7 +51,7 @@ impl<'a> Storage<'a> {
                     let step = match segment {
                         Segment::Field(field) => {
                             let declaration = terminal_semantics::projected_field_declaration(
-                                types.clone(),
+                                self.type_index,
                                 root_type,
                                 &path,
                                 *field,
@@ -89,11 +88,15 @@ impl<'a> Storage<'a> {
         };
         let (Some(written_proj), Some(selected_proj)) = (
             terminal_semantics::reference_storage_projection(
-                types.clone(),
+                self.type_index,
                 root_type,
                 &written_path,
             ),
-            terminal_semantics::reference_storage_projection(types, root_type, &selected_path),
+            terminal_semantics::reference_storage_projection(
+                self.type_index,
+                root_type,
+                &selected_path,
+            ),
         ) else {
             return Ok(false);
         };

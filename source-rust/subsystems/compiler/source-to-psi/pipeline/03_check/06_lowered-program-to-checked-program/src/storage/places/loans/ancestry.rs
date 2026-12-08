@@ -157,7 +157,7 @@ impl<'a> super::super::Storage<'a> {
         }
         let root = self.root_type(*source, concerns)?;
         let window = |p: &Projection| {
-            p.captured_array_window(self.types.iter(), root, |(block, index)| {
+            p.captured_array_window(self.type_index, root, |(block, index)| {
                 self.block(block)
                     .is_ok_and(|b| (index as usize) < b.operations.len())
             })
@@ -1130,7 +1130,7 @@ impl<'a> super::super::Storage<'a> {
                         })?;
                     if authority == parameter.access
                         && terminal_semantics::projection_stays_in_inline_storage(
-                            self.types.iter(),
+                            self.type_index,
                             root,
                             &argument.path,
                         )
@@ -1358,7 +1358,7 @@ impl<'a> super::super::Storage<'a> {
             return Ok(!name.path.is_empty()
                 || !terminal_semantics::borrowed_view_payload_parameter(
                     parameter,
-                    self.types.iter(),
+                    self.type_index,
                 ));
         }
         let selected = super::super::Lineage {

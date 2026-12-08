@@ -833,7 +833,7 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
         ),
         bool,
     >,
-    fixed_indices: std::collections::HashMap<(ProgramPoint, ValueId), Option<u64>>,
+    fixed_indices: arena::HandleKeyMap<(ProgramPoint, ValueId), Option<u64>>,
 }
 
 impl<'a, 'b> StorageIndexOracle<'a, 'b> {
@@ -856,7 +856,7 @@ impl<'a, 'b> StorageIndexOracle<'a, 'b> {
             concerns,
             activity,
             relations: std::collections::BTreeMap::new(),
-            fixed_indices: std::collections::HashMap::new(),
+            fixed_indices: arena::HandleKeyMap::default(),
         }
     }
 }

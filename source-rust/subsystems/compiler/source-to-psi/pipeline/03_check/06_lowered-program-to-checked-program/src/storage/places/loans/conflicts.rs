@@ -655,7 +655,7 @@ impl<'a> super::super::Storage<'a> {
             actual.extend(path);
             actual.push(terminal_psi::StructuralPathSegment::Referent);
             if !terminal_semantics::reference_source_projection_accessible(
-                self.types.iter(),
+                self.type_index,
                 root,
                 terminal_psi::StructuralMultiplicity::Affine,
                 StructuralAccess::Owned,
