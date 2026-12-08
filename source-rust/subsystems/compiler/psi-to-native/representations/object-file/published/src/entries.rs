@@ -9,7 +9,7 @@ use physical_recipes::{
     callable_entry::CallableContext, native_entry_bridge::NativeEntryBridgeCode,
     native_foreign_bridge::NativeForeignBridgeCode, physical_stack_switch::StackSwitch,
 };
-use published_object_issuer::ObjectPublisher;
+use crate::issuer::ObjectPublisher;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BridgeCallRelocation {

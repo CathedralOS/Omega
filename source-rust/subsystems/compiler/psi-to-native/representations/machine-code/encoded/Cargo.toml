@@ -5,7 +5,6 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-encoded-body-issuer = { path = "issuer" }
 function-identity = { path = "../../function-identity" }
 machine-code = { path = ".." }
 physical-recipes = { path = "../../selected-instructions/physical-recipes" }

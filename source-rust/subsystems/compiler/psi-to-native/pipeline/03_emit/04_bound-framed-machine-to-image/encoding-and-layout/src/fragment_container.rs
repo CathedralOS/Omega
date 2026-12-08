@@ -17,7 +17,7 @@ use published_object::{
     BodyPublication, ObjectPublication, PublishedFunctionObject,
     RelocationFreeObjectContainerError, StagedOptimizedRelocationFreeObjectContainer,
 };
-use published_object_issuer::OBJECT_PUBLISHER;
+use published_object::issuer::OBJECT_PUBLISHER;
 use std::sync::Arc;
 
 pub(crate) fn publish_function_object(

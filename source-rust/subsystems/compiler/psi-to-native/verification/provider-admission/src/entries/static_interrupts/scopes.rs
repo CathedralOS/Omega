@@ -413,7 +413,7 @@ pub(super) fn prepare(
             }
         }
         scopes.push(AdmittedInstalledInterruptScope::issue(
-            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
             std::sync::Arc::new(bound_installations::BoundInterruptInstallation {
                 machine: registration.machine,
                 service: registration.service,

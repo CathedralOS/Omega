@@ -2,6 +2,9 @@
 //! Native code and mutable compilation products stay with the publisher.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/src/lib.rs"]
+pub mod issuer;
+
 use calling_conventions::BoundaryCallingApplication;
 use native_stack_demand::StackDemand;
 use semantic_vocabulary::MachineId;

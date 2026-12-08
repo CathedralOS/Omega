@@ -1,5 +1,5 @@
 //! Issued entry encodings produced by stage 11 and resolved by stage 12.
-use encoded_body_issuer::EncodingIssuer;
+use crate::issuer::EncodingIssuer;
 use function_identity::MachineFunctionIdentity;
 use machine_code::{
     fixed_activation::EncodedFixedActivationCall, hosted_entry::EncodedHostedEntry,

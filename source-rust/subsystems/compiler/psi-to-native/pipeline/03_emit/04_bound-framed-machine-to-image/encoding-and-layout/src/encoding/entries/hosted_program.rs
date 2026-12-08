@@ -12,7 +12,7 @@ pub fn encode_hosted_program_entry<Origin, Context>(
         imports,
     } = plan.into_parts();
     Ok(EncodedHostedProgramEntry::from_encoding(
-        encoded_body_issuer::ENCODER,
+        encoded_body::issuer::ENCODER,
         context,
         super::hosted_entry::encode_hosted_entry(entry).map_err(|message| {
             Diagnostic::error(message)

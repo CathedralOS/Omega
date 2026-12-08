@@ -17,7 +17,6 @@ target-provider-admission = { path = "../../verification/target-providers" }
 psi-authorization = { path = "../../../psi/artifact/authorization" }
 psi-entry-memory = { path = "../../../psi/execution-inputs/entry-memory" }
 program-entry-contracts = { path = "../program-entry-contracts" }
-program-entry-contracts-issuer = { path = "../program-entry-contracts/issuer" }
 psi-publication-records = { path = "../../../psi/artifact/publication" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
 target-vocabulary = { path = "../target-operations/target-vocabulary" }
@@ -27,7 +26,6 @@ provider-correspondence = { path = "../../verification/provider-correspondence" 
 boundary-applications = { path = "../operation-evidence/boundary-applications" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 native-execution-reach = { path = "execution-reach" }
-target-bound-program-issuer = { path = "issuer" }
 psi-target-layouts = { path = "../../../psi/execution-inputs/target-layouts" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 target = { path = "../../targets/target" }

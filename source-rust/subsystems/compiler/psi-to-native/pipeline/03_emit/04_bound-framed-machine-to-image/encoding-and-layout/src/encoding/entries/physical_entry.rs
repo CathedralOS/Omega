@@ -10,7 +10,7 @@ pub fn encode_physical_entry<Origin, Context>(
     let PhysicalEntryParts { context, switch } = plan.into_parts();
     let (bridge, switch) = encode(switch)?;
     Ok(EncodedPhysicalEntry::from_encoding(
-        encoded_body_issuer::ENCODER,
+        encoded_body::issuer::ENCODER,
         context,
         bridge.into_code(),
         switch,

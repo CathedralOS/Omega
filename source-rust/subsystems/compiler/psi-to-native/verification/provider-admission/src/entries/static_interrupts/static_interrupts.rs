@@ -306,7 +306,7 @@ pub(crate) fn admit(
             ));
         }
         admitted.push(AdmittedInstalledInterruptEntry::admit(
-            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
             proposal.clone(),
             admitted_entry,
         ));
@@ -338,7 +338,7 @@ pub(crate) fn admit(
     )
     .map_err(fail)?;
     Ok(AdmittedInstalledInterruptCohort::issue(
-        provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+        provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
         input.plan().psi,
         admitted.into(),
         scopes.into(),

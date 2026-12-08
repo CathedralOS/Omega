@@ -2,9 +2,12 @@
 //! before stage 11 encodes them.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/issuer.rs"]
+pub mod issuer;
+
 pub mod entries;
 
-use installation_binding_issuer::BindingIssuer;
+use crate::issuer::BindingIssuer;
 use machine_code::layout::BoundEncodingRequirements;
 use physical_recipes::frame_protocol::PlannedFunctionBody;
 

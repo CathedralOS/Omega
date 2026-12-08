@@ -1,9 +1,12 @@
 //! Issued selected-form encoding records produced by stage 11 and consumed by stage 12.
 #![forbid(unsafe_code)]
 
+#[path = "../issuer/src/lib.rs"]
+pub mod issuer;
+
 pub mod entries;
 
-use encoded_body_issuer::EncodingIssuer;
+use crate::issuer::EncodingIssuer;
 
 /// The encoded program, encoded fixed-activation routines, and body contracts
 /// issued by selected-form encoding. Only stage 11 holds the issuer capability

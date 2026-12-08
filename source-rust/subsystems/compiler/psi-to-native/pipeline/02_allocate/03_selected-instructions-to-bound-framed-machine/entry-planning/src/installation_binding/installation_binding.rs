@@ -137,7 +137,7 @@ pub fn bind_function_body(
         check_branches,
     );
     Ok(BoundFunctionBody::from_binding(
-        installation_binding_issuer::BINDER,
+        bound_framed_machine::issuer::BINDER,
         program,
         installations,
         fixed_activations,

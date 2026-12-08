@@ -1,6 +1,9 @@
 //! Reach, storage geometry and scalar inputs bound to one native entry.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/src/lib.rs"]
+pub mod issuer;
+
 pub mod builtins;
 mod execution_preparation;
 pub use execution_preparation::PreparedWorker;

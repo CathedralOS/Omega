@@ -1,6 +1,6 @@
 //! Bound entry recipes carry the selected instructions and the context encoding must preserve.
 use function_identity::MachineFunctionIdentity;
-use installation_binding_issuer::BindingIssuer;
+use crate::issuer::BindingIssuer;
 use physical_recipes::{
     callable_entry::CallableContext,
     hosted_program::HostedProgramParts,

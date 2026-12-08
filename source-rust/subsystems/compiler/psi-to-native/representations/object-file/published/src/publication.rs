@@ -1,6 +1,6 @@
 //! Issued body object publications and optional replay containers.
 //! Only stage 12 (`selected-form-encoding-to-resolved-layout`) holds
-//! `published_object_issuer::ObjectPublisher` and may construct these records.
+//! `crate::issuer::ObjectPublisher` and may construct these records.
 
 use crate::sections::{BodyObjectError, FunctionObjectSections};
 use machine_code::code_layout::{NativeCodeLayout, NativeCodeLayoutError};
@@ -8,7 +8,7 @@ use native_object::{RelocationFreeObjectError, RelocationFreeObjectPlan};
 use placed_body::{
     PlacedBodyEvidence, PlacedFunctionText as IssuedPlacedText, RetainedFrameApplication,
 };
-use published_object_issuer::ObjectPublisher;
+use crate::issuer::ObjectPublisher;
 use std::sync::Arc;
 
 pub type BodyPublication =

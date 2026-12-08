@@ -2,7 +2,7 @@
 //! issued by stage 14 (`object-file`) and consumed by stage 15 (`image-emission`
 //! and `native-artifact`).
 //!
-//! Only stage 14 holds `published_object_issuer::ObjectPublisher`, so downstream
+//! Only stage 14 holds `crate::issuer::ObjectPublisher`, so downstream
 //! crates cannot forge an issued object:
 //!
 //! ```compile_fail,E0308
@@ -23,6 +23,9 @@
 //! }
 //! ```
 #![forbid(unsafe_code)]
+
+#[path = "../issuer/src/lib.rs"]
+pub mod issuer;
 
 pub mod entries;
 pub mod foreign_calls;

@@ -21,7 +21,6 @@ psi-authorization = { path = "../../../../psi/artifact/authorization" }
 psi-scalar-applications = { path = "../../../../psi/execution-inputs/scalar-applications" }
 psi-target-layouts = { path = "../../../../psi/execution-inputs/target-layouts" }
 published-runtime-input = { path = "../../../verification/runtime-publication" }
-published-runtime-input-issuer = { path = "../../../verification/runtime-publication/issuer" }
 runtime-abi = { path = "../../../targets/runtime-abi" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 target = { path = "../../../targets/target" }

@@ -22,7 +22,7 @@ pub(super) struct FrameBranchOrigin {
 }
 
 pub use placed_body::{CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError};
-use placed_body_issuer::PLACER;
+use placed_body::issuer::PLACER;
 
 /// Read each placed branch using the instruction form and target block that belong to it.
 pub(super) fn validate_published_relative_branches(

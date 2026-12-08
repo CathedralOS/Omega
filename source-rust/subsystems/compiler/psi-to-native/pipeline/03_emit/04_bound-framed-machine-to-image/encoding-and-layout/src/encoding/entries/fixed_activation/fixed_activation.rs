@@ -1435,7 +1435,7 @@ pub fn encode_call<Origin>(
     };
     Ok(
         machine_code::fixed_activation::EncodedFixedActivationCall::from_encoder(
-            encoded_body::entries::encoding_origin(encoded_body_issuer::ENCODER),
+            encoded_body::entries::encoding_origin(encoded_body::issuer::ENCODER),
             call.physical_identity,
             std::sync::Arc::clone(&call.frame),
             call.binding.clone(),

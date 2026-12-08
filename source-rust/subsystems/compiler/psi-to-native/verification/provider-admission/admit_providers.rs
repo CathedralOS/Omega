@@ -414,7 +414,7 @@ pub fn admit_native_providers<'request>(
         installed_interrupts,
         settlements,
         native_callbacks: crate::AdmittedNativeCallbackCohort::issue(
-            provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+            provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
             input.plan().psi,
             callback_entries::admit_entries(input, request, &entry_custody)
                 .map_err(|reason| realization_error("callback entry admission", reason))?

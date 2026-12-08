@@ -15,7 +15,7 @@ use published_object::{
     BridgeCallRelocation, CallableEntryTransport, ForeignAdapterObject, ForeignAdapterObjectParts,
     NativeBridgeObject, PrivateEntryObject,
 };
-use published_object_issuer::OBJECT_PUBLISHER;
+use published_object::issuer::OBJECT_PUBLISHER;
 
 pub(crate) fn bridge_from_call_field<Code>(
     code: Code,

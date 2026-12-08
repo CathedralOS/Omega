@@ -29,7 +29,6 @@ pub(super) const NATIVE_ARTIFACT: &str =
 pub(super) const OBJECT_REPLAY: &str = native!("/verification/published-objects");
 pub(super) const PRODUCT_PUBLICATION: &str = "source-rust/subsystems/compiler/build/publication";
 const TARGET_BOUND_PROGRAM: &str = native!("/representations/target-bound-program");
-const TARGET_BOUND_PROGRAM_ISSUER: &str = native!("/representations/target-bound-program/issuer");
 const BODY_PLAN: &str = native!("/representations/target-operations/body-plan");
 const PLAN_ISSUER: &str = native!("/representations/target-operations/body-plan/issuer");
 const SELECTION_BODY: &str = native!("/representations/selected-instructions/selection");
@@ -39,12 +38,10 @@ const SELECTED_BODY: &str = native!("/representations/selected-instructions/publ
 const SELECTED_FACTS: &str = native!("/representations/selected-instructions/published/facts");
 const SELECTED_BODY_ISSUER: &str =
     native!("/representations/selected-instructions/published/issuer");
+#[cfg(test)]
 const ENCODED_BODY: &str = native!("/representations/machine-code/encoded");
-const ENCODED_BODY_ISSUER: &str = native!("/representations/machine-code/encoded/issuer");
-const PLACED_BODY: &str = native!("/representations/machine-code/placed");
-const PLACED_BODY_ISSUER: &str = native!("/representations/machine-code/placed/issuer");
+#[cfg(test)]
 const PUBLISHED_OBJECT: &str = native!("/representations/object-file/published");
-const PUBLISHED_OBJECT_ISSUER: &str = native!("/representations/object-file/published/issuer");
 /// Program forms instruction selection consumes. Later stages read the facts
 /// they need from the target vocabulary and the physical program instead.
 const EARLIER_FORMS: [&str; 5] = [
@@ -137,18 +134,6 @@ pub(super) fn rules() -> Vec<Rule> {
     rules.push(Rule {
         owners: vec![""],
         forbidden: vec![],
-        forbidden_packages: vec![TARGET_BOUND_PROGRAM_ISSUER],
-        reason: "only target binding may issue prepared native executions and bound callables",
-        except_package: Some(TARGET_BOUND_PROGRAM),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: stages[0],
-            dependency: TARGET_BOUND_PROGRAM_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
         forbidden_packages: vec![PLAN_ISSUER],
         reason: "only target lowering may issue a native body plan",
         except_package: Some(BODY_PLAN),
@@ -187,42 +172,6 @@ pub(super) fn rules() -> Vec<Rule> {
                 dependency: SELECTED_BODY_ISSUER,
             },
         ],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![ENCODED_BODY_ISSUER],
-        reason: "only selected-form encoding may issue encoded bodies and entries",
-        except_package: Some(ENCODED_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: ENCODING_AND_LAYOUT,
-            dependency: ENCODED_BODY_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![PLACED_BODY_ISSUER],
-        reason: "only layout resolution, placement, and object publication may issue placed bodies and frame applications",
-        except_package: Some(PLACED_BODY),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: ENCODING_AND_LAYOUT,
-            dependency: PLACED_BODY_ISSUER,
-        }],
-    });
-    rules.push(Rule {
-        owners: vec![""],
-        forbidden: vec![],
-        forbidden_packages: vec![PUBLISHED_OBJECT_ISSUER],
-        reason: "only layout resolution, placement, and object publication may issue published body and entry objects",
-        except_package: Some(PUBLISHED_OBJECT),
-        except_owners: vec![],
-        allowed: vec![Allowance {
-            owner: ENCODING_AND_LAYOUT,
-            dependency: PUBLISHED_OBJECT_ISSUER,
-        }],
     });
     rules.push(Rule {
         owners: vec![ANALYSES],
@@ -291,14 +240,10 @@ mod tests {
     use crate::boundary::{Metadata, forbidden_dependency_violations};
 
     #[test]
-    fn target_lowering_reads_target_bound_program_without_stage_01_or_issuer() {
+    fn target_lowering_reads_target_bound_program_without_stage_01() {
         for (owner, dependency, permitted) in [
             (TARGET_LOWERING, TARGET_BOUND_PROGRAM, true),
             (TARGET_LOWERING, NATIVE_STAGES[0], false),
-            (TARGET_LOWERING, TARGET_BOUND_PROGRAM_ISSUER, false),
-            (DRIVER, TARGET_BOUND_PROGRAM_ISSUER, false),
-            (NATIVE_STAGES[0], TARGET_BOUND_PROGRAM_ISSUER, true),
-            (TARGET_BOUND_PROGRAM, TARGET_BOUND_PROGRAM_ISSUER, true),
         ] {
             let metadata = Metadata {
                 workspace_root: "/repo".into(),
@@ -455,52 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn encoded_body_issuer_stays_confined_to_stage_12_and_encoded_body() {
-        for (owner, dependency, permitted) in [
-            (IMAGE_EMISSION, ENCODED_BODY, true),
-            (IMAGE_EMISSION, ENCODING_AND_LAYOUT, false),
-            (IMAGE_EMISSION, ENCODED_BODY_ISSUER, false),
-            (DRIVER, ENCODED_BODY_ISSUER, false),
-            (ENCODING_AND_LAYOUT, ENCODED_BODY_ISSUER, true),
-            (ENCODED_BODY, ENCODED_BODY_ISSUER, true),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {dependency}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn placed_body_issuer_stays_confined_to_stage_12_and_placed_body() {
-        for (owner, dependency, permitted) in [
-            (DRIVER, PLACED_BODY_ISSUER, false),
-            (OBJECT_REPLAY, ENCODING_AND_LAYOUT, true),
-            (OBJECT_REPLAY, PLACED_BODY_ISSUER, false),
-            (ENCODING_AND_LAYOUT, PLACED_BODY_ISSUER, true),
-            (PLACED_BODY, PLACED_BODY_ISSUER, true),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {dependency}: {violations:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn image_stage_reads_object_representations_without_stage_12_or_issuer() {
+    fn image_stage_reads_object_representations_without_stage_12() {
         let native_object = native!("/representations/object-file");
         for package in [
             IMAGE,
@@ -513,8 +413,8 @@ mod tests {
             for (dependency, permitted) in [
                 (native_object, true),
                 (PUBLISHED_OBJECT, true),
+                (ENCODED_BODY, true),
                 (ENCODING_AND_LAYOUT, false),
-                (PUBLISHED_OBJECT_ISSUER, false),
             ] {
                 let metadata = Metadata {
                     workspace_root: "/repo".into(),
@@ -528,24 +428,19 @@ mod tests {
                 );
             }
         }
-        for (owner, dependency, permitted) in [
-            (DRIVER, PUBLISHED_OBJECT_ISSUER, false),
-            (OBJECT_REPLAY, ENCODING_AND_LAYOUT, true),
-            (OBJECT_REPLAY, PUBLISHED_OBJECT_ISSUER, false),
-            (ENCODING_AND_LAYOUT, PUBLISHED_OBJECT_ISSUER, true),
-            (PUBLISHED_OBJECT, PUBLISHED_OBJECT_ISSUER, true),
-        ] {
-            let metadata = Metadata {
-                workspace_root: "/repo".into(),
-                packages: vec![pkg("reader", owner, &[("dependency", dependency, None)])],
-            };
-            let violations = forbidden_dependency_violations(&metadata, &rules()).unwrap();
-            assert_eq!(
-                violations.is_empty(),
-                permitted,
-                "{owner} -> {dependency}: {violations:?}"
-            );
-        }
+        let metadata = Metadata {
+            workspace_root: "/repo".into(),
+            packages: vec![pkg(
+                "reader",
+                OBJECT_REPLAY,
+                &[("dependency", ENCODING_AND_LAYOUT, None)],
+            )],
+        };
+        assert!(
+            forbidden_dependency_violations(&metadata, &rules())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

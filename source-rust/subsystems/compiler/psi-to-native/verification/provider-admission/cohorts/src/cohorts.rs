@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use calling_conventions::NativePlace;
-use provider_cohorts_issuer::ProviderCohortIssuer;
+use crate::issuer::ProviderCohortIssuer;
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::TerminalPsiIdentity;
 

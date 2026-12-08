@@ -159,7 +159,7 @@ impl ValidatedNativeProgramEntrySettlement {
             self.private_entry_ram(),
         )?;
         Ok(AdmittedHostedReceiver::issue(
-            program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+            program_entry_contracts::issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
             self.source().clone(),
             self.checked_entry().clone(),
             physical.clone(),
@@ -184,7 +184,7 @@ impl ValidatedNativeProgramEntrySettlement {
                 return Err("physical entry changed its selected UEFI contract");
             }
             return Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
-                program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+                program_entry_contracts::issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
                 program_entry_contracts::PhysicalEntrySelection {
                     psi: entry_facts.terminal,
                     adapter: adapter.machine(),
@@ -202,7 +202,7 @@ impl ValidatedNativeProgramEntrySettlement {
                 return Err("physical entry changed its selected UEFI contract");
             }
             return Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
-                program_entry_contracts_issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+                program_entry_contracts::issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
                 program_entry_contracts::PhysicalEntrySelection {
                     psi: entry_facts.terminal,
                     adapter: checked.terminal_entry(),

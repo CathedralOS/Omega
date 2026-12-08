@@ -251,7 +251,7 @@ pub(super) fn bind(
         eprint!("{}", &text[..end]);
     }
     PreparedNativeExecution::from_binding(
-        target_bound_program_issuer::BINDER,
+        target_bound_program::issuer::BINDER,
         checked,
         ScopedProviderBindings {
             external_bindings,

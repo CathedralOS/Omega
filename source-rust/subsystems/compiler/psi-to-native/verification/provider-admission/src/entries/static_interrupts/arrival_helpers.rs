@@ -421,7 +421,7 @@ fn check_closure<'a>(
                 associations
                     .helpers
                     .push(AdmittedInstalledInterruptHelper::issue(
-                        provider_cohorts_issuer::PROVIDER_COHORT_ISSUER,
+                        provider_cohorts::issuer::PROVIDER_COHORT_ISSUER,
                         root.registration.machine,
                         root.registration.operation,
                         body.id,

@@ -1,5 +1,0 @@
-[package]
-name = "program-entry-contracts-issuer"
-edition.workspace = true
-license.workspace = true
-version.workspace = true

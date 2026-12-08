@@ -6,7 +6,7 @@ use crate::{
 };
 use diagnostics::Diagnostic;
 use std::collections::BTreeSet;
-use target_bound_program_issuer::TargetBindingIssuer;
+use crate::issuer::TargetBindingIssuer;
 
 /// A native program whose reachable provider bindings stage 01 completed.
 /// Only stage 01 holds the issuer capability needed to construct it.
