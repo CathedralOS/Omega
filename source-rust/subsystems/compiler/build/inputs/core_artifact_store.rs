@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 struct PackageCoreArtifactBackend {
     compiler_identity: String,
+    toolchain_digest: OnceLock<Option<String>>,
 }
 
 impl CoreArtifactBackend for PackageCoreArtifactBackend {
@@ -17,7 +18,9 @@ impl CoreArtifactBackend for PackageCoreArtifactBackend {
     }
 
     fn toolchain_identity(&self) -> Option<String> {
-        crate::source::toolchain_library::identity().ok()
+        self.toolchain_digest
+            .get_or_init(|| crate::source::toolchain_library::identity().ok())
+            .clone()
     }
 
     fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
@@ -41,6 +44,42 @@ impl CoreArtifactBackend for PackageCoreArtifactBackend {
         let entry_name = format!("{sublane}-{key_hex}.bin");
         let _ = root.write_verified_entry(&entry_name, bytes);
     }
+
+    fn read_entries(
+        &self,
+        sublane: &str,
+        key_hexes: &[String],
+        maximum_bytes: usize,
+    ) -> Vec<Option<Vec<u8>>> {
+        if key_hexes.is_empty() {
+            return Vec::new();
+        }
+        let Ok(root) = PrivateArtifactStoreRoot::open_core_state_v1() else {
+            return vec![None; key_hexes.len()];
+        };
+        key_hexes
+            .iter()
+            .map(|key_hex| {
+                let entry_name = format!("{sublane}-{key_hex}.bin");
+                root.read_verified_entry(&entry_name, maximum_bytes)
+                    .ok()
+                    .flatten()
+            })
+            .collect()
+    }
+
+    fn write_entries(&self, sublane: &str, entries: &[(String, Vec<u8>)]) {
+        if entries.is_empty() {
+            return;
+        }
+        let Ok(root) = PrivateArtifactStoreRoot::open_core_state_v1() else {
+            return;
+        };
+        for (key_hex, bytes) in entries {
+            let entry_name = format!("{sublane}-{key_hex}.bin");
+            let _ = root.write_verified_entry(&entry_name, bytes);
+        }
+    }
 }
 
 static BACKEND_INSTANCE: OnceLock<PackageCoreArtifactBackend> = OnceLock::new();
@@ -53,6 +92,7 @@ pub(crate) fn ensure_registered() {
             std::env::consts::OS,
             std::env::consts::ARCH
         ),
+        toolchain_digest: OnceLock::new(),
     });
     source_compiler::register_core_artifact_backend(instance);
 }

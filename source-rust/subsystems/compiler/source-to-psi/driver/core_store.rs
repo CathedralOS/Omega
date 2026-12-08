@@ -11,6 +11,22 @@ pub trait CoreArtifactBackend: Send + Sync {
     fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32];
     fn read_entry(&self, sublane: &str, key_hex: &str, maximum_bytes: usize) -> Option<Vec<u8>>;
     fn write_entry(&self, sublane: &str, key_hex: &str, bytes: &[u8]);
+    fn read_entries(
+        &self,
+        sublane: &str,
+        key_hexes: &[String],
+        maximum_bytes: usize,
+    ) -> Vec<Option<Vec<u8>>> {
+        key_hexes
+            .iter()
+            .map(|key_hex| self.read_entry(sublane, key_hex, maximum_bytes))
+            .collect()
+    }
+    fn write_entries(&self, sublane: &str, entries: &[(String, Vec<u8>)]) {
+        for (key_hex, bytes) in entries {
+            self.write_entry(sublane, key_hex, bytes);
+        }
+    }
 }
 
 static BACKEND: OnceLock<&'static dyn CoreArtifactBackend> = OnceLock::new();

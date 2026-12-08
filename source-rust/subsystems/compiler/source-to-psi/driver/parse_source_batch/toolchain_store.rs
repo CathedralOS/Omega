@@ -21,71 +21,143 @@ fn retained_parses() -> &'static Mutex<Vec<([u8; 32], Arc<RetainedSourceParse>)>
     RETAINED_PARSES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub(super) fn parse_key(origin: Option<SourceOrigin>, source: &str) -> Option<[u8; 32]> {
-    if origin != Some(SourceOrigin::Toolchain) {
-        return None;
-    }
-    let compiler_id = core_store::compiler_binary_identity();
-    let toolchain_id = core_store::toolchain_identity()?;
-    Some(core_store::hash_domain(
+fn parse_key_with_identities(compiler_id: &str, toolchain_id: &str, source: &str) -> [u8; 32] {
+    core_store::hash_domain(
         KEY_DOMAIN,
         &[
             compiler_id.as_bytes(),
             toolchain_id.as_bytes(),
             source.as_bytes(),
         ],
-    ))
+    )
 }
 
-pub(super) fn load_retained_parse(
-    origin: Option<SourceOrigin>,
-    source: &str,
-) -> Option<Arc<RetainedSourceParse>> {
-    let key = parse_key(origin, source)?;
-    if let Ok(guard) = retained_parses().lock()
-        && let Some((_, unit)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-        && unit.unit.source.as_ref() == source
-    {
-        return Some(Arc::clone(unit));
-    }
-    let backend = core_store::backend()?;
-    let key_hex = core_store::format_hex_digest(&key);
-    let bytes = backend.read_entry("parses", &key_hex, MAXIMUM_PARSE_ENTRY_BYTES)?;
-    let decoded = decode_parse_entry(&bytes, source)?;
-    let shared = Arc::new(decoded);
-    insert_in_process(key, Arc::clone(&shared));
-    Some(shared)
-}
-
-pub(super) fn store_retained_parse(
-    origin: Option<SourceOrigin>,
-    source: &str,
-    unit: &Arc<RetainedSourceParse>,
+pub(super) fn load_retained_parses(
+    requests: &[(usize, Option<SourceOrigin>, &str)],
+    units: &mut [Option<Arc<RetainedSourceParse>>],
 ) {
-    let Some(key) = parse_key(origin, source) else {
+    let toolchain_positions: Vec<(usize, &str)> = requests
+        .iter()
+        .filter_map(|&(slot, origin, source)| {
+            (origin == Some(SourceOrigin::Toolchain) && units[slot].is_none())
+                .then_some((slot, source))
+        })
+        .collect();
+    if toolchain_positions.is_empty() {
+        return;
+    }
+    let compiler_id = core_store::compiler_binary_identity();
+    let Some(toolchain_id) = core_store::toolchain_identity() else {
         return;
     };
-    insert_in_process(key, Arc::clone(unit));
+    let keyed: Vec<(usize, [u8; 32], &str)> = toolchain_positions
+        .into_iter()
+        .map(|(slot, source)| {
+            (
+                slot,
+                parse_key_with_identities(compiler_id, &toolchain_id, source),
+                source,
+            )
+        })
+        .collect();
+
+    let mut disk_needed: Vec<(usize, [u8; 32], &str)> = Vec::new();
+    if let Ok(guard) = retained_parses().lock() {
+        for &(slot, key, source) in &keyed {
+            if let Some((_, unit)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
+                && unit.unit.source.as_ref() == source
+            {
+                units[slot] = Some(Arc::clone(unit));
+            } else {
+                disk_needed.push((slot, key, source));
+            }
+        }
+    } else {
+        disk_needed.extend_from_slice(&keyed);
+    }
+
+    if disk_needed.is_empty() {
+        return;
+    }
     let Some(backend) = core_store::backend() else {
         return;
     };
-    let Some(bytes) = encode_parse_entry(unit) else {
-        return;
-    };
-    let key_hex = core_store::format_hex_digest(&key);
-    backend.write_entry("parses", &key_hex, &bytes);
+    let key_hexes: Vec<String> = disk_needed
+        .iter()
+        .map(|(_, key, _)| core_store::format_hex_digest(key))
+        .collect();
+    let raw_entries = backend.read_entries("parses", &key_hexes, MAXIMUM_PARSE_ENTRY_BYTES);
+    let mut newly_loaded = Vec::new();
+    for ((slot, key, source), raw) in disk_needed.into_iter().zip(raw_entries) {
+        if let Some(bytes) = raw
+            && let Some(decoded) = decode_parse_entry(&bytes, source)
+        {
+            let shared = Arc::new(decoded);
+            units[slot] = Some(Arc::clone(&shared));
+            newly_loaded.push((key, shared));
+        }
+    }
+    if !newly_loaded.is_empty()
+        && let Ok(mut guard) = retained_parses().lock()
+    {
+        for (key, unit) in newly_loaded {
+            if guard.iter().any(|(entry_key, _)| *entry_key == key) {
+                continue;
+            }
+            if guard.len() >= MAX_IN_PROCESS_UNITS {
+                guard.remove(0);
+            }
+            guard.push((key, unit));
+        }
+    }
 }
 
-fn insert_in_process(key: [u8; 32], unit: Arc<RetainedSourceParse>) {
-    if let Ok(mut guard) = retained_parses().lock() {
-        if guard.iter().any(|(entry_key, _)| *entry_key == key) {
-            return;
-        }
-        if guard.len() >= MAX_IN_PROCESS_UNITS {
-            guard.remove(0);
-        }
-        guard.push((key, unit));
+pub(super) fn store_retained_parses(
+    items: &[(Option<SourceOrigin>, &str, &Arc<RetainedSourceParse>)],
+) {
+    let toolchain_items: Vec<(&str, &Arc<RetainedSourceParse>)> = items
+        .iter()
+        .filter_map(|&(origin, source, unit)| {
+            (origin == Some(SourceOrigin::Toolchain)).then_some((source, unit))
+        })
+        .collect();
+    if toolchain_items.is_empty() {
+        return;
     }
+    let compiler_id = core_store::compiler_binary_identity();
+    let Some(toolchain_id) = core_store::toolchain_identity() else {
+        return;
+    };
+    let keyed: Vec<([u8; 32], &Arc<RetainedSourceParse>)> = toolchain_items
+        .into_iter()
+        .map(|(source, unit)| {
+            (
+                parse_key_with_identities(compiler_id, &toolchain_id, source),
+                unit,
+            )
+        })
+        .collect();
+    if let Ok(mut guard) = retained_parses().lock() {
+        for &(key, unit) in &keyed {
+            if guard.iter().any(|(entry_key, _)| *entry_key == key) {
+                continue;
+            }
+            if guard.len() >= MAX_IN_PROCESS_UNITS {
+                guard.remove(0);
+            }
+            guard.push((key, Arc::clone(unit)));
+        }
+    }
+    let Some(backend) = core_store::backend() else {
+        return;
+    };
+    let mut batch = Vec::with_capacity(keyed.len());
+    for (key, unit) in keyed {
+        if let Some(bytes) = encode_parse_entry(unit) {
+            batch.push((core_store::format_hex_digest(&key), bytes));
+        }
+    }
+    backend.write_entries("parses", &batch);
 }
 
 fn parse_record_limits() -> RecordLimits {

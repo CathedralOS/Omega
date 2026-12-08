@@ -8,17 +8,14 @@ use super::custody::platform::verify_capability_cache_node_owner_and_mode;
 #[cfg(target_os = "macos")]
 use super::custody::platform::verify_macos_open_cache_extended_acl_custody;
 use super::custody::publication::{create_private_cache_directory, retain_private_cache_directory};
-use super::custody::tree::{
-    StorageCustodyKind, read_bounded_cache_record_from_open_directory, verify_cache_custody_root,
-    verify_retained_cache_custody_root,
-};
+use super::custody::tree::{StorageCustodyKind, verify_retained_cache_custody_root};
 use super::limits::STAGING_SEQUENCE;
 use super::storage::current_user_cache_base;
 use super::tree::filesystem::{IoResultAt, io_error, open_absolute_directory_nofollow};
 use cap_std::fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -66,6 +63,7 @@ pub fn format_hex_digest(digest: &[u8; 32]) -> String {
 /// Private, custody-verified directory under `<current_user_cache_base()>/CathedralOS/Omega/<lane>`.
 pub struct PrivateArtifactStoreRoot {
     root: PathBuf,
+    dir: CapabilityDirectory,
 }
 
 impl PrivateArtifactStoreRoot {
@@ -78,8 +76,8 @@ impl PrivateArtifactStoreRoot {
     }
 
     pub fn open_at(root: PathBuf) -> Result<Self, SourceResolveError> {
-        ensure_private_directory_chain(&root)?;
-        Ok(Self { root })
+        let dir = ensure_private_directory_chain(&root)?;
+        Ok(Self { root, dir })
     }
 
     fn open_omega_lane(segments: &[&str]) -> Result<Self, SourceResolveError> {
@@ -108,7 +106,10 @@ impl PrivateArtifactStoreRoot {
             &parent_dir,
             "bundled store root changed during verification",
         )?;
-        Ok(Self { root: current })
+        Ok(Self {
+            root: current,
+            dir: parent_dir,
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -120,17 +121,8 @@ impl PrivateArtifactStoreRoot {
         entry_name: &str,
         maximum_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SourceResolveError> {
-        verify_cache_custody_root(&self.root, StorageCustodyKind::LocalSnapshot)?;
-        let dir = open_absolute_directory_nofollow(&self.root)
-            .map_err(|error| io_error(&self.root, error))?;
-        verify_retained_cache_custody_root(
-            &self.root,
-            StorageCustodyKind::LocalSnapshot,
-            &dir,
-            "bundled store root changed during read",
-        )?;
         let entry_path = self.root.join(entry_name);
-        let metadata = match dir.symlink_metadata(entry_name) {
+        let metadata = match self.dir.symlink_metadata(entry_name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(io_error(&entry_path, error)),
@@ -147,22 +139,42 @@ impl PrivateArtifactStoreRoot {
             &entry_path,
             &metadata,
         )?;
+        let file = match self.dir.open(entry_name) {
+            Ok(file) => file.into_std(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(io_error(&entry_path, error)),
+        };
         #[cfg(target_os = "macos")]
-        {
-            let file = dir.open(entry_name).at(&entry_path)?;
-            verify_macos_open_cache_extended_acl_custody(
+        verify_macos_open_cache_extended_acl_custody(
+            StorageCustodyKind::LocalSnapshot,
+            &entry_path,
+            &file,
+        )?;
+        let open_meta = file.metadata().at(&entry_path)?;
+        if !open_meta.is_file() {
+            return Err(super::custody::tree::cache_custody_invalid(
                 StorageCustodyKind::LocalSnapshot,
                 &entry_path,
-                &file.into_std(),
-            )?;
+                "stored bundled record changed to a non-file during read",
+            ));
         }
-        let bytes = read_bounded_cache_record_from_open_directory(
-            StorageCustodyKind::LocalSnapshot,
-            &dir,
-            &self.root,
-            Path::new(entry_name),
-            maximum_bytes,
-        )?;
+        if open_meta.len() > maximum_bytes as u64 {
+            return Err(super::custody::tree::cache_custody_invalid(
+                StorageCustodyKind::LocalSnapshot,
+                &entry_path,
+                "stored bundled record exceeds maximum byte limit",
+            ));
+        }
+        let mut bytes = Vec::with_capacity(open_meta.len() as usize);
+        let limit = (maximum_bytes as u64).saturating_add(1);
+        file.take(limit).read_to_end(&mut bytes).at(&entry_path)?;
+        if bytes.len() > maximum_bytes {
+            return Err(super::custody::tree::cache_custody_invalid(
+                StorageCustodyKind::LocalSnapshot,
+                &entry_path,
+                "stored bundled record grew past maximum byte limit during read",
+            ));
+        }
         Ok(Some(bytes))
     }
 
@@ -171,15 +183,6 @@ impl PrivateArtifactStoreRoot {
         entry_name: &str,
         bytes: &[u8],
     ) -> Result<(), SourceResolveError> {
-        verify_cache_custody_root(&self.root, StorageCustodyKind::LocalSnapshot)?;
-        let dir = open_absolute_directory_nofollow(&self.root)
-            .map_err(|error| io_error(&self.root, error))?;
-        verify_retained_cache_custody_root(
-            &self.root,
-            StorageCustodyKind::LocalSnapshot,
-            &dir,
-            "bundled store root changed before write",
-        )?;
         let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let stage_name = format!(".stage-{}-{sequence}.tmp", std::process::id());
         let stage_path = self.root.join(&stage_name);
@@ -190,7 +193,7 @@ impl PrivateArtifactStoreRoot {
             use cap_std::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let mut staged = dir.open_with(&stage_name, &options).at(&stage_path)?;
+        let mut staged = self.dir.open_with(&stage_name, &options).at(&stage_path)?;
         let write_result = (|| -> Result<(), SourceResolveError> {
             staged.write_all(bytes).at(&stage_path)?;
             staged.sync_all().at(&stage_path)?;
@@ -198,19 +201,21 @@ impl PrivateArtifactStoreRoot {
         })();
         drop(staged);
         if let Err(error) = write_result {
-            let _ = dir.remove_file(&stage_name);
+            let _ = self.dir.remove_file(&stage_name);
             return Err(error);
         }
         let entry_path = self.root.join(entry_name);
-        if let Err(error) = dir.rename(&stage_name, &dir, entry_name) {
-            let _ = dir.remove_file(&stage_name);
+        if let Err(error) = self.dir.rename(&stage_name, &self.dir, entry_name) {
+            let _ = self.dir.remove_file(&stage_name);
             return Err(io_error(&entry_path, error));
         }
         Ok(())
     }
 }
 
-fn ensure_private_directory_chain(target: &Path) -> Result<(), SourceResolveError> {
+fn ensure_private_directory_chain(
+    target: &Path,
+) -> Result<CapabilityDirectory, SourceResolveError> {
     let parent = target.parent().ok_or_else(|| {
         super::custody::tree::cache_custody_invalid(
             StorageCustodyKind::LocalSnapshot,
@@ -244,8 +249,47 @@ fn ensure_private_directory_chain(target: &Path) -> Result<(), SourceResolveErro
         StorageCustodyKind::LocalSnapshot,
         &dir,
         "bundled store root failed custody check",
-    )
+    )?;
+    Ok(dir)
 }
 
-#[allow(dead_code)]
-fn _keep_cap_dir_type(_: &CapabilityDirectory) {}
+#[cfg(test)]
+mod tests {
+    use super::PrivateArtifactStoreRoot;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn private_store_reads_multiple_entries_and_rejects_oversized_or_symlink() {
+        let temp = TemporaryDirectory::create("private-artifact-store", false).unwrap();
+        let store_path = temp.path().canonicalize().unwrap().join("store");
+        let root = PrivateArtifactStoreRoot::open_at(store_path.clone()).unwrap();
+
+        root.write_verified_entry("first.bin", b"alpha").unwrap();
+        root.write_verified_entry("second.bin", b"beta-payload")
+            .unwrap();
+        assert_eq!(
+            root.read_verified_entry("first.bin", 16)
+                .unwrap()
+                .as_deref(),
+            Some(b"alpha".as_slice())
+        );
+        assert_eq!(
+            root.read_verified_entry("second.bin", 16)
+                .unwrap()
+                .as_deref(),
+            Some(b"beta-payload".as_slice())
+        );
+        assert_eq!(root.read_verified_entry("missing.bin", 16).unwrap(), None);
+
+        // Negative 1: reject entries larger than maximum_bytes.
+        assert!(root.read_verified_entry("second.bin", 4).is_err());
+
+        // Negative 2: reject symlinks inside the private store directory.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(store_path.join("first.bin"), store_path.join("link.bin"))
+                .unwrap();
+            assert!(root.read_verified_entry("link.bin", 16).is_err());
+        }
+    }
+}
