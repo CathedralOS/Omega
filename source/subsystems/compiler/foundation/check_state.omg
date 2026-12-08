@@ -255,10 +255,6 @@ public data WorkScratch {
     dfr_seen_mask: [u64; 128];    // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
     opt_is_const: [u8; 1024];
     opt_cval: [u64; 1024];
-    opt_reached: [u8; 256];
-    opt_alias: [u16; 1024];
-    opt_pv: [u16; 128];
-    opt_uses: [u16; 1024];
 }
 
 // Copies share an identity until a write supplies a new value. A zero
