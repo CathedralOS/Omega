@@ -1927,16 +1927,17 @@ public machine check_bit_not_inst(prog: @|pops|::ProgramArena, ins: |fir|::Inst,
 }
 
 public machine check_int_bit_op_inst(prog: @|pops|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
-    transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.imm <= |fir|::BITOP_BSWAP {
+    transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && |fir|::is_valid_int_bit_op(|fir|::strip_domains(prog, ins.type_id), ins.imm) {
         true -> prove(prog, ins, idx, ins.dst, ins.arg0, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
     machine prove(prog: @|pops|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
-        let is_u64: bool = bty == |fir|::TY_U64;
-        let is_u32: bool = bty == |fir|::TY_U32;
-        let hi_mag: u64 = match ins.imm == |fir|::BITOP_BSWAP {
+        let is_u64: bool = bty == |fir|::TY_U64 || bty == |fir|::TY_U64_WRAP;
+        let is_u32: bool = bty == |fir|::TY_U32 || bty == |fir|::TY_U32_WRAP;
+        let kind: u64 = ins.imm & 255;
+        let hi_mag: u64 = match kind == |fir|::BITOP_BSWAP || kind == |fir|::BITOP_ROR_IMM {
             true -> match is_u64 { true -> 18446744073709551615u64, _ -> 4294967295u64 },
             _ -> match is_u64 { true -> 64, _ -> 32 }
         };

@@ -1099,7 +1099,7 @@ public machine decode_op_row(buf: @mutable |pw_cod|::PsiBuffer, m: @mutable |pw_
         let susp: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         let bad_act_tag: bool = tag == |pw_cod|::P_OP_OWNED_ACT && (((imm.val >> 8) & 255) == 1 || ((imm.val >> 8) & 255) > 5);
         let bad_bobs: bool = tag == |pw_cod|::P_OP_BYTE_SEQ_PRED && imm.val != 1 && imm.val != 2 && imm.val != 4 && imm.val != 8;
-        let bad_bitop: bool = tag == |pw_cod|::P_OP_INT_BIT_OP && (imm.val > |fir|::BITOP_BSWAP || (rty != |fir|::TY_U64 && rty != |fir|::TY_U32));
+        let bad_bitop: bool = tag == |pw_cod|::P_OP_INT_BIT_OP && !|fir|::is_valid_int_bit_op(rty, imm.val);
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
             bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),

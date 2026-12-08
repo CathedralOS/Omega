@@ -844,12 +844,11 @@ machine emit_bit_not_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @m
     }
 }
 
-// Register-aware scalar bit-count and byte-swap (OP_INT_BIT_OP: 0=ctz, 1=clz, 2=bswap) on u64/u32.
-// Baseline x86-64 ISA (`bsf` / `bsr` / `bswap`), zero scratch GPRs, safe for `dst == src` and zero inputs.
+// Register-aware scalar bit-count, byte-swap, and immediate rotate (OP_INT_BIT_OP: 0=ctz, 1=clz, 2=bswap, 3=ror_imm) on u64/u32.
+// Baseline x86-64 ISA (`bsf` / `bsr` / `bswap` / `ror`), zero scratch GPRs, safe for `dst == src` and zero inputs.
 machine emit_int_bit_op_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, ty: u16, bop: u64) -> bool terminates? {
-    let is_64: bool = ty == |fir|::TY_U64;
-    let is_32: bool = ty == |fir|::TY_U32;
-    transition (is_64 || is_32) && bop <= |fir|::BITOP_BSWAP {
+    let is_64: bool = ty == |fir|::TY_U64 || ty == |fir|::TY_U64_WRAP;
+    transition |fir|::is_valid_int_bit_op(ty, bop) {
         true -> do_emit(ir, plan, out, vb, dst_v, a0, is_64, bop),
         _ -> false
     }
@@ -872,7 +871,9 @@ machine emit_int_bit_op_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out:
         let src_r: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 0 };
         let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, 0) };
         let mov_len: u8 = match dst_r >= 8 { true -> 6, _ -> 5 };
-        let ok_op: bool = ok0 && match bop {
+        let kind: u64 = bop & 255;
+        let sh: u8 = ((bop >> 8) & 63) as u8;
+        let ok_op: bool = ok0 && match kind {
             0 -> {
                 // bsf dst, src; jnz +mov_len; mov dst32, 64/32
                 let ok_p: bool = match is_64 { true -> |xops|::push_u8(out, |xops|::x64_rex_w(dst_r, src_r)), _ -> emit_rex32_opt(out, dst_r, src_r) };
@@ -889,6 +890,21 @@ machine emit_int_bit_op_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out:
                     && match dst_r >= 8 { true -> |xops|::push_u8(out, 65), _ -> true }
                     && |xops|::push_u8(out, 131) && |xops|::push_u8(out, |xops|::x64_modrm_rr(6, dst_r))
                     && |xops|::push_u8(out, match is_64 { true -> 63, _ -> 31 })
+            },
+            3 -> {
+                // [mov dst, src]; ror dst, sh (C1 /1 imm8)
+                let ok_m: bool = match dst_r == src_r {
+                    true -> true,
+                    _ -> match is_64 {
+                        true -> |xpln|::x64_mov_rr(out, dst_r, src_r),
+                        _ -> (emit_rex32_opt(out, src_r, dst_r) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, |xops|::x64_modrm_rr(src_r, dst_r)))
+                    }
+                };
+                let ok_r: bool = match is_64 {
+                    true -> |xops|::push_u8(out, |xops|::x64_rex_w(0, dst_r)),
+                    _ -> match dst_r >= 8 { true -> |xops|::push_u8(out, 65), _ -> true }
+                };
+                ok_m && ok_r && |xops|::push_u8(out, 193) && |xops|::push_u8(out, |xops|::x64_modrm_rr(1, dst_r)) && |xops|::push_u8(out, sh)
             },
             _ -> {
                 // [mov dst, src]; bswap dst (64-bit REX.W or 32-bit zero-extending)

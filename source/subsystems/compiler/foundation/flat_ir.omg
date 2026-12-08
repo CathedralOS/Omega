@@ -1050,10 +1050,24 @@ public const OP_BYTE_OBS: u8 = 177;          // dst = ValId (TY_BOOL), arg0 = sl
 public const OP_MATH_APP: u8 = 178;          // INST_ERASED: dst = ValId (TY_BOOL), arg0 = DECL_MATH_DEF DeclId, arg1 = first_call_arg, imm = arg_count
 public const OP_INT_BIT_OP: u8 = 179;        // dst = ValId (TY_U64|TY_U32), arg0 = ValId (same width), imm = BITOP_* (0=ctz, 1=clz, 2=bswap)
 
-// Scalar integer bit-count / byte-order opcodes for OP_INT_BIT_OP (matches wire tag 155):
-public const BITOP_CTZ: u64   = 0;           // trailing_zeros_u64 / trailing_zeros_u32
-public const BITOP_CLZ: u64   = 1;           // leading_zeros_u64 / leading_zeros_u32
-public const BITOP_BSWAP: u64 = 2;           // swap_bytes_u64 / swap_bytes_u32
+// Scalar integer bit-count / byte-order / rotate opcodes for OP_INT_BIT_OP (matches wire tag 155):
+public const BITOP_CTZ: u64     = 0;         // trailing_zeros_u64 / trailing_zeros_u32
+public const BITOP_CLZ: u64     = 1;         // leading_zeros_u64 / leading_zeros_u32
+public const BITOP_BSWAP: u64   = 2;         // swap_bytes_u64 / swap_bytes_u32
+public const BITOP_ROR_IMM: u64 = 3;         // rotate right by imm >> 8 (1..63 on u64, 1..31 on u32)
+
+public machine is_valid_int_bit_op(ty: u16, imm: u64) -> bool terminates? {
+    let is_64: bool = ty == TY_U64 || ty == TY_U64_WRAP;
+    let is_32: bool = ty == TY_U32 || ty == TY_U32_WRAP;
+    let kind: u64 = imm & 255;
+    let sh: u64 = imm >> 8;
+    let width: u64 = match is_64 { true -> 64, _ -> 32 };
+    (is_64 || is_32) && match {
+        imm <= BITOP_BSWAP -> true,
+        kind == BITOP_ROR_IMM && sh >= 1 && sh < width -> true,
+        _ -> false
+    }
+}
 
 // M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
 public const BSHAPE_SCALAR: u64          = 1;
@@ -2695,19 +2709,31 @@ requires i < MAX_INSTS terminates? {
     descriptor || op.op == OP_NOP || observed_place_unchanged(body, i, i + 1)
 }
 
-// Canonical evaluation of OP_INT_BIT_OP (BITOP_CTZ=0, BITOP_CLZ=1, BITOP_BSWAP=2)
+// Canonical evaluation of OP_INT_BIT_OP (BITOP_CTZ=0, BITOP_CLZ=1, BITOP_BSWAP=2, BITOP_ROR_IMM=3)
 // on unqualified u64/u32 values. Shared by psi_opt constant folding and psi_wire.
 public machine eval_int_bit_op(ty: u16, bop: u64, raw_v: u64) -> u64 terminates? {
-    let is_32: bool = ty == TY_U32;
+    let is_32: bool = ty == TY_U32 || ty == TY_U32_WRAP;
     let width: u64 = match is_32 { true -> 32, _ -> 64 };
+    let msb: u64 = match is_32 { true -> 2147483648u64, _ -> 9223372036854775808u64 };
     let v: u64 = match is_32 { true -> raw_v & 4294967295u64, _ -> raw_v };
-    transition bop {
+    let kind: u64 = bop & 255;
+    let sh: u64 = (bop >> 8) & 63;
+    transition kind {
         0 -> count_tz(v, width, 0),
-        1 -> count_lz(v, width, match is_32 { true -> 2147483648u64, _ -> 9223372036854775808u64 }, 0),
+        1 -> count_lz(v, width, msb, 0),
+        3 -> match sh >= 1 && sh < width { true -> rot_r(v, msb, sh), _ -> v },
         _ -> match is_32 {
             true -> (((v & 255) << 24) | (((v >> 8) & 255) << 16) | (((v >> 16) & 255) << 8) | ((v >> 24) & 255)),
             _ -> (((v & 255) << 56) | (((v >> 8) & 255) << 48) | (((v >> 16) & 255) << 40) | (((v >> 24) & 255) << 32)
                 | (((v >> 32) & 255) << 24) | (((v >> 40) & 255) << 16) | (((v >> 48) & 255) << 8) | ((v >> 56) & 255))
+        }
+    }
+
+    machine rot_r(x: u64, msb_bit: u64, rem: u64) -> u64
+    requires rem <= 63 terminates? {
+        transition rem > 0 {
+            true -> rot_r((x >> 1) | match (x & 1) != 0 { true -> msb_bit, _ -> 0 }, msb_bit, rem - 1),
+            _ -> x
         }
     }
 
