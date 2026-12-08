@@ -663,6 +663,43 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)})"
     )
 
+    # Also verify streaming compaction on the complete un-stubbed 4-package
+    # 272-unit (~2.8 MiB) construction closure from construct.py, plus a
+    # negative twin where retained authored bytes exceed 196,608 (exit 252).
+    from independent import construct as construct_mod  # noqa: E402
+
+    prod_pkt, _ = construct_mod.compiler_input(with_build_sources=True)
+    assert len(prod_pkt) > 196608
+    p1 = subprocess.run([str(binary)], input=prod_pkt, capture_output=True)
+    assert p1.returncode == 0 and len(p1.stdout) > 0 and p1.stderr == b"", (
+        f"ProductGen1 failed: exit={p1.returncode}, out={len(p1.stdout)}B"
+    )
+    p2_rc, p2_tape = run_alpha_native(p1.stdout, prod_pkt)
+    assert p2_rc == 0 and p2_tape == p1.stdout, (
+        f"ProductGen1 != ProductGen2: rc={p2_rc}, {len(p1.stdout)}B vs {len(p2_tape)}B"
+    )
+    p3_rc, p3_tape = run_alpha_native(p2_tape, prod_pkt)
+    assert p3_rc == 0 and p3_tape == p2_tape, "ProductGen2 != ProductGen3"
+
+    # Negative twin: > 196,608 retained authored bytes inside a <= 4 MiB packet
+    # must still be rejected with STATUS_CAPACITY (252) and empty stdout.
+    big_authored = b"public machine main() -> u8 { 0 }\n" + (b"// " + b"a" * 97 + b"\n") * 2000
+    over_ret_pkt = encode_packet(
+        packages=[("big", 0)],
+        edges=[],
+        units=[(0, "main.omg", big_authored)],
+        entry_unit=0,
+        entry_name="main",
+    )
+    assert 196608 < len(over_ret_pkt) <= 4194304
+    or_rc, or_out = run_alpha_native(p2_tape, over_ret_pkt)
+    assert or_rc == 252 and or_out == b""
+
+    print(
+        f"PASS: Full {len(prod_pkt)}-byte un-stubbed product.bin ProductGen1 == ProductGen2 == ProductGen3 "
+        f"verified ({len(p1.stdout)} bytes, sha256={sha256_hex(p1.stdout)})"
+    )
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)

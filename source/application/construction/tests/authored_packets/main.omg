@@ -63,5 +63,5 @@ machine version_of(fixture: |cases|::Fixture) -> u64 {
     transition fixture in |cases|::Fixture::ValidV1NoBuildSources { true -> 1, false -> 2 }
 }
 machine declared_size(fixture: |cases|::Fixture, actual: u64) -> u64 {
-    transition fixture in |cases|::Fixture::RejectOverCapacityBuffer { true -> 196609, false -> actual }
+    transition fixture in |cases|::Fixture::RejectOverCapacityBuffer { true -> 4194305, false -> actual }
 }

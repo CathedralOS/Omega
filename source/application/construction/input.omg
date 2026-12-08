@@ -9,6 +9,7 @@ public const MAX_UNITS: u32 = 512;
 public const MAX_BUILD_UNITS: u32 = 512;
 public const MAX_ROW_WORDS: u64 = 6464;
 public const MAX_BUFFER_BYTES: u64 = 196608;
+public const MAX_STREAM_BYTES: u64 = 4194304;
 
 public const STATUS_UNSUPPORTED_EXECUTION: i32 = 246;
 public const STATUS_CAPACITY: i32 = 252;
