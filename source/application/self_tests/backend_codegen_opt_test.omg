@@ -17,6 +17,7 @@ use {compiler_psi_to_native}/representations/verify_plan.omg as vplan;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/admit.omg as admit00;
 use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/select.omg as sel00;
+use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-operations/opt.omg as sel01;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -650,9 +651,9 @@ machine test_g12_wave4_simd_regalloc_and_movemask(
     cs.ok = true;
 
     mutable plan: |ra|::RegAllocPlan;
-    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_A64, false, @mutable plan);
-    |x64|::reset_output(out);
-    let ok_a64_ops: bool = |a64|::emit_arm64_with_ready_plan(@prog, @ir, @cs, |a64|::ABI_MACOS_ARM64, @plan, out)
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_a64_ops: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan, out)
         && plan.val_reg[1] != |ra|::REG_NONE
         && plan.val_reg[2] != |ra|::REG_NONE
         && plan.val_reg[3] != |ra|::REG_NONE
@@ -661,9 +662,9 @@ machine test_g12_wave4_simd_regalloc_and_movemask(
         && (plan.clobber_mask & 2147483648u32) == 0
         && out.len > 0 && out.len <= 48;
 
-    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
-    |x64|::reset_output(out);
-    let ok_x64_ops: bool = |x64|::emit_x64_with_ready_plan(@prog, @ir, @cs, |obuf|::ABI_SYSV64, @plan, out)
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_x64_ops: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan, out)
         && plan.val_reg[1] != |ra|::REG_NONE
         && plan.val_reg[2] != |ra|::REG_NONE
         && plan.val_reg[3] != |ra|::REG_NONE
@@ -689,9 +690,9 @@ machine test_g12_wave4_simd_regalloc_and_movemask(
     ir.ok = true;
     cs.ok = true;
 
-    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_A64, false, @mutable plan);
-    |x64|::reset_output(out);
-    let ok_mm_a64: bool = |a64|::emit_arm64_with_ready_plan(@prog, @ir, @cs, |a64|::ABI_MACOS_ARM64, @plan, out)
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_mm_a64: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan, out)
         && plan.place_reg[1] == 0
         && plan.val_reg[2] != |ra|::REG_NONE
         && plan.val_reg[3] != |ra|::REG_NONE
@@ -699,9 +700,9 @@ machine test_g12_wave4_simd_regalloc_and_movemask(
         && plan.spill_slot_count == 0
         && out.len > 0;
 
-    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
-    |x64|::reset_output(out);
-    let ok_mm_x64: bool = |x64|::emit_x64_with_ready_plan(@prog, @ir, @cs, |obuf|::ABI_SYSV64, @plan, out)
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_mm_x64: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan, out)
         && plan.place_reg[1] == 0
         && plan.val_reg[2] != |ra|::REG_NONE
         && plan.val_reg[3] != |ra|::REG_NONE
@@ -710,6 +711,128 @@ machine test_g12_wave4_simd_regalloc_and_movemask(
         && out.len > 0 && out.len <= 20;
 
     ok_a64_ops && ok_x64_ops && ok_mm_a64 && ok_mm_x64
+}
+
+// Group 13: Wave 5 — CFG diamond `csel` if-conversion (positive + negative trapping twin)
+// + x86-64 two-address GPR preference & AArch64 NEON `mla.4s` accumulator coalescing.
+machine test_g13_wave5_csel_ifconv_and_regprefs(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool terminates? {
+    // 1. Positive: pure return diamond `if a < b { a } else { b }` -> OP_SELECT -> AArch64 csel / x64 cmov
+    |pops|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U64;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 8, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 2, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 2, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CMP_LT, type_id: |fir|::TY_BOOL, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: 3, arg1: 2, imm: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 6, inst_count: 1, term_inst: 6 }, 0);
+    ir.frame_bytes = 16;
+    ir.ok = true;
+    cs.ok = true;
+
+    let bypass_n: u32 = |sel01|::if_convert_diamonds(ir, true);
+    let conv_n: u32 = |sel01|::if_convert_diamonds(ir, false);
+    mutable plan: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_ic_a64: bool = bypass_n == 0 && conv_n == 1
+        && ir.insts[6].op == |fir|::OP_SELECT
+        && ir.blocks[2].inst_count == 0 && ir.blocks[3].inst_count == 0
+        && |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan, out)
+        && plan.is_leaf_frameless == 1
+        && out.len > 0 && out.len <= 28;
+
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_ic_x64: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan, out)
+        && plan.is_leaf_frameless == 1
+        && out.len > 0;
+
+    // 2. Negative twin: trapping `OP_DIV_TRAP(ARITH_TRAP)` in `then` arm MUST NOT be if-converted!
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U64;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 8, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: |fir|::TY_U64, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 2, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: 2, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CMP_LT, type_id: |fir|::TY_BOOL, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: 3, arg1: 2, imm: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_DIV_TRAP, type_id: |fir|::TY_U64, dst: 4, arg0: 1, arg1: 2, imm: |fir|::ARITH_TRAP, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 5, inst_count: 2, term_inst: 6 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 7, inst_count: 1, term_inst: 7 }, 0);
+    ir.frame_bytes = 16;
+    ir.ok = true;
+    cs.ok = true;
+    let ok_neg_trap: bool = |sel01|::if_convert_diamonds(ir, false) == 0 && ir.insts[4].op == |fir|::OP_BRANCH;
+
+    // 3. x86-64 two-address GPR preference + AArch64 NEON `mla.4s` accumulator coalescing
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U64;
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 5000000000u64, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: 2, arg0: 0, arg1: 0, imm: 6000000000u64, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BIT_XOR, type_id: |fir|::TY_U64, dst: 4, arg0: 3, arg1: 2, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 5, term_inst: 5 }, 0);
+    ir.ok = true;
+    cs.ok = true;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_pref_x64: bool = |emit|::emit_x64_with_ready_plan(prog, ir, cs, |obuf|::ABI_SYSV64, @plan, out)
+        && plan.val_reg[1] != |ra|::REG_NONE
+        && plan.val_reg[3] == plan.val_reg[1]
+        && plan.val_reg[4] == plan.val_reg[3];
+
+    let ty_i32x4: u16 = |fir|::TY_SIMD_BASE + 96; // i32x4
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = ty_i32x4;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: ty_i32x4, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: ty_i32x4, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 32, check_slot: 2, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ty_i32x4, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ty_i32x4, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_i32x4, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_i32x4, def_inst: 4, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ty_i32x4, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ty_i32x4, dst: 2, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_BINOP, type_id: ty_i32x4, dst: 3, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0); // acc = a + b
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_PACKED, type_id: ty_i32x4, dst: 4, arg0: 1, arg1: 2, imm: 822u64, src_tok: 0 }, 0); // mla.4s(a, b, acc)
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ty_i32x4, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 5, term_inst: 5 }, 0);
+    ir.frame_bytes = 32;
+    ir.ok = true;
+    cs.ok = true;
+    |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan);
+    |emit|::reset_output(out);
+    let ok_pref_a64: bool = |a64|::emit_arm64_with_ready_plan(prog, ir, cs, |a64|::ABI_MACOS_ARM64, @plan, out)
+        && plan.val_reg[3] != |ra|::REG_NONE
+        && plan.val_reg[4] == plan.val_reg[3]
+        && plan.is_leaf_frameless == 1;
+
+    ok_ic_a64 && ok_ic_x64 && ok_neg_trap && ok_pref_x64 && ok_pref_a64
 }
 
 public machine run_all_diag(
@@ -787,6 +910,12 @@ public machine run_all_diag(
     machine g12(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g12_wave4_simd_regalloc_and_movemask(prog, ir, cs, out) {
             false -> 12,
+            _ -> g13(prog, ir, cs, out)
+        }
+    }
+    machine g13(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+        transition test_g13_wave5_csel_ifconv_and_regprefs(prog, ir, cs, out) {
+            false -> 13,
             _ -> 0
         }
     }
