@@ -130,6 +130,9 @@ pub(crate) fn module(
             "mathematical predicate declarations are duplicated or unordered",
         ));
     }
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     for definition in &module.scalars.scalar_predicate_definitions {
         let source = predicate_sources
             .binary_search_by_key(&definition.declaration, |source| source.declaration)
@@ -186,12 +189,7 @@ pub(crate) fn module(
             body: inner,
         } = body
         {
-            if !module
-                .types
-                .structural_types
-                .iter()
-                .any(|declaration| declaration.id == *carrier)
-            {
+            if type_index.find(*carrier).is_none() {
                 return Err(invalid("mathematical record input has no declared carrier"));
             }
             record_inputs.push(Root {
@@ -205,6 +203,7 @@ pub(crate) fn module(
         }
         let mut scope = Scope {
             module,
+            type_index: &type_index,
             diagnostic,
             inputs: definition.parameters.clone(),
             result: None,
@@ -229,10 +228,10 @@ pub(crate) fn module(
         })?;
     }
     for machine in &module.machines {
-        super::contract(module, machine.id, &machine.contract, activity)?;
+        super::contract_indexed(module, &type_index, machine.id, &machine.contract, activity)?;
     }
     for declared in &module.execution.declaration_contracts {
-        super::contract(module, diagnostic, declared, activity)?;
+        super::contract_indexed(module, &type_index, diagnostic, declared, activity)?;
     }
     for boundary in &module.interfaces.boundary_machines {
         content_guarantees::boundary(module, boundary).map_err(|detail| {
@@ -255,6 +254,7 @@ pub(crate) fn module(
         }
         let mut scope = Scope {
             module,
+            type_index: &type_index,
             diagnostic,
             inputs: boundary.scalar_contract_parameters().ok_or_else(|| {
                 crate::refusal(
@@ -291,14 +291,15 @@ pub(crate) fn module(
         scope.completion = true;
         scope.clauses(&boundary.scalar_ensures, "boundary ensures")?;
     }
-    data_domains(module, diagnostic, activity)?;
-    content_projections::form(module, diagnostic, activity)?;
+    data_domains(module, &type_index, diagnostic, activity)?;
+    content_projections::form(module, &type_index, diagnostic, activity)?;
     for domain in &module.types.scalar_qualifications.domains {
         if let Some(predicate) = &domain.predicate
             && owes([&predicate.proposition])
         {
             let mut scope = Scope {
                 module,
+                type_index: &type_index,
                 diagnostic,
                 inputs: vec![ValueDeclaration {
                     id: predicate.subject,
@@ -560,8 +561,9 @@ where
     Ok(())
 }
 
-fn data_domains(
-    module: &TerminalModule,
+fn data_domains<'a>(
+    module: &'a TerminalModule,
+    type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     diagnostic: MachineId,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
@@ -593,8 +595,14 @@ fn data_domains(
         if domains.is_empty() && !owes(&declared.requires) {
             continue;
         }
-        let mut scope =
-            Scope::data_subject(module, diagnostic, default_subject, declared.id, activity);
+        let mut scope = Scope::data_subject(
+            module,
+            type_index,
+            diagnostic,
+            default_subject,
+            declared.id,
+            activity,
+        );
         let subjects = std::iter::once((default_subject, declared.requires.as_slice()))
             .chain(domains.iter().filter_map(|(_, _, predicate)| {
                 let predicate = predicate.as_ref()?;

@@ -102,6 +102,7 @@ impl From<&'static str> for BindingError {
 
 pub(super) struct Scope<'a, 'activity> {
     pub(super) module: &'a TerminalModule,
+    pub(super) type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     pub(super) diagnostic: MachineId,
     pub(super) inputs: Vec<ValueDeclaration>,
     pub(super) result: Option<ValueDeclaration>,
@@ -117,6 +118,7 @@ pub(super) struct Scope<'a, 'activity> {
 impl<'a, 'activity> Scope<'a, 'activity> {
     pub(super) fn for_signature(
         module: &'a TerminalModule,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         diagnostic: MachineId,
         inputs: Vec<ValueDeclaration>,
         structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
@@ -135,6 +137,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
         }
         Self {
             module,
+            type_index,
             diagnostic,
             inputs,
             result: result.scalar(),
@@ -150,6 +153,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
 
     pub(super) fn data_subject(
         module: &'a TerminalModule,
+        type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         diagnostic: MachineId,
         subject: PlaceId,
         carrier: StructuralTypeId,
@@ -157,6 +161,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
     ) -> Self {
         Self {
             module,
+            type_index,
             diagnostic,
             inputs: Vec::new(),
             result: None,
@@ -193,14 +198,11 @@ impl Scope<'_, '_> {
         path: Vec<Segment>,
         ty: semantic_vocabulary::IntegerType,
     ) -> Result<ScalarTerm, BindingError> {
-        let selected = terminal_semantics::canonical_structural_path_tip(
-            self.module.types.structural_types.iter(),
-            root.ty,
-            &path,
-        )
-        .ok_or(BindingError::Malformed(
-            "contract extent has no exact declared descriptor",
-        ))?;
+        let selected =
+            terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
+                .ok_or(BindingError::Malformed(
+                    "contract extent has no exact declared descriptor",
+                ))?;
         // A borrowed byte view is a descriptor with a count, exactly as an
         // element view is (byte_views.md, "Collection view establishment"):
         // `out.length` of a `@mutable [u8]` formal is that count.

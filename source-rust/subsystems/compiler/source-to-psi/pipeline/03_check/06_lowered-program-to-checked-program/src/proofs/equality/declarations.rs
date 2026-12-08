@@ -112,6 +112,8 @@ pub(super) struct FiniteSum {
 
 pub(super) struct Declarations<'a> {
     pub(super) module: &'a TerminalModule,
+    pub(super) type_index:
+        std::cell::OnceCell<terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
     pub(super) machine: &'a TerminalMachine,
     /// Field values of inputs at the goal point (`None` for a machine's Identity table).
     pub(super) entry: Option<&'a mut dyn crate::Bindings<Error = crate::Unbound>>,
@@ -365,6 +367,7 @@ impl<'a> Declarations<'a> {
     ) -> Self {
         Self {
             module,
+            type_index: std::cell::OnceCell::new(),
             machine,
             entry,
             contents: Vec::new(),
@@ -389,6 +392,7 @@ impl<'a> Declarations<'a> {
     ) -> Self {
         Self {
             module,
+            type_index: std::cell::OnceCell::new(),
             machine,
             entry: Some(entry),
             contents: Vec::new(),
@@ -406,6 +410,16 @@ impl<'a> Declarations<'a> {
             declaring: Vec::new(),
             suppliers: Some(table.suppliers.clone()),
         }
+    }
+
+    pub(super) fn type_index(
+        &self,
+    ) -> &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a> {
+        self.type_index.get_or_init(|| {
+            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                &self.module.types.structural_types,
+            )
+        })
     }
 
     pub(super) fn known(&self, key: &Named) -> Option<usize> {
@@ -721,7 +735,7 @@ impl<'a> Declarations<'a> {
                         )
                     })
                 && terminal_semantics::canonical_structural_path_tip(
-                    self.module.types.structural_types.iter(),
+                    self.type_index(),
                     enclosing,
                     path,
                 )
@@ -1132,7 +1146,7 @@ impl<'a> Declarations<'a> {
                         .ok_or("indexed borrow has no structural root")?;
                     if !binders.is_empty()
                         || terminal_semantics::indexed_borrowed_scalar_declaration(
-                            self.module.types.structural_types.iter(),
+                            self.type_index(),
                             root_type,
                             &input.path,
                         ) != Some(storage)

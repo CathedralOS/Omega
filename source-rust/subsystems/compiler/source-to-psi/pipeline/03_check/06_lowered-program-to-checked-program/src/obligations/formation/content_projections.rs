@@ -10,8 +10,9 @@ use semantic_vocabulary::{
 };
 use terminal_semantics::domain_preservation::content_scalar_path;
 
-pub(super) fn form(
-    module: &TerminalModule,
+pub(super) fn form<'a>(
+    module: &'a TerminalModule,
+    type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     diagnostic: MachineId,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
@@ -49,7 +50,14 @@ pub(super) fn form(
             ));
         }
         let subject = PlaceId::new(1).expect("one is a place");
-        let mut scope = Scope::data_subject(module, diagnostic, subject, domain.carrier, activity);
+        let mut scope = Scope::data_subject(
+            module,
+            type_index,
+            diagnostic,
+            subject,
+            domain.carrier,
+            activity,
+        );
         let check = |scope: &mut Scope<'_, '_>| -> Result<(), BindingError> {
             match expression {
                 ContentProjectionExpression::CountedQuantity(value) => {
@@ -141,15 +149,11 @@ fn scalar(
             "content projection has a malformed natural literal",
         ))?,
         Scalar::RuntimeScalarEmbedding(path) => {
-            let (path, ty) = content_scalar_path(
-                scope.module.types.structural_types.iter(),
-                &scope.module.identities,
-                carrier,
-                path,
-            )
-            .ok_or(BindingError::Malformed(
-                "content projection lost its exact structural scalar field",
-            ))?;
+            let (path, ty) =
+                content_scalar_path(scope.type_index, &scope.module.identities, carrier, path)
+                    .ok_or(BindingError::Malformed(
+                        "content projection lost its exact structural scalar field",
+                    ))?;
             let integer = ty.as_integer().ok_or(BindingError::Malformed(
                 "content projection embeds a noninteger field",
             ))?;

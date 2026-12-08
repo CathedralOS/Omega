@@ -54,14 +54,11 @@ impl ClauseBindings for Scope<'_, '_> {
             .chain(subject.path.iter().cloned())
             .collect();
         if subject.indices().next().is_some() {
-            let scalar = terminal_semantics::structural_read_scalar_type(
-                self.module.types.structural_types.iter(),
-                root.ty,
-                &path,
-            )
-            .ok_or(BindingError::Malformed(
-                "indexed contract borrow has no readable scalar endpoint",
-            ))?;
+            let scalar =
+                terminal_semantics::structural_read_scalar_type(self.type_index, root.ty, &path)
+                    .ok_or(BindingError::Malformed(
+                        "indexed contract borrow has no readable scalar endpoint",
+                    ))?;
             // A borrow must prove the same index bounds as a read. The relation
             // identifies the selected storage by its path.
             self.structural_read(subject.root, &subject.path, scalar)?;
@@ -73,14 +70,10 @@ impl ClauseBindings for Scope<'_, '_> {
                 .ok_or(BindingError::Malformed(
                     "contract input has no structural path",
                 ))?;
-            terminal_semantics::canonical_structural_path_tip(
-                self.module.types.structural_types.iter(),
-                root.ty,
-                &fixed,
-            )
-            .ok_or(BindingError::Malformed(
-                "contract input projection has no declared type",
-            ))?;
+            terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &fixed)
+                .ok_or(BindingError::Malformed(
+                    "contract input projection has no declared type",
+                ))?;
         }
         Ok(semantic_vocabulary::ProjectedClauseInput {
             root: root.place,
@@ -107,7 +100,7 @@ impl ClauseBindings for Scope<'_, '_> {
         for (depth, segment) in path.iter().enumerate() {
             if matches!(segment, Segment::FixedIndex(_)) {
                 let prefix = terminal_semantics::canonical_structural_path_tip(
-                    self.module.types.structural_types.iter(),
+                    self.type_index,
                     root.ty,
                     &path[..depth],
                 )
@@ -183,7 +176,7 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         let mut indices = Vec::new();
         let actual = terminal_semantics::structural_read_type_with_extents(
-            self.module.types.structural_types.iter(),
+            self.type_index,
             root.ty,
             &path,
             |position, extent| indices.push((position, extent)),
@@ -309,7 +302,7 @@ impl ClauseBindings for Scope<'_, '_> {
                 }
                 Segment::FixedIndex(index) => {
                     let prefix = terminal_semantics::canonical_structural_path_tip(
-                        self.module.types.structural_types.iter(),
+                        self.type_index,
                         root.ty,
                         &path[..depth],
                     )
@@ -333,7 +326,7 @@ impl ClauseBindings for Scope<'_, '_> {
         let inline = match path.split_last() {
             Some((Segment::Field(field), prefix)) => {
                 terminal_semantics::observed_field_declaration(
-                    self.module.types.structural_types.iter(),
+                    self.type_index,
                     root.ty,
                     prefix,
                     *field,
@@ -342,17 +335,11 @@ impl ClauseBindings for Scope<'_, '_> {
             }
             _ => false,
         };
-        let declared = terminal_semantics::canonical_structural_path_tip(
-            self.module.types.structural_types.iter(),
-            root.ty,
-            &path,
-        )
-        .is_some_and(|selected| {
-            terminal_semantics::byte_predicate_carrier(
-                self.module.types.structural_types.iter(),
-                selected.id,
-            )
-        });
+        let declared =
+            terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
+                .is_some_and(|selected| {
+                    terminal_semantics::byte_predicate_carrier(self.type_index, selected.id)
+                });
         if !inline && !declared {
             return Err(BindingError::Malformed(
                 "contract byte predicate has no exact byte descriptor or u8 array carrier",
@@ -381,14 +368,11 @@ impl ClauseBindings for Scope<'_, '_> {
     ) -> Result<crate::CaseAnswer, BindingError> {
         let (index, root) = self.root(place)?;
         let path = self.subject_path(path);
-        let selected = terminal_semantics::canonical_structural_path_tip(
-            self.module.types.structural_types.iter(),
-            root.ty,
-            &path,
-        )
-        .ok_or(BindingError::Malformed(
-            "contract case observation has no declared sum",
-        ))?;
+        let selected =
+            terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
+                .ok_or(BindingError::Malformed(
+                    "contract case observation has no declared sum",
+                ))?;
         let Some(cases) = selected.shape.sum_cases() else {
             return Err(BindingError::Malformed(
                 "contract case observation targets a non-sum type",
