@@ -176,6 +176,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             declaration.semantic,
             MachineSemanticKind::PackedFmaF32x4
                 | MachineSemanticKind::PackedFmaF64x2
+                | MachineSemanticKind::PackedBitSelectF32x4
                 | MachineSemanticKind::PackedTableLookup2U8x16
         ) && declaration.memory == crate::MachineMemoryEffect::PackedTernary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
@@ -231,6 +232,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedAbsI8x16
                 | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
+                | MachineSemanticKind::PackedNegF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedConvertI32x4ToF32x4
                 | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -387,6 +389,39 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
         (
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
+                byte_count: 4,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+            && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0, 1]
+            && encoded.external_operand_writes == [2]
+            && constraint.operands.len() == 3
+            && constraint.operands[0].operand == 0
+            && constraint.operands[0].access == register_model::RegisterOperandAccess::Use
+            && constraint.operands[0].fixed_view.is_none()
+            && constraint.operands[0].tied_to.is_none()
+            && !constraint.operands[0].early_clobber
+            && constraint.operands[1].operand == 1
+            && constraint.operands[1].access == register_model::RegisterOperandAccess::Use
+            && constraint.operands[1].fixed_view.is_none()
+            && constraint.operands[1].tied_to.is_none()
+            && !constraint.operands[1].early_clobber
+            && constraint.operands[2].operand == 2
+            && constraint.operands[2].access == register_model::RegisterOperandAccess::Def
+            && constraint.operands[2].fixed_view.is_none()
+            && constraint.operands[2].tied_to.is_none()
+            && !constraint.operands[2].early_clobber
+            && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
                 byte_count,
             },
             MachineEncodedStackEffect::UnchangedV1,
@@ -444,6 +479,24 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.external_operand_reads == [0, 1]
             && encoded.external_operand_writes.is_empty()
             && positional_roster(constraint, 2, 2)
+            && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::PackedStore32Indexed
+            && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0, 1, 2]
+            && encoded.external_operand_writes.is_empty()
+            && positional_roster(constraint, 3, 3)
             && implicit_roster_matches(encoded, constraint) =>
         {
             true

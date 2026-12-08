@@ -493,14 +493,9 @@ public machine select_f32x4(
     when_true: @|simd|::Lanes<f32, 4>,
     when_false: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    |simd|::Lanes {
-        values: [
-            select_one_f32(mask.lanes[0], when_true.values[0], when_false.values[0]),
-            select_one_f32(mask.lanes[1], when_true.values[1], when_false.values[1]),
-            select_one_f32(mask.lanes[2], when_true.values[2], when_false.values[2]),
-            select_one_f32(mask.lanes[3], when_true.values[3], when_false.values[3])
-        ]
-    }
+    mutable out: [f32; 4];
+    asm { vbslps out, mask.lanes, when_true.values, when_false.values }
+    |simd|::Lanes { values: out }
 }
 
 // --- Mask<u64, 2> ---

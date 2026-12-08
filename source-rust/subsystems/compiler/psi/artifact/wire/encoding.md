@@ -1297,11 +1297,11 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 146 | UpgradeMutability | structural argument selecting the input shared reference or typed view; the affine mutable result preserves its referent or exact view geometry, extent and lifetime |
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
 | 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4, 4 AddF32x8, 5 SubF32x8, 6 MulF32x8, 8 DivF32x4, 9 AddF64x2, 10 SubF64x2, 11 MulF64x2, 12 DivF64x2, 13 CmpEqF32x4, 14 CmpLtF32x4, 15 CmpLeF32x4, 16 CmpEqF64x2, 17 CmpLtF64x2, 18 CmpLeF64x2, 19 MinF32x4, 20 MaxF32x4, 21 MinF64x2, 22 MaxF64x2; 3 and 7 retired), left and right structural arguments |
-| 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 3 FmaF32x8, 5 FmaF64x2; 1, 2, and 4 retired), a, b, and c structural arguments |
+| 149 | PackedFloatTernary | selector byte (0 FmaF32x4, 3 FmaF32x8, 5 FmaF64x2, 6 BitSelectF32x4; 1, 2, and 4 retired), a, b, and c structural arguments |
 | 150 | MachineAddress | machine id |
 | 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
-| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating), source structural argument |
+| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16), a, b, and c structural arguments |

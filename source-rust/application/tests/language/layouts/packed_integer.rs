@@ -5965,3 +5965,120 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_vnegps_vbslps_and_indexed_loads_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/arch/aarch64.omg as arm;
+use {system}/arch/x86_64.omg as x86;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+
+machine slice_i32_sum(xs: @[i32], i0: u64, i1: u64) -> i32
+requires i0 < xs.length && i1 < xs.length {
+    xs[i0] +% xs[i1]
+}
+
+machine slice_f32_copy_add(src: @[f32], dst: @mutable [f32], i: u64, j: u64)
+requires i < src.length && j < src.length && j < dst.length {
+    dst[j] = src[i] + src[j];
+}
+
+public machine main() crashes? Trap {
+    let pos0: f32 = 0.0f32;
+    let neg0: f32 = |flt|::from_bits(2147483648u32);
+    let ninf: f32 = |flt|::from_bits(4286578688u32);
+    let pos_nan: f32 = |flt|::from_bits(2143289344u32);
+    let neg_nan: f32 = |flt|::from_bits(4290772992u32);
+
+    // 1. f32x4::neg: exact IEEE-754 sign-bit flip on +0.0, -0.0, 1.5, -inf, +NaN, -NaN
+    let v0: |simd|::Lanes<f32, 4> = |f32x4|::load(@[pos0, neg0, 1.5f32, ninf]);
+    let n0: |simd|::Lanes<f32, 4> = |f32x4|::neg(@v0);
+    let v1: |simd|::Lanes<f32, 4> = |f32x4|::load(@[pos_nan, neg_nan, -3.25f32, 42.0f32]);
+    let n1: |simd|::Lanes<f32, 4> = |f32x4|::neg(@v1);
+
+    // 2. f32x4::select: canonical mask from cmp_lt
+    let a: |simd|::Lanes<f32, 4> = |f32x4|::load(@[1.0f32, -2.0f32, 3.0f32, -4.0f32]);
+    let b: |simd|::Lanes<f32, 4> = |f32x4|::load(@[10.0f32, 20.0f32, 30.0f32, 40.0f32]);
+    let zero: |simd|::Lanes<f32, 4> = |f32x4|::splat(0.0f32);
+    let m: |mask|::Mask<u32, 4> = |f32x4|::cmp_lt(@a, @zero);
+    let sel: |simd|::Lanes<f32, 4> = |f32x4|::select(@m, @a, @b);
+
+    // 3. Per-arch wrappers (aarch64::vnegq_f32/vbslq_f32 and x86_64::mm_neg_ps/mm_bitselect_ps)
+    let arm_a: |arm|::Float32x4 = |arm|::Float32x4 { lanes: a.values };
+    let arm_b: |arm|::Float32x4 = |arm|::Float32x4 { lanes: b.values };
+    let arm_m: |arm|::Uint32x4 = |arm|::Uint32x4 { lanes: m.lanes };
+    let arm_neg: |arm|::Float32x4 = |arm|::vnegq_f32(@arm_a);
+    let arm_sel: |arm|::Float32x4 = |arm|::vbslq_f32(@arm_m, @arm_a, @arm_b);
+
+    let x_a: |x86|::M128 = |x86|::M128 { lanes: a.values };
+    let x_b: |x86|::M128 = |x86|::M128 { lanes: b.values };
+    let x_neg: |x86|::M128 = |x86|::mm_neg_ps(@x_a);
+    let x_sel: |x86|::M128 = |x86|::mm_bitselect_ps(@m.lanes, @x_a, @x_b);
+
+    // 4. Slice-indexed i32 load and f32 load/store
+    let i32_arr: [i32; 4] = [11i32, 22i32, 33i32, 44i32];
+    let s_i32: i32 = slice_i32_sum(@i32_arr[..], 1u64, 3u64);
+    let f32_src: [f32; 4] = [1.25f32, 2.5f32, 3.75f32, 5.0f32];
+    mutable f32_dst: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32];
+    slice_f32_copy_add(@f32_src[..], @mutable f32_dst[..], 1u64, 3u64);
+
+    let ok_neg: bool =
+        |flt|::to_bits(n0.values[0]) == 2147483648u32
+        && |flt|::to_bits(n0.values[1]) == 0u32
+        && n0.values[2] == -1.5f32
+        && |flt|::to_bits(n0.values[3]) == 2139095040u32
+        && |flt|::to_bits(n1.values[0]) == 4290772992u32
+        && |flt|::to_bits(n1.values[1]) == 2143289344u32
+        && n1.values[2] == 3.25f32
+        && n1.values[3] == -42.0f32;
+
+    let ok_sel: bool =
+        sel.values[0] == 10.0f32
+        && sel.values[1] == -2.0f32
+        && sel.values[2] == 30.0f32
+        && sel.values[3] == -4.0f32
+        && arm_neg.lanes[0] == -1.0f32
+        && arm_sel.lanes[1] == -2.0f32
+        && arm_sel.lanes[2] == 30.0f32
+        && x_neg.lanes[1] == 2.0f32
+        && x_sel.lanes[0] == 10.0f32
+        && x_sel.lanes[3] == -4.0f32;
+
+    let ok_idx: bool = s_i32 == 66i32 && f32_dst[3] == 7.5f32;
+
+    transition ok_neg && ok_sel && ok_idx {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

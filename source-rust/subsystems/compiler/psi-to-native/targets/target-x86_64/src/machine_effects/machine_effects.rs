@@ -645,8 +645,13 @@ fn encoded_effects(
         | Semantic::PackedWidenI16x4ToI32x4Reg
         | Semantic::PackedWidenDupU8x4ToI16x8Reg
         | Semantic::PackedNarrowI32x4ToI16x4SaturatingReg => plain(vec![0], vec![1]),
-        Semantic::PackedRoundingShiftRightArithmeticI32x4Reg => {
+        Semantic::PackedRoundingShiftRightArithmeticI32x4Reg | Semantic::PackedNegF32x4Reg => {
             let mut e = plain(vec![0], vec![1]);
+            e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
+            e
+        }
+        Semantic::PackedBitSelectF32x4Reg => {
+            let mut e = plain(vec![0, 1, 2], vec![3]);
             e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1"]);
             e
         }
@@ -770,6 +775,8 @@ fn encoded_effects(
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
+        | Semantic::PackedLoad32ZeroExtendIndexed
+        | Semantic::PackedStore32Indexed
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -906,6 +913,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMaxF32x4Reg
         | Semantic::PackedMinF64x2Reg
         | Semantic::PackedMaxF64x2Reg => crate::encoder_resolved(42, Some(56)),
+        Semantic::PackedNegF32x4Reg => crate::encoder_resolved(12, Some(20)),
+        Semantic::PackedBitSelectF32x4Reg => crate::encoder_resolved(4, Some(20)),
         Semantic::PackedCmpEqF32x4Reg
         | Semantic::PackedCmpLtF32x4Reg
         | Semantic::PackedCmpLeF32x4Reg
@@ -1065,6 +1074,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::BranchIfNonZeroI64
         | Semantic::BranchIfZeroI64
         | Semantic::MultiplyAddI64
+        | Semantic::PackedLoad32ZeroExtendIndexed
+        | Semantic::PackedStore32Indexed
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

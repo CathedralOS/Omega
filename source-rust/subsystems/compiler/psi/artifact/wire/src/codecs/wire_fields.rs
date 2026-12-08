@@ -624,6 +624,7 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             SqrtF64x2 => writer.u8(3),
             ConvertI32x4ToF32x4 => writer.u8(4),
             ConvertF32x4ToI32x4Saturating => writer.u8(5),
+            NegF32x4 => writer.u8(6),
         }
         Ok(())
     }
@@ -638,6 +639,7 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             3 => SqrtF64x2,
             4 => ConvertI32x4ToF32x4,
             5 => ConvertF32x4ToI32x4Saturating,
+            6 => NegF32x4,
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }
@@ -742,6 +744,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
             FmaF32x4 => writer.u8(0),
             FmaF32x8 => writer.u8(3),
             FmaF64x2 => writer.u8(5),
+            BitSelectF32x4 => writer.u8(6),
         }
         Ok(())
     }
@@ -753,6 +756,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
             0 => FmaF32x4,
             3 => FmaF32x8,
             5 => FmaF64x2,
+            6 => BitSelectF32x4,
             tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
         })
     }

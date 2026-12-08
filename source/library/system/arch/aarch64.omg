@@ -1061,6 +1061,18 @@ public machine vsqrtq_f32(a: @Float32x4) -> Float32x4 {
     Float32x4 { lanes: out }
 }
 
+public machine vnegq_f32(a: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vnegps out, a.lanes }
+    Float32x4 { lanes: out }
+}
+
+public machine vbslq_f32(mask: @Uint32x4, when_true: @Float32x4, when_false: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vbslps out, mask.lanes, when_true.lanes, when_false.lanes }
+    Float32x4 { lanes: out }
+}
+
 public machine vceqq_f32(a: @Float32x4, b: @Float32x4) -> Uint32x4 {
     mutable out: [u32; 4];
     asm { vcmpeqps out, a.lanes, b.lanes }

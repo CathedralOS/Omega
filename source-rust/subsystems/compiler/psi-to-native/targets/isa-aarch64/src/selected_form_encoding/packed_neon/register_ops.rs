@@ -62,6 +62,57 @@ pub(super) fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedLoad32ZeroExtendIndexed | Kind::PackedStore32Indexed => {
+            let is_load = matches!(kind, Kind::PackedLoad32ZeroExtendIndexed);
+            let family = if is_load {
+                Fam::PackedLoad32ZeroExtendIndexed
+            } else {
+                Fam::PackedStore32Indexed
+            };
+            check_alt(physical, alternative, family)?;
+            let &[base_id, idx_id, vec_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let base = resolve_gpr(physical, base_id)?;
+            let idx = resolve_gpr(physical, idx_id)?;
+            let vec = resolve_vec(physical, vec_id)?;
+            // LDR St, [Xn, Xm, LSL #2] = 0xbc60_7800 | (rm << 16) | (rn << 5) | rt
+            // STR St, [Xn, Xm, LSL #2] = 0xbc20_7800 | (rm << 16) | (rn << 5) | rt
+            let base_op = if is_load {
+                0xbc60_7800_u32
+            } else {
+                0xbc20_7800_u32
+            };
+            let word = base_op | (u32::from(idx) << 16) | (u32::from(base) << 5) | u32::from(vec);
+            let (reads, writes, mem) = if is_load {
+                (
+                    vec![0, 1],
+                    vec![2],
+                    MemEff::PackedVectorLoadBytesV1 {
+                        pointer_operand: 0,
+                        byte_count: 4,
+                    },
+                )
+            } else {
+                (
+                    vec![0, 1, 2],
+                    Vec::new(),
+                    MemEff::PackedVectorStoreBytesV1 {
+                        pointer_operand: 0,
+                        byte_count: 4,
+                    },
+                )
+            };
+            Ok(make_encoded(
+                &[word],
+                operands,
+                reads,
+                writes,
+                &[],
+                mem,
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedMaterializeZero => {
             check_alt(physical, alternative, Fam::PackedMaterializeZero)?;
             let &[dst_id] = operands else {
@@ -592,6 +643,39 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedBitSelectF32x4Reg => {
+            check_alt(physical, alternative, Fam::PackedBitSelectF32x4Reg)?;
+            let &[m_id, t_id, f_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let m = resolve_vec(physical, m_id)?;
+            let t = resolve_vec(physical, t_id)?;
+            let f = resolve_vec(physical, f_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let mut words = Vec::with_capacity(2);
+            if d == m {
+                // bsl vd.16b, vt.16b, vf.16b: (vd & vt) | (~vd & vf)
+                words.push(neon_rrr(0x6e60_1c00, d, t, f));
+            } else if d == f {
+                // bit vd.16b, vt.16b, vm.16b: (vm & vt) | (~vm & vd)
+                words.push(neon_rrr(0x6ea0_1c00, d, t, m));
+            } else if d == t {
+                // bif vd.16b, vf.16b, vm.16b: (vm & vd) | (~vm & vf)
+                words.push(neon_rrr(0x6ee0_1c00, d, f, m));
+            } else {
+                words.push(neon_rrr(0x4ea0_1c00, d, m, m)); // mov vd.16b, vm.16b
+                words.push(neon_rrr(0x6e60_1c00, d, t, f)); // bsl vd.16b, vt.16b, vf.16b
+            }
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                vec![3],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count } => {
             check_alt(
                 physical,
@@ -1043,6 +1127,7 @@ pub(super) fn encode(
         | Kind::PackedAbsI8x16Reg
         | Kind::PackedAbsI32x4Reg
         | Kind::PackedSqrtF32x4Reg
+        | Kind::PackedNegF32x4Reg
         | Kind::PackedSqrtF64x2Reg
         | Kind::PackedConvertI32x4ToF32x4Reg
         | Kind::PackedConvertF32x4ToI32x4SaturatingReg
@@ -1067,6 +1152,7 @@ pub(super) fn encode(
                 Kind::PackedAbsI8x16Reg => Fam::PackedAbsI8x16Reg,
                 Kind::PackedAbsI32x4Reg => Fam::PackedAbsI32x4Reg,
                 Kind::PackedSqrtF32x4Reg => Fam::PackedSqrtF32x4Reg,
+                Kind::PackedNegF32x4Reg => Fam::PackedNegF32x4Reg,
                 Kind::PackedSqrtF64x2Reg => Fam::PackedSqrtF64x2Reg,
                 Kind::PackedConvertI32x4ToF32x4Reg => Fam::PackedConvertI32x4ToF32x4Reg,
                 Kind::PackedConvertF32x4ToI32x4SaturatingReg => {
@@ -1116,6 +1202,7 @@ pub(super) fn encode(
                 Kind::PackedAbsI8x16Reg => neon_rr(0x4e20_b800, d, s),
                 Kind::PackedAbsI32x4Reg => neon_rr(0x4ea0_b800, d, s),
                 Kind::PackedSqrtF32x4Reg => neon_rr(0x6ea1_f800, d, s),
+                Kind::PackedNegF32x4Reg => neon_rr(0x6ea0_f800, d, s),
                 Kind::PackedSqrtF64x2Reg => neon_rr(0x6ee1_f800, d, s),
                 // scvtf v(d).4s, v(s).4s
                 Kind::PackedConvertI32x4ToF32x4Reg => neon_rr(0x4e21_d800, d, s),

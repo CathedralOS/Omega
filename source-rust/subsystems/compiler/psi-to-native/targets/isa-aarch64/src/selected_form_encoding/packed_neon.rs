@@ -47,6 +47,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsI8x16
             | Kind::PackedAbsI32x4
             | Kind::PackedSqrtF32x4
+            | Kind::PackedNegF32x4
             | Kind::PackedSqrtF64x2
             | Kind::PackedConvertI32x4ToF32x4
             | Kind::PackedConvertF32x4ToI32x4Saturating
@@ -66,6 +67,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMulF32x4
             | Kind::PackedFmaF32x4
             | Kind::PackedFmaF64x2
+            | Kind::PackedBitSelectF32x4
             | Kind::PackedTableLookup2U8x16
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
@@ -153,6 +155,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedStore64 { .. }
             | Kind::PackedLoad32ZeroExtend { .. }
             | Kind::PackedStore32 { .. }
+            | Kind::PackedLoad32ZeroExtendIndexed
+            | Kind::PackedStore32Indexed
             | Kind::PackedMaterializeZero
             | Kind::PackedFromGpr64ZeroExtend
             | Kind::PackedToGpr64
@@ -177,6 +181,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsI8x16Reg
             | Kind::PackedAbsI32x4Reg
             | Kind::PackedSqrtF32x4Reg
+            | Kind::PackedNegF32x4Reg
             | Kind::PackedSqrtF64x2Reg
             | Kind::PackedConvertI32x4ToF32x4Reg
             | Kind::PackedConvertF32x4ToI32x4SaturatingReg
@@ -197,6 +202,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMulF32x4Reg
             | Kind::PackedFmaF32x4Reg
             | Kind::PackedFmaF64x2Reg
+            | Kind::PackedBitSelectF32x4Reg
             | Kind::PackedTableLookup2U8x16Reg
             | Kind::PackedAbsDiffI16x8Reg
             | Kind::PackedBitSelectI16x8Reg
@@ -723,6 +729,33 @@ fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedBitSelectF32x4 => {
+            check_alt(physical, alternative, Fam::PackedBitSelectF32x4)?;
+            let r: [u8; 4] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let words = [
+                0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [mask]
+                0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [when_true]
+                0x3dc0_0002 | (u32::from(r[2]) << 5), // ldr q2, [when_false]
+                0x6e62_1c20,                          // bsl v0.16b, v1.16b, v2.16b
+                0x3d80_0000 | (u32::from(r[3]) << 5), // str q0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2, 3],
+                Vec::new(),
+                &["q0", "q1", "q2"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedPackI32x4PairToI16x8Saturating => {
             check_alt(
                 physical,
@@ -1049,6 +1082,7 @@ fn encode(
         | Kind::PackedAbsI8x16
         | Kind::PackedAbsI32x4
         | Kind::PackedSqrtF32x4
+        | Kind::PackedNegF32x4
         | Kind::PackedSqrtF64x2
         | Kind::PackedConvertI32x4ToF32x4
         | Kind::PackedConvertF32x4ToI32x4Saturating
@@ -1091,6 +1125,13 @@ fn encode(
                 ),
                 Kind::PackedSqrtF32x4 => (
                     Fam::PackedSqrtF32x4,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedNegF32x4 => (
+                    Fam::PackedNegF32x4,
                     MemEff::PackedUnary16To16BytesV1 {
                         source_pointer_operand: 0,
                         destination_pointer_operand: 1,
@@ -1248,6 +1289,11 @@ fn encode(
                 Kind::PackedSqrtF32x4 => words.extend([
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x6ea1_f800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedNegF32x4 => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    0x6ea0_f800, // fneg v0.4s, v0.4s
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
                 Kind::PackedSqrtF64x2 => words.extend([

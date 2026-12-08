@@ -232,6 +232,8 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         135 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1323353088u32, vd, vn, vm)), // vminpd: fminnm.2d (0x4ee0c400)
         136 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1314964480u32, vd, vn, vm)), // vmaxpd: fmaxnm.2d (0x4e60c400)
         137 -> emit_pk_tbl2(plan, pc, aux, vd, vn, vm, out),                          // vtbl2_u8x16: tbl.16b vd, {vn, vn+1}, idx (0x4e002000)
+        138 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1856043008u32, vd, vn)),      // vnegps: fneg.4s (0x6ea0f800)
+        139 -> emit_pk_bsl(plan, pc, aux, vd, vn, vm, out),                           // vbslps: bsl.16b (0x6e601c00)
         _ -> false
     }
 }

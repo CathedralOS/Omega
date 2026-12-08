@@ -1367,12 +1367,14 @@ public const SIMD_PK_VMAXPS: u64                      = 134;
 public const SIMD_PK_VMINPD: u64                      = 135;
 public const SIMD_PK_VMAXPD: u64                      = 136;
 public const SIMD_PK_VTBL2_U8X16: u64                 = 137; // 2-register NEON tbl.16b {t0, t1}, idx (arg0=t0, arg1=t1, aux=idx)
+public const SIMD_PK_VNEGPS: u64                      = 138;
+public const SIMD_PK_VBSLPS: u64                      = 139;
 
 // Packed SIMD operand shape: 1 = unary, 2 = binary, 3 = shift-imm, 4 = ternary, 5 = binary+shift, 0 = invalid.
 public machine simd_pk_shape(pk: u64) -> u64 terminates? {
     transition pk {
         8 -> 1, 16 -> 1, 17 -> 1, 28 -> 1, 29 -> 1, 30 -> 1, 31 -> 1, 32 -> 1, 42 -> 1, 44 -> 1, 45 -> 1,
-        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1, 66 -> 1, 110 -> 1, 111 -> 1, 123 -> 1, 124 -> 1, 127 -> 1, 128 -> 1,
+        46 -> 1, 47 -> 1, 48 -> 1, 49 -> 1, 50 -> 1, 59 -> 1, 66 -> 1, 110 -> 1, 111 -> 1, 123 -> 1, 124 -> 1, 127 -> 1, 128 -> 1, 138 -> 1,
         56 -> 2, 57 -> 2, 58 -> 2,
         62 -> 2, 63 -> 2, 64 -> 2, 65 -> 2, 67 -> 2, 68 -> 2, 69 -> 2, 70 -> 2,
         71 -> 2, 72 -> 2, 73 -> 2, 74 -> 2, 75 -> 2,
@@ -1387,7 +1389,7 @@ public machine simd_pk_shape(pk: u64) -> u64 terminates? {
         104 -> 2, 105 -> 2, 106 -> 2, 107 -> 2, 108 -> 2, 109 -> 2,
         116 -> 2, 117 -> 2, 118 -> 2, 119 -> 2, 120 -> 2, 121 -> 2,
         15 -> 3, 21 -> 3, 43 -> 3, 60 -> 3, 61 -> 3, 112 -> 3, 113 -> 3, 114 -> 3, 115 -> 3, 125 -> 3, 126 -> 3, 130 -> 3, 132 -> 3,
-        40 -> 4, 53 -> 4, 54 -> 4, 122 -> 4, 137 -> 4,
+        40 -> 4, 53 -> 4, 54 -> 4, 122 -> 4, 137 -> 4, 139 -> 4,
         55 -> 5, 129 -> 5, 131 -> 5,
         _ -> match pk >= 1 && pk <= 45 { true -> 2, _ -> 0 }
     }

@@ -1046,6 +1046,22 @@ impl TerminalExecution<'_> {
                         })?;
                         vec![a[0].sqrt(), a[1].sqrt(), a[2].sqrt(), a[3].sqrt()]
                     }
+                    PackedFloatUnaryOperation::NegF32x4 => {
+                        let a = self.packed_input_f32_vec(source, 4, |ty| {
+                            terminal_semantics::packed_float_unary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        vec![
+                            f32::from_bits(a[0].to_bits() ^ 0x8000_0000),
+                            f32::from_bits(a[1].to_bits() ^ 0x8000_0000),
+                            f32::from_bits(a[2].to_bits() ^ 0x8000_0000),
+                            f32::from_bits(a[3].to_bits() ^ 0x8000_0000),
+                        ]
+                    }
                     PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
                         if source.access != StructuralAccess::SharedBorrow {
                             return Err(malformed());
@@ -1144,6 +1160,55 @@ impl TerminalExecution<'_> {
                         let mut out = Vec::with_capacity(8);
                         for i in 0..8 {
                             out.push(va[i].mul_add(vb[i], vacc[i]));
+                        }
+                        out
+                    }
+                    PackedFloatTernaryOperation::BitSelectF32x4 => {
+                        if a.access != StructuralAccess::SharedBorrow {
+                            return Err(malformed());
+                        }
+                        let root = self.live_structural_type(a.place)?;
+                        let mask_type = crate::engine::custody::resolve_structural_path_type(
+                            &self.structural_types(),
+                            root,
+                            &a.path,
+                        )?;
+                        let Some(ScalarType::Integer(integer)) =
+                            terminal_semantics::packed_float_ternary_operand_type(
+                                self.structural_types().values(),
+                                mask_type,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        else {
+                            return Err(malformed());
+                        };
+                        let snapshot = self.scalar_array_snapshot(a, mask_type)?;
+                        let mask_elems = snapshot.elements();
+                        if mask_elems.len() != 4 {
+                            return Err(malformed());
+                        }
+                        let mut mask_bits = [0u32; 4];
+                        for (slot, value) in mask_bits.iter_mut().zip(mask_elems.iter()) {
+                            let TerminalScalarValue::Integer {
+                                scalar_type,
+                                value: semantic_vocabulary::IntegerValue::Unsigned(raw),
+                            } = *value
+                            else {
+                                return Err(malformed());
+                            };
+                            if scalar_type != integer {
+                                return Err(malformed());
+                            }
+                            *slot = u32::try_from(raw).map_err(|_| malformed())?;
+                        }
+                        let vt = self.packed_input_f32_lanes(b)?;
+                        let vf = self.packed_input_f32_lanes(c)?;
+                        let mut out = Vec::with_capacity(4);
+                        for i in 0..4 {
+                            let m = mask_bits[i];
+                            let bits = (vt[i].to_bits() & m) | (vf[i].to_bits() & !m);
+                            out.push(f32::from_bits(bits));
                         }
                         out
                     }

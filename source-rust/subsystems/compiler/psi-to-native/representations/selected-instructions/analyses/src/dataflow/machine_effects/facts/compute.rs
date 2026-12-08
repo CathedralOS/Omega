@@ -712,6 +712,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMaxF32x4 => MachineSemanticKind::PackedMaxF32x4,
         SelectedInstructionKind::PackedMinF64x2 => MachineSemanticKind::PackedMinF64x2,
         SelectedInstructionKind::PackedMaxF64x2 => MachineSemanticKind::PackedMaxF64x2,
+        SelectedInstructionKind::PackedNegF32x4 => MachineSemanticKind::PackedNegF32x4,
+        SelectedInstructionKind::PackedBitSelectF32x4 => MachineSemanticKind::PackedBitSelectF32x4,
         SelectedInstructionKind::PackedCmpEqF32x4 => MachineSemanticKind::PackedCmpEqF32x4,
         SelectedInstructionKind::PackedCmpLtF32x4 => MachineSemanticKind::PackedCmpLtF32x4,
         SelectedInstructionKind::PackedCmpLeF32x4 => MachineSemanticKind::PackedCmpLeF32x4,
@@ -844,6 +846,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedLoad32ZeroExtend
         }
         SelectedInstructionKind::PackedStore32 { .. } => MachineSemanticKind::PackedStore32,
+        SelectedInstructionKind::PackedLoad32ZeroExtendIndexed => {
+            MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        }
+        SelectedInstructionKind::PackedStore32Indexed => MachineSemanticKind::PackedStore32Indexed,
         SelectedInstructionKind::PackedMaterializeZero => {
             MachineSemanticKind::PackedMaterializeZero
         }
@@ -962,6 +968,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedMaxF32x4Reg => MachineSemanticKind::PackedMaxF32x4Reg,
         SelectedInstructionKind::PackedMinF64x2Reg => MachineSemanticKind::PackedMinF64x2Reg,
         SelectedInstructionKind::PackedMaxF64x2Reg => MachineSemanticKind::PackedMaxF64x2Reg,
+        SelectedInstructionKind::PackedNegF32x4Reg => MachineSemanticKind::PackedNegF32x4Reg,
+        SelectedInstructionKind::PackedBitSelectF32x4Reg => {
+            MachineSemanticKind::PackedBitSelectF32x4Reg
+        }
         SelectedInstructionKind::PackedCmpEqF32x4Reg => MachineSemanticKind::PackedCmpEqF32x4Reg,
         SelectedInstructionKind::PackedCmpLtF32x4Reg => MachineSemanticKind::PackedCmpLtF32x4Reg,
         SelectedInstructionKind::PackedCmpLeF32x4Reg => MachineSemanticKind::PackedCmpLeF32x4Reg,

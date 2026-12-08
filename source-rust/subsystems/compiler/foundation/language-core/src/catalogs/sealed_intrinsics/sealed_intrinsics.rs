@@ -324,10 +324,12 @@ pub enum PackedIntegerPrimitive {
     MinF64x2,
     MaxF64x2,
     TableLookup2U8x16,
+    NegF32x4,
+    BitSelectF32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 136] = [
+    pub const ALL: [Self; 138] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -464,6 +466,8 @@ impl PackedIntegerPrimitive {
         Self::MinF64x2,
         Self::MaxF64x2,
         Self::TableLookup2U8x16,
+        Self::NegF32x4,
+        Self::BitSelectF32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -609,6 +613,8 @@ impl PackedIntegerPrimitive {
             Self::MinF64x2 => "vminpd",
             Self::MaxF64x2 => "vmaxpd",
             Self::TableLookup2U8x16 => "vtbl2_u8x16",
+            Self::NegF32x4 => "vnegps",
+            Self::BitSelectF32x4 => "vbslps",
         }
     }
 
@@ -714,7 +720,11 @@ impl PackedIntegerPrimitive {
             | Self::MaxF32x4
             | Self::MinF64x2
             | Self::MaxF64x2 => 2,
-            Self::FmaF32x4 | Self::FmaF32x8 | Self::FmaF64x2 | Self::TableLookup2U8x16 => 3,
+            Self::FmaF32x4
+            | Self::FmaF32x8
+            | Self::FmaF64x2
+            | Self::TableLookup2U8x16
+            | Self::BitSelectF32x4 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
             | Self::NarrowI16x8ToU8x8Saturating
@@ -752,7 +762,8 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightBytesU8x16
             | Self::ConvertI32x4ToF32x4
             | Self::ConvertF32x4ToI32x4Saturating
-            | Self::ShuffleU32x4 => 1,
+            | Self::ShuffleU32x4
+            | Self::NegF32x4 => 1,
         }
     }
 
@@ -2040,6 +2051,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::TableLookup2U8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vnegps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::NegF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vbslps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::BitSelectF32x4,
         )),
     ),
     row(

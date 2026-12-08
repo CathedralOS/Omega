@@ -174,8 +174,16 @@ fn aarch64_scalar_float_load_add_store_folds_to_packed_load_and_store_without_fm
             .iter()
             .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad32ZeroExtend { .. }))
             .count(),
-        2,
-        "both Load32 and Load32Indexed feeding BitsToFloat32 must fold to PackedLoad32ZeroExtend: {kinds:?}"
+        1,
+        "Load32 feeding BitsToFloat32 must fold to PackedLoad32ZeroExtend: {kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad32ZeroExtendIndexed))
+            .count(),
+        1,
+        "Load32Indexed feeding BitsToFloat32 must fold to PackedLoad32ZeroExtendIndexed: {kinds:?}"
     );
     assert_eq!(
         kinds
@@ -1887,6 +1895,169 @@ fn fold_addressing_modes_folds_frame_address_address_offset_and_indexed_load_on_
             .iter()
             .any(|k| matches!(k, SelectedInstructionKind::ShiftLeftI64Immediate { .. })),
         "dead ShiftLeftI64Immediate must vanish after folding to Load32Indexed: {kinds:?}"
+    );
+}
+
+#[test]
+fn fold_addressing_modes_folds_add_shifted_exact_add_and_packed_f32_indexed_on_aarch64() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let gpr64 = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let vec128 = env
+        .constraint(keys.packed_load_32_zero_extend.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u128_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+    let base_v = VirtualRegisterId(0);
+    let idx_v = VirtualRegisterId(1);
+    let add_shifted_ptr = VirtualRegisterId(2);
+    let loaded_slice_i32 = VirtualRegisterId(3);
+    let sh_exact = VirtualRegisterId(4);
+    let exact_ptr = VirtualRegisterId(5);
+    let loaded_exact_i32 = VirtualRegisterId(6);
+    let sh_f32 = VirtualRegisterId(7);
+    let bva_f32_ptr = VirtualRegisterId(8);
+    let loaded_f32 = VirtualRegisterId(9);
+    let wrap_f32_ptr = VirtualRegisterId(10);
+
+    let mk_vreg = |id: VirtualRegisterId, ty, class| VirtualRegister {
+        id,
+        scalar_type: ty,
+        class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(id.0),
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_inst = |id, kind, key, ops: &[VirtualRegisterId]| {
+        let row = env.constraint(key).unwrap();
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: super::make_operands(row, ops),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    };
+    let vregs = vec![
+        mk_vreg(base_v, u64_ty, gpr64),
+        mk_vreg(idx_v, u64_ty, gpr64),
+        mk_vreg(add_shifted_ptr, u64_ty, gpr64),
+        mk_vreg(loaded_slice_i32, u64_ty, gpr64),
+        mk_vreg(sh_exact, u64_ty, gpr64),
+        mk_vreg(exact_ptr, u64_ty, gpr64),
+        mk_vreg(loaded_exact_i32, u64_ty, gpr64),
+        mk_vreg(sh_f32, u64_ty, gpr64),
+        mk_vreg(bva_f32_ptr, u64_ty, gpr64),
+        mk_vreg(loaded_f32, u128_ty, vec128),
+        mk_vreg(wrap_f32_ptr, u64_ty, gpr64),
+    ];
+
+    let ob = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([0u8; 32]);
+    let insts = vec![
+        // 1. AddShiftedLeftI64(2) + Load32(0) -> Load32Indexed
+        mk_inst(
+            0,
+            SelectedInstructionKind::AddShiftedLeftI64 { shift: 2 },
+            keys.add_i64,
+            &[base_v, idx_v, add_shifted_ptr],
+        ),
+        mk_inst(
+            1,
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            keys.load32.unwrap(),
+            &[add_shifted_ptr, loaded_slice_i32],
+        ),
+        // 2. ShiftLeftI64Immediate(2) + ExactAddI64 + Load32(0) -> Load32Indexed
+        mk_inst(
+            2,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+            keys.copy_i64,
+            &[idx_v, sh_exact],
+        ),
+        mk_inst(
+            3,
+            SelectedInstructionKind::ExactAddI64 {
+                obligation: ob,
+                accepted_fact: fact,
+            },
+            keys.add_i64,
+            &[base_v, sh_exact, exact_ptr],
+        ),
+        mk_inst(
+            4,
+            SelectedInstructionKind::Load32 { byte_offset: 0 },
+            keys.load32.unwrap(),
+            &[exact_ptr, loaded_exact_i32],
+        ),
+        // 3. ShiftLeftI64Immediate(2) + ByteViewAddress + PackedLoad32ZeroExtend(0) -> PackedLoad32ZeroExtendIndexed
+        mk_inst(
+            5,
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: 2 },
+            keys.copy_i64,
+            &[idx_v, sh_f32],
+        ),
+        mk_inst(
+            6,
+            SelectedInstructionKind::ByteViewAddress,
+            keys.add_i64,
+            &[base_v, sh_f32, bva_f32_ptr],
+        ),
+        mk_inst(
+            7,
+            SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 },
+            keys.packed_load_32_zero_extend.unwrap(),
+            &[bva_f32_ptr, loaded_f32],
+        ),
+        // 4. ShiftLeftI64Immediate(2) + WrappingAddI64 + PackedStore32(0) -> PackedStore32Indexed
+        mk_inst(
+            8,
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[base_v, sh_f32, wrap_f32_ptr],
+        ),
+        mk_inst(
+            9,
+            SelectedInstructionKind::PackedStore32 { byte_offset: 0 },
+            keys.packed_store_32.unwrap(),
+            &[wrap_f32_ptr, loaded_f32],
+        ),
+    ];
+
+    let ret_key = keys.return_unit;
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(10), ret_key);
+    let multi = super::collect_multi_def_vregs(&func);
+    let folded = super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut func, &env, &keys, gpr64, &multi,
+    );
+    assert!(folded, "expected addressing-mode folding to fire");
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::Load32Indexed))
+            .count(),
+        2,
+        "both AddShiftedLeftI64 and ExactAddI64 slice loads must fold to Load32Indexed: {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedLoad32ZeroExtendIndexed),
+        "PackedLoad32ZeroExtend must fold to PackedLoad32ZeroExtendIndexed: {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedStore32Indexed),
+        "PackedStore32 must fold to PackedStore32Indexed: {kinds:?}"
     );
 }
 

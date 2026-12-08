@@ -195,6 +195,7 @@ struct PackedRegKeys {
     sub_f32x4_reg: Option<RegisterConstraintKey>,
     mul_f32x4_reg: Option<RegisterConstraintKey>,
     fma_f32x4_reg: Option<RegisterConstraintKey>,
+    bit_select_f32x4_reg: Option<RegisterConstraintKey>,
     abs_diff_i16x8_reg: Option<RegisterConstraintKey>,
     bit_select_i16x8_reg: Option<RegisterConstraintKey>,
     mul_i16x8_reg: Option<RegisterConstraintKey>,
@@ -235,6 +236,7 @@ struct PackedRegKeys {
     abs_i8x16_reg: Option<RegisterConstraintKey>,
     abs_i32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f32x4_reg: Option<RegisterConstraintKey>,
+    neg_f32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f64x2_reg: Option<RegisterConstraintKey>,
     convert_i32x4_to_f32x4_reg: Option<RegisterConstraintKey>,
     convert_f32x4_to_i32x4_saturating_reg: Option<RegisterConstraintKey>,
@@ -330,6 +332,7 @@ impl PackedRegKeys {
             sub_f32x4_reg: keys.packed_sub_f32x4_reg,
             mul_f32x4_reg: keys.packed_mul_f32x4_reg,
             fma_f32x4_reg: keys.packed_fma_f32x4_reg,
+            bit_select_f32x4_reg: keys.packed_bit_select_f32x4_reg,
             abs_diff_i16x8_reg: keys.packed_abs_diff_i16x8_reg,
             bit_select_i16x8_reg: keys.packed_bit_select_i16x8_reg,
             mul_i16x8_reg: keys.packed_mul_i16x8_reg,
@@ -370,6 +373,7 @@ impl PackedRegKeys {
             abs_i8x16_reg: keys.packed_abs_i8x16_reg,
             abs_i32x4_reg: keys.packed_abs_i32x4_reg,
             sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
+            neg_f32x4_reg: keys.packed_neg_f32x4_reg,
             sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
             convert_i32x4_to_f32x4_reg: keys.packed_convert_i32x4_to_f32x4_reg,
             convert_f32x4_to_i32x4_saturating_reg: keys
@@ -656,6 +660,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         }),
         SelectedInstructionKind::PackedFmaF32x4
         | SelectedInstructionKind::PackedFmaF64x2
+        | SelectedInstructionKind::PackedBitSelectF32x4
         | SelectedInstructionKind::PackedTableLookup2U8x16 => Some(PackedOpSpec {
             in_widths: [16, 16, 16],
             in_count: 3,
@@ -679,6 +684,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedAbsI8x16
         | SelectedInstructionKind::PackedAbsI32x4
         | SelectedInstructionKind::PackedSqrtF32x4
+        | SelectedInstructionKind::PackedNegF32x4
         | SelectedInstructionKind::PackedSqrtF64x2
         | SelectedInstructionKind::PackedConvertI32x4ToF32x4
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => Some(PackedOpSpec {

@@ -558,6 +558,16 @@ public machine vsqrtps<'source>(source: @'source [f32; 4]) -> [f32; 4]
 reaches none
 ;
 
+// Lane-wise IEEE-754 binary32 exact sign-bit negation across four f32 lanes.
+public machine vnegps<'source>(source: @'source [f32; 4]) -> [f32; 4]
+reaches none
+;
+
+// Bitwise select across four f32 lanes: (mask & when_true) | (~mask & when_false).
+public machine vbslps<'m, 't, 'f>(mask: @'m [u32; 4], when_true: @'t [f32; 4], when_false: @'f [f32; 4]) -> [f32; 4]
+reaches none
+;
+
 // Lane-wise IEEE-754 binary64 square root across two f64 lanes.
 public machine vsqrtpd<'source>(source: @'source [f64; 2]) -> [f64; 2]
 reaches none

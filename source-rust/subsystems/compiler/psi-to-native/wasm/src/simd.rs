@@ -140,6 +140,7 @@ pub const SUBOP_I64X2_SUB: u32 = 0xD1;
 pub const SUBOP_I64X2_EQ: u32 = 0xD6;
 pub const SUBOP_I64X2_GT_S: u32 = 0xDA;
 
+pub const SUBOP_F32X4_NEG: u32 = 0xE1;
 pub const SUBOP_F32X4_SQRT: u32 = 0xE3;
 pub const SUBOP_F32X4_ADD: u32 = 0xE4;
 pub const SUBOP_F32X4_SUB: u32 = 0xE5;
@@ -1103,6 +1104,15 @@ pub fn emit_packed_float_unary(
                 v128_store(0),
             ]);
         }
+        PackedFloatUnaryOperation::NegF32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F32X4_NEG),
+                v128_store(0),
+            ]);
+        }
     }
 }
 
@@ -1265,6 +1275,20 @@ pub fn emit_packed_float_ternary(
                 Instruction::LocalGet(c_ptr),
                 v128_load(0),
                 simd_op(SUBOP_F64X2_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatTernaryOperation::BitSelectF32x4 => {
+            // v128.bitselect(when_true=b, when_false=c, mask=a)
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                simd_op(SUBOP_V128_BITSELECT),
                 v128_store(0),
             ]);
         }

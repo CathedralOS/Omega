@@ -5,13 +5,13 @@ use super::{
     ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
     X86_64SelectedFormEncodingError as Error, X86_64SelectedFormFootprint,
 };
-use selected_instructions::PackedShuffleFastPattern as Fast;
 use crate::x86_64_encoding::packed_integer::Instruction as Insn;
+use selected_instructions::PackedShuffleFastPattern as Fast;
 
 mod avx2_vector256;
 mod planar_u8;
-mod width_changes;
 mod register_ops;
+mod width_changes;
 
 struct PackedSpec {
     instructions: Vec<Insn>,
@@ -1339,6 +1339,64 @@ fn spec(
                 trap: Trap::MayArchitecturalFaultV1,
             })
         }
+        Kind::PackedBitSelectF32x4 => {
+            const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
+            const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
+                a_pointer_operand: 0,
+                b_pointer_operand: 1,
+                c_pointer_operand: 2,
+                destination_pointer_operand: 3,
+            };
+            let [m, t, f, dst] = loop_regs::<4>(
+                physical,
+                alternative,
+                Family::PackedBitSelectF32x4,
+                operands,
+                4,
+            )?;
+            Ok(mem_spec(
+                vec![
+                    Insn::VmovdquLoad {
+                        destination_xmm: 0,
+                        base: m,
+                        disp: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 1,
+                        base: t,
+                        disp: 0,
+                    },
+                    Insn::VmovdquLoad {
+                        destination_xmm: 2,
+                        base: f,
+                        disp: 0,
+                    },
+                    Insn::Vpand {
+                        destination_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                    Insn::Vpandn {
+                        destination_xmm: 2,
+                        left_xmm: 0,
+                        right_xmm: 2,
+                    },
+                    Insn::Vpor {
+                        destination_xmm: 0,
+                        left_xmm: 1,
+                        right_xmm: 2,
+                    },
+                    Insn::VmovdquStore {
+                        base: dst,
+                        disp: 0,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                XMM012,
+                TERNARY_MEM,
+            ))
+        }
         Kind::PackedFmaF32x4 | Kind::PackedFmaF64x2 => {
             const XMM012: &[&str] = &["xmm0", "xmm1", "xmm2"];
             const TERNARY_MEM: MemEff = MemEff::PackedTernary16BytesV1 {
@@ -1659,6 +1717,7 @@ fn spec(
         | Kind::PackedAbsI8x16
         | Kind::PackedAbsI32x4
         | Kind::PackedSqrtF32x4
+        | Kind::PackedNegF32x4
         | Kind::PackedSqrtF64x2
         | Kind::PackedConvertI32x4ToF32x4
         | Kind::PackedConvertF32x4ToI32x4Saturating
@@ -1672,6 +1731,7 @@ fn spec(
                 Kind::PackedAbsI8x16 => (Family::PackedAbsI8x16, XMM0, UNARY_16_16),
                 Kind::PackedAbsI32x4 => (Family::PackedAbsI32x4, XMM0, UNARY_16_16),
                 Kind::PackedSqrtF32x4 => (Family::PackedSqrtF32x4, XMM0, UNARY_16_16),
+                Kind::PackedNegF32x4 => (Family::PackedNegF32x4, XMM01, UNARY_16_16),
                 Kind::PackedSqrtF64x2 => (Family::PackedSqrtF64x2, XMM0, UNARY_16_16),
                 Kind::PackedConvertI32x4ToF32x4 => {
                     (Family::PackedConvertI32x4ToF32x4, XMM0, UNARY_16_16)
@@ -1781,6 +1841,33 @@ fn spec(
                     Insn::Vsqrtps {
                         destination_xmm: 0,
                         source_xmm: 0,
+                    },
+                    Insn::VmovdquStore {
+                        base: dst,
+                        disp: 0,
+                        source_xmm: 0,
+                    },
+                ],
+                Kind::PackedNegF32x4 => vec![
+                    Insn::VmovdquLoad {
+                        destination_xmm: 0,
+                        base: src,
+                        disp: 0,
+                    },
+                    Insn::Vpcmpeqd {
+                        destination_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
+                    },
+                    Insn::VpslldImm {
+                        destination_xmm: 1,
+                        source_xmm: 1,
+                        count: 31,
+                    },
+                    Insn::Vpxor {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                     Insn::VmovdquStore {
                         base: dst,
