@@ -15,6 +15,13 @@ import subprocess
 import tempfile
 import time
 
+try:
+    from . import deployment_origins
+except ImportError:
+    import deployment_origins
+
+owned_directory = deployment_origins.owned_directory
+
 ROOT = Path(__file__).resolve().parents[3]
 # Explicit inputs for the product in source/application/build.omg. The adapter
 # records the Build files separately; it does not execute them or grant reach.
@@ -134,13 +141,6 @@ def _encode(packages, edges, units, entry_unit, entry_name, paths, build_sources
     return wire, package_rows, edge_rows, unit_rows, build_rows
 
 
-def owned_directory(package, relative, has_build):
-    # A nested Build starts a separate package. The bundled core default is
-    # a selectable Build source owned by core itself.
-    return (relative.name != '.git' and relative != PurePosixPath('build') and
-            (not has_build or package / relative == PurePosixPath('source/library/core/defaults')))
-
-
 def working_sources(snapshot, package):
     base = snapshot / package
     if not base.is_dir():
@@ -157,19 +157,15 @@ def working_sources(snapshot, package):
 
 
 def committed_sources(snapshot, revision, package):
-    from deployment_origins import git_object, package_blobs
     blobs = {PurePosixPath(path.decode('ascii')): oid for path, oid in
-             package_blobs(snapshot, revision, package.as_posix().encode('ascii')).items()}
+             deployment_origins.package_blobs(snapshot, revision, package.as_posix().encode('ascii')).items()}
     for path, oid in sorted(blobs.items()):
-        if all(owned_directory(package, parent, parent / 'build.omg' in blobs)
-               for parent in path.parents if parent.parts):
-            yield path, git_object(snapshot, 'cat-file', 'blob', oid)
+        yield path, deployment_origins.git_object(snapshot, 'cat-file', 'blob', oid)
 
 
 def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
     if revision is not None:
-        from deployment_origins import check_revision
-        check_revision(snapshot, revision)
+        deployment_origins.check_revision(snapshot, revision)
     package_specs, dependency_edges = package_graph(product_cli)
     entry = package_specs[0][1] + '/main.omg'
     sources = []
