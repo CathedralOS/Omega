@@ -1441,7 +1441,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::Ch
     }
 }
 
-// --- Packed NEON Peephole Fusion (`bsl.16b`, `mla.4s`, `sqrshrn.4h + sqrshrn2.8h`) ---
+// --- Packed NEON Peephole Fusion (`bsl.16b`, `mla.4s`, `sqrshrn.4h + sqrshrn2.8h`, `sqshrun.8b + sqshrun2.16b`) ---
 
 public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
     walk_f(ir, stats, 1)
@@ -1475,6 +1475,8 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
             pk == |fir|::SIMD_PK_VPOR && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_bsl(ir, stats, idx, d0, d1),
             pk == |fir|::SIMD_PK_VPADDD_I32 -> fuse_mla(ir, stats, idx, ins.arg0, ins.arg1, d0, d1),
             pk == |fir|::SIMD_PK_VPACKSSDW_I16X8 && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_sqrshrn(ir, stats, idx, d0, d1),
+            pk == |fir|::SIMD_PK_VPACKUSWB_U8X16 && d0 > 0 && d0 < 1024 && d1 > 0 && d1 < 1024 -> fuse_sqshrun_pair(ir, stats, idx, d0, d1),
+            (pk == |fir|::SIMD_PK_VPACKUSWB || pk == |fir|::SIMD_PK_VPACKUSWB_LOW4) && d0 > 0 && d0 < 1024 -> fuse_sqshrun_low8(ir, stats, idx, d0),
             _ -> {}
         }
     }
@@ -1541,6 +1543,40 @@ public machine opt_pass_simd_fusion(ir: @mutable |fir|::FlatIR, stats: @mutable 
                 ir.insts[idx].arg0 = i0.arg0;
                 ir.insts[idx].arg1 = i1.arg0;
                 ir.insts[idx].imm = ((c0 & 31) << 8) | |fir|::SIMD_PK_SQRSHRN_PAIR;
+                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+            },
+            _ -> {}
+        };
+    }
+    machine fuse_sqshrun_pair(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64, d1: u64)
+    requires idx < |fir|::MAX_INSTS, d0 < 1024, d1 < 1024 terminates? {
+        let i0: |fir|::Inst = ir.insts[d0];
+        let i1: |fir|::Inst = ir.insts[d1];
+        let c0: u64 = i0.imm >> 8;
+        let c1: u64 = i1.imm >> 8;
+        let ok: bool = i0.op == |fir|::OP_SIMD_PACKED && (i0.imm & 255) == |fir|::SIMD_PK_VPSRAW
+            && i1.op == |fir|::OP_SIMD_PACKED && (i1.imm & 255) == |fir|::SIMD_PK_VPSRAW
+            && c0 == c1 && c0 >= 1 && c0 <= 8;
+        match ok {
+            true -> {
+                ir.insts[idx].arg0 = i0.arg0;
+                ir.insts[idx].arg1 = i1.arg0;
+                ir.insts[idx].imm = ((c0 & 15) << 8) | |fir|::SIMD_PK_SQSHRUN_PAIR;
+                stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
+            },
+            _ -> {}
+        };
+    }
+    machine fuse_sqshrun_low8(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, d0: u64)
+    requires idx < |fir|::MAX_INSTS, d0 < 1024 terminates? {
+        let i0: |fir|::Inst = ir.insts[d0];
+        let c0: u64 = i0.imm >> 8;
+        let ok: bool = i0.op == |fir|::OP_SIMD_PACKED && (i0.imm & 255) == |fir|::SIMD_PK_VPSRAW
+            && c0 >= 1 && c0 <= 8;
+        match ok {
+            true -> {
+                ir.insts[idx].arg0 = i0.arg0;
+                ir.insts[idx].imm = ((c0 & 15) << 8) | |fir|::SIMD_PK_SQSHRUN_LOW8;
                 stats.gvn_eliminated = match stats.gvn_eliminated < 1000000 { true -> stats.gvn_eliminated + 1, _ -> stats.gvn_eliminated };
             },
             _ -> {}

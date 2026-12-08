@@ -2416,11 +2416,12 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
         let is_w16: bool = pk == 21 || pk == 112 || pk == 113 || pk == 125 || pk == 126;
         let is_q64: bool = pk == 114 || pk == 115;
+        let is_sqshrun: bool = pk == 131 || pk == 132;
         let shape_ok: bool = shape == 1
             || (shape == 2 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS)
-            || (shape == 3 && ((is_w16 && aux < 16) || (is_q64 && aux < 64) || (!is_w16 && !is_q64 && aux < 32)))
+            || (shape == 3 && ((is_sqshrun && aux >= 1 && aux <= 8) || (!is_sqshrun && ((is_w16 && aux < 16) || (is_q64 && aux < 64) || (!is_w16 && !is_q64 && aux < 32)))))
             || (shape == 4 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS && aux > 0 && aux <= |fir|::MAX_VALS)
-            || (shape == 5 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS && aux < 32);
+            || (shape == 5 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS && ((is_sqshrun && aux >= 1 && aux <= 8) || (!is_sqshrun && aux < 32)));
         transition shape > 0 && shape_ok {
             true -> do_pk(ir, out, vb, ins, pk, aux, shape),
             _ -> false
@@ -2595,6 +2596,13 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             128 -> emit_pk_x64_cvttps2dq(out),                                 // vcvttps2dq: saturating f32x4 -> i32x4
             129 -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 58) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 193) && |xops|::push_u8(out, (aux & 15) as u8)), // vpalignr: palignr xmm0, xmm1, imm8 (66 0F 3A 0F C1 ib)
             130 -> |xops|::emit_sse2_sh_imm(out, 112, 192, (aux & 255) as u8), // vpshufd: pshufd xmm0, xmm0, imm8 (66 0F 70 C0 ib)
+            131 -> (aux >= 1 && aux <= 8
+                && |xops|::emit_sse2_sh_imm(out, 113, 224, aux as u8)          // psraw xmm0, aux
+                && |xops|::emit_sse2_sh_imm(out, 113, 225, aux as u8)          // psraw xmm1, aux
+                && |xops|::emit_sse2_rr(out, 103, 193)),                       // packuswb xmm0, xmm1
+            132 -> (aux >= 1 && aux <= 8
+                && |xops|::emit_sse2_sh_imm(out, 113, 224, aux as u8)          // psraw xmm0, aux
+                && |xops|::emit_sse2_rr(out, 103, 192)),                       // packuswb xmm0, xmm0
             _ -> false
         }
     }
