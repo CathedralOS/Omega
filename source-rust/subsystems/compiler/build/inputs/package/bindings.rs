@@ -7,8 +7,8 @@
 // build settlement verification.
 
 use super::canonical_source_root;
-use crate::source::source_snapshot;
 use crate::build_declarations::DependencyPurpose;
+use crate::source::source_snapshot;
 use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
 use semantic_vocabulary::PackageKeyIdentity;
 use std::collections::BTreeSet;
@@ -26,7 +26,8 @@ pub struct PackageSourceBinding {
     pub(super) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     pub(super) preparing_source: Option<crate::CapturedLocalSource>,
     pub(super) canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
-    pub(super) captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
+    pub(super) captured_source:
+        Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     pub(super) captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
 }
 
@@ -152,7 +153,7 @@ impl PackageSourceBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyBinding {
     pub(super) max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
     pub(super) requester: PackageKeyIdentity,
@@ -214,7 +215,7 @@ impl PackageDependencyBinding {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct IndependentComponentDescription {
     package: PackageKeyIdentity,
     expected_subject: TerminalPsiIdentity,

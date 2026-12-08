@@ -34,6 +34,8 @@ mod bindings;
 mod build_entries;
 mod build_handoffs;
 pub use build_entries::PackageBuildEntries;
+#[doc(hidden)]
+pub mod bundled_record;
 mod construction;
 mod dependency_graph;
 mod errors;
@@ -54,8 +56,8 @@ pub(crate) use construction::canonical_source_root;
 pub use dependency_graph::PackageDependencyClosure;
 pub use errors::PackageCompilationInputError;
 
-use crate::{AcceptedSemanticBinding, AcceptedSemanticBindingRole, BuildDeclarationKind};
 use crate::build_declarations::DependencyPurpose;
+use crate::{AcceptedSemanticBinding, AcceptedSemanticBindingRole, BuildDeclarationKind};
 use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
 use semantic_vocabulary::PackageKeyIdentity;
 use std::collections::BTreeMap;
@@ -301,7 +303,9 @@ impl PackageCompilationInputs {
         Ok(())
     }
 
-    pub(crate) fn source_filesystem(&self) -> &build_consent::source_acquisition::capture::SourceFileSystem {
+    pub(crate) fn source_filesystem(
+        &self,
+    ) -> &build_consent::source_acquisition::capture::SourceFileSystem {
         &self.source.filesystem
     }
 

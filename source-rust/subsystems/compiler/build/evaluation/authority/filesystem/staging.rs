@@ -18,7 +18,7 @@ pub const COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES: u64 = 256 * 1024 * 1024;
 pub const COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT: u64 = 256 * 1024 * 1024;
 static NEXT_ACCOUNT_ID: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct FilesystemSponsorLimits {
     pub maximum_entries: u64,
     pub maximum_total_logical_bytes: u64,

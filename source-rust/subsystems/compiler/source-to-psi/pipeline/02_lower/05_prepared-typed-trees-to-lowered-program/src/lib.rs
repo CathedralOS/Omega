@@ -115,7 +115,8 @@ mod unserved;
 
 // Single production entry and request/handle types.
 pub use compilation::{
-    CompilationLowering, LoweredRosterClosure, LoweringRequest, RosterClosureLowering,
+    CompilationLowering, DemandedCompilationLowering, DemandedRosterClosureLowering,
+    DemandedRosterLowering, LoweredRosterClosure, LoweringRequest, RosterClosureLowering,
     RosterLowering, lower,
 };
 
@@ -123,9 +124,9 @@ pub use compilation::{
 pub(crate) use callables::formations::check_bound_callable_shapes;
 pub(crate) use elaboration::{
     CalleeSummaries, CalleeSummary, WitnessInputs, callable_refinement_body,
-    elaborate_source_with_address_type_for, is_generic_template, prepare_call_components,
-    prepare_callback_witness, prepare_generic_forms, prepare_witness, read_bodies,
-    selected_witness_is_declared, template_of,
+    elaborate_source_with_address_type_and_demand_for, is_generic_template,
+    prepare_call_components, prepare_callback_witness, prepare_generic_forms, prepare_witness,
+    read_bodies, selected_witness_is_declared, template_of,
 };
 #[cfg(test)]
 pub(crate) use elaboration::{

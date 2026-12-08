@@ -10,6 +10,7 @@ pub(crate) mod compile_build;
 pub mod compile_product;
 #[path = "../compile_time_invocations/compile_time_invocations.rs"]
 pub mod compile_time_invocations;
+pub mod core_store;
 pub(crate) mod declaration_usage;
 pub(crate) mod judge_lowered_source;
 pub(crate) mod package_handoff;

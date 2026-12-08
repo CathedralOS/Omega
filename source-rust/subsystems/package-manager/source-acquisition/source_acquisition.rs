@@ -28,6 +28,7 @@ consume a fixed byte-for-byte source tree.
 
 #![forbid(unsafe_code)]
 
+pub mod bundled_store;
 pub mod capture;
 mod custody;
 pub(crate) use ::wire::digest_encoder;
@@ -75,8 +76,12 @@ parent root before and after verifying direct child lane identities.
 */
 
 use crate::source_acquisition::custody::tree::StorageCustodyKind;
-use crate::source_acquisition::git::executable::selection::{PrimaryGitSelection, resolver_package_controlled_roots};
-use crate::source_acquisition::storage::{RetainedStorageLane, RetainedStorageRoot, current_user_cache_base};
+use crate::source_acquisition::git::executable::selection::{
+    PrimaryGitSelection, resolver_package_controlled_roots,
+};
+use crate::source_acquisition::storage::{
+    RetainedStorageLane, RetainedStorageRoot, current_user_cache_base,
+};
 use std::path::{Path, PathBuf};
 
 const GIT_SOURCES: &str = "git-sources";
@@ -280,12 +285,14 @@ mod tests {
     )]
     fn retained_private_root_rejects_path_replacement() {
         let base = isolated_base("replacement");
-        crate::source_acquisition::test_support::create_private_dir_all(&base).expect("create isolated cache base");
+        crate::source_acquisition::test_support::create_private_dir_all(&base)
+            .expect("create isolated cache base");
         let storage = SourceResolver::create_beneath(&base, PrimaryGitChoices::default())
             .expect("production private-root constructor");
         let retained = storage.root().with_extension("retained");
         std::fs::rename(storage.root(), &retained).expect("move retained root");
-        crate::source_acquisition::test_support::create_private_dir(storage.root()).expect("replace root pathname");
+        crate::source_acquisition::test_support::create_private_dir(storage.root())
+            .expect("replace root pathname");
         let error = storage
             .verify_path_identity()
             .expect_err("replacement must not satisfy retained storage custody");
@@ -304,7 +311,8 @@ mod tests {
     fn retained_private_lane_rejects_path_replacement() {
         for lane_name in ["git-sources", "workspace-members", "external-local-sources"] {
             let base = isolated_base(&format!("lane-replacement-{lane_name}"));
-            crate::source_acquisition::test_support::create_private_dir_all(&base).expect("create isolated cache base");
+            crate::source_acquisition::test_support::create_private_dir_all(&base)
+                .expect("create isolated cache base");
             let storage = SourceResolver::create_beneath(&base, PrimaryGitChoices::default())
                 .expect("production private-root constructor");
             let lane = match lane_name {
@@ -316,7 +324,8 @@ mod tests {
             .to_path_buf();
             let retained = lane.with_extension("retained");
             std::fs::rename(&lane, &retained).expect("move retained lane");
-            crate::source_acquisition::test_support::create_private_dir(&lane).expect("replace lane pathname");
+            crate::source_acquisition::test_support::create_private_dir(&lane)
+                .expect("replace lane pathname");
             let error = storage
                 .verify_path_identity()
                 .expect_err("replacement must not satisfy retained lane custody");

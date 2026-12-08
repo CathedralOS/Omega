@@ -734,6 +734,26 @@ impl AcquiredBuildSource {
         self.successor_capture.as_ref().unwrap_or(&self.capture)
     }
 
+    pub fn lineage(&self) -> &SourceLineage {
+        &self.lineage
+    }
+
+    pub fn resolution(&self) -> &ImmutableSourceResolution {
+        &self.resolution
+    }
+
+    pub(crate) fn root_request(&self) -> &PackageRootSourceRequest {
+        &self.root_request
+    }
+
+    pub fn successor_capture(&self) -> Option<&CapturedLocalSource> {
+        self.successor_capture.as_ref()
+    }
+
+    pub const fn limits(&self) -> LocalSourceLimits {
+        self.limits
+    }
+
     pub(crate) fn follow_successor(
         &mut self,
         successor: &project_build::PreparedSuccessor,
@@ -786,6 +806,17 @@ impl AcquiredBuildSource {
         Ok(source)
     }
 
+    pub(crate) fn declare_restored_bundled_build(
+        &self,
+        declaration: &package_compilation::build_declarations::BuildDeclaration,
+        build_entries: package_compilation::PackageBuildEntries,
+        requests: &[package_compilation::build_declarations::BuildRequest],
+    ) -> Result<DeclaredBuildSource, String> {
+        let mut source = self.declare_requests(Some(declaration), requests.iter())?;
+        source.custody.build_entries = build_entries;
+        Ok(source)
+    }
+
     fn declare_requests<'request>(
         &self,
         declaration: Option<&package_compilation::build_declarations::BuildDeclaration>,
@@ -793,9 +824,15 @@ impl AcquiredBuildSource {
     ) -> Result<DeclaredBuildSource, String> {
         let declaration = declaration.ok_or("default Build has no declared named source owner")?;
         let name = match declaration {
-            package_compilation::build_declarations::BuildDeclaration::Package(package) => &package.name,
-            package_compilation::build_declarations::BuildDeclaration::Application(application) => &application.name,
-            package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library) => &library.name,
+            package_compilation::build_declarations::BuildDeclaration::Package(package) => {
+                &package.name
+            }
+            package_compilation::build_declarations::BuildDeclaration::Application(application) => {
+                &application.name
+            }
+            package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library) => {
+                &library.name
+            }
             package_compilation::build_declarations::BuildDeclaration::Workspace(_) => {
                 return Err("a workspace declaration does not name a Product source owner".into());
             }

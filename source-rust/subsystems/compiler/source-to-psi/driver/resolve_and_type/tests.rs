@@ -289,3 +289,248 @@ fn a_declarations_only_product_typing_leaves_product_bodies_deferred() {
             .all(|machine| machine.body_status == MachineBodyStatus::Deferred)
     );
 }
+
+#[test]
+fn prechecked_core_store_reuses_matching_key_and_rejects_mismatched_scope() {
+    use source_provenance::DependencyScope;
+
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let user_id = sources
+        .add_checked_instance(
+            "core_reuse_app/main.omg".into(),
+            "machine entry_fn(x: u64) -> u64 { x }\n",
+            "core_reuse_app".into(),
+            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([21; 32]).unwrap()),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let _core_id = sources
+        .add_checked_instance(
+            "toolchain/core/helper.omg".into(),
+            "machine core_used(x: u64) -> u64 { x + 1 }\n\
+             machine core_unused(x: u64) -> u64 { x + 2 }\n",
+            "toolchain".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let sources = Arc::new(sources);
+    let make_req = |purpose: DependencyScope, helper_id: &'static str, targets: Vec<String>| {
+        let mut req =
+            crate::ParsedStageSources::parse(Arc::clone(&sources), vec![user_id], Vec::new())
+                .unwrap()
+                .into_request(helper_id, purpose, user_id)
+                .unwrap();
+        req.core_scope = PrecheckedCoreScope {
+            optimizations: Default::default(),
+            target_profiles: targets,
+        };
+        req
+    };
+
+    let mut timings = crate::CompileTimings::default();
+    let first = make_req(
+        DependencyScope::Product,
+        "",
+        vec!["linux_x86_64".to_owned()],
+    )
+    .prepare(&mut timings)
+    .unwrap();
+    let context_same = SourceContext {
+        bindings: Vec::new(),
+        declaration_scope: None,
+        build_helper_identity: std::borrow::Cow::Borrowed(""),
+        purpose: DependencyScope::Product,
+    };
+    let req_same = make_req(
+        DependencyScope::Product,
+        "",
+        vec!["linux_x86_64".to_owned()],
+    );
+    assert!(
+        core_store::load_prechecked_core(
+            &req_same,
+            &context_same,
+            &super::BodyDemandRequest::Default
+        )
+        .is_some()
+    );
+
+    // BuildHelperSelection difference must miss PrecheckedCoreStore.
+    let context_build = SourceContext {
+        purpose: DependencyScope::Build,
+        build_helper_identity: std::borrow::Cow::Borrowed("linux_x86_64"),
+        ..context_same.clone()
+    };
+    let req_build = make_req(
+        DependencyScope::Build,
+        "linux_x86_64",
+        vec!["linux_x86_64".to_owned()],
+    );
+    assert!(
+        core_store::load_prechecked_core(
+            &req_build,
+            &context_build,
+            &super::BodyDemandRequest::Default
+        )
+        .is_none()
+    );
+
+    // Different target_profile_set must miss PrecheckedCoreStore.
+    let req_diff_target = make_req(
+        DependencyScope::Product,
+        "",
+        vec!["linux_x86_64".to_owned(), "windows_x86_64".to_owned()],
+    );
+    assert!(
+        core_store::load_prechecked_core(
+            &req_diff_target,
+            &context_same,
+            &super::BodyDemandRequest::Default
+        )
+        .is_none()
+    );
+
+    // Warm activation reuses the stored PrecheckedCoreStore entry end to end.
+    let warm = req_same.prepare(&mut timings).unwrap();
+    assert_eq!(
+        first.typed().machines().len(),
+        warm.typed().machines().len()
+    );
+}
+
+#[test]
+fn demanded_lowering_prunes_unreachable_toolchain_declarations_while_keeping_authored() {
+    use crate::source_state::references::{ComputationDependencyRows, DeclarationSelection};
+    use source_provenance::DependencyScope;
+
+    let pkg = semantic_vocabulary::PackageKeyIdentity::from_digest([22; 32]).unwrap();
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let user_id = sources
+        .add_checked_instance(
+            "pruned_app/main.omg".into(),
+            "use {toolchain}/core.omg as core;\n\
+             machine authored_entry() -> u64 { |core|::used_helper(5) }\n\
+             machine authored_unused() -> u64 { 99 }\n",
+            "pruned_app".into(),
+            Some(pkg),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let core_id = sources
+        .add_checked_instance(
+            "toolchain/core.omg".into(),
+            "public machine used_helper(x: u64) -> u64 { x + 1 }\n\
+             public machine unused_helper(x: u64) -> u64 { x + 2 }\n",
+            "toolchain".into(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let bindings = vec![
+        crate::source_symbols::SourceScopedTopLevelBinding::file_import(user_id, core_id, "core"),
+    ];
+    let mut timings = crate::CompileTimings::default();
+    let completed = crate::ParsedStageSources::parse(Arc::new(sources), vec![user_id], bindings)
+        .unwrap()
+        .into_request("", DependencyScope::Product, user_id)
+        .unwrap()
+        .prepare(&mut timings)
+        .unwrap()
+        .complete(&mut timings)
+        .unwrap();
+    let find_machine = |name: &str| {
+        completed
+            .typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == name)
+            .map(|machine| machine.symbol)
+            .expect("machine symbol")
+    };
+    let authored_entry = find_machine("authored_entry");
+    let authored_unused = find_machine("authored_unused");
+    let used_helper = find_machine("used_helper");
+    let unused_helper = find_machine("unused_helper");
+
+    let prepared = preparation::prepare_typed_trees(completed.typed, &[], &[]).unwrap();
+    let deps = ComputationDependencyRows::of(prepared.trees());
+    // Intentionally pass unused_helper in `selected` to verify pruning drops
+    // unreachable `SourceOrigin::Toolchain` declarations not in `demanded`,
+    // while keeping authored declarations (`authored_unused`) and demanded
+    // toolchain declarations (`used_helper`).
+    let demanded = Arc::new(
+        DeclarationSelection::from_supplied_computation_roots(
+            prepared.trees(),
+            &deps,
+            vec![authored_entry, authored_unused],
+            &[],
+        )
+        .unwrap(),
+    );
+    assert!(demanded.contains(used_helper));
+    assert!(!demanded.contains(unused_helper));
+
+    let compilation = lowered_source_publication::Compilation {
+        declaration_metadata: &[],
+        entries: &[authored_entry],
+        subjects: &[Some(pkg)],
+        purpose: DependencyScope::Product,
+        selected: &[unused_helper],
+        bindings: &[],
+        supplies: &[],
+        calling: None,
+        providers: None,
+    };
+    let lowered = prepared_typed_trees_to_lowered_program::lower(
+        prepared_typed_trees_to_lowered_program::DemandedCompilationLowering {
+            owner: prepared,
+            compilation,
+            publication: terminal_codec::TerminalPublication::Portable,
+            demanded,
+        },
+    )
+    .unwrap();
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(prepared_comp) =
+        lowered.program()
+    else {
+        panic!("expected prepared compilation");
+    };
+    let names: Vec<_> = prepared_comp
+        .closure
+        .as_ref()
+        .unwrap()
+        .machines
+        .iter()
+        .map(|(_, symbol)| {
+            lowered
+                .source()
+                .owner
+                .trees()
+                .symbols
+                .name(*symbol)
+                .to_owned()
+        })
+        .collect();
+    assert!(
+        names.iter().any(|name| name == "authored_entry"),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name == "authored_unused"),
+        "{names:?}"
+    );
+    assert!(names.iter().any(|name| name == "used_helper"), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name == "unused_helper"),
+        "{names:?}"
+    );
+}

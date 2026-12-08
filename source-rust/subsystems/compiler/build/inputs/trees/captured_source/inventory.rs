@@ -1,7 +1,7 @@
 //! The size and canonical metadata identity of an immutable Build source snapshot.
 use super::CapturedBuildSourceInput;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildCanonicalSourceMetadataIdentity {
     policy_version: u32,
     source_content_commitment: [u8; 32],
@@ -25,7 +25,7 @@ impl BuildCanonicalSourceMetadataIdentity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub struct BuildCapturedSourceInventory {
     entry_count: u64,
     file_bytes: u64,

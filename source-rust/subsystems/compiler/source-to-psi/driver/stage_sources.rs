@@ -41,7 +41,8 @@ impl ParsedStageSources {
             })
             .collect();
         let mut syntax = SourceSyntax::new(primary);
-        SourceInput(loaded).append(&mut syntax, &mut CompileTimings::default())?;
+        SourceInput(loaded)
+            .append_with_toolchain_store(&mut syntax, &mut CompileTimings::default())?;
         Ok(Self {
             syntax,
             files,
@@ -79,6 +80,7 @@ impl ParsedStageSources {
             purpose,
             selection_authority: None,
             frontends: Default::default(),
+            core_scope: Default::default(),
             body_demand: Default::default(),
         })
     }

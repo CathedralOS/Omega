@@ -1,0 +1,605 @@
+/*
+Custody-verified persistent store for immutable bundled Build and Product handoffs.
+
+Stores checked `EvaluatedBuild`s, `PackageCompilationInputs`, and precomputed
+`PackageBuildHandoff`s under `<current_user_cache_base()>/CathedralOS/Omega/bundled-build-store/v1/`,
+plus an in-process warm store so repeated resolutions within one CLI invocation
+or across warm invocations skip re-evaluating `{system}`, `{core}`,
+`{allocation}`, and `{allocation_bump}` while never bypassing checks for
+local, Git, staged, or grant-bearing packages.
+*/
+
+use super::{
+    AcquiredBuildSource, PackageCommandError, SettledRegistration, SettledSource, SourceHost,
+};
+use crate::resolution::graph::PackageRootSourceRequest;
+use build_consent::source_acquisition::bundled_store::{
+    DomainSha256, PrivateArtifactStoreRoot, format_hex_digest,
+};
+use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
+use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
+use package_compilation::bundled_record::{
+    read_build_handoff, read_compilation_inputs, read_vec_with, write_build_handoff,
+    write_compilation_inputs, write_slice_with,
+};
+use package_compilation::{PackageBuildEntries, PackageBuildHandoff, PackageCompilationInputs};
+use project_build::build_evaluation_result::EvaluatedBuild;
+use project_build::build_evaluation_result::bundled_record::{
+    read_evaluated_build, write_evaluated_build,
+};
+use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+use std::sync::{Arc, Mutex, OnceLock};
+use target::TargetProfile;
+
+const RECORD_MAGIC: &[u8; 8] = b"OMGBUND1";
+const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v1";
+const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v1";
+const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v1";
+const MAXIMUM_ENTRY_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StoredBundledChild {
+    pub(super) package_name: String,
+    pub(super) purpose: DependencyPurpose,
+    pub(super) store_key: [u8; 32],
+}
+
+#[derive(Clone)]
+pub(super) struct BundledStoreRecord {
+    pub(super) declaration: BuildDeclaration,
+    pub(super) build_entries: PackageBuildEntries,
+    pub(super) source_requests: Vec<BuildRequest>,
+    pub(super) evaluated: EvaluatedBuild,
+    pub(super) inputs: PackageCompilationInputs,
+    pub(super) stored_handoffs: Vec<(
+        (DependencyPurpose, TargetProfile, [u8; 32]),
+        PackageBuildHandoff,
+    )>,
+    pub(super) transitive_children: Vec<StoredBundledChild>,
+}
+
+static RETAINED_BUNDLED_RECORDS: OnceLock<Mutex<Vec<([u8; 32], Arc<BundledStoreRecord>)>>> =
+    OnceLock::new();
+
+fn retained_records() -> &'static Mutex<Vec<([u8; 32], Arc<BundledStoreRecord>)>> {
+    RETAINED_BUNDLED_RECORDS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub(super) fn backing_is_empty(
+    backing: &project_build::build_execution::DependencyBacking,
+) -> bool {
+    backing.frozen.is_none()
+        && backing.programs.is_empty()
+        && backing.directories.is_empty()
+        && backing.delegated_filesystem.is_none()
+        && backing.network.is_none()
+}
+
+pub(super) fn is_eligible_bundled_child(
+    child: &AcquiredBuildSource,
+    backing: &project_build::build_execution::DependencyBacking,
+) -> bool {
+    matches!(
+        child.root_request(),
+        PackageRootSourceRequest::Bundled { .. }
+    ) && matches!(child.lineage(), SourceLineage::Bundled { .. })
+        && matches!(
+            child.resolution(),
+            ImmutableSourceResolution::Bundled { .. }
+        )
+        && child.successor_capture().is_none()
+        && backing_is_empty(backing)
+}
+
+pub(super) fn restore_bundled_into_host(
+    host: &mut SourceHost<'_, '_>,
+    child: &AcquiredBuildSource,
+    purpose: DependencyPurpose,
+    key: [u8; 32],
+    backing: &project_build::build_execution::DependencyBacking,
+) -> Result<Option<usize>, PackageCommandError> {
+    let Some(record) = load_record(key) else {
+        return Ok(None);
+    };
+    if record.evaluated.configuration.project_declaration.as_ref() != Some(&record.declaration) {
+        return Ok(None);
+    }
+    let (toolchain_identity, toolchain_root) = host.toolchain_identity()?;
+    for grandchild in &record.transitive_children {
+        if host
+            .settled
+            .iter()
+            .any(|settled| settled.bundled_store_key == Some(grandchild.store_key))
+        {
+            continue;
+        }
+        let Ok(gc_acquired) = host
+            .acquisitions
+            .acquire_bundled_package(&grandchild.package_name, child.limits())
+        else {
+            return Ok(None);
+        };
+        let gc_backing = project_build::build_execution::DependencyBacking::default();
+        let Some(expected_gc_key) = compute_bundled_store_key(
+            &gc_acquired,
+            grandchild.purpose,
+            host.profile,
+            host.profile,
+            &host.target_profiles,
+            host.staged,
+            &toolchain_identity,
+            &toolchain_root,
+            &gc_backing,
+        ) else {
+            return Ok(None);
+        };
+        if expected_gc_key != grandchild.store_key {
+            return Ok(None);
+        }
+        let Some(gc_record) = load_record(grandchild.store_key) else {
+            return Ok(None);
+        };
+        if gc_record
+            .evaluated
+            .configuration
+            .project_declaration
+            .as_ref()
+            != Some(&gc_record.declaration)
+        {
+            return Ok(None);
+        }
+        let Ok(gc_declared) = gc_acquired.declare_restored_bundled_build(
+            &gc_record.declaration,
+            gc_record.build_entries.clone(),
+            &gc_record.source_requests,
+        ) else {
+            return Ok(None);
+        };
+        if gc_declared.identity() != gc_record.inputs.root() {
+            return Ok(None);
+        }
+        let gc_settled = project_build::SettledDependency::from_restored_bundled(
+            gc_record.evaluated.clone(),
+            gc_record.inputs.clone(),
+        );
+        host.remember_settled(SettledSource {
+            registrations: vec![SettledRegistration {
+                network: None,
+                granted_programs: Default::default(),
+                directories: Default::default(),
+                delegated_filesystem: None,
+                required_programs: Default::default(),
+            }],
+            source: gc_acquired,
+            declaration: gc_declared,
+            build: gc_settled,
+            graph: None,
+            stored_handoffs: gc_record.stored_handoffs.clone(),
+            bundled_store_key: Some(grandchild.store_key),
+            transitive_bundled_children: gc_record.transitive_children.clone(),
+        })?;
+    }
+    let Ok(declared) = child.declare_restored_bundled_build(
+        &record.declaration,
+        record.build_entries.clone(),
+        &record.source_requests,
+    ) else {
+        return Ok(None);
+    };
+    if declared.identity() != record.inputs.root() {
+        return Ok(None);
+    }
+    let settled = project_build::SettledDependency::from_restored_bundled(
+        record.evaluated.clone(),
+        record.inputs.clone(),
+    );
+    let idx = host.remember_settled(SettledSource {
+        registrations: vec![SettledRegistration {
+            network: backing.network.clone(),
+            granted_programs: backing.programs.clone(),
+            directories: backing.directories.clone(),
+            delegated_filesystem: backing.delegated_filesystem.clone(),
+            required_programs: Default::default(),
+        }],
+        source: child.clone(),
+        declaration: declared,
+        build: settled,
+        graph: None,
+        stored_handoffs: record.stored_handoffs.clone(),
+        bundled_store_key: Some(key),
+        transitive_bundled_children: record.transitive_children.clone(),
+    })?;
+    if let Some(frame) = host.active_bundled_children.last_mut() {
+        for gc in &record.transitive_children {
+            if !frame
+                .iter()
+                .any(|existing| existing.store_key == gc.store_key)
+            {
+                frame.push(gc.clone());
+            }
+        }
+        let child_name = match child.root_request() {
+            PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
+            _ => host.settled[idx].declaration.package_name().to_owned(),
+        };
+        if !frame.iter().any(|existing| existing.store_key == key) {
+            frame.push(StoredBundledChild {
+                package_name: child_name,
+                purpose,
+                store_key: key,
+            });
+        }
+    }
+    Ok(Some(idx))
+}
+
+pub(super) fn compute_bundled_store_key(
+    child: &AcquiredBuildSource,
+    purpose: DependencyPurpose,
+    host_profile: TargetProfile,
+    build_host_profile: TargetProfile,
+    target_profiles: &[TargetProfile],
+    staged: bool,
+    toolchain_identity: &str,
+    toolchain_root: &std::path::Path,
+    backing: &project_build::build_execution::DependencyBacking,
+) -> Option<[u8; 32]> {
+    if !is_eligible_bundled_child(child, backing) {
+        return None;
+    }
+    let PackageRootSourceRequest::Bundled { name } = child.root_request() else {
+        return None;
+    };
+    let SourceLineage::Bundled { library, directory } = child.lineage() else {
+        return None;
+    };
+    let ImmutableSourceResolution::Bundled { content } = child.resolution() else {
+        return None;
+    };
+    let mut canonical_targets = target_profiles.to_vec();
+    canonical_targets.sort_unstable_by_key(|target| target.target_name());
+    canonical_targets.dedup();
+
+    let mut hasher = DomainSha256::new(KEY_DOMAIN);
+    hasher.update_bytes(&compiler_identity::compiler_identity());
+    hasher.update_bytes(host_profile.target_name().as_bytes());
+    hasher.update_bytes(build_host_profile.target_name().as_bytes());
+    hasher.update_bytes(toolchain_identity.as_bytes());
+    hasher.update_bytes(toolchain_root.to_string_lossy().as_bytes());
+    hasher.update_bytes(name.as_str().as_bytes());
+    hasher.update_bytes(library.to_hex().as_bytes());
+    hasher.update_bytes(directory.as_str().as_bytes());
+    hasher.update_bytes(content.to_hex().as_bytes());
+    hasher.update_bytes(
+        child
+            .source_capture()
+            .normalized()
+            .content_identity
+            .as_bytes(),
+    );
+    hasher.update_bytes(
+        child
+            .source_capture()
+            .canonical_live_root()
+            .to_string_lossy()
+            .as_bytes(),
+    );
+    hasher.update_u64(canonical_targets.len() as u64);
+    for target in canonical_targets {
+        hasher.update_bytes(target.target_name().as_bytes());
+    }
+    hasher.update_u64(match purpose {
+        DependencyPurpose::Product => 1,
+        DependencyPurpose::Build => 2,
+    });
+    hasher.update_bool(staged);
+    let limits = child.limits();
+    hasher.update_u64(limits.max_bytes);
+    hasher.update_u64(limits.max_entries as u64);
+    hasher.update_u64(limits.max_depth as u64);
+    hasher.update_bool(backing.directories.is_empty());
+    hasher.update_bool(backing.programs.is_empty());
+    hasher.update_bool(backing.delegated_filesystem.is_none());
+    hasher.update_bool(backing.network.is_none());
+    hasher.update_bool(backing.frozen.is_none());
+    Some(hasher.finish())
+}
+
+pub(super) fn compilation_inputs_digest(
+    inputs: &PackageCompilationInputs,
+) -> Result<[u8; 32], String> {
+    let mut writer = RecordWriter::new(RecordLimits::default());
+    write_compilation_inputs(inputs, &mut writer)
+        .map_err(|error| format!("cannot digest compilation inputs: {error}"))?;
+    let bytes = writer.finish();
+    let mut hasher = DomainSha256::new(INPUTS_DOMAIN);
+    hasher.update_bytes(&bytes);
+    Ok(hasher.finish())
+}
+
+fn payload_digest(payload: &[u8]) -> [u8; 32] {
+    let mut hasher = DomainSha256::new(PAYLOAD_DOMAIN);
+    hasher.update_bytes(payload);
+    hasher.finish()
+}
+
+pub(super) fn encode_verified_entry(
+    key: [u8; 32],
+    record: &BundledStoreRecord,
+) -> Result<Vec<u8>, String> {
+    let mut payload_writer = RecordWriter::new(RecordLimits::default());
+    payload_writer
+        .record(|output| {
+            record.declaration.write(output)?;
+            record.build_entries.write(output)?;
+            record.source_requests.write(output)?;
+            write_evaluated_build(&record.evaluated, output)?;
+            write_compilation_inputs(&record.inputs, output)?;
+            write_slice_with(&record.stored_handoffs, output, |(key, handoff), output| {
+                output.record(|output| {
+                    key.0.write(output)?;
+                    key.1.write(output)?;
+                    key.2.write(output)?;
+                    write_build_handoff(handoff, output)
+                })
+            })?;
+            write_slice_with(&record.transitive_children, output, |child, output| {
+                output.record(|output| {
+                    child.package_name.write(output)?;
+                    child.purpose.write(output)?;
+                    child.store_key.write(output)
+                })
+            })
+        })
+        .map_err(|error| format!("cannot encode bundled store payload: {error}"))?;
+    let payload = payload_writer.finish();
+    let digest = payload_digest(&payload);
+    let mut out = Vec::with_capacity(RECORD_MAGIC.len() + 32 + 32 + payload.len());
+    out.extend_from_slice(RECORD_MAGIC);
+    out.extend_from_slice(&key);
+    out.extend_from_slice(&digest);
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+pub(super) fn decode_verified_entry(
+    expected_key: [u8; 32],
+    bytes: &[u8],
+) -> Result<BundledStoreRecord, String> {
+    let header_len = RECORD_MAGIC.len() + 32 + 32;
+    if bytes.len() < header_len || &bytes[..RECORD_MAGIC.len()] != RECORD_MAGIC {
+        return Err("bundled store entry has invalid header".to_owned());
+    }
+    let stored_key = &bytes[RECORD_MAGIC.len()..RECORD_MAGIC.len() + 32];
+    if stored_key != expected_key {
+        return Err("bundled store entry key does not match requested build context".to_owned());
+    }
+    let expected_digest = &bytes[RECORD_MAGIC.len() + 32..header_len];
+    let payload = &bytes[header_len..];
+    if payload_digest(payload) != expected_digest {
+        return Err("bundled store entry failed payload digest verification".to_owned());
+    }
+    let mut reader = RecordReader::<()>::new(payload, RecordLimits::default())
+        .map_err(|error| format!("bundled store entry payload header invalid: {error}"))?;
+    let record = reader
+        .record(|input| {
+            let declaration = BuildDeclaration::read(input)?;
+            let build_entries = PackageBuildEntries::read(input)?;
+            let source_requests = Vec::<BuildRequest>::read(input)?;
+            let evaluated = read_evaluated_build(input)?;
+            let inputs = read_compilation_inputs(input)?;
+            let stored_handoffs = read_vec_with(input, |input| {
+                input.record(|input| {
+                    let purpose = DependencyPurpose::read(input)?;
+                    let target = TargetProfile::read(input)?;
+                    let digest = <[u8; 32]>::read(input)?;
+                    let handoff = read_build_handoff(input)?;
+                    Ok(((purpose, target, digest), handoff))
+                })
+            })?;
+            let transitive_children = read_vec_with(input, |input| {
+                input.record(|input| {
+                    Ok(StoredBundledChild {
+                        package_name: String::read(input)?,
+                        purpose: DependencyPurpose::read(input)?,
+                        store_key: <[u8; 32]>::read(input)?,
+                    })
+                })
+            })?;
+            Ok(BundledStoreRecord {
+                declaration,
+                build_entries,
+                source_requests,
+                evaluated,
+                inputs,
+                stored_handoffs,
+                transitive_children,
+            })
+        })
+        .map_err(|error| format!("bundled store entry payload is malformed: {error}"))?;
+    reader
+        .finish()
+        .map_err(|error| format!("bundled store entry has trailing bytes: {error}"))?;
+    Ok(record)
+}
+
+pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
+    if let Ok(entries) = retained_records().lock()
+        && let Some((_, record)) = entries.iter().find(|(entry_key, _)| *entry_key == key)
+    {
+        return Some(Arc::clone(record));
+    }
+    let root = PrivateArtifactStoreRoot::open_bundled_build_v1().ok()?;
+    let entry_name = format!("{}.bin", format_hex_digest(&key));
+    let bytes = root
+        .read_verified_entry(&entry_name, MAXIMUM_ENTRY_BYTES)
+        .ok()??;
+    let decoded = Arc::new(decode_verified_entry(key, &bytes).ok()?);
+    retain_in_memory(key, Arc::clone(&decoded));
+    Some(decoded)
+}
+
+pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
+    retain_in_memory(key, Arc::clone(&record));
+    if let Ok(bytes) = encode_verified_entry(key, &record)
+        && bytes.len() <= MAXIMUM_ENTRY_BYTES
+        && let Ok(root) = PrivateArtifactStoreRoot::open_bundled_build_v1()
+    {
+        let entry_name = format!("{}.bin", format_hex_digest(&key));
+        let _ = root.write_verified_entry(&entry_name, &bytes);
+    }
+}
+
+fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
+    if let Ok(mut entries) = retained_records().lock() {
+        if let Some((_, slot)) = entries.iter_mut().find(|(entry_key, _)| *entry_key == key) {
+            *slot = record;
+        } else {
+            entries.push((key, record));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::operations::begin_local_project_preparation;
+    use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits};
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::fs;
+
+    #[test]
+    fn bundled_store_rejects_tampered_bytes_and_key_mismatches() {
+        let host = TargetProfile::host_if_supported().unwrap();
+        let library =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../source/library");
+        package_compilation::toolchain_library::configure(&library).unwrap();
+
+        let temp = TemporaryDirectory::create("bundled-store-verify", false).unwrap();
+        let root = temp.path();
+        let app = root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("main.omg"), "machine main() {}").unwrap();
+        fs::write(
+            app.join("build.omg"),
+            r#"use {omega}/build/dependency.omg;
+use main.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "app" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "allocation" }));
+    Build::bind(builder, linux_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |main|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |main|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |main|::main);
+}
+"#,
+        )
+        .unwrap();
+
+        let local = AcquiredBuildSource::capture_local(
+            &app,
+            LocalSourceLimits::default(),
+            ExternalSourceContext::derive(b"bundled-store-verify"),
+        )
+        .unwrap();
+        assert!(!is_eligible_bundled_child(&local, &Default::default()));
+
+        let lib_id = package_compilation::toolchain_library::identity().unwrap();
+        let lib_root = package_compilation::toolchain_library::root().unwrap();
+        let preparation =
+            begin_local_project_preparation(&app.join("build.omg"), &[host], false).unwrap();
+        let mut acquisitions = preparation.source_acquisitions().unwrap();
+        let allocation = acquisitions
+            .acquire_bundled_package("allocation", Default::default())
+            .unwrap();
+        assert!(is_eligible_bundled_child(&allocation, &Default::default()));
+
+        let k1 = compute_bundled_store_key(
+            &allocation,
+            DependencyPurpose::Product,
+            host,
+            host,
+            &[host],
+            false,
+            &lib_id,
+            &lib_root,
+            &Default::default(),
+        )
+        .unwrap();
+        let k_other_purpose = compute_bundled_store_key(
+            &allocation,
+            DependencyPurpose::Build,
+            host,
+            host,
+            &[host],
+            false,
+            &lib_id,
+            &lib_root,
+            &Default::default(),
+        )
+        .unwrap();
+        let k_other_targets = compute_bundled_store_key(
+            &allocation,
+            DependencyPurpose::Product,
+            host,
+            host,
+            &[TargetProfile::LinuxX64, TargetProfile::WindowsX64],
+            false,
+            &lib_id,
+            &lib_root,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_ne!(k1, k_other_purpose);
+        assert_ne!(k1, k_other_targets);
+
+        let with_network = project_build::build_execution::DependencyBacking {
+            network: Some(Arc::new(
+                package_compilation::BuildNetworkInvocation::Granted { peer: None },
+            )),
+            ..Default::default()
+        };
+        assert!(!is_eligible_bundled_child(&allocation, &with_network));
+
+        assert!(decode_verified_entry(k1, b"OMGBUND1short").is_err());
+
+        // Real open_products_with populates and hits the persistent store on the 2nd invocation,
+        // and encoding/tampering verifies cryptographic commitments end to end.
+        let build_dir_1 = root.join("out-1");
+        let build_dir_2 = root.join("out-2");
+        let products_1 = crate::project::open_products(
+            crate::project::ProjectInput::File(&app.join("build.omg")),
+            &[host],
+            false,
+            false,
+            &build_dir_1,
+            Default::default(),
+        )
+        .unwrap();
+        assert!(products_1.select(host).is_ok());
+
+        let loaded = load_record(k1).expect("bundled allocation store entry must exist after open");
+        let encoded = encode_verified_entry(k1, &loaded).unwrap();
+        let round_tripped = decode_verified_entry(k1, &encoded).unwrap();
+        assert_eq!(round_tripped.declaration, loaded.declaration);
+        assert_eq!(round_tripped.inputs, loaded.inputs);
+        assert_eq!(round_tripped.stored_handoffs, loaded.stored_handoffs);
+        assert!(decode_verified_entry(k_other_purpose, &encoded).is_err());
+        let mut tampered = encoded.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x5A;
+        assert!(decode_verified_entry(k1, &tampered).is_err());
+
+        let products_2 = crate::project::open_products(
+            crate::project::ProjectInput::File(&app.join("build.omg")),
+            &[host],
+            false,
+            false,
+            &build_dir_2,
+            Default::default(),
+        )
+        .unwrap();
+        assert!(products_2.select(host).is_ok());
+    }
+}

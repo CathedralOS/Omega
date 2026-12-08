@@ -484,7 +484,7 @@ impl RealizedTargetSupply {
     pub(crate) fn resolve_installation_reach(
         mut self,
         module: &TerminalModule,
-        analyses: Result<&terminal_semantics::ModuleAnalyses<'_>, &String>,
+        analyses: &crate::execution::CallAnalysesAccess<'_, '_>,
         program: terminal_psi::TerminalPsiIdentity,
         installation_requirements: &[semantic_vocabulary::BoundaryMachineId],
     ) -> Result<Self, String> {

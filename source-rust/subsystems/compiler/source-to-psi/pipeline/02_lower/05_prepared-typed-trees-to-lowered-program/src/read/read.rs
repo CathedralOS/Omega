@@ -239,6 +239,8 @@ pub(crate) struct Program<'t> {
     pub(crate) prepared_activation_bodies: Vec<MachineId>,
     pub(crate) reading_prepared_activation_body: bool,
     pub(crate) prepared_activation_stubbed_dependency: bool,
+    pub(crate) demanded_toolchain_scope:
+        Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
     /// The typed-tree machine of each discovered `MachineId`.
     pub symbols: IdTable<MachineId, SymbolHandle>,
     pub signatures: IdTable<MachineId, Signature>,
@@ -703,6 +705,42 @@ impl<'t> Program<'t> {
         )
     }
 
+    pub(crate) fn is_demanded_toolchain_declaration(&self, symbol: SymbolHandle) -> bool {
+        let Some(demanded) = &self.demanded_toolchain_scope else {
+            return true;
+        };
+        if !symbol.is_valid() {
+            return true;
+        }
+        let span = self
+            .typed
+            .symbols
+            .symbol_provenance_source_span(symbol)
+            .or_else(|| self.typed.symbols.symbol_source_span(symbol));
+        let Some(file) = span.and_then(|span| self.typed.symbols.source_file(span)) else {
+            return true;
+        };
+        if !file.origin.is_toolchain() {
+            return true;
+        }
+        if demanded.contains(symbol) {
+            return true;
+        }
+        if let Some(crate::read::LocalSummaryScope::Compilation(subjects)) =
+            &self.local_summary_scope
+            && crate::source_state::source_subjects::contains(
+                self.typed,
+                symbol,
+                subjects,
+                self.purpose,
+            )
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        false
+    }
+
     /// Cached source file hashes shared across rows so publication hashes files once.
     pub(crate) fn exact_toolchain_sources(
         &self,
@@ -735,6 +773,7 @@ impl<'t> Program<'t> {
             prepared_activation_bodies: Vec::new(),
             reading_prepared_activation_body: false,
             prepared_activation_stubbed_dependency: false,
+            demanded_toolchain_scope: None,
             predicate_definitions: std::iter::repeat_with(|| None)
                 .take(typed.mathematical_definitions().len())
                 .collect(),

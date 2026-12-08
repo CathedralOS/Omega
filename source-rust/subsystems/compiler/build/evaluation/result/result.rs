@@ -2,6 +2,8 @@
 //! Its published programs expose their contracts beside the observations of the execution.
 #![forbid(unsafe_code)]
 
+#[doc(hidden)]
+pub mod bundled_record;
 mod configuration;
 mod failure;
 pub use configuration::{BuildConfig, ComputedBuildConfig, ExecutedBuildEntry};

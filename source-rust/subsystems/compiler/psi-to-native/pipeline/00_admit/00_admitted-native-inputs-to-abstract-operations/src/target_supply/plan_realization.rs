@@ -83,10 +83,46 @@ fn text(
         .ok_or_else(|| "provider realization contains an unresolved canonical declaration".into())
 }
 
+struct CallingApplicationIndex<'a> {
+    applications: &'a [calling_conventions::BoundaryCallingApplication],
+    by_requirement: Vec<(&'a str, usize)>,
+    verified: Vec<std::cell::Cell<bool>>,
+}
+
+impl<'a> CallingApplicationIndex<'a> {
+    fn new(applications: &'a [calling_conventions::BoundaryCallingApplication]) -> Self {
+        let mut by_requirement = applications
+            .iter()
+            .enumerate()
+            .map(|(position, row)| (row.requirement_identity.as_str(), position))
+            .collect::<Vec<_>>();
+        by_requirement.sort_unstable_by_key(|(requirement, _)| *requirement);
+        Self {
+            applications,
+            by_requirement,
+            verified: vec![std::cell::Cell::new(false); applications.len()],
+        }
+    }
+
+    fn verify_once(
+        &self,
+        position: usize,
+    ) -> Result<&'a calling_conventions::BoundaryCallingApplication, String> {
+        let application = &self.applications[position];
+        if !self.verified[position].get() {
+            if application.recomputed_commitment()? != application.commitment {
+                return Err("provider calling application changes its complete commitment".into());
+            }
+            self.verified[position].set(true);
+        }
+        Ok(application)
+    }
+}
+
 fn attach_calling(
     schema: &mut ServiceSchema,
     target: &str,
-    applications: &[calling_conventions::BoundaryCallingApplication],
+    index: &CallingApplicationIndex<'_>,
 ) -> Result<(), String> {
     use build_providers::plans::{
         BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ServiceCallingApplication,
@@ -95,51 +131,56 @@ fn attach_calling(
     let profile = target::TargetProfile::from_canonical_target_name(target)
         .map_err(|error| error.to_string())?;
     let native_target = profile.native_realization();
-    if native_target.is_none() && !applications.is_empty() {
+    if native_target.is_none() && !index.applications.is_empty() {
         return Err("calling applications require a profile with a native realization".into());
     }
-    for application in applications
-        .iter()
-        .filter(|row| Some(row.target) == native_target)
-    {
-        let Some(requirement) = schema
-            .declaration
-            .identities
-            .id_at(&application.requirement_identity)
-        else {
-            continue;
-        };
-        if !schema
-            .declaration
-            .methods
-            .iter()
-            .any(|method| method.requirement_identity == requirement)
-        {
-            continue;
-        }
-        if application.recomputed_commitment()? != application.commitment {
-            return Err("provider calling application changes its complete commitment".into());
-        }
-        let row = ServiceCallingApplication {
-            requirement,
-            abi: application.abi.clone(),
-            plan: ServiceCallingPlan {
-                report_fingerprint: application.report_fingerprint,
-                commitment: BoundaryCallingPlanCommitment::from_digest(application.commitment),
-                promise: BoundaryCallingPlanPromise::from_digest(
-                    application.plan.contract_commitment_digest(),
-                ),
-            },
-        };
-        if schema
-            .calling_applications
-            .iter()
-            .any(|existing| existing.abi == row.abi && existing != &row)
-        {
-            return Err("provider calling declaration has competing selected applications".into());
-        }
-        if !schema.calling_applications.contains(&row) {
-            schema.calling_applications.push(row);
+    if native_target.is_some() && !index.applications.is_empty() {
+        for method in &schema.declaration.methods {
+            let req_text = schema
+                .declaration
+                .identities
+                .text(method.requirement_identity);
+            if req_text.is_empty() {
+                continue;
+            }
+            let first = index
+                .by_requirement
+                .partition_point(|(requirement, _)| *requirement < req_text);
+            for (_, position) in index.by_requirement[first..]
+                .iter()
+                .take_while(|(requirement, _)| *requirement == req_text)
+            {
+                let application = &index.applications[*position];
+                if Some(application.target) != native_target {
+                    continue;
+                }
+                let application = index.verify_once(*position)?;
+                let row = ServiceCallingApplication {
+                    requirement: method.requirement_identity,
+                    abi: application.abi.clone(),
+                    plan: ServiceCallingPlan {
+                        report_fingerprint: application.report_fingerprint,
+                        commitment: BoundaryCallingPlanCommitment::from_digest(
+                            application.commitment,
+                        ),
+                        promise: BoundaryCallingPlanPromise::from_digest(
+                            application.plan.contract_commitment_digest(),
+                        ),
+                    },
+                };
+                if schema
+                    .calling_applications
+                    .iter()
+                    .any(|existing| existing.abi == row.abi && existing != &row)
+                {
+                    return Err(
+                        "provider calling declaration has competing selected applications".into(),
+                    );
+                }
+                if !schema.calling_applications.contains(&row) {
+                    schema.calling_applications.push(row);
+                }
+            }
         }
     }
     schema
@@ -152,7 +193,7 @@ pub use terminal_semantics::logical_providers::ProviderSelectionError as TargetS
 fn checked_plan(
     module: &TerminalModule,
     logical: &terminal_semantics::logical_providers::LogicalProvider,
-    calling: &[calling_conventions::BoundaryCallingApplication],
+    calling: &CallingApplicationIndex<'_>,
 ) -> Result<ProviderPlanRealizationInput, TargetSupplyRealizationError> {
     let choice = &logical.choice;
     let schema = &logical.schema;
@@ -252,7 +293,7 @@ fn checked_plan(
 fn direct_leaves(
     module: &TerminalModule,
     target: &str,
-    calling: &[calling_conventions::BoundaryCallingApplication],
+    calling: &CallingApplicationIndex<'_>,
     external: &[calling_conventions::ExternalBindingRow],
     evaluated: &[build_providers::plans::EvaluatedNativeBinding],
     evaluated_identities: &terminal_psi::TerminalIdentityTable,
@@ -479,11 +520,13 @@ fn direct_leaves(
         let mut schema_value = ServiceSchema::from_declaration(Arc::clone(&schema.surface));
         let abi = signature.identity(&module.identities)?;
         let selected_calling = calling
+            .applications
             .iter()
             .filter(|application| application.abi == abi)
             .cloned()
             .collect::<Vec<_>>();
-        attach_calling(&mut schema_value, target, &selected_calling)?;
+        let selected_index = CallingApplicationIndex::new(&selected_calling);
+        attach_calling(&mut schema_value, target, &selected_index)?;
         let mut identities = ProviderIdentityTable::default();
         let requirement_id = identities.intern(requirement);
         let declared_requirement_id = identities.intern(declared_requirement);
@@ -577,9 +620,10 @@ pub(crate) fn assess_target_supply(
         .map(|(ordinal, boundary)| (*boundary, ordinal))
         .collect::<Vec<_>>();
     reached_order.sort_unstable();
+    let calling_index = CallingApplicationIndex::new(&inputs.calling_applications);
     let mut covered = vec![false; reached.len()];
     for selected in logical {
-        let mut plan = checked_plan(module, selected, &inputs.calling_applications)?;
+        let mut plan = checked_plan(module, selected, &calling_index)?;
         if let Some(components) = &inputs.components
             && selected.choice.composition_mode
                 == semantic_vocabulary::source_selections::CompositionMode::Independent
@@ -615,7 +659,7 @@ pub(crate) fn assess_target_supply(
     let mut direct_boundary_leaves = direct_leaves(
         module,
         target,
-        &inputs.calling_applications,
+        &calling_index,
         &inputs.external_bindings,
         &inputs.evaluated_native_bindings,
         &inputs.evaluated_binding_identities,

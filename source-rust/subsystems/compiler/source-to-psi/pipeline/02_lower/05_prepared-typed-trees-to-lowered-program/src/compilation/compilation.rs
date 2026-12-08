@@ -51,6 +51,31 @@ pub struct RosterClosureLowering<'source> {
     pub roster: SourceCompilationRoster,
 }
 
+/// Lower a compilation while pruning unreachable `SourceOrigin::Toolchain`
+/// declarations outside `demanded`.
+pub struct DemandedCompilationLowering<'a> {
+    pub owner: PreparedTypedTrees,
+    pub compilation: Compilation<'a>,
+    pub publication: terminal_codec::TerminalPublication,
+    pub demanded: std::sync::Arc<crate::source_state::references::DeclarationSelection>,
+}
+
+/// Lower a Product roster while pruning unreachable `SourceOrigin::Toolchain`
+/// declarations outside `demanded`.
+pub struct DemandedRosterLowering {
+    pub owner: PreparedTypedTrees,
+    pub roster: SourceCompilationRoster,
+    pub demanded: std::sync::Arc<crate::source_state::references::DeclarationSelection>,
+}
+
+/// Lower only a Product roster's closure while pruning unreachable
+/// `SourceOrigin::Toolchain` declarations outside `demanded`.
+pub struct DemandedRosterClosureLowering<'source> {
+    pub owner: &'source PreparedTypedTrees,
+    pub roster: SourceCompilationRoster,
+    pub demanded: std::sync::Arc<crate::source_state::references::DeclarationSelection>,
+}
+
 impl sealed::Sealed for CompilationLowering<'_> {}
 impl LoweringRequest for CompilationLowering<'_> {
     type Output = LoweredSourcePublication;
@@ -76,6 +101,40 @@ impl<'source> LoweringRequest for RosterClosureLowering<'source> {
 
     fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
         source_roster::lower_roster_closure(self.roster, self.owner)
+    }
+}
+
+impl sealed::Sealed for DemandedCompilationLowering<'_> {}
+impl LoweringRequest for DemandedCompilationLowering<'_> {
+    type Output = LoweredSourcePublication;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        let prepared = prepare_closure_with_demand(
+            &self.owner,
+            self.compilation,
+            self.publication,
+            Some(self.demanded),
+        )?
+        .complete(RootPurpose::Execution, false);
+        Ok(bind_source(self.owner, self.publication, prepared, None))
+    }
+}
+
+impl sealed::Sealed for DemandedRosterLowering {}
+impl LoweringRequest for DemandedRosterLowering {
+    type Output = LoweredSourcePublication;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        source_roster::lower_roster_demanded(self.roster, self.owner, Some(self.demanded))
+    }
+}
+
+impl sealed::Sealed for DemandedRosterClosureLowering<'_> {}
+impl<'source> LoweringRequest for DemandedRosterClosureLowering<'source> {
+    type Output = LoweredRosterClosure<'source>;
+
+    fn lower(self) -> Result<Self::Output, Vec<Diagnostic>> {
+        source_roster::lower_roster_closure_demanded(self.roster, self.owner, Some(self.demanded))
     }
 }
 
@@ -141,6 +200,7 @@ pub(crate) struct PreparedClosure<'source> {
         Vec<Option<semantic_vocabulary::PackageKeyIdentity>>,
         source_provenance::DependencyScope,
     ),
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
     reading: ClosureReading<'source>,
 }
 
@@ -309,7 +369,14 @@ impl<'source> PreparedClosure<'source> {
         // Read recursive data declarations separately into a single kernel signature.
         let (mathematics_result, mut witnesses) = if worker_budget::current_workers() > 1 {
             rayon::join(
-                || crate::mathematics::read(typed, &self.roots, captures.clone()),
+                || {
+                    crate::mathematics::read_demanded(
+                        typed,
+                        &self.roots,
+                        captures.clone(),
+                        self.demanded.clone(),
+                    )
+                },
                 || {
                     prepare_witnesses(
                         typed,
@@ -326,7 +393,12 @@ impl<'source> PreparedClosure<'source> {
             )
         } else {
             (
-                crate::mathematics::read(typed, &self.roots, captures.clone()),
+                crate::mathematics::read_demanded(
+                    typed,
+                    &self.roots,
+                    captures.clone(),
+                    self.demanded.clone(),
+                ),
                 prepare_witnesses(
                     typed,
                     &mut rows,
@@ -419,12 +491,48 @@ pub(crate) fn prepare_closure_with_address_type<'source>(
     publication: terminal_codec::TerminalPublication,
     address_type: semantic_vocabulary::IntegerType,
 ) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
+    prepare_closure_with_address_type_and_demand(
+        owner,
+        compilation,
+        publication,
+        address_type,
+        None,
+    )
+}
+
+/// Lower the closure of `compilation`, optionally pruning unreachable
+/// `SourceOrigin::Toolchain` declarations outside `demanded`.
+pub(crate) fn prepare_closure_with_demand<'source>(
+    owner: &'source PreparedTypedTrees,
+    compilation: Compilation<'_>,
+    publication: terminal_codec::TerminalPublication,
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
+    prepare_closure_with_address_type_and_demand(
+        owner,
+        compilation,
+        publication,
+        semantic_vocabulary::IntegerType::supported_address_representation(),
+        demanded,
+    )
+}
+
+/// Lower the closure of `compilation` with an explicit address representation and
+/// optional toolchain demand pruning.
+pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
+    owner: &'source PreparedTypedTrees,
+    compilation: Compilation<'_>,
+    publication: terminal_codec::TerminalPublication,
+    address_type: semantic_vocabulary::IntegerType,
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+) -> Result<PreparedClosure<'source>, Vec<diagnostics::Diagnostic>> {
     let domain_schemas = owner.domain_schemas();
     let typed = owner.trees();
     let roots = (compilation.subjects.to_vec(), compilation.purpose);
     let unformed = |program| PreparedClosure {
         typed,
         roots: roots.clone(),
+        demanded: demanded.clone(),
         reading: ClosureReading::Unformed(program),
     };
     match crate::check_bound_callable_shapes(typed, compilation.bindings) {
@@ -486,14 +594,16 @@ pub(crate) fn prepare_closure_with_address_type<'source>(
             })
             .collect::<Vec<_>>()
     };
+    let demanded_for_primary = demanded.clone();
     let elaborate_primary = || {
-        crate::elaborate_source_with_address_type_for(
+        crate::elaborate_source_with_address_type_and_demand_for(
             typed,
             compilation,
             publication,
             captures.clone(),
             domain_schemas,
             address_type,
+            demanded_for_primary,
         )
     };
     let (arrivals, elaborated_primary) =
@@ -746,6 +856,7 @@ pub(crate) fn prepare_closure_with_address_type<'source>(
     Ok(PreparedClosure {
         typed,
         roots,
+        demanded,
         reading: ClosureReading::Read(Box::new(ReadClosure {
             captures,
             publication,

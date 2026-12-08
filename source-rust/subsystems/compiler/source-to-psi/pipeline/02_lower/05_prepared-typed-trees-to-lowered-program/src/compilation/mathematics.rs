@@ -19,16 +19,18 @@ use source_provenance::DependencyScope;
 use terminal_check_tables::Refusal;
 use terminal_check_tables::mathematics::MathematicalSignature;
 
-pub(crate) fn read(
+pub(crate) fn read_demanded(
     typed: &TypedTrees,
     (subjects, purpose): &(Vec<Option<PackageKeyIdentity>>, DependencyScope),
     captures: crate::SharedReading,
+    demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
 ) -> Result<MathematicalSignature, Vec<Refusal>> {
     let mut program = crate::read::Program::with_captures(typed, false, *purpose, captures);
     program.mathematical = true;
     program.local_summary_scope = Some(crate::read::LocalSummaryScope::Compilation(
         subjects.clone(),
     ));
+    program.demanded_toolchain_scope = demanded;
     let first = MachineId::new(1).expect("1 is nonzero");
     let alone = |refused: Refusal| vec![refused];
     let (machines, data) = program
