@@ -324,6 +324,14 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load16Indexed
         | MachineSemanticKind::Load32Indexed
         | MachineSemanticKind::Load64Indexed
+        | MachineSemanticKind::LoadIndexed8
+        | MachineSemanticKind::LoadIndexed16
+        | MachineSemanticKind::LoadIndexed32
+        | MachineSemanticKind::LoadIndexed64
+        | MachineSemanticKind::CompareMemI64
+        | MachineSemanticKind::CompareMemByteImmediate
+        | MachineSemanticKind::CompareMemI64Immediate
+        | MachineSemanticKind::AddMemI64
         | MachineSemanticKind::LoadPacked3
         | MachineSemanticKind::LoadPacked5
         | MachineSemanticKind::LoadPacked6
@@ -342,7 +350,9 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load64Frame
         | MachineSemanticKind::PackedLoad128Frame
         | MachineSemanticKind::RestoreFloatingControl => ReadFrameStorageV1,
-        MachineSemanticKind::Store | MachineSemanticKind::StorePacked => WritePointerV1,
+        MachineSemanticKind::Store
+        | MachineSemanticKind::StoreIndexed
+        | MachineSemanticKind::StorePacked => WritePointerV1,
         _ => crate::MachineMemoryEffect::NoneV1,
     };
     if declaration.memory != expected_memory {
@@ -538,11 +548,20 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::Load16Indexed
         | MachineSemanticKind::Load32Indexed
         | MachineSemanticKind::Load64Indexed
+        | MachineSemanticKind::LoadIndexed8
+        | MachineSemanticKind::LoadIndexed16
+        | MachineSemanticKind::LoadIndexed32
+        | MachineSemanticKind::LoadIndexed64
+        | MachineSemanticKind::CompareMemI64
+        | MachineSemanticKind::CompareMemByteImmediate
+        | MachineSemanticKind::CompareMemI64Immediate
+        | MachineSemanticKind::AddMemI64
         | MachineSemanticKind::LoadPacked3
         | MachineSemanticKind::LoadPacked5
         | MachineSemanticKind::LoadPacked6
         | MachineSemanticKind::LoadPacked7
         | MachineSemanticKind::Store
+        | MachineSemanticKind::StoreIndexed
         | MachineSemanticKind::StorePacked
         | MachineSemanticKind::Store64
         | MachineSemanticKind::Load8Frame

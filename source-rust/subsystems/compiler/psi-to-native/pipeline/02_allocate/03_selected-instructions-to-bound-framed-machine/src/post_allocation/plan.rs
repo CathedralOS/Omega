@@ -539,6 +539,49 @@ fn build_instruction(
             base_operand: 0,
             index_operand: 1,
         }),
+        Kind::LoadIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+        } => Some(Address::LoadIndexed {
+            base_operand: 0,
+            index_operand: 1,
+            byte_offset,
+            byte_size,
+            scale,
+        }),
+        Kind::StoreIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+        } => Some(Address::StoreIndexed {
+            base_operand: 0,
+            index_operand: 1,
+            byte_offset,
+            byte_size,
+            scale,
+        }),
+        Kind::CompareMemI64 {
+            byte_offset,
+            mem_on_left,
+        } => Some(Address::CompareMemI64 {
+            base_operand: 1,
+            byte_offset,
+            mem_on_left,
+        }),
+        Kind::CompareMemI64Immediate {
+            byte_offset,
+            byte_size,
+            ..
+        } => Some(Address::CompareMemI64Immediate {
+            base_operand: 0,
+            byte_offset,
+            byte_size,
+        }),
+        Kind::AddMemI64 { byte_offset } => Some(Address::AddMemI64 {
+            base_operand: 1,
+            byte_offset,
+        }),
         Kind::AccessorScalarAccess {
             form,
             contract,

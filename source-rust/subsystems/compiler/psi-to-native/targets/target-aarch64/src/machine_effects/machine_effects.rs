@@ -1581,7 +1581,16 @@ fn encoded_effects(
         | S::PackedSubF32x8Reg
         | S::PackedMulF32x8Reg
         | S::PackedFmaF32x8Reg
-        | S::PackedHsumF32x8ToF32Reg => {
+        | S::PackedHsumF32x8ToF32Reg
+        | S::LoadIndexed8
+        | S::LoadIndexed16
+        | S::LoadIndexed32
+        | S::LoadIndexed64
+        | S::StoreIndexed
+        | S::CompareMemI64
+        | S::CompareMemByteImmediate
+        | S::CompareMemI64Immediate
+        | S::AddMemI64 => {
             return Err(Aarch64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
     })

@@ -86,6 +86,34 @@ pub enum PhysicalAddressOperation {
         base_operand: u16,
         index_operand: u16,
     },
+    LoadIndexed {
+        base_operand: u16,
+        index_operand: u16,
+        byte_offset: i32,
+        byte_size: u8,
+        scale: u8,
+    },
+    StoreIndexed {
+        base_operand: u16,
+        index_operand: u16,
+        byte_offset: i32,
+        byte_size: u8,
+        scale: u8,
+    },
+    CompareMemI64 {
+        base_operand: u16,
+        byte_offset: i32,
+        mem_on_left: bool,
+    },
+    CompareMemI64Immediate {
+        base_operand: u16,
+        byte_offset: i32,
+        byte_size: u8,
+    },
+    AddMemI64 {
+        base_operand: u16,
+        byte_offset: i32,
+    },
     Load64 {
         base_operand: u16,
         byte_offset: u32,

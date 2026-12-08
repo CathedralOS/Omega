@@ -238,6 +238,29 @@ pub(crate) fn many_disconnected_roots_and_reverse_fallthrough_chains_keep_canoni
     assert_eq!(order(derive, &graph), expected);
 }
 
+pub(crate) fn unconditional_jumps_chain_fallthrough_across_single_and_multi_pred_targets(
+    derive: Derive,
+) {
+    assert_eq!(
+        order(
+            derive,
+            &function(vec![jump(0, 2), returned(1), jump(2, 3), returned(3)])
+        ),
+        vec![0, 2, 3, 1]
+    );
+    assert_eq!(
+        order(
+            derive,
+            &function(vec![branch(0, 2, 3), returned(1), jump(2, 1), jump(3, 1)])
+        ),
+        vec![0, 3, 2, 1]
+    );
+    assert_eq!(
+        order(derive, &function(vec![jump(0, 1), jump(1, 2), jump(2, 1)])),
+        vec![0, 1, 2]
+    );
+}
+
 macro_rules! order_suite {
     ($derive:path) => {
         #[test]
@@ -273,6 +296,12 @@ macro_rules! order_suite {
         #[test]
         fn many_disconnected_roots_and_reverse_fallthrough_chains_keep_canonical_order() {
             crate::order_suite::many_disconnected_roots_and_reverse_fallthrough_chains_keep_canonical_order(
+                $derive,
+            );
+        }
+        #[test]
+        fn unconditional_jumps_chain_fallthrough_across_single_and_multi_pred_targets() {
+            crate::order_suite::unconditional_jumps_chain_fallthrough_across_single_and_multi_pred_targets(
                 $derive,
             );
         }

@@ -172,25 +172,31 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             src,
         } => bytes.extend([sp(double), 0x0f, opcode, mr(dst, src)]),
         Op::AllOnes(xmm) => bytes.extend([0x66, 0x0f, 0x76, mr(xmm, xmm)]),
-        Op::ShlXmm { quad, xmm, count } => bytes.extend([
-            0x66,
-            0x0f,
-            if quad { 0x73 } else { 0x72 },
-            mr(6, xmm),
-            count,
-        ]),
+        Op::ShlXmm { quad, xmm, count } => {
+            if xmm < 8 {
+                bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1]);
+            } else {
+                bytes.extend([0xc4, 0xc1, ((!xmm & 0xf) << 3) | 1]);
+            }
+            bytes.extend([if quad { 0x73 } else { 0x72 }, mr(6, xmm), count]);
+        }
         Op::ShrXmm {
             quad,
             arith,
             xmm,
             count,
-        } => bytes.extend([
-            0x66,
-            0x0f,
-            if quad { 0x73 } else { 0x72 },
-            mr(if arith { 4 } else { 2 }, xmm),
-            count,
-        ]),
+        } => {
+            if xmm < 8 {
+                bytes.extend([0xc5, 0x80 | ((!xmm & 0xf) << 3) | 1]);
+            } else {
+                bytes.extend([0xc4, 0xc1, ((!xmm & 0xf) << 3) | 1]);
+            }
+            bytes.extend([
+                if quad { 0x73 } else { 0x72 },
+                mr(if arith { 4 } else { 2 }, xmm),
+                count,
+            ]);
+        }
         Op::XorXmm { double, dst, src } => {
             if double {
                 bytes.push(0x66);

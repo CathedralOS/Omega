@@ -139,6 +139,10 @@ memory_effects! {
         scratch_pointer_operand: u16,
         stack_pointer: RegisterViewId,
     },
+    24 => WriteIndexedPointerV1 {
+        pointer_operand: u16,
+        index_operand: u16,
+    },
     25 => InstalledInterruptCpuCheckV1 {
         table_pointer_operand: u16,
         task_pointer_operand: u16,

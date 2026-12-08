@@ -1424,6 +1424,112 @@ fn validate_non_return_effects(
                 && address.displacement == 0
         }
         (
+            SelectedInstructionKind::LoadIndexed {
+                byte_offset,
+                byte_size,
+                scale,
+            },
+            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+                byte_count,
+            },
+            Some(address),
+        ) => {
+            matches!(byte_size, 1 | 2 | 4 | 8)
+                && matches!(scale, 1 | 2 | 4 | 8)
+                && byte_count == u16::from(byte_size)
+                && address.displacement == i64::from(byte_offset)
+                && address.symbolic
+                    == post_allocation_machine::PhysicalAddressOperation::LoadIndexed {
+                        base_operand: 0,
+                        index_operand: 1,
+                        byte_offset,
+                        byte_size,
+                        scale,
+                    }
+        }
+        (
+            SelectedInstructionKind::StoreIndexed {
+                byte_offset,
+                byte_size,
+                scale,
+            },
+            MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+            },
+            Some(address),
+        ) => {
+            matches!(byte_size, 1 | 2 | 4 | 8)
+                && matches!(scale, 1 | 2 | 4 | 8)
+                && address.displacement == i64::from(byte_offset)
+                && address.symbolic
+                    == post_allocation_machine::PhysicalAddressOperation::StoreIndexed {
+                        base_operand: 0,
+                        index_operand: 1,
+                        byte_offset,
+                        byte_size,
+                        scale,
+                    }
+        }
+        (
+            SelectedInstructionKind::CompareMemI64 {
+                byte_offset,
+                mem_on_left,
+            },
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 1,
+                byte_count: 8,
+            },
+            Some(address),
+        ) => {
+            address.displacement == i64::from(byte_offset)
+                && address.symbolic
+                    == post_allocation_machine::PhysicalAddressOperation::CompareMemI64 {
+                        base_operand: 1,
+                        byte_offset,
+                        mem_on_left,
+                    }
+        }
+        (
+            SelectedInstructionKind::CompareMemI64Immediate {
+                byte_offset,
+                byte_size,
+                ..
+            },
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 0,
+                byte_count,
+            },
+            Some(address),
+        ) => {
+            matches!(byte_size, 1 | 8)
+                && byte_count == u16::from(byte_size)
+                && address.displacement == i64::from(byte_offset)
+                && address.symbolic
+                    == post_allocation_machine::PhysicalAddressOperation::CompareMemI64Immediate {
+                        base_operand: 0,
+                        byte_offset,
+                        byte_size,
+                    }
+        }
+        (
+            SelectedInstructionKind::AddMemI64 { byte_offset },
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 1,
+                byte_count: 8,
+            },
+            Some(address),
+        ) => {
+            address.displacement == i64::from(byte_offset)
+                && address.symbolic
+                    == post_allocation_machine::PhysicalAddressOperation::AddMemI64 {
+                        base_operand: 1,
+                        byte_offset,
+                    }
+        }
+        (
             SelectedInstructionKind::Load64 { byte_offset },
             MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 0,

@@ -316,17 +316,23 @@ pub(crate) fn rematerialize_local_batch_with_headroom(
         || (),
     )
     .ok()?;
-    // Every copy uses the same target frame-address row. Check all insertion
-    // points against physical-unit liveness computed from the original function.
-    crate::allocation::rewrites::runtime_spill::unit_effects::preserve_live_units(
-        function_index,
-        function,
-        &[],
-        &batch_uses,
-        &admissions[0].row.clobbers,
-        &[],
-    )
-    .ok()?;
+    // Every copy uses the same target frame-address row. Check insertion points
+    // against physical-unit liveness when at least one admitted candidate has
+    // `alignment_bytes != 1` (or other live-unit clobbers).
+    if admissions
+        .iter()
+        .any(|admitted| admitted.clobbers_live_units)
+    {
+        crate::allocation::rewrites::runtime_spill::unit_effects::preserve_live_units(
+            function_index,
+            function,
+            &[],
+            &batch_uses,
+            &admissions[0].row.clobbers,
+            &[],
+        )
+        .ok()?;
+    }
     let mut next_instruction = admissions[0].first_instruction;
     let mut next_register = admissions[0].first_register;
     let mut transformed = plan.clone();

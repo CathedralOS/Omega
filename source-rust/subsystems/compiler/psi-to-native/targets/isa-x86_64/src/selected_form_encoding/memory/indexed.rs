@@ -1,21 +1,68 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+struct IndexedRequest {
+    legacy: bool,
+    is_store: bool,
+    width: u16,
+    scale: u8,
+    disp: i32,
+    use_scaled_mem_effect: bool,
+    regs: [u8; 3],
+}
+
 fn request(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     displacement: i64,
-) -> Result<(u16, [u8; 3]), Error> {
+) -> Result<IndexedRequest, Error> {
     guard_canonical(physical)?;
-    let (family, width) = match kind {
-        Kind::Load8Indexed => (Family::Load8Indexed, 1u16),
-        Kind::Load16Indexed => (Family::Load16Indexed, 2),
-        Kind::Load32Indexed => (Family::Load32Indexed, 4),
-        Kind::Load64Indexed => (Family::Load64Indexed, 8),
+    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
+    let (legacy, family, is_store, width, scale, expected_disp, use_scaled_mem_effect) = match kind
+    {
+        Kind::Load8Indexed => (true, Family::Load8Indexed, false, 1u16, 1u8, 0i32, false),
+        Kind::Load16Indexed => (true, Family::Load16Indexed, false, 2, 2, 0, true),
+        Kind::Load32Indexed => (true, Family::Load32Indexed, false, 4, 4, 0, true),
+        Kind::Load64Indexed => (true, Family::Load64Indexed, false, 8, 8, 0, true),
+        Kind::LoadIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+        } if matches!(byte_size, 1 | 2 | 4 | 8) && matches!(scale, 1 | 2 | 4 | 8) => {
+            let family = match byte_size {
+                1 => Family::LoadIndexed8,
+                2 => Family::LoadIndexed16,
+                4 => Family::LoadIndexed32,
+                _ => Family::LoadIndexed64,
+            };
+            (
+                false,
+                family,
+                false,
+                u16::from(byte_size),
+                scale,
+                byte_offset,
+                false,
+            )
+        }
+        Kind::StoreIndexed {
+            byte_offset,
+            byte_size,
+            scale,
+        } if matches!(byte_size, 1 | 2 | 4 | 8) && matches!(scale, 1 | 2 | 4 | 8) => (
+            false,
+            Family::StoreIndexed,
+            true,
+            u16::from(byte_size),
+            scale,
+            byte_offset,
+            false,
+        ),
         _ => return Err(Error::EncodedFormMismatch),
     };
-    if displacement != 0 || alternative != (MachineAlternativeKey { family, variant: 0 }) {
+    if disp != expected_disp || alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::EncodedFormMismatch);
     }
     let regs: [u8; 3] = resolve_registers(physical, operands)?
@@ -24,55 +71,111 @@ fn request(
     if regs[1] == 4 {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok((width, regs))
+    Ok(IndexedRequest {
+        legacy,
+        is_store,
+        width,
+        scale,
+        disp,
+        use_scaled_mem_effect,
+        regs,
+    })
 }
 
-fn encode_bytes(width: u16, [base, index, dst]: [u8; 3]) -> Vec<u8> {
-    let mut bytes = vec![rex(width != 4, dst, index, base)];
-    match width {
-        1 => bytes.extend([0x0f, 0xb6]),
-        2 => bytes.extend([0x0f, 0xb7]),
-        _ => bytes.push(0x8b),
+fn encode_bytes(req: IndexedRequest) -> Vec<u8> {
+    let [base, index, reg] = req.regs;
+    let mut bytes = Vec::with_capacity(10);
+    if req.is_store {
+        if req.width == 2 {
+            bytes.push(0x66);
+        }
+        let rex_b = rex(req.width == 8, reg, index, base);
+        if rex_b != 0x40 || (req.width == 1 && reg >= 4) {
+            bytes.push(rex_b);
+        }
+        bytes.push(if req.width == 1 { 0x88 } else { 0x89 });
+    } else {
+        let rex_b = if req.legacy && req.width != 4 {
+            rex(true, reg, index, base)
+        } else {
+            rex(req.width == 8, reg, index, base)
+        };
+        if rex_b != 0x40 || req.legacy {
+            bytes.push(rex_b);
+        }
+        match req.width {
+            1 => bytes.extend([0x0f, 0xb6]),
+            2 => bytes.extend([0x0f, 0xb7]),
+            _ => bytes.push(0x8b),
+        }
     }
-    let mode = u8::from(base & 7 == 5);
-    bytes.push(modrm(mode, dst, 4));
-    bytes.push(((width.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
-    if mode == 1 {
-        bytes.push(0);
+    let mode = if req.disp == 0 && base & 7 != 5 {
+        0
+    } else if i8::try_from(req.disp).is_ok() {
+        1
+    } else {
+        2
+    };
+    bytes.push(modrm(mode, reg, 4));
+    bytes.push(((req.scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
+    match mode {
+        0 => {}
+        1 => bytes.push(req.disp as u8),
+        _ => bytes.extend(req.disp.to_le_bytes()),
     }
     bytes
 }
 
 fn finish(
-    width: u16,
+    req: IndexedRequest,
     operands: &[RegisterViewId],
     bytes: Vec<u8>,
 ) -> ValidatedX86_64SelectedFormEncoding {
+    let (reads, writes, ext_reads, ext_writes, memory) = if req.is_store {
+        (
+            vec![operands[0], operands[1], operands[2]],
+            Vec::new(),
+            vec![0, 1, 2],
+            Vec::new(),
+            MemEff::WriteIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+            },
+        )
+    } else {
+        (
+            vec![operands[0], operands[1]],
+            vec![operands[2]],
+            vec![0, 1],
+            vec![2],
+            if req.use_scaled_mem_effect {
+                MemEff::ReadScaledIndexV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    element_bytes: req.width,
+                }
+            } else {
+                MemEff::ReadIndexedPointerV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    byte_count: req.width,
+                }
+            },
+        )
+    };
     ValidatedX86_64SelectedFormEncoding {
         bytes,
         footprint: X86_64SelectedFormFootprint {
-            register_reads: vec![operands[0], operands[1]],
-            register_writes: vec![operands[2]],
+            register_reads: reads,
+            register_writes: writes,
             writes_rflags: false,
             encoded: MachineEncodedEffects {
-                external_operand_reads: vec![0, 1],
-                external_operand_writes: vec![2],
+                external_operand_reads: ext_reads,
+                external_operand_writes: ext_writes,
                 implicit_unit_uses: Vec::new(),
                 implicit_unit_defs: Vec::new(),
                 implicit_unit_clobbers: Vec::new(),
-                memory: if width == 1 {
-                    MemEff::ReadIndexedPointerV1 {
-                        pointer_operand: 0,
-                        index_operand: 1,
-                        byte_count: 1,
-                    }
-                } else {
-                    MemEff::ReadScaledIndexV1 {
-                        pointer_operand: 0,
-                        index_operand: 1,
-                        element_bytes: width,
-                    }
-                },
+                memory,
                 stack: MachineEncodedStackEffect::UnchangedV1,
                 trap: Trap::MayArchitecturalFaultV1,
                 control: MachineEncodedControlEffect::FallThroughV1,
@@ -88,8 +191,8 @@ pub(super) fn encode(
     operands: &[RegisterViewId],
     displacement: i64,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (width, regs) = request(physical, kind, alternative, operands, displacement)?;
-    Ok(finish(width, operands, encode_bytes(width, regs)))
+    let req = request(physical, kind, alternative, operands, displacement)?;
+    Ok(finish(req, operands, encode_bytes(req)))
 }
 
 pub(super) fn validate(
@@ -100,12 +203,12 @@ pub(super) fn validate(
     displacement: i64,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (width, regs) = request(physical, kind, alternative, operands, displacement)?;
+    let req = request(physical, kind, alternative, operands, displacement)?;
     if bytes.is_empty() {
         return Err(Error::MalformedEncoding);
     }
-    if bytes != encode_bytes(width, regs) {
+    if bytes != encode_bytes(req) {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(finish(width, operands, bytes.to_vec()))
+    Ok(finish(req, operands, bytes.to_vec()))
 }

@@ -481,6 +481,7 @@ fn recover_over_unsealed(
             .map_or(0, |body| body.virtual_registers.len());
         let roster: &mut FunctionRoster = rosters.entry(pressured).or_insert_with(|| {
             FunctionRoster::new(pressured, candidates(selected.plan(), pressured))
+                .for_target(environment.target().architecture)
         });
         let split = admissible_split_indexed(
             domain.as_ref(),

@@ -160,6 +160,15 @@ macro_rules! declared_semantics {
             | Semantic::Load16Indexed
             | Semantic::Load32Indexed
             | Semantic::Load64Indexed
+            | Semantic::LoadIndexed8
+            | Semantic::LoadIndexed16
+            | Semantic::LoadIndexed32
+            | Semantic::LoadIndexed64
+            | Semantic::StoreIndexed
+            | Semantic::CompareMemI64
+            | Semantic::CompareMemByteImmediate
+            | Semantic::CompareMemI64Immediate
+            | Semantic::AddMemI64
             | Semantic::Load8
             | Semantic::Load16
             | Semantic::Load32
@@ -822,6 +831,84 @@ pub(super) fn declaration(
                 byte_count: 1,
             },
             crate::encoder_resolved(5, Some(6)),
+        ),
+        Semantic::LoadIndexed8
+        | Semantic::LoadIndexed16
+        | Semantic::LoadIndexed32
+        | Semantic::LoadIndexed64 => {
+            let byte_count = match semantic {
+                Semantic::LoadIndexed8 => 1,
+                Semantic::LoadIndexed16 => 2,
+                Semantic::LoadIndexed32 => 4,
+                _ => 8,
+            };
+            let (min_b, max_b) = match byte_count {
+                1 | 2 => (4, 10),
+                4 => (3, 9),
+                _ => (4, 9),
+            };
+            (
+                MachineMemoryEffect::ReadPointerV1,
+                MachineTrapBehavior::MayArchitecturalFaultV1,
+                vec![0, 1],
+                vec![2],
+                MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    byte_count,
+                },
+                crate::encoder_resolved(min_b, Some(max_b)),
+            )
+        }
+        Semantic::StoreIndexed => (
+            MachineMemoryEffect::WritePointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+            },
+            crate::encoder_resolved(3, Some(10)),
+        ),
+        Semantic::CompareMemI64 => (
+            MachineMemoryEffect::ReadPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![],
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 1,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(3, Some(8)),
+        ),
+        Semantic::CompareMemByteImmediate | Semantic::CompareMemI64Immediate => {
+            let is_byte = semantic == Semantic::CompareMemByteImmediate;
+            (
+                MachineMemoryEffect::ReadPointerV1,
+                MachineTrapBehavior::MayArchitecturalFaultV1,
+                vec![0],
+                vec![],
+                MachineEncodedMemoryEffect::ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: if is_byte { 1 } else { 8 },
+                },
+                crate::encoder_resolved(
+                    if is_byte { 3 } else { 4 },
+                    Some(if is_byte { 9 } else { 12 }),
+                ),
+            )
+        }
+        Semantic::AddMemI64 => (
+            MachineMemoryEffect::ReadPointerV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::ReadPointerV1 {
+                pointer_operand: 1,
+                byte_count: 8,
+            },
+            crate::encoder_resolved(3, Some(11)),
         ),
         Semantic::Load8 | Semantic::Load16 => (
             MachineMemoryEffect::ReadPointerV1,

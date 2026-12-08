@@ -2210,6 +2210,89 @@ fn promote_function(
     Ok(())
 }
 
+pub(crate) fn normalize_baseline_x86_addressing(
+    program: &mut selected_instructions::SelectedProgram,
+    environment: &ValidatedTargetRegisterEnvironment,
+    selections: &optimization_core::OptimizationSelections,
+) -> Result<(), StructuralRewriteError> {
+    if environment.physical().model().architecture != target::Architecture::X86_64 {
+        return Ok(());
+    }
+    let keys = environment.selected_keys();
+    let Some(gpr64_class) = environment
+        .constraint(keys.materialize_i64)
+        .and_then(|row| row.operands.first())
+        .map(|op| op.class)
+    else {
+        return Ok(());
+    };
+    let allow_address_offset_fold =
+        !selections.contains(optimization_core::Optimization::SelectedAddressOffsetFold);
+    let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
+    let mut any_changed = false;
+    for function in &mut functions {
+        let mut changed = false;
+        let multi_def = collect_multi_def_vregs(function);
+        if address_mode_fold::fold_load_store_addressing_modes_with_policy(
+            function,
+            environment,
+            &keys,
+            gpr64_class,
+            &multi_def,
+            allow_address_offset_fold,
+        ) {
+            changed = true;
+        }
+        let mut mem_remap = HashMap::new();
+        let post_addr_multi_def = collect_multi_def_vregs(function);
+        if address_mode_fold::fold_x86_scalar_memory_alu_operands(
+            function,
+            environment,
+            &keys,
+            &post_addr_multi_def,
+            &mut mem_remap,
+        ) {
+            changed = true;
+        }
+        if changed {
+            any_changed = true;
+            let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
+                .local_storage_slots
+                .iter()
+                .map(|s| (s.id, s.byte_size as usize))
+                .collect();
+            let empty_non_escaping = HashSet::new();
+            let empty_edge_reads = HashMap::new();
+            let empty_folded_ext = HashSet::new();
+            let post_multi_def = collect_multi_def_vregs(function);
+            dce_and_copy_prop(
+                function,
+                &slot_sizes,
+                &empty_non_escaping,
+                &empty_edge_reads,
+                &post_multi_def,
+                &empty_folded_ext,
+            );
+            reconcile_memory_accesses(function, &mem_remap, &HashSet::new());
+            prune_dead_metadata(function);
+            renumber_function(function);
+        }
+    }
+    if !any_changed {
+        return Ok(());
+    }
+    let plan = std::sync::Arc::make_mut(&mut program.plan);
+    *plan = selected_instructions::SelectedInstructionPlan {
+        contracts: std::sync::Arc::clone(&plan.contracts),
+        psi: plan.psi,
+        work_schedule: plan.work_schedule,
+        target: plan.target,
+        entry: plan.entry,
+        functions: functions.into(),
+    };
+    Ok(())
+}
+
 fn insert_late_vzeroupper(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,

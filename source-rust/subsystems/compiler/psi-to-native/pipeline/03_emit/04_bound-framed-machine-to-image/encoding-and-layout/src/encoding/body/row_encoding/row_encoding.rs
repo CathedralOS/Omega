@@ -167,6 +167,11 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         | Kind::Load16Indexed
         | Kind::Load32Indexed
         | Kind::Load64Indexed
+        | Kind::LoadIndexed { .. }
+        | Kind::StoreIndexed { .. }
+        | Kind::CompareMemI64 { .. }
+        | Kind::CompareMemI64Immediate { .. }
+        | Kind::AddMemI64 { .. }
         | Kind::SaveFloatingControl { .. }
         | Kind::RestoreFloatingControl { .. }
         | Kind::Store64 { .. }

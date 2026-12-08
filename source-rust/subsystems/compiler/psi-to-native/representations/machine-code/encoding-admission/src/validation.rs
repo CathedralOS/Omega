@@ -190,6 +190,11 @@ pub fn validate_row(
         | SelectedInstructionKind::Load16Indexed
         | SelectedInstructionKind::Load32Indexed
         | SelectedInstructionKind::Load64Indexed
+        | SelectedInstructionKind::LoadIndexed { .. }
+        | SelectedInstructionKind::StoreIndexed { .. }
+        | SelectedInstructionKind::CompareMemI64 { .. }
+        | SelectedInstructionKind::CompareMemI64Immediate { .. }
+        | SelectedInstructionKind::AddMemI64 { .. }
         | SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
         | SelectedInstructionKind::Store64 { .. }
@@ -441,96 +446,115 @@ pub fn admits_address_operation(
             && byte_offset == actual_offset
             && form.ordinary_semantic().is_some();
     }
-    matches!(
-        (kind, operation),
+    match (kind, operation) {
         (Kind::Store { .. }, Operation::Store { .. })
-            | (Kind::AddressOffset { .. }, Operation::AddressOffset { .. })
-            | (Kind::Load64 { .. }, Operation::Load64 { .. })
-            | (Kind::LoadPacked { .. }, Operation::LoadPacked { .. })
-            | (Kind::StorePacked { .. }, Operation::StorePacked { .. })
-            | (Kind::Load8 { .. }, Operation::Load8 { .. })
-            | (Kind::Load16 { .. }, Operation::Load16 { .. })
-            | (Kind::Load32 { .. }, Operation::Load32 { .. })
-            | (Kind::Load8Indexed, Operation::Load8Indexed { .. })
-            | (
-                Kind::Load16Indexed,
-                Operation::LoadScaledIndex {
-                    base_operand: 0,
-                    index_operand: 1,
-                    element_bytes: 2
-                }
-            )
-            | (
-                Kind::Load32Indexed,
-                Operation::LoadScaledIndex {
-                    base_operand: 0,
-                    index_operand: 1,
-                    element_bytes: 4
-                }
-            )
-            | (
-                Kind::Load64Indexed,
-                Operation::LoadScaledIndex {
-                    base_operand: 0,
-                    index_operand: 1,
-                    element_bytes: 8
-                }
-            )
-            | (
-                Kind::HostedReadByte { .. },
-                Operation::HostedReadByte { .. }
-            )
-            | (
-                Kind::HostedWriteByteI32 { .. },
-                Operation::HostedWriteByteI32 { .. }
-            )
-            | (
-                Kind::SaveFloatingControl { .. },
-                Operation::SaveFloatingControl { .. }
-            )
-            | (
-                Kind::RestoreFloatingControl { .. },
-                Operation::RestoreFloatingControl { .. }
-            )
-            | (Kind::Store64 { .. }, Operation::Store64 { .. })
-            | (
-                Kind::Load8Frame { .. },
-                Operation::LoadFrame { byte_size: 1, .. }
-            )
-            | (
-                Kind::Load16Frame { .. },
-                Operation::LoadFrame { byte_size: 2, .. }
-            )
-            | (
-                Kind::Load32Frame { .. },
-                Operation::LoadFrame { byte_size: 4, .. }
-            )
-            | (
-                Kind::Load64Frame { .. },
-                Operation::LoadFrame { byte_size: 8, .. }
-            )
-            | (
-                Kind::PackedLoad128Frame { .. },
-                Operation::LoadFrame { byte_size: 16, .. }
-            )
-            | (
-                Kind::Store8Frame { .. },
-                Operation::StoreFrame { byte_size: 1, .. }
-            )
-            | (
-                Kind::Store16Frame { .. },
-                Operation::StoreFrame { byte_size: 2, .. }
-            )
-            | (
-                Kind::Store32Frame { .. },
-                Operation::StoreFrame { byte_size: 4, .. }
-            )
-            | (
-                Kind::PackedStore128Frame { .. },
-                Operation::StoreFrame { byte_size: 16, .. }
-            )
-            | (Kind::FrameAddress { .. }, Operation::FrameAddress { .. })
-    )
+        | (Kind::AddressOffset { .. }, Operation::AddressOffset { .. })
+        | (Kind::Load64 { .. }, Operation::Load64 { .. })
+        | (Kind::LoadPacked { .. }, Operation::LoadPacked { .. })
+        | (Kind::StorePacked { .. }, Operation::StorePacked { .. })
+        | (Kind::Load8 { .. }, Operation::Load8 { .. })
+        | (Kind::Load16 { .. }, Operation::Load16 { .. })
+        | (Kind::Load32 { .. }, Operation::Load32 { .. })
+        | (Kind::Load8Indexed, Operation::Load8Indexed { .. })
+        | (
+            Kind::Load16Indexed,
+            Operation::LoadScaledIndex {
+                base_operand: 0,
+                index_operand: 1,
+                element_bytes: 2,
+            },
+        )
+        | (
+            Kind::Load32Indexed,
+            Operation::LoadScaledIndex {
+                base_operand: 0,
+                index_operand: 1,
+                element_bytes: 4,
+            },
+        )
+        | (
+            Kind::Load64Indexed,
+            Operation::LoadScaledIndex {
+                base_operand: 0,
+                index_operand: 1,
+                element_bytes: 8,
+            },
+        )
+        | (Kind::HostedReadByte { .. }, Operation::HostedReadByte { .. })
+        | (Kind::HostedWriteByteI32 { .. }, Operation::HostedWriteByteI32 { .. })
+        | (Kind::SaveFloatingControl { .. }, Operation::SaveFloatingControl { .. })
+        | (Kind::RestoreFloatingControl { .. }, Operation::RestoreFloatingControl { .. })
+        | (Kind::Store64 { .. }, Operation::Store64 { .. })
+        | (Kind::Load8Frame { .. }, Operation::LoadFrame { byte_size: 1, .. })
+        | (Kind::Load16Frame { .. }, Operation::LoadFrame { byte_size: 2, .. })
+        | (Kind::Load32Frame { .. }, Operation::LoadFrame { byte_size: 4, .. })
+        | (Kind::Load64Frame { .. }, Operation::LoadFrame { byte_size: 8, .. })
+        | (Kind::PackedLoad128Frame { .. }, Operation::LoadFrame { byte_size: 16, .. })
+        | (Kind::Store8Frame { .. }, Operation::StoreFrame { byte_size: 1, .. })
+        | (Kind::Store16Frame { .. }, Operation::StoreFrame { byte_size: 2, .. })
+        | (Kind::Store32Frame { .. }, Operation::StoreFrame { byte_size: 4, .. })
+        | (Kind::PackedStore128Frame { .. }, Operation::StoreFrame { byte_size: 16, .. })
+        | (Kind::FrameAddress { .. }, Operation::FrameAddress { .. }) => true,
+        (
+            Kind::LoadIndexed {
+                byte_offset: k_off,
+                byte_size: k_size,
+                scale: k_scale,
+            },
+            Operation::LoadIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset: o_off,
+                byte_size: o_size,
+                scale: o_scale,
+            },
+        )
+        | (
+            Kind::StoreIndexed {
+                byte_offset: k_off,
+                byte_size: k_size,
+                scale: k_scale,
+            },
+            Operation::StoreIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset: o_off,
+                byte_size: o_size,
+                scale: o_scale,
+            },
+        ) => k_off == o_off && k_size == o_size && k_scale == o_scale,
+        (
+            Kind::CompareMemI64 {
+                byte_offset: k_off,
+                mem_on_left: k_left,
+            },
+            Operation::CompareMemI64 {
+                base_operand: 1,
+                byte_offset: o_off,
+                mem_on_left: o_left,
+            },
+        ) => k_off == o_off && k_left == o_left,
+        (
+            Kind::CompareMemI64Immediate {
+                byte_offset: k_off,
+                byte_size: k_size,
+                ..
+            },
+            Operation::CompareMemI64Immediate {
+                base_operand: 0,
+                byte_offset: o_off,
+                byte_size: o_size,
+            },
+        ) => k_off == o_off && k_size == o_size,
+        (
+            Kind::AddMemI64 { byte_offset: k_off },
+            Operation::AddMemI64 {
+                base_operand: 1,
+                byte_offset: o_off,
+            },
+        ) => k_off == o_off,
+        _ => false,
+    }
 }
 
 fn validate_baseline(

@@ -458,6 +458,7 @@ fn recover_single_function_pass(
                 can_prefilter
                     .then(|| selected.plan().functions.get(pressured))
                     .flatten(),
+                environment.target().architecture,
             )
         });
         let batch = if recorded.is_empty()

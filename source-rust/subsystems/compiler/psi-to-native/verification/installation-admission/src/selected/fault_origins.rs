@@ -83,6 +83,11 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
             | Kind::Load16Indexed
             | Kind::Load32Indexed
             | Kind::Load64Indexed
+            | Kind::LoadIndexed { .. }
+            | Kind::StoreIndexed { .. }
+            | Kind::CompareMemI64 { .. }
+            | Kind::CompareMemI64Immediate { .. }
+            | Kind::AddMemI64 { .. }
             | Kind::Load8 { .. }
             | Kind::Load16 { .. }
             | Kind::Load32 { .. }

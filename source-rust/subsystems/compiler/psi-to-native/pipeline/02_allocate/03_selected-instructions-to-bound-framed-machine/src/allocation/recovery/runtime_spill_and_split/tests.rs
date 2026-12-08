@@ -3346,3 +3346,127 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
         );
     }
 }
+
+#[test]
+fn x86_frame_address_alignment_1_rematerializes_across_live_flags_while_overaligned_rejects() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let gpr_class = environment
+        .constraint(keys.materialize_i64)
+        .unwrap()
+        .operands[0]
+        .class;
+    let op = OperationId::new(1).unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let slot = LocalStorageSlotId::Structural {
+        operation: op,
+        place,
+    };
+
+    let build = |alignment: u16| -> SelectedProgram {
+        let mut body = Body {
+            environment: &environment,
+            instructions: Vec::new(),
+        };
+        let fa_id = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            keys.frame_address.unwrap(),
+            &[0],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            keys.materialize_i64,
+            &[1],
+        );
+        body.push(
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(0),
+            },
+            keys.compare_i64_immediate,
+            &[1],
+        );
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[0, 1],
+        );
+        body.push(
+            SelectedInstructionKind::MaterializeBooleanEqual,
+            keys.materialize_boolean,
+            &[2],
+        );
+        let registers = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::AbiTransport {
+                    instruction: fa_id,
+                    place,
+                    byte_offset: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(1, gpr_class, unsigned(64)),
+            scratch(2, gpr_class, unsigned(64)),
+        ];
+        let accesses = vec![SelectedMemoryAccess {
+            instruction: fa_id,
+            origin: SelectedMemoryAccessOrigin::Block(BlockId::new(1).unwrap()),
+            place,
+            byte_offset: 0,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::AddressLocal { slot },
+        }];
+        program(
+            &environment,
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 32,
+                alignment,
+            }],
+            registers,
+            body,
+            accesses,
+        )
+    };
+
+    // Positive: alignment <= 16 encodes as `lea` (`alignment_bytes == 1`) without clobbering RFLAGS.
+    let aligned_8 = build(8);
+    assert!(
+        rematerialize_selected_runtime_value(
+            &aligned_8,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            budget(),
+            &dominance(&aligned_8),
+        )
+        .is_ok(),
+        "alignment <= 16 FrameAddress on x86_64 must rematerialize across live RFLAGS"
+    );
+
+    // Negative twin: alignment > 16 emits alignment arithmetic that clobbers RFLAGS, so it rejects.
+    let overaligned_32 = build(32);
+    assert_eq!(
+        rematerialize_selected_runtime_value(
+            &overaligned_32,
+            0,
+            VirtualRegisterId(0),
+            &environment,
+            budget(),
+            &dominance(&overaligned_32),
+        )
+        .err(),
+        Some(RuntimeRematerializationError::UnsupportedUse)
+    );
+}
