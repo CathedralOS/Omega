@@ -637,7 +637,7 @@ fn primitive_byte_domain_calls_keep_their_exact_builtin_meaning() {
                 .join("../../../../../../../source/library/core");
             let declaration = sources
                 .add_with_metadata(
-                    root.join("byte_observation/byte_observation.omg"),
+                    root.join("collections/byte_observation.omg"),
                     text.to_owned(),
                     root,
                     None,

@@ -134,7 +134,7 @@ pub(crate) fn packages_with_equality_diagnostic(
     let mut sources = vec![
         (
             0,
-            "equality.omg",
+            "proof/equality.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/proof/equality.omg"
@@ -142,7 +142,7 @@ pub(crate) fn packages_with_equality_diagnostic(
         ),
         (
             0,
-            "foundation.omg",
+            "proof/foundation.omg",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../../../../../source/library/core/proof/foundation.omg"
@@ -165,7 +165,7 @@ pub(crate) fn numeric_policy_core_sources() -> &'static [(String, String)] {
     FILES.get_or_init(|| {
         let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../../../../../source/library/core");
-        ["integer/integer.omg", "numeric_policy/numeric_policy.omg"]
+        ["numeric/integer.omg", "numeric/numeric_policy.omg"]
             .into_iter()
             .map(|relative| {
                 let text = std::fs::read_to_string(core.join(relative)).unwrap();
@@ -185,10 +185,9 @@ pub(crate) fn packages_diagnostic(
         .any(|(_, _, text)| text.contains("use {omega}/language/core/numeric/numeric_policy.omg"))
     {
         for (path, text) in numeric_policy_core_sources() {
-            if !seeded
-                .iter()
-                .any(|(owner, existing, _)| *owner == 0 && *existing == path.as_str())
-            {
+            if !seeded.iter().any(|(owner, existing, _)| {
+                *owner == 0 && std::path::Path::new(existing) == std::path::Path::new(path)
+            }) {
                 seeded.push((0, path.as_str(), text.as_str()));
             }
         }
@@ -333,7 +332,7 @@ pub(crate) fn bundled_core_sources() -> Vec<(String, String)> {
                     .unwrap()
                     .to_str()
                     .unwrap()
-                    .to_owned();
+                    .replace('\\', "/");
                 files.push((relative, std::fs::read_to_string(path).unwrap()));
             }
         }
@@ -1517,7 +1516,7 @@ fn the_typed_generic_bound_decides_if_a_local_name_conflicts() {
             &[
                 (
                     0,
-                    "foundation.omg",
+                    "proof/foundation.omg",
                     include_str!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
                         "/../../../../../../../source/library/core/proof/foundation.omg"

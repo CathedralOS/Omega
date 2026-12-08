@@ -824,7 +824,7 @@ mod compiler_machine_tests {
             SourceOrigin::Toolchain,
         )
         .expect("the exact bundled observations must resolve");
-        assert_eq!(trees.machines.len(), 4);
+        assert_eq!(trees.machines.len(), 8);
         for machine in &trees.machines {
             assert_eq!(
                 machine.supply_mode,
