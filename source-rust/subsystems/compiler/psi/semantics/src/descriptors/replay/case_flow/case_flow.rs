@@ -581,13 +581,21 @@ pub(crate) fn established_case(
             .get(&position)
             .and_then(|rows| rows.get(ordinal))
         {
-            let Selection::Exact { subjects, possible } =
-                selection(replay, machine, state, predicate, *truth)?
-            else {
-                return None;
-            };
-            if subjects.contains(storage.as_ref()) {
-                return unique(possible.into_iter());
+            match selection(replay, machine, state, predicate, *truth)? {
+                Selection::ExactSingle {
+                    subject: selected,
+                    possible,
+                } => {
+                    if selected == *storage.as_ref() {
+                        return unique(possible.into_iter());
+                    }
+                }
+                Selection::Exact { subjects, possible } => {
+                    if subjects.contains(storage.as_ref()) {
+                        return unique(possible.into_iter());
+                    }
+                }
+                Selection::Unknown => return None,
             }
         }
     }
