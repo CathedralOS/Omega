@@ -828,7 +828,6 @@ fn can_promote_packed_keys(packed_keys: &PackedRegKeys, kind: &SelectedInstructi
 fn collect_slot_raw_read_blocks(
     function: &SelectedFunction,
     slot_analysis: &SlotAnalysis,
-    packed_keys: &PackedRegKeys,
 ) -> HashMap<LocalStorageSlotId, HashSet<usize>> {
     let mut raw_read_blocks: HashMap<LocalStorageSlotId, HashSet<usize>> = HashMap::new();
     for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -845,15 +844,6 @@ fn collect_slot_raw_read_blocks(
                 continue;
             }
             if let Some(spec) = packed_op_spec(&inst.kind) {
-                let unpromoted_or_mem_read = !can_promote_packed_keys(packed_keys, &inst.kind)
-                    || matches!(
-                        inst.kind,
-                        SelectedInstructionKind::PackedDeinterleave3U8x16
-                            | SelectedInstructionKind::PackedDeinterleave4U8x16
-                    );
-                if !unpromoted_or_mem_read {
-                    continue;
-                }
                 for (pos, op) in inst.operands.iter().enumerate() {
                     if matches!(op.access, RegisterOperandAccess::Def) || pos == spec.in_count {
                         continue;
@@ -877,21 +867,13 @@ fn collect_slot_raw_read_blocks(
                 };
                 let writes_through =
                     pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
-                let promoted_packed_load = pos == 0
-                    && packed_keys.copy_128_reg.is_some()
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::PackedLoad128 { .. }
-                            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                    );
                 let derives = pos == 0
                     && matches!(
                         inst.kind,
                         SelectedInstructionKind::CopyI64
                             | SelectedInstructionKind::AddressOffset { .. }
                     );
-                if !(writes_through || promoted_packed_load || derives) {
+                if !(writes_through || derives) {
                     raw_read_blocks.entry(slot).or_default().insert(b_idx);
                 }
             }
@@ -1426,7 +1408,7 @@ fn promote_function(
         multi_def_vregs = collect_multi_def_vregs(function);
         slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
     }
-    let raw_read_blocks = collect_slot_raw_read_blocks(function, &slot_analysis, packed_keys);
+    let raw_read_blocks = collect_slot_raw_read_blocks(function, &slot_analysis);
 
     let mut next_inst_id = function
         .blocks

@@ -380,9 +380,27 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
     for block in &function.blocks {
         for inst in &block.instructions {
             match &inst.kind {
-                SelectedInstructionKind::FrameAddress { .. }
-                | SelectedInstructionKind::CopyI64
-                | SelectedInstructionKind::AddressOffset { .. } => {}
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } => {
+                    if inst.operands.len() != 1
+                        || !frame_slot_ptr.contains_key(&inst.operands[0].virtual_register)
+                    {
+                        accessed_slots.insert(*s);
+                    }
+                }
+                SelectedInstructionKind::FrameAddress { .. } => {}
+                SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::AddressOffset { .. } => {
+                    if inst.operands.len() == 2
+                        && let Some(&(FrameStorageSlotId::Local(s), _)) =
+                            frame_slot_ptr.get(&inst.operands[0].virtual_register)
+                        && !frame_slot_ptr.contains_key(&inst.operands[1].virtual_register)
+                    {
+                        accessed_slots.insert(s);
+                    }
+                }
                 SelectedInstructionKind::HostedReadByte { slot }
                 | SelectedInstructionKind::HostedWriteByteI32 { slot }
                 | SelectedInstructionKind::SaveFloatingControl { slot }
@@ -407,6 +425,19 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
             }
         }
         let term = terminator_instruction(&block.terminator);
+        if let SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(s),
+            ..
+        }
+        | SelectedInstructionKind::HostedReadByte { slot: s }
+        | SelectedInstructionKind::HostedWriteByteI32 { slot: s }
+        | SelectedInstructionKind::SaveFloatingControl { slot: s }
+        | SelectedInstructionKind::RestoreFloatingControl { slot: s } = &term.kind
+        {
+            accessed_slots.insert(*s);
+        } else if let Some((FrameStorageSlotId::Local(s), ..)) = direct_frame_access(&term.kind) {
+            accessed_slots.insert(s);
+        }
         for op in &term.operands {
             if let Some(&(FrameStorageSlotId::Local(s), _)) =
                 frame_slot_ptr.get(&op.virtual_register)
@@ -415,6 +446,13 @@ pub(super) fn clear_dead_edge_transfer_structural_bindings(
             }
         }
         for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Argument)
+                    && let Some(&(FrameStorageSlotId::Local(s), _)) = frame_slot_ptr.get(&reg)
+                {
+                    accessed_slots.insert(s);
+                }
+            });
             if let Some(case) = &succ.structural_case
                 && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
                     case.source

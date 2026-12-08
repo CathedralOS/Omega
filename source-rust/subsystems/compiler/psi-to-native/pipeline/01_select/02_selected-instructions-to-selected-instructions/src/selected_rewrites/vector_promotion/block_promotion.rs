@@ -77,7 +77,12 @@ impl<'a> BlockCtx<'a> {
             return true;
         }
         later.iter().any(|inst| {
-            if is_call_like_inst(&inst.kind) {
+            if is_call_like_inst(&inst.kind)
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            {
                 return true;
             }
             if let Some((FrameStorageSlotId::Local(s), false, ..)) = direct_frame_access(&inst.kind)
@@ -85,29 +90,18 @@ impl<'a> BlockCtx<'a> {
                 return s == slot;
             }
             if let Some(spec) = packed_op_spec(&inst.kind) {
-                // Promoted Packed* ops read symbolic `slot_bytes` rather than raw stack memory.
-                // Unpromoted forms and memory-reading deinterleave forms still read raw memory.
+                // Any packed input reading `slot` may fall back to a raw memory load
+                // in `resolve_packed_local_slice` when the slot's bytes are partial,
+                // mixed, or unknown; only the output pointer (`pos == spec.in_count`)
+                // is purely a write.
                 return inst.operands.iter().enumerate().any(|(pos, op)| {
-                    if matches!(op.access, RegisterOperandAccess::Def) {
+                    if matches!(op.access, RegisterOperandAccess::Def) || pos == spec.in_count {
                         return false;
                     }
-                    let Some(&PtrOrigin::Local { slot: s, .. }) =
-                        block_local_ptrs.get(&op.virtual_register)
-                    else {
-                        return false;
-                    };
-                    if s != slot {
-                        return false;
-                    }
-                    if pos == spec.in_count {
-                        return false;
-                    }
-                    !can_promote_packed_keys(self.packed_keys, &inst.kind)
-                        || matches!(
-                            inst.kind,
-                            SelectedInstructionKind::PackedDeinterleave3U8x16
-                                | SelectedInstructionKind::PackedDeinterleave4U8x16
-                        )
+                    matches!(
+                        block_local_ptrs.get(&op.virtual_register),
+                        Some(PtrOrigin::Local { slot: s, .. }) if *s == slot
+                    )
                 });
             }
             inst.operands.iter().enumerate().any(|(pos, op)| {
@@ -124,21 +118,13 @@ impl<'a> BlockCtx<'a> {
                 }
                 let writes_through =
                     pos == 0 && pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes);
-                let promoted_packed_load = pos == 0
-                    && self.packed_keys.copy_128_reg.is_some()
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::PackedLoad128 { .. }
-                            | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                            | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                    );
                 let derives = pos == 0
                     && matches!(
                         inst.kind,
                         SelectedInstructionKind::CopyI64
                             | SelectedInstructionKind::AddressOffset { .. }
                     );
-                !(writes_through || promoted_packed_load || derives)
+                !(writes_through || derives)
             })
         })
     }
@@ -1219,44 +1205,27 @@ impl<'a> BlockCtx<'a> {
             .any(|e| e.offset < end && off < e.offset.saturating_add(e.len))
     }
 
-    /// Conservatively check whether every downstream use of `loaded_vreg` (within this block)
-    /// consumes `loaded_slice` purely through Local copies or promotable External stores (including
-    /// high-8-byte partner stores on the same base), meaning the memory load can avoid flushing.
-    pub(super) fn dst_consumed_only_symbolically(
-        &self,
-        rest: &[SelectedInstruction],
-        block: &SelectedBlock,
-        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
-        loaded_vreg: VirtualRegisterId,
-        loaded_slice: &[SymByte],
-    ) -> bool {
-        if self.multi_def_vregs.contains(&loaded_vreg) {
-            return false;
-        }
+    fn vreg_escapes_current_block(&self, block: &SelectedBlock, vreg: VirtualRegisterId) -> bool {
         if self
             .vreg_use_blocks
-            .get(&loaded_vreg)
+            .get(&vreg)
             .is_some_and(|blocks| blocks.iter().any(|&b| b != self.current_block_idx))
         {
-            return false;
+            return true;
         }
         let term = terminator_instruction(&block.terminator);
-        if term
-            .operands
-            .iter()
-            .any(|op| op.virtual_register == loaded_vreg)
-        {
-            return false;
+        if term.operands.iter().any(|op| op.virtual_register == vreg) {
+            return true;
         }
         for succ in terminator_successors(&block.terminator) {
             if succ.bindings.iter().any(|b| {
                 matches!(
                     b.transport,
                     selected_instructions::SelectedValueTransport::Registers { argument, .. }
-                        if argument == loaded_vreg
+                        if argument == vreg
                 )
             }) {
-                return false;
+                return true;
             }
             for sb in &succ.structural_bindings {
                 let uses_vreg = match sb.transport {
@@ -1271,52 +1240,70 @@ impl<'a> BlockCtx<'a> {
                     | selected_instructions::SelectedStructuralTransport::WholeValue {
                         argument: r,
                         ..
-                    } => r == loaded_vreg,
+                    } => r == vreg,
                     _ => false,
                 };
                 if uses_vreg {
-                    return false;
+                    return true;
                 }
             }
         }
+        false
+    }
 
-        // Only permit CopyI64, Store64(Local), Store(Local), or Store(External) matching a
+    /// Conservatively check whether every downstream use of `loaded_vreg` (within this block)
+    /// consumes `loaded_slice` purely through dead Local stores or promotable External stores,
+    /// meaning the memory load can avoid flushing.
+    pub(super) fn dst_consumed_only_symbolically(
+        &self,
+        rest: &[SelectedInstruction],
+        block: &SelectedBlock,
+        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
+        loaded_vreg: VirtualRegisterId,
+        loaded_slice: &[SymByte],
+    ) -> bool {
+        if self.multi_def_vregs.contains(&loaded_vreg)
+            || self.vreg_escapes_current_block(block, loaded_vreg)
+        {
+            return false;
+        }
+
+        // Only permit CopyI64, dead Store64(Local)/Store(Local), or Store(External) matching a
         // promotable pattern; no chained external reads or arithmetic.
         let mut tracked: HashSet<VirtualRegisterId> = HashSet::new();
         tracked.insert(loaded_vreg);
         let is_low_vec = (loaded_slice.len() == 4 || loaded_slice.len() == 8)
             && match_vec_lanes(loaded_slice, 0).is_some();
-        let is_high_vec = loaded_slice.len() == 8 && match_vec_lanes(loaded_slice, 8).is_some();
-        let is_const = extract_const_pair(loaded_slice).is_some();
 
-        // Check in forward order while also tracking CopyI64 derivatives ONLY if transitive
-        // CopyI64 chains don't leak to terminator (check conservatively: disallow CopyI64 unless
-        // single-use? Actually check every instruction against tracked!).
-        let mut copy_origin_local = HashMap::new();
         for (at, inst) in rest.iter().enumerate() {
+            if is_call_like_inst(&inst.kind)
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            {
+                if rest[(at + 1)..].iter().any(|later| {
+                    later
+                        .operands
+                        .iter()
+                        .any(|op| tracked.contains(&op.virtual_register))
+                }) {
+                    return false;
+                }
+                continue;
+            }
             match &inst.kind {
                 SelectedInstructionKind::CopyI64
                     if inst.operands.len() == 2
                         && tracked.contains(&inst.operands[0].virtual_register) =>
                 {
                     let dst = inst.operands[1].virtual_register;
-                    if self.multi_def_vregs.contains(&dst) {
-                        return false;
-                    }
-                    if !self.dst_only_local_or_promotable_store(
-                        rest,
-                        block,
-                        block_local_ptrs,
-                        dst,
-                        loaded_slice.len(),
-                        is_low_vec,
-                        is_high_vec,
-                        is_const,
-                    ) {
+                    if self.multi_def_vregs.contains(&dst)
+                        || self.vreg_escapes_current_block(block, dst)
+                    {
                         return false;
                     }
                     tracked.insert(dst);
-                    copy_origin_local.insert(dst, true);
                 }
                 SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(s),
@@ -1332,9 +1319,7 @@ impl<'a> BlockCtx<'a> {
                     byte_offset,
                     byte_size,
                 } => {
-                    if inst.operands[0].virtual_register != loaded_vreg
-                        && tracked.contains(&inst.operands[0].virtual_register)
-                    {
+                    if tracked.contains(&inst.operands[0].virtual_register) {
                         return false;
                     }
                     if tracked.contains(&inst.operands[1].virtual_register) {
@@ -1363,22 +1348,12 @@ impl<'a> BlockCtx<'a> {
                                             u32::from(*byte_size),
                                         )
                                 });
-                                if eff_ok
+                                if !(eff_ok
                                     && ((*byte_size == 4 && loaded_slice.len() == 4 && is_low_vec)
                                         || (*byte_size == 8
                                             && loaded_slice.len() == 8
-                                            && is_low_vec))
+                                            && is_low_vec)))
                                 {
-                                    // Will emit PackedStore32 / PackedStore64 directly.
-                                } else if *byte_size == 8 && is_const {
-                                    // Wait: external Store(Const) still uses loaded_vreg unless
-                                    // coalesced with zero partner! Conservatively flush if Const.
-                                    return false;
-                                } else if *byte_size == 8 && is_high_vec {
-                                    // High half cannot be emitted without partner coalescing ->
-                                    // conservatively require flush unless coalesced cleanly.
-                                    return false;
-                                } else {
                                     return false;
                                 }
                             }
@@ -1394,103 +1369,6 @@ impl<'a> BlockCtx<'a> {
                     {
                         return false;
                     }
-                }
-            }
-        }
-        let _ = copy_origin_local;
-        true
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn dst_only_local_or_promotable_store(
-        &self,
-        rest: &[SelectedInstruction],
-        block: &SelectedBlock,
-        block_local_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
-        vreg: VirtualRegisterId,
-        loaded_width: usize,
-        is_low_vec: bool,
-        is_high_vec: bool,
-        is_const: bool,
-    ) -> bool {
-        if self
-            .vreg_use_blocks
-            .get(&vreg)
-            .is_some_and(|blocks| blocks.iter().any(|&b| b != self.current_block_idx))
-        {
-            return false;
-        }
-        let term = terminator_instruction(&block.terminator);
-        if term.operands.iter().any(|op| op.virtual_register == vreg) {
-            return false;
-        }
-        for succ in terminator_successors(&block.terminator) {
-            if succ.bindings.iter().any(|b| {
-                matches!(
-                    b.transport,
-                    selected_instructions::SelectedValueTransport::Registers { argument, .. }
-                        if argument == vreg
-                )
-            }) {
-                return false;
-            }
-        }
-        for (at, inst) in rest.iter().enumerate() {
-            for (pos, op) in inst.operands.iter().enumerate() {
-                if op.virtual_register != vreg || matches!(op.access, RegisterOperandAccess::Def) {
-                    continue;
-                }
-                match &inst.kind {
-                    SelectedInstructionKind::Store64 {
-                        slot: FrameStorageSlotId::Local(s),
-                        ..
-                    } if self.local_slots.contains(s) && pos == 0 => {
-                        if self.slot_read_raw_later(&rest[(at + 1)..], block_local_ptrs, *s) {
-                            return false;
-                        }
-                    }
-                    SelectedInstructionKind::Store {
-                        byte_offset,
-                        byte_size,
-                    } if pos == 1 => {
-                        let ptr = inst.operands[0].virtual_register;
-                        match block_local_ptrs
-                            .get(&ptr)
-                            .copied()
-                            .or_else(|| self.resolve_ptr(ptr))
-                        {
-                            Some(PtrOrigin::Local { slot, .. }) => {
-                                if self.slot_read_raw_later(
-                                    &rest[(at + 1)..],
-                                    block_local_ptrs,
-                                    slot,
-                                ) {
-                                    return false;
-                                }
-                            }
-                            Some(PtrOrigin::External { offset, .. }) => {
-                                let arch = self.environment.physical().model().architecture;
-                                let eff_ok = offset.checked_add(*byte_offset).is_some_and(|eff| {
-                                    external_offset_supported(arch, u64::from(eff))
-                                        && packed_mem_offset_supported(
-                                            arch,
-                                            eff,
-                                            u32::from(*byte_size),
-                                        )
-                                });
-                                let ok = eff_ok
-                                    && ((*byte_size == 4 && loaded_width == 4)
-                                        || (*byte_size == 8 && loaded_width == 8))
-                                    && is_low_vec;
-                                let _ = (is_high_vec, is_const);
-                                if !ok {
-                                    return false;
-                                }
-                            }
-                            None => return false,
-                        }
-                    }
-                    _ => return false,
                 }
             }
         }

@@ -3273,3 +3273,348 @@ fn coalesces_16byte_vector_edge_copy_eliminating_scalar_half_copies_and_keeps_no
         );
     }
 }
+
+#[test]
+fn flushes_pending_vec_write_before_narrow_load_stored_to_packed_loaded_slot() {
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let load8_key = keys.load8.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let load128_key = keys.packed_load_128.unwrap();
+        let store128_key = keys.packed_store_128.unwrap();
+        let mat_i64_key = keys.materialize_i64;
+        let ret_key = keys.return_unit;
+
+        let frame_row = env.constraint(frame_key).unwrap();
+        let load8_row = env.constraint(load8_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let load128_row = env.constraint(load128_key).unwrap();
+        let store128_row = env.constraint(store128_key).unwrap();
+        let mat_i64_row = env.constraint(mat_i64_key).unwrap();
+
+        let gpr_class = frame_row.operands[0].class;
+        let vec_class = store128_row.operands[1].class;
+
+        let op1 = OperationId::new(1).unwrap();
+        let src_slot = LocalStorageSlotId::Structural {
+            operation: op1,
+            place: PlaceId::new(1).unwrap(),
+        };
+        let dst_slot = LocalStorageSlotId::Structural {
+            operation: op1,
+            place: PlaceId::new(2).unwrap(),
+        };
+
+        let in_ptr = VirtualRegisterId(0);
+        let out_ptr = VirtualRegisterId(1);
+        let p_src = VirtualRegisterId(2);
+        let p_dst = VirtualRegisterId(3);
+        let v_in = VirtualRegisterId(4);
+        let b0 = VirtualRegisterId(5);
+        let w1 = VirtualRegisterId(6);
+        let zero = VirtualRegisterId(7);
+        let v_out = VirtualRegisterId(8);
+
+        let vregs = vec![
+            VirtualRegister {
+                id: in_ptr,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: out_ptr,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: p_src,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: p_dst,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_in,
+                scalar_type: packed_vector_scalar_type(),
+                class: vec_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: b0,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(4),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: w1,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(5),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: zero,
+                scalar_type: i64_ty(),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(6),
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: v_out,
+                scalar_type: packed_vector_scalar_type(),
+                class: vec_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(10),
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+        ];
+
+        let mk = |id: u32,
+                  kind: SelectedInstructionKind,
+                  constraint: register_model::RegisterConstraintKey,
+                  row: &RegisterInstructionConstraint,
+                  ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands: make_operands(row, ops),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // Deferred PackedStore128 into `src_slot`, followed by a narrow Load8
+        // stored into `dst_slot` alongside zeroed padding bytes, then a
+        // PackedLoad128 from `dst_slot`. Because `dst_slot` holds mixed
+        // VecLaneByte + Const(0) bytes, `resolve_packed_local_slice` falls back
+        // to a raw memory load of `dst_slot`; `src_slot` must therefore be
+        // flushed before `Load8` so `b0` never reads uninitialized stack memory.
+        let insts = vec![
+            mk(
+                0,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(src_slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[p_src],
+            ),
+            mk(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(dst_slot),
+                    byte_offset: 0,
+                },
+                frame_key,
+                frame_row,
+                &[p_dst],
+            ),
+            mk(
+                2,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[in_ptr, v_in],
+            ),
+            mk(
+                3,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[p_src, v_in],
+            ),
+            mk(
+                4,
+                SelectedInstructionKind::Load8 { byte_offset: 0 },
+                load8_key,
+                load8_row,
+                &[p_src, b0],
+            ),
+            mk(
+                5,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                load64_key,
+                load64_row,
+                &[p_src, w1],
+            ),
+            mk(
+                6,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                mat_i64_key,
+                mat_i64_row,
+                &[zero],
+            ),
+            mk(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[p_dst, zero],
+            ),
+            mk(
+                8,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 1,
+                },
+                store_key,
+                store_row,
+                &[p_dst, b0],
+            ),
+            mk(
+                9,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                store_key,
+                store_row,
+                &[p_dst, w1],
+            ),
+            mk(
+                10,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                load128_key,
+                load128_row,
+                &[p_dst, v_out],
+            ),
+            mk(
+                11,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[out_ptr, v_out],
+            ),
+        ];
+
+        let mut func = base_function(
+            vec![
+                SelectedLocalStorageSlot {
+                    id: src_slot,
+                    byte_size: 16,
+                    alignment: 16,
+                },
+                SelectedLocalStorageSlot {
+                    id: dst_slot,
+                    byte_size: 16,
+                    alignment: 16,
+                },
+            ],
+            vregs,
+            insts,
+            SelectedInstructionId(12),
+            ret_key,
+        );
+
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let out_insts = &func.blocks[0].instructions;
+        let src_ptrs: HashSet<VirtualRegisterId> = out_insts
+            .iter()
+            .filter_map(|i| match i.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } if s == src_slot => Some(i.operands[0].virtual_register),
+                _ => None,
+            })
+            .collect();
+        let flush_idx = out_insts
+            .iter()
+            .position(|i| match i.kind {
+                SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } => s == src_slot,
+                SelectedInstructionKind::PackedStore128 { .. } => {
+                    src_ptrs.contains(&i.operands[0].virtual_register)
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "target {target:?}: expected pending PackedStore128 to src_slot to be flushed before Load8: {out_insts:?}"
+                )
+            });
+        let load8_idx = out_insts
+            .iter()
+            .position(|i| match i.kind {
+                SelectedInstructionKind::Load8Frame {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } => s == src_slot,
+                SelectedInstructionKind::Load8 { .. } => {
+                    src_ptrs.contains(&i.operands[0].virtual_register)
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| {
+                panic!("target {target:?}: expected Load8 from src_slot: {out_insts:?}")
+            });
+        assert!(
+            flush_idx < load8_idx,
+            "target {target:?}: flush of src_slot (idx {flush_idx}) must precede Load8 (idx {load8_idx}): {out_insts:?}"
+        );
+    }
+}
