@@ -105,6 +105,7 @@ enum SimpleForm {
     CmpReg,
     Rri12(u32, IntegerValue),
     Rrr(u32),
+    Rrrr(u32),
     Rem(u32),
 }
 
@@ -120,6 +121,7 @@ impl SimpleForm {
             | Self::CmpReg
             | Self::Rri12(_, _) => 2,
             Self::Rrr(_) | Self::Rem(_) | Self::Csel(_) => 3,
+            Self::Rrrr(_) => 4,
         }
     }
 
@@ -134,6 +136,7 @@ impl SimpleForm {
             Self::Cmp0 | Self::CmpImm(_) => (vec![0], vec![], true, false),
             Self::CmpReg => (vec![0, 1], vec![], true, false),
             Self::Rrr(_) | Self::Rem(_) => (vec![0, 1], vec![2], false, false),
+            Self::Rrrr(_) => (vec![0, 1, 2], vec![3], false, false),
         }
     }
 
@@ -160,6 +163,12 @@ impl SimpleForm {
             Self::CmpReg => w.push(enc::cmp_reg(r[0], r[1])),
             Self::Rri12(op, imm) => w.push(enc::rri12(op, r[1], r[0], u12(imm)?)),
             Self::Rrr(op) => w.push(enc::rrr(op, r[2], r[0], r[1])),
+            Self::Rrrr(op) => w.push(
+                op | (u32::from(r[1]) << 16)
+                    | (u32::from(r[2]) << 10)
+                    | (u32::from(r[0]) << 5)
+                    | u32::from(r[3]),
+            ),
             Self::Rem(div_op) => {
                 if r[2] == r[0] || r[2] == r[1] {
                     return Err(Error::EncodedFormMismatch);
@@ -249,6 +258,7 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::ExactSubtractI64 { .. } => (Fam::ExactSubtractI64, S::Rrr(0xcb00_0000)),
         Kind::WrappingMultiplyI64 => (Fam::WrappingMultiplyI64, S::Rrr(0x9b00_7c00)),
         Kind::ExactMultiplyI64 { .. } => (Fam::ExactMultiplyI64, S::Rrr(0x9b00_7c00)),
+        Kind::MultiplyAddI64 => (Fam::MultiplyAddI64, S::Rrrr(0x9b00_0000)),
         Kind::BitwiseAndI64 => (Fam::BitwiseAndI64, S::Rrr(0x8a00_0000)),
         Kind::BitwiseOrI64 => (Fam::BitwiseOrI64, S::Rrr(0xaa00_0000)),
         Kind::BitwiseXorI64 => (Fam::BitwiseXorI64, S::Rrr(0xca00_0000)),

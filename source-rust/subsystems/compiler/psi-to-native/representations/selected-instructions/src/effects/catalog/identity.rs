@@ -688,6 +688,7 @@ macro_rules! effect_tag_arms {
             $enum::AddressOffset => 25,
             $enum::ByteViewAddress => 22,
             $enum::AddShiftedLeftI64 => 565,
+            $enum::MultiplyAddI64 => 585,
             $enum::Load8Indexed => 21,
             $enum::Load16Indexed => 270,
             $enum::Load32Indexed => 271,

@@ -268,6 +268,9 @@ pub(crate) fn execute_with_frame(
                 2,
                 value(0).wrapping_add(value(1).wrapping_shl(u32::from(shift))),
             ),
+            SelectedInstructionKind::MultiplyAddI64 => {
+                (3, value(2).wrapping_add(value(0).wrapping_mul(value(1))))
+            }
             SelectedInstructionKind::Store {
                 byte_offset,
                 byte_size,

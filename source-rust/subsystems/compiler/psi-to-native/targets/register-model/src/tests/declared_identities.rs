@@ -361,6 +361,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         store32_frame: None,
         packed_load_128_frame: None,
         packed_store_128_frame: None,
+        multiply_add_i64: None,
         vzeroupper: None,
         packed_load_256: None,
         packed_store_256: None,

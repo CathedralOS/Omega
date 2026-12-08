@@ -399,6 +399,11 @@ impl<'a> Expressions<'a> {
             ),
             Kind::WrappingSubtractI64 => self.binary(row, Binary::Subtract)?,
             Kind::WrappingMultiplyI64 => self.binary(row, Binary::Multiply)?,
+            Kind::MultiplyAddI64 => Expr::binary(
+                Binary::Add,
+                self.input(row, 2)?,
+                Expr::binary(Binary::Multiply, self.input(row, 0)?, self.input(row, 1)?),
+            ),
             Kind::BitwiseAndI64 => self.binary(row, Binary::And)?,
             Kind::BitwiseAndI64Mask { width } if (1..=63).contains(width) => Expr::binary(
                 Binary::And,

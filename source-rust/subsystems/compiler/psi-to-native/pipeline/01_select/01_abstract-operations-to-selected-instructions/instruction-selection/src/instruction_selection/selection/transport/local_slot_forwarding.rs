@@ -343,6 +343,24 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
                         param_edges.push((src, dst));
                     }
                 }
+                SelectedInstructionKind::MultiplyAddI64
+                    if inst.operands.len() == 4
+                        && inst.operands[2].access == RegisterOperandAccess::Use
+                        && inst.operands[3].access == RegisterOperandAccess::Def
+                        && inst.operands[2].fixed_view.is_none()
+                        && inst.operands[3].fixed_view.is_none()
+                        && inst.operands[2].tied_to.is_none()
+                        && inst.operands[3].tied_to.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    let src = inst.operands[2].virtual_register;
+                    let dst = inst.operands[3].virtual_register;
+                    if usage.is_ssa_value(dst) {
+                        param_edges.push((src, dst));
+                    }
+                }
                 _ => {}
             }
         }

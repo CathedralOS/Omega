@@ -303,6 +303,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             store32_frame: Some(crate::AARCH64_STORE32_FRAME),
             packed_load_128_frame: Some(crate::AARCH64_PACKED_LOAD_128_FRAME),
             packed_store_128_frame: Some(crate::AARCH64_PACKED_STORE_128_FRAME),
+            multiply_add_i64: Some(crate::AARCH64_MULTIPLY_ADD_I64),
             vzeroupper: None,
             packed_load_256: None,
             packed_store_256: None,
