@@ -1830,7 +1830,7 @@ public machine plan_regalloc(
         transition {
             coal_r != REG_NONE -> assign_coalesced(v, coal_r, plan),
             is_fp -> alloc_fp_val(ir, arch, v, start, end_i, xcall, pf_mask, af, af_c, plan),
-            _ -> alloc_gpr_val(arch, v, start, end_i, xcall, pg_mask, ag, ag_c, plan)
+            _ -> alloc_gpr_val(ir, arch, v, start, end_i, xcall, pg_mask, ag, ag_c, plan)
         }
     }
     machine try_coalesce_read(ir: @|fir|::FlatIR, arch: u8, def_i: u64, is_fp: bool, xcall: bool, plan: @RegAllocPlan) -> u8 terminates? {
@@ -1899,7 +1899,44 @@ public machine plan_regalloc(
         mask
     }
 
+    // x86-64 two-address GPR preference: reuse expiring arg0 (or commutative arg1) register
+    // when free and call-safe, eliminating `mov rd, r0` copies before ALU ops.
+    machine pref_gpr_reg(ir: @|fir|::FlatIR, arch: u8, start: u16, xcall: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+        let si: u64 = start as u64;
+        transition arch != ARCH_A64 && si > 0 && si < 1024 {
+            true -> chk_pg(ir.insts[si], arch, xcall, busy, plan),
+            _ -> REG_NONE
+        }
+        machine chk_pg(ins: |fir|::Inst, arch: u8, xcall: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+            let op: u8 = ins.op;
+            let is_2addr: bool = op == 4 || op == 5 || op == 19 || op == 22 || op == 23
+                || op == 26 || op == 27 || op == 33 || op == 34 || op == 41;
+            let is_comm: bool = op == 4 || op == 19 || op == 22 || op == 23 || op == 33 || op == 41;
+            let r0: u8 = match is_2addr { true -> try_v_gpr(ins.arg0, arch, xcall, busy, plan), _ -> REG_NONE };
+            transition {
+                r0 != REG_NONE -> r0,
+                is_comm -> try_v_gpr(ins.arg1, arch, xcall, busy, plan),
+                _ -> REG_NONE
+            }
+        }
+        machine try_v_gpr(vid: u64, arch: u8, xcall: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+            transition vid > 0 && vid < 1024 {
+                true -> chk_vg(vid, arch, xcall, busy, plan),
+                _ -> REG_NONE
+            }
+        }
+        machine chk_vg(vid: u64, arch: u8, xcall: bool, busy: u32, plan: @RegAllocPlan) -> u8
+        requires vid < 1024 terminates? {
+            let r: u8 = plan.val_reg[vid];
+            let ok: bool = r != REG_NONE
+                && (plan.val_flags[vid] & VF_FLOAT) == 0
+                && (busy & bit_u32(r)) == 0
+                && (!xcall || is_callee_saved(arch, r));
+            match ok { true -> r, _ -> REG_NONE }
+        }
+    }
     machine alloc_gpr_val(
+        ir: @|fir|::FlatIR,
         arch: u8,
         v: u64,
         start: u16,
@@ -1913,7 +1950,8 @@ public machine plan_regalloc(
     requires v < 1024 terminates? {
         let active_m: u32 = expire_gpr(start, ag, ag_c, plan);
         let busy: u32 = active_m | pg_mask | plan.clobber_mask;
-        let r: u8 = pick_free_gpr(arch, xcall, busy);
+        let pref: u8 = pref_gpr_reg(ir, arch, start, xcall, busy, plan);
+        let r: u8 = match pref != REG_NONE { true -> pref, _ -> pick_free_gpr(arch, xcall, busy) };
         transition {
             r != REG_NONE -> assign_gpr_v(arch, v, r, ag, ag_c, plan),
             _ -> spill_furthest_gpr(arch, v, end_i, xcall, ag, ag_c, plan)
@@ -2011,6 +2049,64 @@ public machine plan_regalloc(
         $af_c = w;
         mask
     }
+    // FP/NEON register preference:
+    // - AArch64: coalesce expiring accumulator of `OP_FFMA` (94) and NEON `vfmaddps`/`vfmaddpd`/`mla.4s`/`bsl` (105)
+    //   into `vd`, eliminating `fmov` / `mov v.16b` accumulator copies.
+    // - x86-64: coalesce expiring `arg0` (or commutative `arg1`) of two-address FP (`89..92`) and SIMD (`101..103`) ops.
+    machine pref_fp_reg(ir: @|fir|::FlatIR, arch: u8, start: u16, want_cs: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+        let si: u64 = start as u64;
+        transition si > 0 && si < 1024 {
+            true -> chk_pf(ir.insts[si], arch, want_cs, busy, plan),
+            _ -> REG_NONE
+        }
+        machine chk_pf(ins: |fir|::Inst, arch: u8, want_cs: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+            let op: u8 = ins.op;
+            let pk: u64 = ins.imm & 255;
+            transition arch == ARCH_A64 {
+                true -> match {
+                    op == 94 -> try_v_fp(ins.imm, arch, want_cs, busy, plan), // OP_FFMA accumulator
+                    op == 105 && (pk == 40 || pk == 54 || pk == 122) -> try_v_fp(ins.imm >> 8, arch, want_cs, busy, plan), // fmla / mla.4s accumulator
+                    op == 105 && (pk == 53 || pk == 139) -> try_bsl_fp(ins, arch, want_cs, busy, plan), // bsl/bif/bit
+                    _ -> REG_NONE
+                },
+                _ -> match {
+                    (op >= 89 && op <= 92) || op == 101 || op == 102 || op == 103 -> try_x64_fp(ins, arch, want_cs, busy, plan),
+                    _ -> REG_NONE
+                }
+            }
+        }
+        machine try_bsl_fp(ins: |fir|::Inst, arch: u8, want_cs: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+            let r0: u8 = try_v_fp(ins.arg0, arch, want_cs, busy, plan);
+            let r1: u8 = match r0 != REG_NONE { true -> r0, _ -> try_v_fp(ins.arg1, arch, want_cs, busy, plan) };
+            match r1 != REG_NONE { true -> r1, _ -> try_v_fp(ins.imm >> 8, arch, want_cs, busy, plan) }
+        }
+        machine try_x64_fp(ins: |fir|::Inst, arch: u8, want_cs: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+            let r0: u8 = try_v_fp(ins.arg0, arch, want_cs, busy, plan);
+            let is_comm: bool = ins.op == 89 || ins.op == 91
+                || (ins.op == 101 && (ins.imm == 0 || ins.imm == 2 || ins.imm == 4 || ins.imm == 6 || ins.imm == 8));
+            transition {
+                r0 != REG_NONE -> r0,
+                is_comm -> try_v_fp(ins.arg1, arch, want_cs, busy, plan),
+                _ -> REG_NONE
+            }
+        }
+        machine try_v_fp(vid: u64, arch: u8, want_cs: bool, busy: u32, plan: @RegAllocPlan) -> u8 terminates? {
+            transition vid > 0 && vid < 1024 {
+                true -> chk_vf(vid, arch, want_cs, busy, plan),
+                _ -> REG_NONE
+            }
+        }
+        machine chk_vf(vid: u64, arch: u8, want_cs: bool, busy: u32, plan: @RegAllocPlan) -> u8
+        requires vid < 1024 terminates? {
+            let r: u8 = plan.val_reg[vid];
+            let cs_match: bool = is_fp_callee_saved(arch, r) == want_cs;
+            let ok: bool = r != REG_NONE
+                && (plan.val_flags[vid] & VF_FLOAT) != 0
+                && (busy & bit_u32(r)) == 0
+                && cs_match;
+            match ok { true -> r, _ -> REG_NONE }
+        }
+    }
     machine alloc_fp_val(
         ir: @|fir|::FlatIR,
         arch: u8,
@@ -2028,15 +2124,16 @@ public machine plan_regalloc(
         let is_scalar_fp: bool = is_scalar_float_type(ir.vals[v].type_id);
         transition {
             (plan.clobber_mask & 2147483648u32) != 0 -> mark_val_spill(plan),
-            xcall && arch == ARCH_A64 && is_scalar_fp -> try_alloc_fp_cs(arch, v, start, pf_mask, af, af_c, plan),
+            xcall && arch == ARCH_A64 && is_scalar_fp -> try_alloc_fp_cs(ir, arch, v, start, pf_mask, af, af_c, plan),
             xcall -> mark_val_spill(plan),
-            _ -> try_alloc_fp(arch, v, start, pf_mask, af, af_c, plan)
+            _ -> try_alloc_fp(ir, arch, v, start, pf_mask, af, af_c, plan)
         }
     }
-    machine try_alloc_fp_cs(arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
+    machine try_alloc_fp_cs(ir: @|fir|::FlatIR, arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
     requires v < 1024 terminates? {
         let busy: u32 = expire_fp(start, af, af_c, plan) | pf_mask;
-        let r: u8 = scan_fp_cs(arch, 0, busy);
+        let pref: u8 = pref_fp_reg(ir, arch, start, true, busy, plan);
+        let r: u8 = match pref != REG_NONE { true -> pref, _ -> scan_fp_cs(arch, 0, busy) };
         transition r != REG_NONE {
             true -> assign_fp_cs_v(arch, v, r, af, af_c, plan),
             _ -> mark_val_spill(plan)
@@ -2061,10 +2158,11 @@ public machine plan_regalloc(
         record_fp_cs(arch, r, plan);
         assign_fp_v(v, r, af, af_c, plan)
     }
-    machine try_alloc_fp(arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
+    machine try_alloc_fp(ir: @|fir|::FlatIR, arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 24], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
     requires v < 1024 terminates? {
         let busy: u32 = expire_fp(start, af, af_c, plan) | pf_mask;
-        let r: u8 = scan_fp(arch, 0, busy);
+        let pref: u8 = pref_fp_reg(ir, arch, start, false, busy, plan);
+        let r: u8 = match pref != REG_NONE { true -> pref, _ -> scan_fp(arch, 0, busy) };
         transition r != REG_NONE {
             true -> assign_fp_v(v, r, af, af_c, plan),
             _ -> mark_val_spill(plan)
