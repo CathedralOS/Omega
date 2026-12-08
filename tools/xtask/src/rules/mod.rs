@@ -18,7 +18,7 @@ mod ratchets;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,11 +34,15 @@ use self::commit_metadata::{
     gate_violations, lanes, proof_violations, provenance_violations, spec_violations,
     subject_violations,
 };
-use self::diff_hygiene::{diff_hygiene_violations, measurement_violations};
+pub(crate) use self::diff_hygiene::strip_line_comments_and_strings;
+use self::diff_hygiene::{
+    diff_anticheat_violations, diff_hygiene_violations, measurement_violations,
+};
 use self::ratchets::{
     RATCHET_SPECS, checking_interior_state_violations, compute_ratchet_counts, format_ratchet_file,
-    ratchet_violations, read_baseline, semantic_id_names,
+    ratchet_baseline_increase_violations, ratchet_violations, read_baseline, semantic_id_names,
 };
+pub(crate) use self::ratchets::{is_product_rel_path, test_module_line_ranges};
 
 const COMPILER_GUIDE: &str = "source-rust/subsystems/compiler/README.md";
 
@@ -48,7 +52,7 @@ pub(super) fn show_git_file(root: &Path, rev: &str, path: &str) -> Result<String
     git(root, &["show", &format!("{rev}:{path}")])
 }
 
-pub(super) fn pr_diff_base(root: &Path, requested: Option<&str>) -> Result<String, String> {
+pub(crate) fn pr_diff_base(root: &Path, requested: Option<&str>) -> Result<String, String> {
     // Every diff rule must inspect the topic's changes, not undo work that
     // arrived on its target after the fork. Resolve once so concurrent fetches
     // cannot make the diff checks use different bases.
@@ -78,6 +82,36 @@ fn changed_paths(root: &Path, base: &str) -> Result<Vec<(char, String)>, String>
         changes.push((status, path.to_owned()));
     }
     Ok(changes)
+}
+
+/// Map `new_path -> old_path` for files renamed between `base` and `HEAD`.
+pub(super) fn renamed_paths(root: &Path, base: &str) -> Result<BTreeMap<String, String>, String> {
+    let diff = git(root, &["diff", "--name-status", "-M", base, "HEAD"])?;
+    let mut renames = BTreeMap::new();
+    for line in diff.lines() {
+        let mut fields = line.split('\t');
+        let Some(status) = fields.next() else {
+            continue;
+        };
+        if status.starts_with('R')
+            && let (Some(old_path), Some(new_path)) = (fields.next(), fields.next())
+        {
+            renames.insert(new_path.to_owned(), old_path.to_owned());
+        }
+    }
+    Ok(renames)
+}
+
+pub(crate) fn rust_unified_diff(root: &Path, base: &str) -> Result<String, String> {
+    git(
+        root,
+        &["diff", "-U0", "--no-color", base, "HEAD", "--", "*.rs"],
+    )
+}
+
+pub(crate) fn scan_rust_anticheat(root: &Path, base: &str) -> Result<Vec<String>, String> {
+    let unified = rust_unified_diff(root, base)?;
+    Ok(diff_anticheat_violations(Some(root), &unified))
 }
 
 pub(super) fn is_ident_byte(b: u8) -> bool {
@@ -247,8 +281,43 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     })?;
 
     let changes = changed_paths(&root, &base_rev).map_err(report_error)?;
+    let renames = renamed_paths(&root, &base_rev).map_err(report_error)?;
+    let changed_set: BTreeSet<&str> = changes.iter().map(|(_, p)| p.as_str()).collect();
+    for spec in RATCHET_SPECS {
+        if changed_set.contains(spec.baseline)
+            && let Ok(base_text) = show_git_file(&root, &base_rev, spec.baseline)
+        {
+            let head_text = read_rule_file(&root, spec.baseline)?;
+            violations.extend(ratchet_baseline_increase_violations(
+                spec,
+                &read_baseline(&base_text),
+                &read_baseline(&head_text),
+                &renames,
+            ));
+        }
+    }
+    if changed_set.contains(DANGLING_BASELINE)
+        && let Ok(base_text) = show_git_file(&root, &base_rev, DANGLING_BASELINE)
+    {
+        let base_entries = read_dangling_baseline(&base_text);
+        let head_entries = read_dangling_baseline(&dangling_baseline_text);
+        for (path, task) in &head_entries {
+            let existed = base_entries.contains(&(path.clone(), task.clone()))
+                || renames
+                    .get(path)
+                    .is_some_and(|old| base_entries.contains(&(old.clone(), task.clone())));
+            if !existed {
+                violations.push(format!(
+                    "{DANGLING_BASELINE}: added dangling task citation `{path} {task}` relative to base; entries may only be removed"
+                ));
+            }
+        }
+    }
+
     violations.extend(diff_hygiene_violations(&changes));
     violations.extend(measurement_violations(&root, &changes));
+    let rust_diff = rust_unified_diff(&root, &base_rev).map_err(report_error)?;
+    violations.extend(diff_anticheat_violations(Some(&root), &rust_diff));
 
     let head_tasks = fs::read_to_string(root.join(TASKS_BOARD))
         .or_else(|_| show_git_file(&root, "HEAD", TASKS_BOARD))

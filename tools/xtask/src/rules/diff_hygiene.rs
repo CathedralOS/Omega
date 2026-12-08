@@ -1,8 +1,10 @@
 //! Diff hygiene checks (retired corpus, frozen facts set, Python/swarm limits, measurements).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
+use super::ratchets::{is_product_rel_path, test_module_line_ranges};
 use super::show_git_file;
 
 /// The fixture corpus that was deleted from the repository; see tests/README.md.
@@ -66,6 +68,212 @@ pub(super) fn measurement_violations(root: &Path, changes: &[(char, String)]) ->
                     violations.push(format!(
                         "{path}: {lines} lines; a measurement summary is at most {MEASUREMENT_LINE_LIMIT}. Keep the numbers that decide something and link the raw data by a pinned commit"
                     ));
+                }
+            }
+        }
+    }
+    violations
+}
+
+/// Strip Rust line comments (`//...`) and string literals (`"..."`, `r#"..."#`)
+/// so attribute checks only trigger on real Rust syntax, never test fixture strings.
+pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Line comment outside string.
+        if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            break;
+        }
+        // Raw string literal: `r"..."`, `r#"..."#`, `br#"..."#`.
+        if bytes[i] == b'r'
+            && (i == 0
+                || bytes[i - 1] == b'b'
+                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            let mut j = i + 1;
+            let mut hashes = 0usize;
+            while j < bytes.len() && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                j += 1;
+                while j < bytes.len() {
+                    if bytes[j] == b'"' {
+                        let mut k = j + 1;
+                        let mut matched = 0usize;
+                        while matched < hashes && k < bytes.len() && bytes[k] == b'#' {
+                            matched += 1;
+                            k += 1;
+                        }
+                        if matched == hashes {
+                            j = k;
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                out.push(' ');
+                i = j;
+                continue;
+            }
+        }
+        // Regular string literal `"..."`.
+        if bytes[i] == b'"' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
+/// Extract normalized attribute payloads (`#[...]` / `#![...]`) from one cleaned line.
+fn rust_attributes_on_line(clean_line: &str) -> Vec<String> {
+    let bytes = clean_line.as_bytes();
+    let mut attrs = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let body_start = if bytes[i..].starts_with(b"#![") {
+            Some(i + 3)
+        } else if bytes[i..].starts_with(b"#[") {
+            Some(i + 2)
+        } else {
+            None
+        };
+        if let Some(start) = body_start {
+            let mut depth = 1i32;
+            let mut pos = start;
+            while depth > 0 && pos < bytes.len() {
+                match bytes[pos] {
+                    b'[' => depth += 1,
+                    b']' => depth -= 1,
+                    _ => {}
+                }
+                pos += 1;
+            }
+            if depth == 0 {
+                let inner: String = clean_line[start..pos - 1]
+                    .chars()
+                    .filter(|c| !c.is_ascii_whitespace())
+                    .collect();
+                attrs.push(inner);
+                i = pos;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    attrs
+}
+
+fn parse_hunk_new_start(header: &str) -> Option<usize> {
+    let plus = header.find('+')?;
+    let rest = &header[plus + 1..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// Scan newly added (`+`) lines of a unified Rust diff for test/lint weakening:
+/// - `#[ignore]` / `#[ignore = ...]` anywhere
+/// - `#[allow(warnings)]` / `#![allow(warnings)]` anywhere
+/// - `#[allow(clippy::all)]` / `#![allow(clippy::all)]` anywhere
+/// - `#[allow(dead_code)]` / `#![allow(dead_code)]` in production Rust outside `#[cfg(test)]`
+pub(super) fn diff_anticheat_violations(root: Option<&Path>, unified_diff: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut current_file: Option<String> = None;
+    let mut current_line: usize = 0;
+    let mut test_ranges_cache: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+
+    for raw in unified_diff.lines() {
+        if let Some(path) = raw.strip_prefix("+++ b/") {
+            current_file = Some(path.to_owned());
+            continue;
+        }
+        if raw.starts_with("+++ ") || raw.starts_with("--- ") {
+            continue;
+        }
+        if raw.starts_with("@@ ") {
+            if let Some(start) = parse_hunk_new_start(raw) {
+                current_line = start;
+            }
+            continue;
+        }
+        let Some(added) = raw.strip_prefix('+') else {
+            if raw.starts_with(' ') {
+                current_line += 1;
+            }
+            continue;
+        };
+        let line_no = current_line;
+        current_line += 1;
+
+        let Some(file) = current_file.as_deref() else {
+            continue;
+        };
+        if !file.ends_with(".rs") {
+            continue;
+        }
+
+        let clean = strip_line_comments_and_strings(added);
+        for attr in rust_attributes_on_line(&clean) {
+            if attr == "ignore" || attr.starts_with("ignore=") {
+                violations.push(format!(
+                    "{file}:{line_no}: newly added `#[ignore]` skips a test; fix or delete the test instead of ignoring it"
+                ));
+                continue;
+            }
+            let Some(allow_args) = attr
+                .strip_prefix("allow(")
+                .and_then(|s| s.strip_suffix(')'))
+            else {
+                continue;
+            };
+            for item in allow_args.split(',') {
+                match item {
+                    "warnings" => violations.push(format!(
+                        "{file}:{line_no}: newly added `allow(warnings)` hides compiler warnings; fix the underlying warning"
+                    )),
+                    "clippy::all" => violations.push(format!(
+                        "{file}:{line_no}: newly added `allow(clippy::all)` silences all lint checks; fix the lint or narrow it"
+                    )),
+                    "dead_code" if is_product_rel_path(file) => {
+                        let in_test_mod = if let Some(repo) = root {
+                            let ranges = test_ranges_cache
+                                .entry(file.to_owned())
+                                .or_insert_with(|| {
+                                    fs::read_to_string(repo.join(file))
+                                        .map(|text| test_module_line_ranges(&text))
+                                        .unwrap_or_default()
+                                });
+                            ranges
+                                .iter()
+                                .any(|&(lo, hi)| line_no >= lo && line_no <= hi)
+                        } else {
+                            false
+                        };
+                        if !in_test_mod {
+                            violations.push(format!(
+                                "{file}:{line_no}: newly added `allow(dead_code)` in production code; delete unused code instead of silencing the warning"
+                            ));
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

@@ -670,3 +670,108 @@ public machine demo(x: @[u8]) -> u64 requires x.length > 0 terminates? {
     let missing = bootstrap_subset_violations(&empty.root);
     assert_eq!(missing.len(), SELF_HOST_SUBSET_ROOTS.len());
 }
+
+#[test]
+fn ratchet_monotonicity_blocks_increases_and_allows_renames_and_decreases() {
+    use super::ratchets::ratchet_baseline_increase_violations;
+    use std::collections::BTreeMap;
+
+    let spec = &RATCHET_SPECS[2]; // dense_id_maps (Exact)
+    let base = BTreeMap::from([
+        ("source-rust/a.rs".to_owned(), 3),
+        ("source-rust/b.rs".to_owned(), 2),
+    ]);
+    let renames = BTreeMap::from([(
+        "source-rust/a_moved.rs".to_owned(),
+        "source-rust/a.rs".to_owned(),
+    )]);
+
+    // Rename preserving or lowering the ceiling is allowed.
+    let ok_head = BTreeMap::from([
+        ("source-rust/a_moved.rs".to_owned(), 3),
+        ("source-rust/b.rs".to_owned(), 1),
+    ]);
+    assert!(
+        ratchet_baseline_increase_violations(spec, &base, &ok_head, &renames).is_empty(),
+        "rename + decrease must be allowed"
+    );
+
+    // Increasing an existing file's ceiling or adding a brand-new file fails.
+    let bad_head = BTreeMap::from([
+        ("source-rust/a_moved.rs".to_owned(), 4),
+        ("source-rust/new.rs".to_owned(), 1),
+    ]);
+    let violations = ratchet_baseline_increase_violations(spec, &base, &bad_head, &renames);
+    assert_eq!(violations.len(), 2, "{violations:?}");
+    assert!(violations[0].contains("a_moved.rs") && violations[0].contains("from 3 to 4"));
+    assert!(violations[1].contains("new.rs") && violations[1].contains("from 0 to 1"));
+}
+
+#[test]
+fn anticheat_diff_scan_flags_ignore_allow_warnings_and_prod_dead_code() {
+    use super::diff_hygiene::diff_anticheat_violations;
+
+    let repo = ScratchRepository::new();
+    let prod_path = repo.root.join("source-rust/prod.rs");
+    fs::create_dir_all(prod_path.parent().unwrap()).unwrap();
+    fs::write(
+        &prod_path,
+        concat!(
+            "#[allow(dead_code)]\n",
+            "fn unused_prod() {}\n",
+            "#[cfg(test)]\n",
+            "mod tests {\n",
+            "    #[allow(dead_code)]\n",
+            "    fn helper() {}\n",
+            "}\n",
+        ),
+    )
+    .unwrap();
+
+    let diff = concat!(
+        "diff --git a/source-rust/prod.rs b/source-rust/prod.rs\n",
+        "--- a/source-rust/prod.rs\n",
+        "+++ b/source-rust/prod.rs\n",
+        "@@ -0,0 +1,7 @@\n",
+        "+#[allow(dead_code)]\n",
+        "+fn unused_prod() {}\n",
+        "+#[cfg(test)]\n",
+        "+mod tests {\n",
+        "+    #[allow(dead_code)]\n",
+        "+    fn helper() {}\n",
+        "+}\n",
+        "diff --git a/source-rust/tests/suite.rs b/source-rust/tests/suite.rs\n",
+        "--- a/source-rust/tests/suite.rs\n",
+        "+++ b/source-rust/tests/suite.rs\n",
+        "@@ -10,0 +11,6 @@\n",
+        "+#[ignore]\n",
+        "+#[allow(warnings)]\n",
+        "+#![allow(clippy::all)]\n",
+        "+#[allow(dead_code)]\n",
+        "+// #[ignore] in a comment must not trigger\n",
+        "+let s = \"#[ignore] #[allow(warnings)]\";\n",
+    );
+
+    let violations = diff_anticheat_violations(Some(&repo.root), diff);
+    assert_eq!(violations.len(), 4, "{violations:?}");
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("source-rust/prod.rs:1") && v.contains("dead_code"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("source-rust/tests/suite.rs:11") && v.contains("ignore"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("source-rust/tests/suite.rs:12") && v.contains("warnings"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.contains("source-rust/tests/suite.rs:13") && v.contains("clippy::all"))
+    );
+}

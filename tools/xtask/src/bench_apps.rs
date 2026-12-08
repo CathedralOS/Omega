@@ -111,7 +111,10 @@ pub(super) fn parse_apps_manifest(raw: &str) -> Result<Vec<AppEntry>, String> {
         let name = req_str("name")?;
         let summary = req_str("summary")?;
         let manifest = req_str("manifest")?;
-        let private = item.get("private").and_then(Value::as_bool).unwrap_or(false);
+        let private = item
+            .get("private")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let posix_only = item
             .get("posix_only")
             .and_then(Value::as_bool)
@@ -214,7 +217,10 @@ pub(super) fn run_apps(root: &Path, opts: &AppsRunOptions<'_>) -> Result<PathBuf
     let mut failures = Vec::new();
     for entry in selected {
         if entry.posix_only && cfg!(windows) {
-            println!("  [SKIP] {} — POSIX-only manifest on Windows host", entry.id);
+            println!(
+                "  [SKIP] {} — POSIX-only manifest on Windows host",
+                entry.id
+            );
             continue;
         }
         let app_root = match resolve_app_root(root, entry, opts.app_dirs, opts.use_local_head)? {
@@ -648,7 +654,10 @@ fn aggregate_stage_medians(
             .filter_map(|(stages, _)| stages.get(idx).map(|s| s.elapsed_us))
             .collect();
         us_vals.sort_unstable();
-        let med_us = us_vals.get(us_vals.len() / 2).copied().unwrap_or(base.elapsed_us);
+        let med_us = us_vals
+            .get(us_vals.len() / 2)
+            .copied()
+            .unwrap_or(base.elapsed_us);
         let mut sample = base.clone();
         sample.elapsed_us = med_us;
         out.push(sample);
