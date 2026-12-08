@@ -209,73 +209,7 @@ fn table_selectors(dst: u8, indices: u8) -> [Insn; 6] {
 }
 
 fn fast_shuffle_mem(pattern: Fast) -> Vec<Insn> {
-    let (d, s) = (0, 1);
-    match pattern {
-        Fast::InterleaveLowWords => vec![Insn::UnpackLowWords {
-            destination_xmm: d,
-            source_xmm: s,
-        }],
-        Fast::InterleaveHighWords => vec![Insn::UnpackHighWords {
-            destination_xmm: d,
-            source_xmm: s,
-        }],
-        Fast::InterleaveLowDoublewords => vec![Insn::UnpackLowDoublewords {
-            destination_xmm: d,
-            source_xmm: s,
-        }],
-        Fast::InterleaveHighDoublewords => vec![Insn::UnpackHighDoublewords {
-            destination_xmm: d,
-            source_xmm: s,
-        }],
-        Fast::InterleaveLowQuadwords => vec![Insn::UnpackLowQuadwords {
-            destination_xmm: d,
-            source_xmm: s,
-        }],
-        Fast::InterleaveHighQuadwords => vec![Insn::UnpackHighQuadwords {
-            destination_xmm: d,
-            source_xmm: s,
-        }],
-        Fast::LowPairDuplicateLow => vec![
-            Insn::UnpackLowDoublewords {
-                destination_xmm: d,
-                source_xmm: s,
-            },
-            Insn::UnpackLowQuadwords {
-                destination_xmm: d,
-                source_xmm: d,
-            },
-        ],
-        Fast::LowPairDuplicateHigh => vec![
-            Insn::UnpackLowDoublewords {
-                destination_xmm: d,
-                source_xmm: s,
-            },
-            Insn::UnpackHighQuadwords {
-                destination_xmm: d,
-                source_xmm: d,
-            },
-        ],
-        Fast::HighPairDuplicateLow => vec![
-            Insn::UnpackHighDoublewords {
-                destination_xmm: d,
-                source_xmm: s,
-            },
-            Insn::UnpackLowQuadwords {
-                destination_xmm: d,
-                source_xmm: d,
-            },
-        ],
-        Fast::HighPairDuplicateHigh => vec![
-            Insn::UnpackHighDoublewords {
-                destination_xmm: d,
-                source_xmm: s,
-            },
-            Insn::UnpackHighQuadwords {
-                destination_xmm: d,
-                source_xmm: d,
-            },
-        ],
-    }
+    fast_shuffle_reg(pattern, 0, 0, 1)
 }
 
 fn fast_shuffle_reg(pattern: Fast, d: u8, l: u8, r: u8) -> Vec<Insn> {
@@ -464,310 +398,354 @@ fn spec(
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
-                    Insn::AddWords {
+                    Insn::Vpaddw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSubI16x8 => (
                     Family::PackedSubI16x8,
-                    Insn::SubWords {
+                    Insn::Vpsubw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMulI16x8 => (
                     Family::PackedMulI16x8,
-                    Insn::MulLowWords {
+                    Insn::Vpmullw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMulHighI16x8 => (
                     Family::PackedMulHighI16x8,
-                    Insn::MulHighWords {
+                    Insn::Vpmulhw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedAddU64x2 => (
                     Family::PackedAddU64x2,
-                    Insn::AddQuadwords {
+                    Insn::Vpaddq {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSubU64x2 => (
                     Family::PackedSubU64x2,
-                    Insn::SubQuadwords {
+                    Insn::Vpsubq {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMaxI16x8 => (
                     Family::PackedMaxI16x8,
-                    Insn::MaxWordsSigned {
+                    Insn::Vpmaxsw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpEqI16x8 => (
                     Family::PackedCmpEqI16x8,
-                    Insn::CompareEqualWords {
+                    Insn::Vpcmpeqw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingAddU8x16 => (
                     Family::PackedSaturatingAddU8x16,
-                    Insn::AddBytesUnsignedSaturating {
+                    Insn::Vpaddusb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingSubU8x16 => (
                     Family::PackedSaturatingSubU8x16,
-                    Insn::SubBytesUnsignedSaturating {
+                    Insn::Vpsubusb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingAddI8x16 => (
                     Family::PackedSaturatingAddI8x16,
-                    Insn::AddBytesSignedSaturating {
+                    Insn::Vpaddsb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingSubI8x16 => (
                     Family::PackedSaturatingSubI8x16,
-                    Insn::SubBytesSignedSaturating {
+                    Insn::Vpsubsb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingAddI16x8 => (
                     Family::PackedSaturatingAddI16x8,
-                    Insn::AddWordsSignedSaturating {
+                    Insn::Vpaddsw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingSubI16x8 => (
                     Family::PackedSaturatingSubI16x8,
-                    Insn::SubWordsSignedSaturating {
+                    Insn::Vpsubsw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingAddU16x8 => (
                     Family::PackedSaturatingAddU16x8,
-                    Insn::AddWordsUnsignedSaturating {
+                    Insn::Vpaddusw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSaturatingSubU16x8 => (
                     Family::PackedSaturatingSubU16x8,
-                    Insn::SubWordsUnsignedSaturating {
+                    Insn::Vpsubusw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMinI8x16 => (
                     Family::PackedMinI8x16,
-                    Insn::MinBytesSigned {
+                    Insn::Vpminsb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMaxI8x16 => (
                     Family::PackedMaxI8x16,
-                    Insn::MaxBytesSigned {
+                    Insn::Vpmaxsb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMinU16x8 => (
                     Family::PackedMinU16x8,
-                    Insn::MinWordsUnsigned {
+                    Insn::Vpminuw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMaxU16x8 => (
                     Family::PackedMaxU16x8,
-                    Insn::MaxWordsUnsigned {
+                    Insn::Vpmaxuw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMinI32x4 => (
                     Family::PackedMinI32x4,
-                    Insn::MinDoublewordsSigned {
+                    Insn::Vpminsd {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMaxI32x4 => (
                     Family::PackedMaxI32x4,
-                    Insn::MaxDoublewordsSigned {
+                    Insn::Vpmaxsd {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMinU32x4 => (
                     Family::PackedMinU32x4,
-                    Insn::MinDoublewordsUnsigned {
+                    Insn::Vpminud {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMaxU32x4 => (
                     Family::PackedMaxU32x4,
-                    Insn::MaxDoublewordsUnsigned {
+                    Insn::Vpmaxud {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedAvgU8x16 => (
                     Family::PackedAvgU8x16,
-                    Insn::AvgBytesUnsigned {
+                    Insn::Vpavgb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedAvgU16x8 => (
                     Family::PackedAvgU16x8,
-                    Insn::AvgWordsUnsigned {
+                    Insn::Vpavgw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMulHighU16x8 => (
                     Family::PackedMulHighU16x8,
-                    Insn::MulHighWordsUnsigned {
+                    Insn::Vpmulhuw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMulAddWordsToI32x4 => (
                     Family::PackedMulAddWordsToI32x4,
-                    Insn::MulAddWordsSigned {
+                    Insn::Vpmaddwd {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpEqU64x2 => (
                     Family::PackedCmpEqU64x2,
-                    Insn::CompareEqualQuadwords {
+                    Insn::Vpcmpeqq {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpGtI64x2 => (
                     Family::PackedCmpGtI64x2,
-                    Insn::CompareGreaterQuadwordsSigned {
+                    Insn::Vpcmpgtq {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedAddU8x16 => (
                     Family::PackedAddU8x16,
-                    Insn::AddBytes {
+                    Insn::Vpaddb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMinI16x8 => (
                     Family::PackedMinI16x8,
-                    Insn::MinWordsSigned {
+                    Insn::Vpminsw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpGtI16x8 => (
                     Family::PackedCmpGtI16x8,
-                    Insn::CompareGreaterWordsSigned {
+                    Insn::Vpcmpgtw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedBitAndI16x8 => (
                     Family::PackedBitAndI16x8,
-                    Insn::BitwiseAndPacked {
+                    Insn::Vpand {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpEqU8x16 => (
                     Family::PackedCmpEqU8x16,
-                    Insn::CompareEqualBytes {
+                    Insn::Vpcmpeqb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpGtI8x16 => (
                     Family::PackedCmpGtI8x16,
-                    Insn::CompareGreaterBytesSigned {
+                    Insn::Vpcmpgtb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedSubU8x16 => (
                     Family::PackedSubU8x16,
-                    Insn::SubBytes {
+                    Insn::Vpsubb {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMinU8x16 => (
                     Family::PackedMinU8x16,
-                    Insn::MinBytesUnsigned {
+                    Insn::Vpminub {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedMaxU8x16 => (
                     Family::PackedMaxU8x16,
-                    Insn::MaxBytesUnsigned {
+                    Insn::Vpmaxub {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpEqU32x4 => (
                     Family::PackedCmpEqU32x4,
-                    Insn::CompareEqualDoublewords {
+                    Insn::Vpcmpeqd {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedCmpGtI32x4 => (
                     Family::PackedCmpGtI32x4,
-                    Insn::CompareGreaterDoublewordsSigned {
+                    Insn::Vpcmpgtd {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedBitAndU8x16 => (
                     Family::PackedBitAndU8x16,
-                    Insn::BitwiseAndPacked {
+                    Insn::Vpand {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedBitAndU32x4 => (
                     Family::PackedBitAndU32x4,
-                    Insn::BitwiseAndPacked {
+                    Insn::Vpand {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedBitAndNotU32x4 => (
                     Family::PackedBitAndNotU32x4,
-                    Insn::BitwiseAndNotPacked {
+                    Insn::Vpandn {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedBitXorU32x4 | Kind::PackedBitXorU64x2 => (
@@ -776,9 +754,10 @@ fn spec(
                     } else {
                         Family::PackedBitXorU32x4
                     },
-                    Insn::XorPacked {
+                    Insn::Vpxor {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedBitOrU8x16 | Kind::PackedBitOrU32x4 => (
@@ -787,16 +766,18 @@ fn spec(
                     } else {
                         Family::PackedBitOrU32x4
                     },
-                    Insn::BitwiseOrPacked {
+                    Insn::Vpor {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedAddU32x4 => (
                     Family::PackedAddU32x4,
-                    Insn::AddDoublewords {
+                    Insn::Vpaddd {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
                 Kind::PackedAddF32x4 => (
@@ -950,26 +931,30 @@ fn spec(
                 }
                 _ => (
                     Family::PackedBitAndNotI16x8,
-                    Insn::BitwiseAndNotPacked {
+                    Insn::Vpandn {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
                 ),
             };
             let [left, right, dst] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: left,
+                        disp: 0,
                     },
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 1,
                         base: right,
+                        disp: 0,
                     },
                     op,
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -987,18 +972,21 @@ fn spec(
                 3,
             )?;
             let mut instructions = vec![
-                Insn::LoadUnaligned {
+                Insn::VmovdquLoad {
                     destination_xmm: 0,
                     base: left,
+                    disp: 0,
                 },
-                Insn::LoadUnaligned {
+                Insn::VmovdquLoad {
                     destination_xmm: 1,
                     base: right,
+                    disp: 0,
                 },
             ];
             instructions.extend(carryless_fold(0, 1, 2, 0));
-            instructions.push(Insn::StoreUnaligned {
+            instructions.push(Insn::VmovdquStore {
                 base: dst,
+                disp: 0,
                 source_xmm: 2,
             });
             Ok(mem_spec(
@@ -1178,42 +1166,50 @@ fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: left,
+                        disp: 0,
                     },
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 1,
                         base: right,
+                        disp: 0,
                     },
-                    // Keep the memory form on SSE2. XMM2 starts as a copy
-                    // of the left input so it can hold twice the minimum.
-                    Insn::XorPacked {
+                    // XMM2 starts as a copy of the left input so it can hold twice the minimum.
+                    Insn::Vpxor {
                         destination_xmm: 2,
-                        source_xmm: 2,
+                        left_xmm: 2,
+                        right_xmm: 2,
                     },
-                    Insn::BitwiseOrPacked {
+                    Insn::Vpor {
                         destination_xmm: 2,
-                        source_xmm: 0,
+                        left_xmm: 2,
+                        right_xmm: 0,
                     },
-                    Insn::MinWordsSigned {
+                    Insn::Vpminsw {
                         destination_xmm: 2,
-                        source_xmm: 1,
+                        left_xmm: 2,
+                        right_xmm: 1,
                     },
-                    Insn::AddWords {
+                    Insn::Vpaddw {
                         destination_xmm: 2,
-                        source_xmm: 2,
+                        left_xmm: 2,
+                        right_xmm: 2,
                     },
-                    Insn::AddWords {
+                    Insn::Vpaddw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
-                    Insn::SubWords {
+                    Insn::Vpsubw {
                         destination_xmm: 0,
-                        source_xmm: 2,
+                        left_xmm: 0,
+                        right_xmm: 2,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -1252,33 +1248,44 @@ fn spec(
             // input pair that can produce `0x8000`. Flip `0x8000` to `0x7FFF` (+32767).
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: left,
+                        disp: 0,
                     },
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 1,
                         base: right,
+                        disp: 0,
                     },
-                    Insn::MulHighRoundScaleWords {
+                    Insn::Vpmulhrsw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
-                    Insn::CompareEqualWords {
+                    Insn::Vpcmpeqw {
+                        destination_xmm: 2,
+                        left_xmm: 2,
+                        right_xmm: 2,
+                    },
+                    Insn::VpsllwImm {
                         destination_xmm: 2,
                         source_xmm: 2,
+                        count: 15,
                     },
-                    Insn::ShiftLeftWords { xmm: 2, count: 15 },
-                    Insn::CompareEqualWords {
+                    Insn::Vpcmpeqw {
                         destination_xmm: 2,
-                        source_xmm: 0,
+                        left_xmm: 2,
+                        right_xmm: 0,
                     },
-                    Insn::XorPacked {
+                    Insn::Vpxor {
                         destination_xmm: 0,
-                        source_xmm: 2,
+                        left_xmm: 0,
+                        right_xmm: 2,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -1447,11 +1454,12 @@ fn spec(
             )?;
             Ok(PackedSpec {
                 instructions: vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::MoveMaskBytes {
+                    Insn::Vpmovmskb {
                         destination_gpr: scratch,
                         source_xmm: 0,
                     },
@@ -1502,21 +1510,25 @@ fn spec(
             let [a, b, c, dst] = loop_regs::<4>(physical, alternative, family, operands, 4)?;
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: c,
+                        disp: 0,
                     },
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 1,
                         base: a,
+                        disp: 0,
                     },
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 2,
                         base: b,
+                        disp: 0,
                     },
                     fma_insn,
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -1535,18 +1547,21 @@ fn spec(
                 3,
             )?;
             let mut insns = vec![
-                Insn::LoadUnaligned {
+                Insn::VmovdquLoad {
                     destination_xmm: 0,
                     base: left,
+                    disp: 0,
                 },
-                Insn::LoadUnaligned {
+                Insn::VmovdquLoad {
                     destination_xmm: 1,
                     base: right,
+                    disp: 0,
                 },
             ];
             insns.extend(fast_shuffle_mem(pattern));
-            insns.push(Insn::StoreUnaligned {
+            insns.push(Insn::VmovdquStore {
                 base: dst,
+                disp: 0,
                 source_xmm: 0,
             });
             Ok(mem_spec(insns, operands, XMM01, BINARY_MEM))
@@ -1563,28 +1578,32 @@ fn spec(
                 3,
             )?;
             let mut insns = Vec::with_capacity(19);
-            insns.push(Insn::LoadUnaligned {
+            insns.push(Insn::VmovdquLoad {
                 destination_xmm: 0,
                 base: left,
+                disp: 0,
             });
-            insns.push(Insn::LoadUnaligned {
+            insns.push(Insn::VmovdquLoad {
                 destination_xmm: 1,
                 base: right,
+                disp: 0,
             });
             for (dst_lane, &src_lane) in lanes.iter().enumerate() {
-                insns.push(Insn::ExtractWord {
+                insns.push(Insn::Vpextrw {
                     destination_gpr: scratch,
                     source_xmm: u8::from(src_lane >= 8),
                     lane: src_lane & 7,
                 });
-                insns.push(Insn::InsertWord {
+                insns.push(Insn::Vpinsrw {
                     destination_xmm: 2,
+                    source_xmm: 2,
                     source_gpr: scratch,
                     lane: dst_lane as u8,
                 });
             }
-            insns.push(Insn::StoreUnaligned {
+            insns.push(Insn::VmovdquStore {
                 base: dst,
+                disp: 0,
                 source_xmm: 2,
             });
             Ok(PackedSpec {
@@ -1611,13 +1630,19 @@ fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::ShiftRightArithmeticWords { xmm: 0, count },
-                    Insn::StoreUnaligned {
+                    Insn::VpsrawImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -1649,7 +1674,11 @@ fn spec(
             let (family, shift_insn) = match kind {
                 Kind::PackedShiftLeftU32x4 { .. } => (
                     Family::PackedShiftLeftU32x4,
-                    Insn::ShiftLeftDoublewords { xmm: 0, count },
+                    Insn::VpslldImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 Kind::PackedShiftRightArithmeticI32x4 { .. } => (
                     Family::PackedShiftRightArithmeticI32x4,
@@ -1661,19 +1690,35 @@ fn spec(
                 ),
                 Kind::PackedShiftLeftI16x8 { .. } => (
                     Family::PackedShiftLeftI16x8,
-                    Insn::ShiftLeftWords { xmm: 0, count },
+                    Insn::VpsllwImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 Kind::PackedShiftRightLogicalI16x8 { .. } => (
                     Family::PackedShiftRightLogicalI16x8,
-                    Insn::ShiftRightLogicalWords { xmm: 0, count },
+                    Insn::VpsrlwImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 Kind::PackedShiftLeftU64x2 { .. } => (
                     Family::PackedShiftLeftU64x2,
-                    Insn::ShiftLeftQuadwords { xmm: 0, count },
+                    Insn::VpsllqImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 Kind::PackedShiftRightLogicalU64x2 { .. } => (
                     Family::PackedShiftRightLogicalU64x2,
-                    Insn::ShiftRightLogicalQuadwords { xmm: 0, count },
+                    Insn::VpsrlqImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 Kind::PackedShiftLeftBytesU8x16 { .. } => (
                     Family::PackedShiftLeftBytesU8x16,
@@ -1693,19 +1738,25 @@ fn spec(
                 ),
                 _ => (
                     Family::PackedShiftRightLogicalU32x4,
-                    Insn::ShiftRightLogicalDoublewords { xmm: 0, count },
+                    Insn::VpsrldImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
             };
             let [src, dst] = loop_regs::<2>(physical, alternative, family, operands, 2)?;
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     shift_insn,
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -1724,17 +1775,19 @@ fn spec(
             )?;
             Ok(mem_spec(
                 vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     Insn::Vpshufd {
                         destination_xmm: 0,
                         source_xmm: 0,
                         control,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
@@ -1813,172 +1866,202 @@ fn spec(
             let [src, dst] = loop_regs::<2>(physical, alternative, family, operands, 2)?;
             let insns = match kind {
                 Kind::PackedAbsI16x8 => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::AbsWordsSigned {
+                    Insn::Vpabsw {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedAbsI8x16 => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     Insn::Vpabsb {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedAbsI32x4 => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     Insn::Vpabsd {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedSqrtF32x4 => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     Insn::Vsqrtps {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedSqrtF64x2 => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     Insn::Vsqrtpd {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedConvertI32x4ToF32x4 => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
                     Insn::Vcvtdq2ps {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedConvertF32x4ToI32x4Saturating => {
-                    let mut ops = vec![Insn::LoadUnaligned {
+                    let mut ops = vec![Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     }];
                     ops.extend(width_changes::saturating_f32x4_to_i32x4_insns(1));
-                    ops.push(Insn::StoreUnaligned {
+                    ops.push(Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 1,
                     });
                     ops
                 }
                 Kind::PackedWidenU8x8ToI16x8 => vec![
-                    Insn::LoadQuad {
+                    Insn::VmovqLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::XorPacked {
+                    Insn::Vpxor {
                         destination_xmm: 1,
-                        source_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
                     },
-                    Insn::UnpackLowBytes {
+                    Insn::Vpunpcklbw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedWidenU8x4ToI16x8 => vec![
-                    Insn::LoadDword {
+                    Insn::VmovdLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::XorPacked {
+                    Insn::Vpxor {
                         destination_xmm: 1,
-                        source_xmm: 1,
+                        left_xmm: 1,
+                        right_xmm: 1,
                     },
-                    Insn::UnpackLowBytes {
+                    Insn::Vpunpcklbw {
                         destination_xmm: 0,
-                        source_xmm: 1,
+                        left_xmm: 0,
+                        right_xmm: 1,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedNarrowI16x8ToU8x8Saturating => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::PackUnsignedSaturatingWordsToBytes {
+                    Insn::Vpackuswb {
                         destination_xmm: 0,
-                        source_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 0,
                     },
-                    Insn::StoreQuad {
+                    Insn::VmovqStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 Kind::PackedNarrowI16x8ToU8x4Saturating => vec![
-                    Insn::LoadUnaligned {
+                    Insn::VmovdquLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::PackUnsignedSaturatingWordsToBytes {
+                    Insn::Vpackuswb {
                         destination_xmm: 0,
-                        source_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 0,
                     },
-                    Insn::StoreDword {
+                    Insn::VmovdStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],
                 _ => vec![
-                    Insn::LoadQuad {
+                    Insn::VmovqLoad {
                         destination_xmm: 0,
                         base: src,
+                        disp: 0,
                     },
-                    Insn::StoreUnaligned {
+                    Insn::VmovdquStore {
                         base: dst,
+                        disp: 0,
                         source_xmm: 0,
                     },
                 ],

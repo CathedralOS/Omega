@@ -11,13 +11,15 @@
 */
 
 use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, instruction_from_row};
+mod baseline_simd;
+pub(crate) use baseline_simd::normalize_baseline_simd;
+use baseline_simd::total_instructions;
 mod provenance;
 use provenance::split_call_site_provenance;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess, RegisterViewId,
 };
-use selected_instructions::compaction::renumber_function;
 use selected_instructions::{
     FrameStorageSlotId, IeeeFloatFormat, LocalStorageSlotId, OutgoingArgumentSlotId,
     OutgoingArgumentSlotRole, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
@@ -47,17 +49,27 @@ const MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE: usize = 32768;
 const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
 const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
 
-struct InlineEnv<'a> {
-    copy_row: &'a RegisterInstructionConstraint,
-    jump_row: &'a RegisterInstructionConstraint,
-    copy_class: RegisterClassId,
-    load64_row: Option<&'a RegisterInstructionConstraint>,
-    store_row: Option<&'a RegisterInstructionConstraint>,
-    frame_address_row: Option<&'a RegisterInstructionConstraint>,
-    float32_to_bits_row: Option<&'a RegisterInstructionConstraint>,
-    bits_to_float32_row: Option<&'a RegisterInstructionConstraint>,
-    float64_to_bits_row: Option<&'a RegisterInstructionConstraint>,
-    bits_to_float64_row: Option<&'a RegisterInstructionConstraint>,
+pub(super) struct InlineEnv<'a> {
+    pub(super) copy_row: &'a RegisterInstructionConstraint,
+    pub(super) jump_row: &'a RegisterInstructionConstraint,
+    pub(super) copy_class: RegisterClassId,
+    pub(super) copy_128: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>,
+    pub(super) copy_256: Option<(
+        register_model::RegisterConstraintKey,
+        &'a RegisterInstructionConstraint,
+        RegisterClassId,
+    )>,
+    pub(super) load64_row: Option<&'a RegisterInstructionConstraint>,
+    pub(super) store_row: Option<&'a RegisterInstructionConstraint>,
+    pub(super) frame_address_row: Option<&'a RegisterInstructionConstraint>,
+    pub(super) float32_to_bits_row: Option<&'a RegisterInstructionConstraint>,
+    pub(super) bits_to_float32_row: Option<&'a RegisterInstructionConstraint>,
+    pub(super) float64_to_bits_row: Option<&'a RegisterInstructionConstraint>,
+    pub(super) bits_to_float64_row: Option<&'a RegisterInstructionConstraint>,
 }
 
 pub(crate) fn inline_and_simplify(
@@ -65,149 +77,15 @@ pub(crate) fn inline_and_simplify(
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
 ) -> Result<(), StructuralRewriteError> {
-    if functions.is_empty() {
-        return Ok(());
-    }
-    let keys = environment.selected_keys();
-    let copy_row = environment
-        .constraint(keys.copy_i64)
-        .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
-    let jump_row = environment
-        .constraint(keys.jump)
-        .ok_or(StructuralRewriteError::MissingConstraint(keys.jump))?;
-    let copy_class = validate_copy_row(copy_row, keys.copy_i64)?;
-    validate_jump_row(jump_row, keys.jump)?;
-    let env = InlineEnv {
-        copy_row,
-        jump_row,
-        copy_class,
-        load64_row: keys
-            .load64
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_load64_row(row, copy_class)),
-        store_row: keys
-            .store
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_store_row(row, copy_class)),
-        frame_address_row: keys
-            .frame_address
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_frame_address_row(row, copy_class)),
-        float32_to_bits_row: keys
-            .float32_to_bits
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_to_bits_row(row, copy_class)),
-        bits_to_float32_row: keys
-            .bits_to_float32
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_from_bits_row(row, copy_class)),
-        float64_to_bits_row: keys
-            .float64_to_bits
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_to_bits_row(row, copy_class)),
-        bits_to_float64_row: keys
-            .bits_to_float64
-            .and_then(|key| environment.constraint(key))
-            .filter(|row| validate_from_bits_row(row, copy_class)),
-    };
-
-    // Inlining never changes any function's `machine`, so one index serves all lookups.
-    let machines = MachineIndex::new(functions);
-    let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
-
-    for caller_idx in order {
-        // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
-        if !functions[caller_idx].normalized_foreign_calls.is_empty() {
-            continue;
-        }
-        let mut next_call_site: u32 = functions[caller_idx]
-            .local_storage_slots
-            .iter()
-            .filter_map(|slot| match slot.id {
-                LocalStorageSlotId::Inlined { call_site, .. } => call_site.checked_add(1),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
-        let mut block_idx = 0;
-        while block_idx < functions[caller_idx].blocks.len() {
-            let mut inlined_any = false;
-            let inst_count = functions[caller_idx].blocks[block_idx].instructions.len();
-            for inst_pos in 0..inst_count {
-                let Some(SelectedCallTarget::Machine(callee_machine)) =
-                    call_target_at(&functions[caller_idx].blocks[block_idx].instructions[inst_pos])
-                else {
-                    continue;
-                };
-                let Some(callee_idx) = machines.function(callee_machine) else {
-                    continue;
-                };
-                // Keep callees with assembly returns un-inlined; they observe the real exit ABI.
-                if callee_idx == caller_idx
-                    || in_cycle[callee_idx]
-                    || has_assembly_return(callee_machine)
-                {
-                    continue;
-                }
-                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
-                if try_inline_call_site(
-                    caller,
-                    callee,
-                    block_idx,
-                    CallSitePosition::Body(inst_pos),
-                    &mut next_call_site,
-                    &env,
-                )? {
-                    inlined_any = true;
-                    break;
-                }
-            }
-            if !inlined_any
-                && let SelectedTerminator::TailCall { instruction, .. } =
-                    &functions[caller_idx].blocks[block_idx].terminator
-                && let SelectedInstructionKind::TailCall {
-                    target: SelectedCallTarget::Machine(callee_machine),
-                } = instruction.kind
-                && let Some(callee_idx) = machines.function(callee_machine)
-                && callee_idx != caller_idx
-                && !in_cycle[callee_idx]
-                && !has_assembly_return(callee_machine)
-            {
-                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
-                if try_inline_call_site(
-                    caller,
-                    callee,
-                    block_idx,
-                    CallSitePosition::TailCall,
-                    &mut next_call_site,
-                    &env,
-                )? {
-                    inlined_any = true;
-                }
-            }
-            if !inlined_any {
-                block_idx += 1;
-            }
-        }
-        let edge_copy_rows = EdgeCopyRows {
-            copy_i64_row: copy_row,
-            copy_i64_class: copy_class,
-            copy_128: None,
-            copy_256: None,
-        };
-        fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
-        merge_single_predecessor_blocks(&mut functions[caller_idx]);
-        if fold_branchless_float_minmax_diamonds(&mut functions[caller_idx], environment) {
-            merge_single_predecessor_blocks(&mut functions[caller_idx]);
-        }
-        cancel_float_bit_roundtrips(&mut functions[caller_idx]);
-        selected_instructions::compaction::prune_dead_metadata(&mut functions[caller_idx]);
-        renumber_function(&mut functions[caller_idx]);
-    }
-    Ok(())
+    baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true, |_, _| {
+        true
+    })
 }
 
-fn validate_load64_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+pub(super) fn validate_load64_row(
+    row: &RegisterInstructionConstraint,
+    gp_class: RegisterClassId,
+) -> bool {
     row.operands.len() == 2
         && row.operands[0].access == RegisterOperandAccess::Use
         && row.operands[1].access == RegisterOperandAccess::Def
@@ -215,7 +93,10 @@ fn validate_load64_row(row: &RegisterInstructionConstraint, gp_class: RegisterCl
         && row.operands[1].class == gp_class
 }
 
-fn validate_store_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+pub(super) fn validate_store_row(
+    row: &RegisterInstructionConstraint,
+    gp_class: RegisterClassId,
+) -> bool {
     row.operands.len() == 2
         && row.operands[0].access == RegisterOperandAccess::Use
         && row.operands[1].access == RegisterOperandAccess::Use
@@ -223,7 +104,7 @@ fn validate_store_row(row: &RegisterInstructionConstraint, gp_class: RegisterCla
         && row.operands[1].class == gp_class
 }
 
-fn validate_frame_address_row(
+pub(super) fn validate_frame_address_row(
     row: &RegisterInstructionConstraint,
     gp_class: RegisterClassId,
 ) -> bool {
@@ -232,14 +113,20 @@ fn validate_frame_address_row(
         && row.operands[0].class == gp_class
 }
 
-fn validate_to_bits_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+pub(super) fn validate_to_bits_row(
+    row: &RegisterInstructionConstraint,
+    gp_class: RegisterClassId,
+) -> bool {
     row.operands.len() == 2
         && row.operands[0].access == RegisterOperandAccess::Use
         && row.operands[1].access == RegisterOperandAccess::Def
         && row.operands[1].class == gp_class
 }
 
-fn validate_from_bits_row(row: &RegisterInstructionConstraint, gp_class: RegisterClassId) -> bool {
+pub(super) fn validate_from_bits_row(
+    row: &RegisterInstructionConstraint,
+    gp_class: RegisterClassId,
+) -> bool {
     row.operands.len() == 2
         && row.operands[0].access == RegisterOperandAccess::Use
         && row.operands[1].access == RegisterOperandAccess::Def
@@ -272,7 +159,14 @@ fn float_copy_rows<'a>(
 }
 
 fn can_copy_value(env: &InlineEnv<'_>, scalar_type: ScalarType, class: RegisterClassId) -> bool {
-    class == env.copy_class || float_copy_rows(env, scalar_type, class).is_some()
+    class == env.copy_class
+        || float_copy_rows(env, scalar_type, class).is_some()
+        || env
+            .copy_128
+            .is_some_and(|(_, _, vec_class)| vec_class == class)
+        || env
+            .copy_256
+            .is_some_and(|(_, _, vec_class)| vec_class == class)
 }
 
 fn alloc_gp_scratch(
@@ -321,6 +215,32 @@ fn emit_value_copy(
         )?);
         return Ok(id);
     }
+    if let Some((_, row, vec_class)) = env.copy_128
+        && class == vec_class
+    {
+        let id = alloc_inst_id();
+        out.push(instruction_from_row(
+            id,
+            SelectedInstructionKind::PackedCopy128Reg,
+            &[src, dst],
+            provenance,
+            row,
+        )?);
+        return Ok(id);
+    }
+    if let Some((_, row, vec_class)) = env.copy_256
+        && class == vec_class
+    {
+        let id = alloc_inst_id();
+        out.push(instruction_from_row(
+            id,
+            SelectedInstructionKind::PackedCopy256Reg,
+            &[src, dst],
+            provenance,
+            row,
+        )?);
+        return Ok(id);
+    }
     let (to_bits_row, from_bits_row, format) = float_copy_rows(env, scalar_type, class)
         .ok_or_else(|| StructuralRewriteError::custody_because("unsupported value copy class"))?;
     let to_id = alloc_inst_id();
@@ -353,7 +273,7 @@ fn emit_value_copy(
     Ok(from_id)
 }
 
-fn validate_copy_row(
+pub(super) fn validate_copy_row(
     row: &RegisterInstructionConstraint,
     key: register_model::RegisterConstraintKey,
 ) -> Result<RegisterClassId, StructuralRewriteError> {
@@ -367,7 +287,7 @@ fn validate_copy_row(
     Ok(row.operands[0].class)
 }
 
-fn validate_jump_row(
+pub(super) fn validate_jump_row(
     row: &RegisterInstructionConstraint,
     key: register_model::RegisterConstraintKey,
 ) -> Result<(), StructuralRewriteError> {
@@ -377,155 +297,13 @@ fn validate_jump_row(
     Ok(())
 }
 
-fn call_target_at(instruction: &SelectedInstruction) -> Option<SelectedCallTarget> {
+pub(super) fn call_target_at(instruction: &SelectedInstruction) -> Option<SelectedCallTarget> {
     match instruction.kind {
         SelectedInstructionKind::CallUnit { target }
         | SelectedInstructionKind::CallScalar { target }
         | SelectedInstructionKind::CallAggregate { target } => Some(target),
         _ => None,
     }
-}
-
-fn borrow_caller_and_callee(
-    functions: &mut [SelectedFunction],
-    caller_idx: usize,
-    callee_idx: usize,
-) -> (&mut SelectedFunction, &SelectedFunction) {
-    assert_ne!(caller_idx, callee_idx);
-    if caller_idx < callee_idx {
-        let (left, right) = functions.split_at_mut(callee_idx);
-        (&mut left[caller_idx], &right[0])
-    } else {
-        let (left, right) = functions.split_at_mut(caller_idx);
-        (&mut right[0], &left[callee_idx])
-    }
-}
-
-/// Looks up a function's index by `MachineId` via binary search (returning the first match).
-struct MachineIndex(Vec<(MachineId, usize)>);
-
-impl MachineIndex {
-    fn new(functions: &[SelectedFunction]) -> Self {
-        let mut positions: Vec<(MachineId, usize)> = functions
-            .iter()
-            .enumerate()
-            .map(|(idx, function)| (function.machine, idx))
-            .collect();
-        positions.sort_unstable();
-        Self(positions)
-    }
-
-    fn function(&self, machine: MachineId) -> Option<usize> {
-        let first = self.0.partition_point(|&(entry, _)| entry < machine);
-        self.0
-            .get(first)
-            .filter(|&&(entry, _)| entry == machine)
-            .map(|&(_, idx)| idx)
-    }
-}
-
-/// Orders functions bottom-up (callees before callers) via Tarjan SCCs and marks cyclic ones.
-fn compute_bottom_up_order(
-    functions: &[SelectedFunction],
-    machines: &MachineIndex,
-) -> (Vec<usize>, Vec<bool>) {
-    let lookup_machine = |machine: MachineId| machines.function(machine);
-    let n = functions.len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut has_self_loop = vec![false; n];
-    for (idx, function) in functions.iter().enumerate() {
-        let mut seen = BTreeSet::new();
-        for inst in function.instructions() {
-            if let Some(SelectedCallTarget::Machine(target)) = inst.kind.call_target()
-                && let Some(target_idx) = lookup_machine(target)
-            {
-                if target_idx == idx {
-                    has_self_loop[idx] = true;
-                } else if seen.insert(target_idx) {
-                    adj[idx].push(target_idx);
-                }
-            }
-        }
-        for block in &function.blocks {
-            if let Some(SelectedCallTarget::Machine(target)) =
-                terminator_instruction(&block.terminator).kind.call_target()
-                && let Some(target_idx) = lookup_machine(target)
-            {
-                if target_idx == idx {
-                    has_self_loop[idx] = true;
-                } else if seen.insert(target_idx) {
-                    adj[idx].push(target_idx);
-                }
-            }
-        }
-    }
-
-    struct TarjanState<'a> {
-        adj: &'a [Vec<usize>],
-        index: usize,
-        indices: Vec<Option<usize>>,
-        lowlink: Vec<usize>,
-        on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        sccs: Vec<Vec<usize>>,
-    }
-
-    fn strongconnect(v: usize, state: &mut TarjanState<'_>) {
-        let v_idx = state.index;
-        state.indices[v] = Some(v_idx);
-        state.lowlink[v] = v_idx;
-        state.index += 1;
-        state.stack.push(v);
-        state.on_stack[v] = true;
-
-        for &w in &state.adj[v] {
-            if state.indices[w].is_none() {
-                strongconnect(w, state);
-                state.lowlink[v] = state.lowlink[v].min(state.lowlink[w]);
-            } else if state.on_stack[w] {
-                state.lowlink[v] = state.lowlink[v].min(state.indices[w].unwrap());
-            }
-        }
-
-        if state.lowlink[v] == v_idx {
-            let mut scc = Vec::new();
-            while let Some(w) = state.stack.pop() {
-                state.on_stack[w] = false;
-                scc.push(w);
-                if w == v {
-                    break;
-                }
-            }
-            state.sccs.push(scc);
-        }
-    }
-
-    let mut state = TarjanState {
-        adj: &adj,
-        index: 0,
-        indices: vec![None; n],
-        lowlink: vec![0; n],
-        on_stack: vec![false; n],
-        stack: Vec::new(),
-        sccs: Vec::new(),
-    };
-    for v in 0..n {
-        if state.indices[v].is_none() {
-            strongconnect(v, &mut state);
-        }
-    }
-
-    // Tarjan emits SCCs in reverse topological order: callees come first.
-    let mut order = Vec::with_capacity(n);
-    let mut in_cycle = vec![false; n];
-    for scc in state.sccs {
-        let cyclic = scc.len() > 1 || (scc.len() == 1 && has_self_loop[scc[0]]);
-        for v in scc {
-            in_cycle[v] = cyclic;
-            order.push(v);
-        }
-    }
-    (order, in_cycle)
 }
 
 #[derive(Clone, Copy)]
@@ -564,7 +342,7 @@ struct EdgeTransferSpec {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CallSitePosition {
+pub(super) enum CallSitePosition {
     Body(usize),
     TailCall,
 }
@@ -592,15 +370,7 @@ struct InlinedPlan {
     tail_exit_work: Vec<operation_evidence::provenance::WorkSettlement>,
 }
 
-fn total_instructions(function: &SelectedFunction) -> usize {
-    function
-        .blocks
-        .iter()
-        .map(|block| block.instructions.len() + 1)
-        .sum()
-}
-
-fn try_inline_call_site(
+pub(super) fn try_inline_call_site(
     caller: &mut SelectedFunction,
     callee: &SelectedFunction,
     caller_block_idx: usize,

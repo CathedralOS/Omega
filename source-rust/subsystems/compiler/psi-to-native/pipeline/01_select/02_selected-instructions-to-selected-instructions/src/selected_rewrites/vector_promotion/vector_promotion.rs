@@ -53,6 +53,72 @@ pub(crate) fn supports_target(environment: &ValidatedTargetRegisterEnvironment) 
     PackedRegKeys::from_keys(&environment.selected_keys(), environment).is_some()
 }
 
+pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
+    function.blocks.iter().any(|b| {
+        b.instructions.iter().any(|inst| {
+            packed_op_spec(&inst.kind).is_some()
+                || vec256_promotion::is_vec256_instruction(&inst.kind)
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedLoad128 { .. }
+                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedToGpr64
+                        | SelectedInstructionKind::PackedHighToGpr64
+                        | SelectedInstructionKind::PackedFromGpr64Pair
+                )
+        })
+    })
+}
+
+pub(crate) fn promote_packed_functions(
+    functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), StructuralRewriteError> {
+    let keys = environment.selected_keys();
+    let Some(packed_keys) = PackedRegKeys::from_keys(&keys, environment) else {
+        return Ok(());
+    };
+    let copy_row = constraint_row(environment, keys.copy_i64)?;
+    if copy_row.operands.len() != 2 {
+        return Err(StructuralRewriteError::MissingConstraint(keys.copy_i64));
+    }
+    let vec128_class = constraint_row(environment, packed_keys.add_reg)?.operands[2].class;
+    let gpr64_class = copy_row.operands[0].class;
+
+    if functions.len() > 1 && worker_budget::current_workers() > 1 {
+        use rayon::prelude::*;
+        functions.par_iter_mut().try_for_each(|function| {
+            if function_has_packed_op(function) {
+                promote_function(
+                    function,
+                    environment,
+                    &keys,
+                    &packed_keys,
+                    vec128_class,
+                    gpr64_class,
+                )?;
+            }
+            Ok(())
+        })
+    } else {
+        for function in functions.iter_mut() {
+            if function_has_packed_op(function) {
+                promote_function(
+                    function,
+                    environment,
+                    &keys,
+                    &packed_keys,
+                    vec128_class,
+                    gpr64_class,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn promote_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1279,22 +1345,7 @@ fn promote_function(
             )
         })
     });
-    let has_packed_op = function.blocks.iter().any(|b| {
-        b.instructions.iter().any(|inst| {
-            packed_op_spec(&inst.kind).is_some()
-                || vec256_promotion::is_vec256_instruction(&inst.kind)
-                || matches!(
-                    inst.kind,
-                    SelectedInstructionKind::PackedLoad128 { .. }
-                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
-                        | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
-                        | SelectedInstructionKind::PackedStore128 { .. }
-                        | SelectedInstructionKind::PackedToGpr64
-                        | SelectedInstructionKind::PackedHighToGpr64
-                        | SelectedInstructionKind::PackedFromGpr64Pair
-                )
-        })
-    });
+    let has_packed_op = function_has_packed_op(function);
     if has_foreign_call && !has_packed_op {
         if insert_late_vzeroupper(function, environment, keys) {
             renumber_function(function);

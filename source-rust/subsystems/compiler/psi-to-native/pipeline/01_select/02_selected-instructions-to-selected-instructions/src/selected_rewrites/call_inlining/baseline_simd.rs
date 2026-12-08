@@ -1,0 +1,437 @@
+use super::{
+    CallSitePosition, EdgeCopyRows, InlineEnv, call_target_at, cancel_float_bit_roundtrips,
+    fold_branchless_float_minmax_diamonds, fold_edge_transfer_chains,
+    merge_single_predecessor_blocks, try_inline_call_site, validate_copy_row,
+    validate_frame_address_row, validate_from_bits_row, validate_jump_row, validate_load64_row,
+    validate_store_row, validate_to_bits_row,
+};
+use crate::selected_rewrites::structural_rewrites::StructuralRewriteError;
+use crate::selected_rewrites::vector_promotion::{
+    function_has_packed_op, promote_packed_functions, supports_target,
+};
+use optimization_core::{Optimization, OptimizationSelections};
+use register_environment::ValidatedTargetRegisterEnvironment;
+use selected_instructions::compaction::renumber_function;
+use selected_instructions::{
+    SelectedCallTarget, SelectedFunction, SelectedInstructionKind, SelectedInstructionPlan,
+    SelectedProgram, SelectedTerminator, terminator_instruction,
+};
+use semantic_vocabulary::MachineId;
+use std::sync::Arc;
+
+const BASELINE_SIMD_LEAF_INSTRUCTIONS: usize = 128;
+const BASELINE_SIMD_LEAF_BLOCKS: usize = 8;
+const TINY_SIMD_HELPER_INSTRUCTIONS: usize = 24;
+const TINY_SIMD_HELPER_BLOCKS: usize = 2;
+
+/// Looks up a function's index by `MachineId` via binary search (returning the first match).
+pub(super) struct MachineIndex(Vec<(MachineId, usize)>);
+
+impl MachineIndex {
+    pub(super) fn new(functions: &[SelectedFunction]) -> Self {
+        let mut positions: Vec<(MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(idx, function)| (function.machine, idx))
+            .collect();
+        positions.sort_unstable();
+        Self(positions)
+    }
+
+    pub(super) fn function(&self, machine: MachineId) -> Option<usize> {
+        let first = self.0.partition_point(|&(entry, _)| entry < machine);
+        self.0
+            .get(first)
+            .filter(|&&(entry, _)| entry == machine)
+            .map(|&(_, idx)| idx)
+    }
+}
+
+pub(super) fn borrow_caller_and_callee(
+    functions: &mut [SelectedFunction],
+    caller_idx: usize,
+    callee_idx: usize,
+) -> (&mut SelectedFunction, &SelectedFunction) {
+    assert_ne!(caller_idx, callee_idx);
+    if caller_idx < callee_idx {
+        let (left, right) = functions.split_at_mut(callee_idx);
+        (&mut left[caller_idx], &right[0])
+    } else {
+        let (left, right) = functions.split_at_mut(caller_idx);
+        (&mut right[0], &left[callee_idx])
+    }
+}
+
+/// Orders functions bottom-up (callees before callers) via Tarjan SCCs and marks cyclic ones.
+pub(super) fn compute_bottom_up_order(
+    functions: &[SelectedFunction],
+    machines: &MachineIndex,
+) -> (Vec<usize>, Vec<bool>) {
+    let lookup_machine = |machine: MachineId| machines.function(machine);
+    let n = functions.len();
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut has_self_loop = vec![false; n];
+    for (idx, function) in functions.iter().enumerate() {
+        for inst in function.instructions() {
+            if let Some(SelectedCallTarget::Machine(target)) = inst.kind.call_target()
+                && let Some(target_idx) = lookup_machine(target)
+            {
+                if target_idx == idx {
+                    has_self_loop[idx] = true;
+                } else if !adj[idx].contains(&target_idx) {
+                    adj[idx].push(target_idx);
+                }
+            }
+        }
+        for block in &function.blocks {
+            if let Some(SelectedCallTarget::Machine(target)) =
+                terminator_instruction(&block.terminator).kind.call_target()
+                && let Some(target_idx) = lookup_machine(target)
+            {
+                if target_idx == idx {
+                    has_self_loop[idx] = true;
+                } else if !adj[idx].contains(&target_idx) {
+                    adj[idx].push(target_idx);
+                }
+            }
+        }
+    }
+
+    struct TarjanState<'a> {
+        adj: &'a [Vec<usize>],
+        index: usize,
+        indices: Vec<Option<usize>>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        sccs: Vec<Vec<usize>>,
+    }
+
+    fn strongconnect(v: usize, state: &mut TarjanState<'_>) {
+        let v_idx = state.index;
+        state.indices[v] = Some(v_idx);
+        state.lowlink[v] = v_idx;
+        state.index += 1;
+        state.stack.push(v);
+        state.on_stack[v] = true;
+
+        for &w in &state.adj[v] {
+            if state.indices[w].is_none() {
+                strongconnect(w, state);
+                state.lowlink[v] = state.lowlink[v].min(state.lowlink[w]);
+            } else if state.on_stack[w] {
+                state.lowlink[v] = state.lowlink[v].min(state.indices[w].unwrap());
+            }
+        }
+
+        if state.lowlink[v] == v_idx {
+            let mut scc = Vec::new();
+            while let Some(w) = state.stack.pop() {
+                state.on_stack[w] = false;
+                scc.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            state.sccs.push(scc);
+        }
+    }
+
+    let mut state = TarjanState {
+        adj: &adj,
+        index: 0,
+        indices: vec![None; n],
+        lowlink: vec![0; n],
+        on_stack: vec![false; n],
+        stack: Vec::new(),
+        sccs: Vec::new(),
+    };
+    for v in 0..n {
+        if state.indices[v].is_none() {
+            strongconnect(v, &mut state);
+        }
+    }
+
+    // Tarjan emits SCCs in reverse topological order: callees come first.
+    let mut order = Vec::with_capacity(n);
+    let mut in_cycle = vec![false; n];
+    for scc in state.sccs {
+        let cyclic = scc.len() > 1 || (scc.len() == 1 && has_self_loop[scc[0]]);
+        for v in scc {
+            in_cycle[v] = cyclic;
+            order.push(v);
+        }
+    }
+    (order, in_cycle)
+}
+
+pub(super) fn total_instructions(function: &SelectedFunction) -> usize {
+    function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len() + 1)
+        .sum()
+}
+
+fn build_inline_env<'a>(
+    environment: &'a ValidatedTargetRegisterEnvironment,
+) -> Result<InlineEnv<'a>, StructuralRewriteError> {
+    let keys = environment.selected_keys();
+    let copy_row = environment
+        .constraint(keys.copy_i64)
+        .ok_or(StructuralRewriteError::MissingConstraint(keys.copy_i64))?;
+    let jump_row = environment
+        .constraint(keys.jump)
+        .ok_or(StructuralRewriteError::MissingConstraint(keys.jump))?;
+    let copy_class = validate_copy_row(copy_row, keys.copy_i64)?;
+    validate_jump_row(jump_row, keys.jump)?;
+    let copy_128 = keys.packed_copy_128_reg.and_then(|key| {
+        let row = environment.constraint(key)?;
+        let class = validate_copy_row(row, key).ok()?;
+        Some((key, row, class))
+    });
+    let copy_256 = keys.packed_copy_256_reg.and_then(|key| {
+        let row = environment.constraint(key)?;
+        let class = validate_copy_row(row, key).ok()?;
+        Some((key, row, class))
+    });
+    Ok(InlineEnv {
+        copy_row,
+        jump_row,
+        copy_class,
+        copy_128,
+        copy_256,
+        load64_row: keys
+            .load64
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_load64_row(row, copy_class)),
+        store_row: keys
+            .store
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_store_row(row, copy_class)),
+        frame_address_row: keys
+            .frame_address
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_frame_address_row(row, copy_class)),
+        float32_to_bits_row: keys
+            .float32_to_bits
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_to_bits_row(row, copy_class)),
+        bits_to_float32_row: keys
+            .bits_to_float32
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_from_bits_row(row, copy_class)),
+        float64_to_bits_row: keys
+            .float64_to_bits
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_to_bits_row(row, copy_class)),
+        bits_to_float64_row: keys
+            .bits_to_float64
+            .and_then(|key| environment.constraint(key))
+            .filter(|row| validate_from_bits_row(row, copy_class)),
+    })
+}
+
+pub(super) fn inline_with_policy(
+    functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+    has_assembly_return: impl Fn(MachineId) -> bool,
+    simplify_unmodified: bool,
+    callee_eligible: impl Fn(&SelectedFunction, &SelectedFunction) -> bool,
+) -> Result<(), StructuralRewriteError> {
+    if functions.is_empty() {
+        return Ok(());
+    }
+    let env = build_inline_env(environment)?;
+    // Inlining never changes any function's `machine`, so one index serves all lookups.
+    let machines = MachineIndex::new(functions);
+    let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
+
+    for caller_idx in order {
+        // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
+        if !functions[caller_idx].normalized_foreign_calls.is_empty() {
+            continue;
+        }
+        let mut next_call_site: u32 = functions[caller_idx]
+            .local_storage_slots
+            .iter()
+            .filter_map(|slot| match slot.id {
+                selected_instructions::LocalStorageSlotId::Inlined { call_site, .. } => {
+                    call_site.checked_add(1)
+                }
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        let mut caller_inlined_any = false;
+        let mut block_idx = 0;
+        while block_idx < functions[caller_idx].blocks.len() {
+            let mut inlined_any = false;
+            let inst_count = functions[caller_idx].blocks[block_idx].instructions.len();
+            for inst_pos in 0..inst_count {
+                let Some(SelectedCallTarget::Machine(callee_machine)) =
+                    call_target_at(&functions[caller_idx].blocks[block_idx].instructions[inst_pos])
+                else {
+                    continue;
+                };
+                let Some(callee_idx) = machines.function(callee_machine) else {
+                    continue;
+                };
+                // Keep callees with assembly returns un-inlined; they observe the real exit ABI.
+                if callee_idx == caller_idx
+                    || in_cycle[callee_idx]
+                    || has_assembly_return(callee_machine)
+                {
+                    continue;
+                }
+                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
+                if !callee_eligible(caller, callee) {
+                    continue;
+                }
+                if try_inline_call_site(
+                    caller,
+                    callee,
+                    block_idx,
+                    CallSitePosition::Body(inst_pos),
+                    &mut next_call_site,
+                    &env,
+                )? {
+                    inlined_any = true;
+                    caller_inlined_any = true;
+                    break;
+                }
+            }
+            if !inlined_any
+                && let SelectedTerminator::TailCall { instruction, .. } =
+                    &functions[caller_idx].blocks[block_idx].terminator
+                && let SelectedInstructionKind::TailCall {
+                    target: SelectedCallTarget::Machine(callee_machine),
+                } = instruction.kind
+                && let Some(callee_idx) = machines.function(callee_machine)
+                && callee_idx != caller_idx
+                && !in_cycle[callee_idx]
+                && !has_assembly_return(callee_machine)
+            {
+                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
+                if callee_eligible(caller, callee)
+                    && try_inline_call_site(
+                        caller,
+                        callee,
+                        block_idx,
+                        CallSitePosition::TailCall,
+                        &mut next_call_site,
+                        &env,
+                    )?
+                {
+                    inlined_any = true;
+                    caller_inlined_any = true;
+                }
+            }
+            if !inlined_any {
+                block_idx += 1;
+            }
+        }
+        if simplify_unmodified || caller_inlined_any {
+            let edge_copy_rows = EdgeCopyRows {
+                copy_i64_row: env.copy_row,
+                copy_i64_class: env.copy_class,
+                copy_128: env.copy_128,
+                copy_256: env.copy_256,
+            };
+            fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
+            merge_single_predecessor_blocks(&mut functions[caller_idx]);
+            if fold_branchless_float_minmax_diamonds(&mut functions[caller_idx], environment) {
+                merge_single_predecessor_blocks(&mut functions[caller_idx]);
+            }
+            cancel_float_bit_roundtrips(&mut functions[caller_idx]);
+            selected_instructions::compaction::prune_dead_metadata(&mut functions[caller_idx]);
+            renumber_function(&mut functions[caller_idx]);
+        }
+    }
+    Ok(())
+}
+
+fn function_has_packed_or_asm(function: &SelectedFunction) -> bool {
+    function_has_packed_op(function)
+        || function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::RegisterAccess { .. }))
+        })
+}
+
+fn function_has_vector_carrier(function: &SelectedFunction) -> bool {
+    function
+        .local_storage_slots
+        .iter()
+        .any(|slot| matches!(slot.byte_size, 16 | 32 | 64))
+        || function.contracts.structural.as_ref().is_some_and(|s| {
+            s.parameters
+                .iter()
+                .any(|p| matches!(p.target.shape.byte_size, 16 | 32 | 64))
+        })
+}
+
+fn is_baseline_simd_candidate(caller: &SelectedFunction, callee: &SelectedFunction) -> bool {
+    if !callee.calls.is_empty()
+        || !callee.normalized_foreign_calls.is_empty()
+        || !callee.boundary_settlements.is_empty()
+    {
+        return false;
+    }
+    let callee_insts = total_instructions(callee);
+    if callee_insts > BASELINE_SIMD_LEAF_INSTRUCTIONS
+        || callee.blocks.len() > BASELINE_SIMD_LEAF_BLOCKS
+    {
+        return false;
+    }
+    if function_has_packed_or_asm(callee) || function_has_vector_carrier(callee) {
+        return true;
+    }
+    (function_has_packed_or_asm(caller) || function_has_vector_carrier(caller))
+        && callee_insts <= TINY_SIMD_HELPER_INSTRUCTIONS
+        && callee.blocks.len() <= TINY_SIMD_HELPER_BLOCKS
+}
+
+/// Normalizes packed SIMD wrappers and 128-bit vector carriers at baseline so
+/// targets with packed register forms never spill leaf SIMD operations across
+/// stack frames unless the build explicitly overrides with structural passes.
+pub(crate) fn normalize_baseline_simd(
+    program: &mut SelectedProgram,
+    environment: &ValidatedTargetRegisterEnvironment,
+    selections: &OptimizationSelections,
+) -> Result<(), StructuralRewriteError> {
+    if !supports_target(environment) || !program.plan.functions.iter().any(function_has_packed_op) {
+        return Ok(());
+    }
+    let mut functions: Vec<SelectedFunction> = program.plan.functions.iter().cloned().collect();
+    let contracts = Arc::clone(&program.plan.contracts);
+    if !selections.contains(Optimization::SelectedAcyclicCallInlining) {
+        inline_with_policy(
+            &mut functions,
+            environment,
+            |machine| {
+                contracts.function_abi(machine).is_some_and(|abi| {
+                    abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
+                })
+            },
+            false,
+            is_baseline_simd_candidate,
+        )?;
+    }
+    if !selections.contains(Optimization::SelectedPackedVectorPromotion) {
+        promote_packed_functions(&mut functions, environment)?;
+    }
+    functions.sort_by_key(|function| function.machine);
+    let plan = Arc::make_mut(&mut program.plan);
+    *plan = SelectedInstructionPlan {
+        contracts: Arc::clone(&plan.contracts),
+        psi: plan.psi,
+        work_schedule: plan.work_schedule,
+        target: plan.target,
+        entry: plan.entry,
+        functions: functions.into(),
+    };
+    Ok(())
+}

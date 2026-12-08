@@ -622,6 +622,10 @@ fn byte_compare_movemask_and_store_dword_round_trip() {
                     destination_gpr: r0,
                     source_xmm: r1,
                 },
+                Vpmovmskb {
+                    destination_gpr: r0,
+                    source_xmm: r1,
+                },
                 StoreDwordFromGpr {
                     base: r1,
                     source_gpr: r0,

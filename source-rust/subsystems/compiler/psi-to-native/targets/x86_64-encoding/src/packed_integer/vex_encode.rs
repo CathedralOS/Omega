@@ -1016,6 +1016,20 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(count),
             }),
+            Self::Vpmovmskb {
+                destination_gpr,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0xd7,
+                reg: destination_gpr,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpshufd {
                 destination_xmm,
                 source_xmm,

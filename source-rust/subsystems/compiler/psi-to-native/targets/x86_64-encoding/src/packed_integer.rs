@@ -832,6 +832,10 @@ pub enum Instruction {
         right_xmm: u8,
         count: u8,
     },
+    Vpmovmskb {
+        destination_gpr: u8,
+        source_xmm: u8,
+    },
     Vpshufd {
         destination_xmm: u8,
         source_xmm: u8,

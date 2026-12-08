@@ -1663,19 +1663,33 @@ fn aarch64_float_bits_stay_float64_while_scalar_ops_bridge_via_packed_gpr_transf
         .filter(|k| matches!(k, SelectedInstructionKind::ScalarFloatBinaryReg { .. }))
         .count();
     assert_eq!(binary_count, 2, "both float ops must promote: {kinds:?}");
-    // Only the final `sum` needs `PackedToGpr64` for `BitsToFloat64`; `prod` stays in VECTOR128.
-    let to_gpr_count = kinds
-        .iter()
-        .filter(|k| matches!(k, SelectedInstructionKind::PackedToGpr64))
-        .count();
-    assert_eq!(
-        to_gpr_count, 1,
-        "expected 1 PackedToGpr64 at exit: {kinds:?}"
+    // On AArch64, `ScalarFloatBinaryReg` operates directly on FLOAT64 (`d0..d31`),
+    // so GPR bits enter via `BitsToFloat64` with zero `PackedFromGpr64ZeroExtend`/`PackedToGpr64`.
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::PackedToGpr64)),
+        "AArch64 ScalarFloatBinaryReg should not round-trip through PackedToGpr64: {kinds:?}"
     );
     assert!(
         kinds.contains(&SelectedInstructionKind::BitsToFloat64),
         "BitsToFloat64 must stay on FLOAT64: {kinds:?}"
     );
+    for inst in &func.blocks[0].instructions {
+        for op in &inst.operands {
+            let vr_class = func
+                .virtual_registers
+                .iter()
+                .find(|v| v.id == op.virtual_register)
+                .unwrap()
+                .class;
+            assert_eq!(
+                op.class, vr_class,
+                "operand/vreg class mismatch on {:?}: op={:?}, vreg={:?}",
+                inst.kind, op.class, vr_class
+            );
+        }
+    }
 }
 
 #[test]
@@ -2139,12 +2153,12 @@ fn aarch64_scalar_f64_loop_promotes_to_neon_hoists_constants_and_lowers_constant
 
     promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
 
-    // 1. Preheader (Block 0) must receive hoisted `0.5` MaterializeI64 + PackedFromGpr64ZeroExtend.
+    // 1. Preheader (Block 0) must receive hoisted `0.5` MaterializeI64 + BitsToFloat64 (FLOAT64 on AArch64).
     let preheader_kinds: Vec<SelectedInstructionKind> =
         func.blocks[0].instructions.iter().map(|i| i.kind).collect();
     assert!(
-        preheader_kinds.contains(&SelectedInstructionKind::PackedFromGpr64ZeroExtend),
-        "expected PackedFromGpr64ZeroExtend hoisted to preheader: {preheader_kinds:?}"
+        preheader_kinds.contains(&SelectedInstructionKind::BitsToFloat64),
+        "expected BitsToFloat64 hoisted to preheader: {preheader_kinds:?}"
     );
     assert!(
         func.blocks[0].instructions.iter().any(|i| matches!(
@@ -2156,7 +2170,8 @@ fn aarch64_scalar_f64_loop_promotes_to_neon_hoists_constants_and_lowers_constant
         "expected 0.5 constant hoisted to preheader: {preheader_kinds:?}"
     );
 
-    // 2. Loop body (Blocks 2 & 3) must use PackedLoad64ZeroExtend + ScalarFloatBinaryReg + PackedStore64,
+    // 2. Loop body (Blocks 2 & 3) must use PackedLoad64ZeroExtend + Vector128ToFloat64 +
+    //    ScalarFloatBinaryReg + Float64ToVector128 + PackedStore64,
     //    with zero StoreEncodedScalar and zero PackedToGpr64 in the loop body!
     let body2_kinds: Vec<SelectedInstructionKind> =
         func.blocks[2].instructions.iter().map(|i| i.kind).collect();
@@ -2167,6 +2182,18 @@ fn aarch64_scalar_f64_loop_promotes_to_neon_hoists_constants_and_lowers_constant
             .iter()
             .any(|k| matches!(k, SelectedInstructionKind::PackedLoad64ZeroExtend { .. })),
         "expected PackedLoad64ZeroExtend for x[i] in block 2: {body2_kinds:?}"
+    );
+    assert!(
+        body2_kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::Vector128ToFloat64)),
+        "expected Vector128ToFloat64 bridge in block 2: {body2_kinds:?}"
+    );
+    assert!(
+        body3_kinds
+            .iter()
+            .any(|k| matches!(k, SelectedInstructionKind::Float64ToVector128)),
+        "expected Float64ToVector128 bridge in block 3: {body3_kinds:?}"
     );
     assert!(
         body3_kinds
@@ -2192,4 +2219,21 @@ fn aarch64_scalar_f64_loop_promotes_to_neon_hoists_constants_and_lowers_constant
         )),
         "dead StructuralBlockParameter stores must be eliminated in block 2: {body2_kinds:?}"
     );
+    for block in &func.blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                let vr_class = func
+                    .virtual_registers
+                    .iter()
+                    .find(|v| v.id == op.virtual_register)
+                    .unwrap()
+                    .class;
+                assert_eq!(
+                    op.class, vr_class,
+                    "operand/vreg class mismatch in block {:?} on {:?}: op={:?}, vreg={:?}",
+                    block.id, inst.kind, op.class, vr_class
+                );
+            }
+        }
+    }
 }
