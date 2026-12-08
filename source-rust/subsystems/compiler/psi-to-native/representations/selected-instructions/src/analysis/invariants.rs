@@ -130,11 +130,9 @@ pub fn verify_selected_function_invariants(
         }
     }
 
-    let mut live_insts_set: HashSet<SelectedInstructionId> = if dense {
-        HashSet::new()
-    } else {
-        HashSet::with_capacity(total_insts)
-    };
+    let mut live_inst_ids: Vec<SelectedInstructionId> = Vec::new();
+    let mut inst_ids_contiguous = true;
+    let mut seen_insts = 0usize;
     let declared_vregs_set: HashSet<VirtualRegisterId> = if dense {
         HashSet::new()
     } else {
@@ -151,22 +149,35 @@ pub fn verify_selected_function_invariants(
     } else {
         HashSet::with_capacity(vreg_count)
     };
+    let mut referenced_dense: Vec<bool> = if dense {
+        vec![false; vreg_count]
+    } else {
+        Vec::new()
+    };
+    let mut referenced_set: HashSet<VirtualRegisterId> = if dense {
+        HashSet::new()
+    } else {
+        HashSet::with_capacity(vreg_count)
+    };
 
-    let mark_defined = |reg: VirtualRegisterId,
-                        defined_dense: &mut [bool],
-                        defined_set: &mut HashSet<VirtualRegisterId>| {
+    let mark_vreg = |reg: VirtualRegisterId,
+                     dense_flags: &mut [bool],
+                     sparse_set: &mut HashSet<VirtualRegisterId>| {
         if dense {
-            if let Some(slot) = defined_dense.get_mut(reg.0 as usize) {
+            if let Some(slot) = dense_flags.get_mut(reg.0 as usize) {
                 *slot = true;
             }
         } else {
-            defined_set.insert(reg);
+            sparse_set.insert(reg);
         }
     };
 
+    // Indirect-return ABI pointers carry `entry_fixed_view: Some(...)` with an
+    // `AbiTransport` or `InstructionScratch` origin, so any register with an
+    // entry fixed view is live-in at function entry alongside entry origins.
     for vreg in &function.virtual_registers {
-        if vreg.origin.is_entry_defined() {
-            mark_defined(vreg.id, &mut defined_dense, &mut defined_set);
+        if vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some() {
+            mark_vreg(vreg.id, &mut defined_dense, &mut defined_set);
         }
     }
 
@@ -175,9 +186,17 @@ pub fn verify_selected_function_invariants(
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
         for inst in block.instructions.iter().chain(std::iter::once(term)) {
-            if !dense {
-                live_insts_set.insert(inst.id);
+            if inst_ids_contiguous {
+                if inst.id.0 as usize != seen_insts {
+                    inst_ids_contiguous = false;
+                    live_inst_ids.reserve(total_insts);
+                    live_inst_ids.extend((0..seen_insts).map(|i| SelectedInstructionId(i as u32)));
+                    live_inst_ids.push(inst.id);
+                }
+            } else {
+                live_inst_ids.push(inst.id);
             }
+            seen_insts += 1;
             if let Some(slot_ref) = inst.kind.slot_ref() {
                 match slot_ref {
                     InstructionSlotRef::Frame(FrameSlotAccess { slot, .. }) => match slot {
@@ -213,15 +232,28 @@ pub fn verify_selected_function_invariants(
                     }
                 }
             }
-            for def in inst.vreg_defs() {
-                mark_defined(def, &mut defined_dense, &mut defined_set);
+            for op in &inst.operands {
+                mark_vreg(
+                    op.virtual_register,
+                    &mut referenced_dense,
+                    &mut referenced_set,
+                );
+                if op.access.writes() {
+                    mark_vreg(op.virtual_register, &mut defined_dense, &mut defined_set);
+                }
             }
         }
 
         for succ in terminator_successors(&block.terminator) {
             for binding in &succ.bindings {
-                if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
-                    mark_defined(parameter, &mut defined_dense, &mut defined_set);
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    mark_vreg(argument, &mut referenced_dense, &mut referenced_set);
+                    mark_vreg(parameter, &mut referenced_dense, &mut referenced_set);
+                    mark_vreg(parameter, &mut defined_dense, &mut defined_set);
                 }
             }
             for sb in &succ.structural_bindings {
@@ -241,19 +273,29 @@ pub fn verify_selected_function_invariants(
                                 },
                             );
                         }
-                        if let SelectedAddressBase::Local(slot) = base
-                            && !local_slots.contains(&slot)
-                        {
-                            return Err(
-                                SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
-                                    machine,
-                                    block: block.id,
-                                    slot,
-                                },
-                            );
+                        match base {
+                            SelectedAddressBase::Local(slot) => {
+                                if !local_slots.contains(&slot) {
+                                    return Err(
+                                        SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
+                                            machine,
+                                            block: block.id,
+                                            slot,
+                                        },
+                                    );
+                                }
+                            }
+                            SelectedAddressBase::Register(reg) => {
+                                mark_vreg(reg, &mut referenced_dense, &mut referenced_set);
+                            }
                         }
                     }
-                    SelectedStructuralTransport::WholeValue { destination, .. } => {
+                    SelectedStructuralTransport::WholeValue {
+                        argument,
+                        destination,
+                        ..
+                    } => {
+                        mark_vreg(argument, &mut referenced_dense, &mut referenced_set);
                         if !local_slots.contains(&destination) {
                             return Err(
                                 SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
@@ -268,20 +310,35 @@ pub fn verify_selected_function_invariants(
                 }
             }
             if let Some(case) = &succ.structural_case {
-                if let SelectedCaseDispatchSource::Local { slot } = case.source
-                    && !local_slots.contains(&slot)
-                {
-                    return Err(SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
-                        machine,
-                        block: block.id,
-                        slot,
-                    });
+                match case.source {
+                    SelectedCaseDispatchSource::Local { slot } => {
+                        if !local_slots.contains(&slot) {
+                            return Err(
+                                SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
+                                    machine,
+                                    block: block.id,
+                                    slot,
+                                },
+                            );
+                        }
+                    }
+                    SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                        mark_vreg(pointer, &mut referenced_dense, &mut referenced_set);
+                    }
                 }
                 for payload in &case.payloads {
                     match payload.transport {
-                        SelectedCasePayloadTransport::Registers { parameter, .. }
-                        | SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                            mark_defined(parameter, &mut defined_dense, &mut defined_set);
+                        SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } => {
+                            mark_vreg(argument, &mut referenced_dense, &mut referenced_set);
+                            mark_vreg(parameter, &mut referenced_dense, &mut referenced_set);
+                            mark_vreg(parameter, &mut defined_dense, &mut defined_set);
+                        }
+                        SelectedCasePayloadTransport::Unmaterialized { parameter } => {
+                            mark_vreg(parameter, &mut referenced_dense, &mut referenced_set);
+                            mark_vreg(parameter, &mut defined_dense, &mut defined_set);
                         }
                         SelectedCasePayloadTransport::Unused => {}
                     }
@@ -290,13 +347,34 @@ pub fn verify_selected_function_invariants(
         }
     }
 
-    // Pass 2: verify every VirtualRegisterOrigin points to a live instruction/block.
+    if !inst_ids_contiguous {
+        live_inst_ids.sort_unstable();
+    }
+
+    let is_referenced = |reg: VirtualRegisterId| -> bool {
+        if dense {
+            referenced_dense
+                .get(reg.0 as usize)
+                .copied()
+                .unwrap_or(false)
+        } else {
+            referenced_set.contains(&reg)
+        }
+    };
+
+    // Pass 2: verify every referenced VirtualRegisterOrigin points to a live
+    // instruction or block. Unreferenced tombstone entries left in
+    // `virtual_registers` after spill/elision keep dense vreg indices stable
+    // and cannot affect allocation or code emission.
     for vreg in &function.virtual_registers {
+        if !is_referenced(vreg.id) {
+            continue;
+        }
         if let Some(inst_id) = vreg.origin.origin_instruction() {
-            let exists = if dense {
-                (inst_id.0 as usize) < total_insts
+            let exists = if inst_ids_contiguous {
+                (inst_id.0 as usize) < seen_insts
             } else {
-                live_insts_set.contains(&inst_id)
+                live_inst_ids.binary_search(&inst_id).is_ok()
             };
             if !exists {
                 return Err(
@@ -695,5 +773,99 @@ mod tests {
                 }
             )
         );
+    }
+
+    #[test]
+    fn accepts_entry_fixed_view_abi_transport_as_entry_defined() {
+        let mut function = minimal_function();
+        // Indirect aggregate-return pointers arrive live-in at entry with
+        // `AbiTransport` origin and `entry_fixed_view: Some(...)`, with no
+        // defining instruction inside the function body.
+        function.blocks[0].instructions[0] = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: test_constraint(),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let contracts = Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers[0].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: SelectedInstructionId(0),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            byte_offset: 0,
+        };
+        contracts.virtual_registers[0].entry_fixed_view = Some(register_model::RegisterViewId(8));
+        assert_eq!(verify_selected_function_invariants(&function), Ok(()));
+
+        // Negative control: clearing `entry_fixed_view` must reject the same
+        // undefined `AbiTransport` use.
+        let contracts = Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers[0].entry_fixed_view = None;
+        assert_eq!(
+            verify_selected_function_invariants(&function),
+            Err(
+                SelectedFunctionInvariantError::UndefinedVirtualRegisterUse {
+                    machine: test_machine(),
+                    instruction: SelectedInstructionId(1),
+                    register: VirtualRegisterId(0),
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn handles_non_contiguous_instruction_ids_when_blocks_and_vregs_are_dense() {
+        let mut function = minimal_function();
+        // Blocks and vregs remain dense (`ids_are_positions() == true`), while
+        // instruction IDs have a gap (for example after spill/reload insertion).
+        function.blocks[0].instructions[0].id = SelectedInstructionId(10);
+        let contracts = Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers[0].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(10),
+            source_value: ValueId::new(1).unwrap(),
+        };
+        assert!(function.ids_are_positions());
+        assert_eq!(verify_selected_function_invariants(&function), Ok(()));
+
+        // Negative control: an origin ID inside the gap (`0 < total_insts`) is
+        // not a live instruction and must still be rejected.
+        let contracts = Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers[0].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(0),
+            source_value: ValueId::new(1).unwrap(),
+        };
+        assert_eq!(
+            verify_selected_function_invariants(&function),
+            Err(
+                SelectedFunctionInvariantError::DanglingVirtualRegisterOrigin {
+                    machine: test_machine(),
+                    register: VirtualRegisterId(0),
+                    origin_instruction: SelectedInstructionId(0),
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn skips_unreferenced_tombstone_vreg_origins_from_elided_instructions() {
+        let mut function = minimal_function();
+        let contracts = Arc::make_mut(&mut function.contracts);
+        let scalar_type = contracts.virtual_registers[0].scalar_type;
+        let dead_id = VirtualRegisterId(contracts.virtual_registers.len() as u32);
+        contracts.virtual_registers.push(VirtualRegister {
+            id: dead_id,
+            scalar_type,
+            class: RegisterClassId(0),
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(99),
+                source_value: ValueId::new(2).expect("nonzero value"),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        assert_eq!(verify_selected_function_invariants(&function), Ok(()));
     }
 }
