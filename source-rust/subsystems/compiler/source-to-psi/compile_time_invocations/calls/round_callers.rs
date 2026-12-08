@@ -107,6 +107,7 @@ impl SharedLayoutPolicies {
     /// supplies and validates its own concrete Schema and LayoutTarget values.
     pub(super) fn build(
         source: &TypedTrees,
+        demanded: Option<&crate::source_state::references::DeclarationSelection>,
         plans: Vec<PlannedCall>,
         mut add: impl FnMut(&mut TypedTrees, &PlannedCall) -> Result<TypedCall, Vec<Diagnostic>>,
         mut judge: impl FnMut(PreparedTypedTrees, &[SymbolHandle]) -> Option<PolicyProgram>,
@@ -135,8 +136,10 @@ impl SharedLayoutPolicies {
                 unique.remove(position);
                 continue;
             }
-            let frozen = SettledSource::materialized_call(probe).freeze().ok()?;
             let entries: Vec<_> = typed.iter().map(|caller| caller.caller).collect();
+            let frozen = SettledSource::materialized_call_in_scope(probe, demanded, &entries)
+                .freeze()
+                .ok()?;
             let layout = judge(frozen.program, &entries)?;
             let callers = unique
                 .into_iter()
@@ -217,6 +220,7 @@ impl RoundCallers {
     /// stay in the copy, so the copy is rebuilt without that plan.
     pub(super) fn freeze(
         source: &TypedTrees,
+        demanded: Option<&crate::source_state::references::DeclarationSelection>,
         plans: Vec<PlannedCall>,
         mut add: impl FnMut(&mut TypedTrees, &PlannedCall) -> Result<TypedCall, Vec<Diagnostic>>,
     ) -> Self {
@@ -253,7 +257,11 @@ impl RoundCallers {
                 }
                 // A copy that does not freeze leaves every call to be judged
                 // alone, where each one reports its own preparation refusal.
-                if let Ok(frozen) = SettledSource::materialized_call(probe).freeze() {
+                let caller_roots: Vec<_> = typed.iter().map(|caller| caller.caller).collect();
+                if let Ok(frozen) =
+                    SettledSource::materialized_call_in_scope(probe, demanded, &caller_roots)
+                        .freeze()
+                {
                     groups.push(CallerGroup {
                         checked: None,
                         publication,

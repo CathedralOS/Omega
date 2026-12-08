@@ -33,6 +33,8 @@ pub struct PreparedBuildMachineProgram {
     round_callers: Option<Arc<RoundCallers>>,
     /// Reflected layout-policy callers precompiled once across rounds and targets.
     shared_layouts: Option<Arc<round_callers::SharedLayoutPolicies>>,
+    /// Demanded declaration closure for scoping Stage 04 on compile-time probes.
+    demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
 }
 #[derive(Clone)]
 pub struct PreparedBuildMachineEntry {
@@ -175,7 +177,16 @@ impl PreparedBuildMachineProgram {
             source_consent,
             round_callers: None,
             shared_layouts: None,
+            demanded: None,
         })
+    }
+
+    pub(crate) fn with_demanded(
+        mut self,
+        demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
+    ) -> Self {
+        self.demanded = demanded;
+        self
     }
 
     /// The same program and custody, publishing each call as a layout
@@ -191,6 +202,7 @@ impl PreparedBuildMachineProgram {
             source_consent: self.source_consent.clone(),
             round_callers: self.round_callers.clone(),
             shared_layouts: self.shared_layouts.clone(),
+            demanded: self.demanded.clone(),
         }
     }
 
@@ -200,6 +212,7 @@ impl PreparedBuildMachineProgram {
         }
         let shared = round_callers::SharedLayoutPolicies::build(
             &self.source,
+            self.demanded.as_deref(),
             plans,
             |probe, plan| {
                 let declaration = plan.declaration(&self.source)?;
@@ -268,7 +281,11 @@ impl PreparedBuildMachineProgram {
         if plans.len() <= 1 {
             return;
         }
-        let mut callers = RoundCallers::freeze(&self.source, plans, |probe, plan| {
+        let mut callers = RoundCallers::freeze(
+            &self.source,
+            self.demanded.as_deref(),
+            plans,
+            |probe, plan| {
             let declaration = plan.declaration(&self.source)?;
             self.add_caller(
                 probe,
@@ -336,6 +353,7 @@ impl PreparedBuildMachineProgram {
             // from `source`.
             round_callers: None,
             shared_layouts: self.shared_layouts.clone(),
+            demanded: self.demanded.clone(),
         }
     }
 
@@ -541,7 +559,11 @@ impl PreparedBuildMachineProgram {
             selected,
             false,
         )?;
-        let accepted = judge_lowered_source::SettledSource::materialized_call(probe)
+        let accepted = judge_lowered_source::SettledSource::materialized_call_in_scope(
+            probe,
+            self.demanded.as_deref(),
+            &[typed.caller],
+        )
             .judge(
                 self.caller_compilation(&[typed.caller], supplies),
                 self.publication,

@@ -28,15 +28,28 @@ pub(crate) struct SettledSource {
     pub(crate) values: Vec<prepared_source::ValueInputs>,
     pub(crate) selected_declarations: Vec<preparation::SelectedDeclaration>,
     pub(crate) accounting: crate::compile_time_invocations::SourceCompletionAccounting,
+    pub(crate) demanded: Option<crate::source_state::references::DeclarationSelection>,
 }
 
 impl SettledSource {
-    pub(crate) fn materialized_call(program: crate::source_state::TypedTrees) -> Self {
+    pub(crate) fn materialized_call_in_scope(
+        program: crate::source_state::TypedTrees,
+        demanded: Option<&crate::source_state::references::DeclarationSelection>,
+        extra_roots: &[symbols::SymbolHandle],
+    ) -> Self {
+        let demanded = demanded.map(|selection| {
+            let mut scoped = selection.clone();
+            for &root in extra_roots {
+                scoped.include(root);
+            }
+            scoped
+        });
         Self {
             program,
             values: Vec::new(),
             selected_declarations: Vec::new(),
             accounting: Default::default(),
+            demanded,
         }
     }
 
@@ -113,6 +126,7 @@ impl SettledSource {
         let values = preparation::PreparationValues {
             materialized: &self.values,
             specialized: Some(&mut complete),
+            demanded: self.demanded.as_ref(),
         };
         match preparation::prepare_typed_trees(self.program, values, &self.selected_declarations)
             .map_err(|rows| DiagnosticStage::Preparation.attribute(rows))

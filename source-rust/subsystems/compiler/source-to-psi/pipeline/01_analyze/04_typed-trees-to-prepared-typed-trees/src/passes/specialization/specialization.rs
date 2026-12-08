@@ -101,13 +101,15 @@ use sites::{Site, call_sites, clause_sites};
 
 #[cfg(test)]
 fn prepare(program: &mut TypedTrees) -> Result<(), Vec<Diagnostic>> {
-    prepare_selected(program, &[]).map(|_| ())
+    prepare_selected(program, &[], None).map(|_| ())
 }
 
 pub(crate) fn prepare_selected(
     program: &mut TypedTrees,
     selected: &[crate::SelectedDeclaration],
+    demanded: Option<&crate::source_state::references::DeclarationSelection>,
 ) -> Result<Vec<(prepared_source::EntryApplication, SymbolHandle)>, Vec<Diagnostic>> {
+    let original_machines = program.machines().len();
     let first_type = program.type_reference_table.type_reference_count();
     let mut generated = GeneratedMachines::default();
     // Reflection creates one potential callback branch per declared case. Lowering
@@ -180,6 +182,9 @@ pub(crate) fn prepare_selected(
     let mut captures = crate::source_state::NamedConformanceCaptureIndex::new(program);
     let mut index = SpecializationIndex::new(program);
     for (holder, site) in type_expressions::call_sites(program) {
+        if demanded.is_some_and(|d| !d.contains(holder)) {
+            continue;
+        }
         let holder_in_generic_conformance = index.holder_in_generic_conformance(program, holder);
         prepare_site(
             program,
@@ -193,6 +198,9 @@ pub(crate) fn prepare_selected(
         )?;
     }
     for (holder, site) in sites::const_finite_family_sites(program) {
+        if demanded.is_some_and(|d| !d.contains(holder)) {
+            continue;
+        }
         let holder_in_generic_conformance = index.holder_in_generic_conformance(program, holder);
         prepare_site(
             program,
@@ -226,6 +234,10 @@ pub(crate) fn prepare_selected(
             continue;
         }
         let holder = program.machines()[position].symbol;
+        if position < original_machines && demanded.is_some_and(|d| !d.contains(holder)) {
+            position += 1;
+            continue;
+        }
         let conditional = program.machines()[position].purpose
             == crate::source_state::machine::MachinePurpose::ActiveCaseBranch
             || case_branches.contains(&holder);
