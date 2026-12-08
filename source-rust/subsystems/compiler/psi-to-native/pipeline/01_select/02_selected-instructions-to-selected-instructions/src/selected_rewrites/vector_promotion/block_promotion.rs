@@ -1,5 +1,46 @@
 use super::*;
 
+/// Instructions that cannot write external memory, so `ext_load8_origin` and
+/// `ext_load4_origin` remain valid across them. Any store, call, trap, atomic,
+/// or unrecognized instruction returns `false` so external-load tracking stays
+/// conservative.
+fn inst_preserves_ext_loads(kind: &SelectedInstructionKind) -> bool {
+    register_op_purity(kind).is_some()
+        || pointer_access(kind).is_some_and(|(writes, ..)| !writes)
+        || matches!(
+            kind,
+            SelectedInstructionKind::Load8Frame { .. }
+                | SelectedInstructionKind::Load16Frame { .. }
+                | SelectedInstructionKind::Load32Frame { .. }
+                | SelectedInstructionKind::Load64Frame { .. }
+                | SelectedInstructionKind::PackedLoad128Frame { .. }
+                | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+                | SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareI64
+                | SelectedInstructionKind::CompareI64Immediate { .. }
+                | SelectedInstructionKind::CompareMemI64 { .. }
+                | SelectedInstructionKind::CompareMemI64Immediate { .. }
+                | SelectedInstructionKind::ScalarFloatCompareFlags { .. }
+                | SelectedInstructionKind::BitwiseAndI64
+                | SelectedInstructionKind::BitwiseOrI64
+                | SelectedInstructionKind::BitwiseXorI64
+                | SelectedInstructionKind::BitwiseNotI64
+                | SelectedInstructionKind::WrappingShiftLeftI64
+                | SelectedInstructionKind::WrappingShiftRightI64
+                | SelectedInstructionKind::WrappingShiftRightU64
+                | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+                | SelectedInstructionKind::ExactShiftRightI64 { .. }
+                | SelectedInstructionKind::ExactShiftRightU64 { .. }
+                | SelectedInstructionKind::ZeroExtendU8
+                | SelectedInstructionKind::ZeroExtendU16
+                | SelectedInstructionKind::ZeroExtendU32
+                | SelectedInstructionKind::ExtendIntegerWord(_)
+                | SelectedInstructionKind::SignExtendI8
+                | SelectedInstructionKind::SignExtendI16
+                | SelectedInstructionKind::SignExtendI32
+        )
+}
+
 pub(super) fn is_call_like_inst(kind: &SelectedInstructionKind) -> bool {
     matches!(
         kind,
@@ -581,14 +622,14 @@ impl<'a> BlockCtx<'a> {
                         && inst.operands[2].tied_to.is_none()
                         && inst.provenance.obligations.is_empty()
                         && inst.provenance.edges.is_empty()
-                        && let Some(copy_key) = self.packed_keys.copy_128_reg
                     {
                         let lo = inst.operands[0].virtual_register;
                         let hi = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
                         let lo_bytes = self.gpr_bytes_or_symbolic(lo);
                         let hi_bytes = self.gpr_bytes_or_symbolic(hi);
-                        if let Some(v) = match_vec_lanes(&lo_bytes, 0)
+                        if let Some(copy_key) = self.packed_keys.copy_128_reg
+                            && let Some(v) = match_vec_lanes(&lo_bytes, 0)
                             && match_vec_lanes(&hi_bytes, 8) == Some(v)
                             && !self.multi_def_vregs.contains(&v)
                         {
@@ -603,6 +644,43 @@ impl<'a> BlockCtx<'a> {
                                 clobbers: copy_row.clobbers.clone(),
                                 provenance: inst.provenance.clone(),
                             });
+                            continue;
+                        }
+                        if let (Some(g_lo), Some(g_hi)) =
+                            (match_gpr_bytes(&lo_bytes), match_gpr_bytes(&hi_bytes))
+                            && let (Some(&orig_lo), Some(&orig_hi)) = (
+                                self.ext_load8_origin.get(&g_lo),
+                                self.ext_load8_origin.get(&g_hi),
+                            )
+                            && orig_lo.base == orig_hi.base
+                            && orig_lo.offset.checked_add(8) == Some(orig_hi.offset)
+                            && packed_mem_offset_supported(
+                                self.environment.physical().model().architecture,
+                                orig_lo.offset,
+                                16,
+                            )
+                        {
+                            let load_row =
+                                constraint_row(self.environment, self.packed_keys.load_128)?;
+                            out.push(SelectedInstruction {
+                                id: inst.id,
+                                kind: SelectedInstructionKind::PackedLoad128 {
+                                    byte_offset: orig_lo.offset,
+                                },
+                                constraint: self.packed_keys.load_128,
+                                operands: make_operands(load_row, &[orig_lo.base, dst]),
+                                implicit_uses: load_row.implicit_uses.clone(),
+                                implicit_defs: load_row.implicit_defs.clone(),
+                                clobbers: load_row.clobbers.clone(),
+                                provenance: inst.provenance.clone(),
+                            });
+                            self.vec_high8_zero.insert(dst, false);
+                            self.folded_ext_load_groups
+                                .push(FoldedExtLoadGroup::from_pair(
+                                    orig_lo.inst_id,
+                                    Some(orig_hi.inst_id),
+                                    inst.id,
+                                ));
                             continue;
                         }
                     }
@@ -693,6 +771,8 @@ impl<'a> BlockCtx<'a> {
                             }
                             self.maybe_complete_local_vec_chunk(slot, total_off, width);
                         }
+                    } else {
+                        self.invalidate_ext_loads();
                     }
                     out.push(inst.clone());
                 }
@@ -1021,7 +1101,9 @@ impl<'a> BlockCtx<'a> {
                                 }
                             }
                         }
-                        self.invalidate_ext_loads();
+                        if !inst_preserves_ext_loads(&inst.kind) {
+                            self.invalidate_ext_loads();
+                        }
                         out.push(inst.clone());
                     }
                 }

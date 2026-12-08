@@ -2324,3 +2324,332 @@ fn cross_block_linear_jump_folds_external_load64_pair_into_packed_load128() {
         "must not fall back to PackedFromGpr64Pair across Jump: {all_kinds:?}"
     );
 }
+
+#[test]
+fn non_adjacent_ext_load64_pair_promotes_across_pure_simd_and_stops_at_aliasing_store() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let frame_key = keys.frame_address.unwrap();
+        let load64_key = keys.load64.unwrap();
+        let store_key = keys.store.unwrap();
+        let or_key = keys.subtract_i64;
+        let add_f32x4_reg_key = keys.packed_add_f32x4_reg.unwrap();
+        let load128_key = keys.packed_load_128.unwrap();
+        let store128_key = keys.packed_store_128.unwrap();
+        let from_pair_key = keys.packed_from_gpr64_pair.unwrap();
+        let ret_key = keys.return_unit;
+
+        let frame_row = env.constraint(frame_key).unwrap();
+        let load64_row = env.constraint(load64_key).unwrap();
+        let store_row = env.constraint(store_key).unwrap();
+        let or_row = env.constraint(or_key).unwrap();
+        let add_f32x4_reg_row = env.constraint(add_f32x4_reg_key).unwrap();
+        let load128_row = env.constraint(load128_key).unwrap();
+        let store128_row = env.constraint(store128_key).unwrap();
+        let from_pair_row = env.constraint(from_pair_key).unwrap();
+
+        let gpr = load64_row.operands[0].class;
+        let vec = load128_row.operands[1].class;
+        let vec_ty = packed_vector_scalar_type();
+
+        let mk_param = |id: VirtualRegisterId, parameter_index: usize, val: u64| VirtualRegister {
+            id,
+            scalar_type: i64_ty(),
+            class: gpr,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index,
+                source_value: ValueId::new(val).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_res = |id: VirtualRegisterId, inst: u32, val: u64, is_vec: bool| VirtualRegister {
+            id,
+            scalar_type: if is_vec { vec_ty } else { i64_ty() },
+            class: if is_vec { vec } else { gpr },
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(inst),
+                source_value: ValueId::new(val).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       vregs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: vregs
+                .iter()
+                .enumerate()
+                .map(|(i, &r)| op_from(row, i, r))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let run_case = |with_aliasing_store: bool| -> Vec<SelectedInstructionKind> {
+            let ext_in = VirtualRegisterId(1);
+            let ext_other = VirtualRegisterId(2);
+            let ext_out = VirtualRegisterId(3);
+            let lo = VirtualRegisterId(4);
+            let hi = VirtualRegisterId(5);
+            let local_ptr = VirtualRegisterId(6);
+            let v_other = VirtualRegisterId(7);
+            let v_mid = VirtualRegisterId(8);
+            let or_out = VirtualRegisterId(9);
+            let v_reloaded = VirtualRegisterId(10);
+            let v_final = VirtualRegisterId(11);
+            let slot = LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 0,
+            };
+
+            let vregs = vec![
+                mk_param(ext_in, 0, 1),
+                mk_param(ext_other, 1, 2),
+                mk_param(ext_out, 2, 3),
+                mk_res(lo, 1, 4, false),
+                mk_res(hi, 2, 5, false),
+                mk_res(local_ptr, 3, 6, false),
+                mk_res(v_other, 6, 7, true),
+                mk_res(v_mid, 7, 8, true),
+                mk_res(or_out, 8, 9, false),
+                mk_res(v_reloaded, 10, 10, true),
+                mk_res(v_final, 11, 11, true),
+            ];
+
+            let mut insts = vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    load64_key,
+                    load64_row,
+                    &[ext_in, lo],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::Load64 { byte_offset: 8 },
+                    load64_key,
+                    load64_row,
+                    &[ext_in, hi],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    frame_key,
+                    frame_row,
+                    &[local_ptr],
+                ),
+                mk_inst(
+                    4,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    store_key,
+                    store_row,
+                    &[local_ptr, lo],
+                ),
+                mk_inst(
+                    5,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 8,
+                        byte_size: 8,
+                    },
+                    store_key,
+                    store_row,
+                    &[local_ptr, hi],
+                ),
+                // Intervening pure load + pure SIMD reg op + pure bitwise ALU op.
+                mk_inst(
+                    6,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                    load128_key,
+                    load128_row,
+                    &[ext_other, v_other],
+                ),
+                mk_inst(
+                    7,
+                    SelectedInstructionKind::PackedAddF32x4Reg,
+                    add_f32x4_reg_key,
+                    add_f32x4_reg_row,
+                    &[v_other, v_other, v_mid],
+                ),
+                mk_inst(
+                    8,
+                    SelectedInstructionKind::BitwiseOrI64,
+                    or_key,
+                    or_row,
+                    &[ext_in, ext_other, or_out],
+                ),
+            ];
+            if with_aliasing_store {
+                // External store that may alias `[ext_in .. ext_in + 16]`.
+                insts.push(mk_inst(
+                    9,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                    store128_key,
+                    store128_row,
+                    &[ext_out, v_mid],
+                ));
+            }
+            insts.extend([
+                // Consumer reads the local 16B copy of `[ext_in .. ext_in + 16]`.
+                mk_inst(
+                    10,
+                    SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                    load128_key,
+                    load128_row,
+                    &[local_ptr, v_reloaded],
+                ),
+                mk_inst(
+                    11,
+                    SelectedInstructionKind::PackedAddF32x4Reg,
+                    add_f32x4_reg_key,
+                    add_f32x4_reg_row,
+                    &[v_reloaded, v_mid, v_final],
+                ),
+                mk_inst(
+                    12,
+                    SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+                    store128_key,
+                    store128_row,
+                    &[ext_out, v_final],
+                ),
+            ]);
+
+            let mut funcs = vec![base_function(
+                vec![SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 16,
+                    alignment: 16,
+                }],
+                vregs,
+                insts,
+                SelectedInstructionId(13),
+                ret_key,
+            )];
+            promote_and_simplify(&mut funcs, &env).unwrap();
+            funcs[0].blocks[0]
+                .instructions
+                .iter()
+                .map(|i| i.kind)
+                .collect()
+        };
+
+        // Positive twin: pure SIMD + bitwise ops between Load64 pair and vector use
+        // must preserve ext_load8_origin and promote to PackedLoad128 without PackedFromGpr64Pair.
+        let pure_kinds = run_case(false);
+        assert!(
+            !pure_kinds.contains(&SelectedInstructionKind::PackedFromGpr64Pair),
+            "{target:?}: non-adjacent Load64 pair across pure ops must not fall back to PackedFromGpr64Pair: {pure_kinds:?}"
+        );
+        assert!(
+            !pure_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::Load64 { .. })),
+            "{target:?}: folded Load64 pair should be eliminated: {pure_kinds:?}"
+        );
+        assert_eq!(
+            pure_kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad128 { .. }))
+                .count(),
+            2,
+            "{target:?}: expected 2 PackedLoad128 (ext_other + promoted ext_in): {pure_kinds:?}"
+        );
+
+        // Negative twin: intervening external PackedStore128 may alias ext_in, so
+        // ext_load8_origin must be invalidated and the pre-store Load64 pair preserved.
+        let alias_kinds = run_case(true);
+        assert!(
+            alias_kinds.contains(&SelectedInstructionKind::PackedFromGpr64Pair),
+            "{target:?}: aliasing external PackedStore128 must keep PackedFromGpr64Pair: {alias_kinds:?}"
+        );
+
+        // Direct PackedFromGpr64Pair twin: Load64 pair separated by a pure op feeding
+        // PackedFromGpr64Pair directly promotes to PackedLoad128.
+        let ext_in = VirtualRegisterId(1);
+        let ext_out = VirtualRegisterId(2);
+        let lo = VirtualRegisterId(3);
+        let hi = VirtualRegisterId(4);
+        let or_out = VirtualRegisterId(5);
+        let v_packed = VirtualRegisterId(6);
+        let direct_vregs = vec![
+            mk_param(ext_in, 0, 1),
+            mk_param(ext_out, 1, 2),
+            mk_res(lo, 1, 3, false),
+            mk_res(hi, 2, 4, false),
+            mk_res(or_out, 3, 5, false),
+            mk_res(v_packed, 4, 6, true),
+        ];
+        let direct_insts = vec![
+            mk_inst(
+                1,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                load64_key,
+                load64_row,
+                &[ext_in, lo],
+            ),
+            mk_inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 8 },
+                load64_key,
+                load64_row,
+                &[ext_in, hi],
+            ),
+            mk_inst(
+                3,
+                SelectedInstructionKind::BitwiseOrI64,
+                or_key,
+                or_row,
+                &[ext_in, ext_out, or_out],
+            ),
+            mk_inst(
+                4,
+                SelectedInstructionKind::PackedFromGpr64Pair,
+                from_pair_key,
+                from_pair_row,
+                &[lo, hi, v_packed],
+            ),
+            mk_inst(
+                5,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                store128_row,
+                &[ext_out, v_packed],
+            ),
+        ];
+        let mut direct_funcs = vec![base_function(
+            vec![],
+            direct_vregs,
+            direct_insts,
+            SelectedInstructionId(6),
+            ret_key,
+        )];
+        promote_and_simplify(&mut direct_funcs, &env).unwrap();
+        let direct_kinds: Vec<_> = direct_funcs[0].blocks[0]
+            .instructions
+            .iter()
+            .map(|i| i.kind)
+            .collect();
+        assert!(
+            !direct_kinds.contains(&SelectedInstructionKind::PackedFromGpr64Pair),
+            "{target:?}: direct PackedFromGpr64Pair from contiguous Load64 pair must promote to PackedLoad128: {direct_kinds:?}"
+        );
+        assert!(
+            direct_kinds.contains(&SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }),
+            "{target:?}: expected PackedLoad128(0): {direct_kinds:?}"
+        );
+    }
+}
