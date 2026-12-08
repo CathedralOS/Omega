@@ -171,7 +171,7 @@ mod invocation_tests {
         let TargetMachineCallable::Machine(body) = target else {
             panic!("the requirement call has a checked machine body");
         };
-        let origin = Questions::new(source, source.module())
+        let origin = Questions::new(source.selection_view(), source.module())
             .unwrap()
             .typed_origin(caller, InvocationSite::Operation(operation))
             .unwrap();
@@ -197,7 +197,7 @@ mod invocation_tests {
         (caller, operation, header, target): RequirementCall,
         changed: &terminal_check_tables::program::Selected,
     ) -> Diagnostic {
-        let mut questions = Questions::new(source, source.module()).unwrap();
+        let mut questions = Questions::new(source.selection_view(), source.module()).unwrap();
         questions
             .requirements
             .insert((changed.caller, header, changed.implementation), changed);
@@ -1225,7 +1225,7 @@ machine entry() reaches Input {}
             .first()
             .unwrap()
             .symbol;
-        let mut declarations = Declarations::new(&source, source.module()).unwrap();
+        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
         let mut questions = SelectionQuestions::default();
         let description = declarations
             .symbol_reference(
@@ -1295,7 +1295,7 @@ machine entry() reaches Input {}
             &[],
         );
         let typed = source.source();
-        let mut declarations = Declarations::new(&source, source.module()).unwrap();
+        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
         let mut questions = SelectionQuestions::default();
         let mut checked = Vec::new();
         for (_, opening) in typed.package_openings.iter() {
@@ -1391,7 +1391,7 @@ machine entry() reaches Input {}
         assert!(received.next().is_none());
         assert_ne!(left_copy, left);
         assert_ne!(right_copy, right);
-        let mut declarations = Declarations::new(&source, source.module()).unwrap();
+        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
         let mut questions = SelectionQuestions::default();
         for (owner, own, foreign) in [
             (left, left_witness, right_witness),
@@ -1445,7 +1445,7 @@ machine entry() reaches Input {}
             panic!("KeyHash must retain its source callable");
         };
         let scope = typed.runtime_callable_contract(*contract).signature.symbol;
-        let mut declarations = Declarations::new(&source, source.module()).unwrap();
+        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
         let mut questions = SelectionQuestions::default();
         declarations
             .local_binding(&mut questions, scope, binder(owner), owner.symbol)
@@ -1499,7 +1499,7 @@ machine entry() reaches Input {}
             })
             .collect();
         assert_eq!(statements.len(), 2);
-        let mut questions = Questions::new(&source, module).unwrap();
+        let mut questions = Questions::new(source.selection_view(), module).unwrap();
         for (call, statement) in calls.iter().zip(statements) {
             assert!(matches!(call.site, InvocationSite::Operation(_)));
             let origin = questions.typed_origin(caller.id, call.site).unwrap();
@@ -1555,7 +1555,7 @@ machine entry() reaches Input {}
                 })
             })
             .expect("the actual terminal call retains its primitive boundary");
-        let mut questions = Questions::new(&source, module).unwrap();
+        let mut questions = Questions::new(source.selection_view(), module).unwrap();
         let origin = questions.typed_origin(caller, site).unwrap();
         let selected = questions
             .source_target(TargetMachineCallable::Boundary(primitive.id))

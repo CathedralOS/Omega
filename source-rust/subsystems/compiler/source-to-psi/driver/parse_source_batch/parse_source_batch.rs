@@ -10,6 +10,7 @@ pub use parsed_files::{
     ParsedSourceBatch, ParsedSourceSummary, RetainedSourceParse, SourceImport, SourceImportTarget,
     SourceItems, SourceSyntax,
 };
+pub(crate) use toolchain_store::clear_in_process_parses;
 
 use artifacts::compile_timings::CompileTimings;
 use batch::Layout;
@@ -25,6 +26,12 @@ pub struct CompilationSources {
 }
 
 impl CompilationSources {
+    /// Drop cached per-file syntax trees once assembled into `AssembledSyntax`.
+    pub fn clear_parsed(&mut self) {
+        self.parsed.clear();
+        self.parsed.shrink_to_fit();
+    }
+
     pub fn retain_parse(
         &mut self,
         path: &std::path::Path,

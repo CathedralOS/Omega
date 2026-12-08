@@ -205,6 +205,7 @@ impl ProductStage<'_> {
         let mut source = self.source();
         source.product.realization_targets = &realization_targets;
         if checked.is_empty() {
+            self.product.release_frontend_caches();
             let source_advisories = compiler::check_with_retained_typing_and_declaration_usage(
                 source,
                 retained_typing,

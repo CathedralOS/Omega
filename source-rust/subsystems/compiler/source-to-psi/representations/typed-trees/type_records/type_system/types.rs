@@ -54,23 +54,90 @@ pub struct IntegerFamilyOrigin {
     pub argument: TypeReferenceHandle,
 }
 
+/// Copy-on-write sparse side-table keyed by `TypeReferenceHandle`.
+/// Most type references carry default metadata (empty constant origins, no array
+/// extent argument, no integer family origin, no operand lifetime overrides, and
+/// lexical origin), so storing only non-default entries avoids 6 parallel dense
+/// `RetainedArena`s per type reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SparseHandleMap<V>(std::sync::Arc<arena::HandleKeyMap<TypeReferenceHandle, V>>);
+
+impl<V> Default for SparseHandleMap<V> {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(arena::HandleKeyMap::default()))
+    }
+}
+
+impl<V> SparseHandleMap<V> {
+    fn get(&self, key: TypeReferenceHandle) -> Option<&V> {
+        self.0.get(&key)
+    }
+}
+
+impl<V: Clone> SparseHandleMap<V> {
+    fn insert(&mut self, key: TypeReferenceHandle, value: V) {
+        std::sync::Arc::make_mut(&mut self.0).insert(key, value);
+    }
+
+    fn remove(&mut self, key: TypeReferenceHandle) {
+        if self.0.contains_key(&key) {
+            std::sync::Arc::make_mut(&mut self.0).remove(&key);
+        }
+    }
+}
+
+impl<V: record_storage::Record + Clone> record_storage::Record for SparseHandleMap<V> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        let mut entries: Vec<(TypeReferenceHandle, &V)> =
+            self.0.iter().map(|(&k, v)| (k, v)).collect();
+        entries.sort_unstable_by_key(|(k, _)| (k.arena_index(), k.generation()));
+        output.record(|output| {
+            entries.len().write(output)?;
+            for (k, v) in entries {
+                k.write(output)?;
+                v.write(output)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let len = usize::read(input)?;
+            let mut map = arena::HandleKeyMap::default();
+            map.reserve(len);
+            for _ in 0..len {
+                let k = TypeReferenceHandle::read(input)?;
+                let v = V::read(input)?;
+                map.insert(k, v);
+            }
+            Ok(Self(std::sync::Arc::new(map)))
+        })
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, record_storage::Record)]
-// Type occurrences and their aligned metadata retain one absolute slot
-// numbering across continuations. Appending a new body must not copy the
-// types already available to it or renumber their metadata associations.
+// Type occurrences retain one absolute slot numbering across continuations.
+// Appending a new body must not copy the types already available to it; sparse
+// metadata is stored in copy-on-write maps keyed by `TypeReferenceHandle`.
 pub struct TypeReferenceTable {
     type_references: Arena<TypeReferenceNode>,
     type_reference_handles: Arena<TypeReferenceHandle>,
     constraints: Arena<TypeConstraintNode>,
-    constant_origin_spans: Arena<HandleSpan<TypeConstantOrigin>>,
+    constant_origin_spans: SparseHandleMap<HandleSpan<TypeConstantOrigin>>,
     constant_origins: Arena<TypeConstantOrigin>,
-    array_extent_arguments: Arena<TypeReferenceHandle>,
-    integer_family_arguments: Arena<IntegerFamilyOrigin>,
-    operand_lifetime_owners: Arena<SymbolHandle>,
+    array_extent_arguments: SparseHandleMap<TypeReferenceHandle>,
+    integer_family_arguments: SparseHandleMap<IntegerFamilyOrigin>,
+    operand_lifetime_owners: SparseHandleMap<SymbolHandle>,
     operand_lifetime_spans:
-        Arena<HandleSpan<crate::source_state::type_identity::LifetimeParameterIdentity>>,
+        SparseHandleMap<HandleSpan<crate::source_state::type_identity::LifetimeParameterIdentity>>,
     operand_lifetimes: Arena<crate::source_state::type_identity::LifetimeParameterIdentity>,
-    operand_origins: Arena<TypeOperandOrigin>,
+    operand_origins: SparseHandleMap<TypeOperandOrigin>,
     named_rows: NamedRowIndex,
     arithmetic_rows: ArithmeticRowIndex,
     slice_views: SliceViewIndex,
@@ -283,14 +350,14 @@ impl TypeReferenceTable {
             type_references: Arena::new(),
             type_reference_handles: Arena::new(),
             constraints: Arena::new(),
-            constant_origin_spans: Arena::new(),
+            constant_origin_spans: SparseHandleMap::default(),
             constant_origins: Arena::new(),
-            array_extent_arguments: Arena::new(),
-            integer_family_arguments: Arena::new(),
-            operand_lifetime_owners: Arena::new(),
-            operand_lifetime_spans: Arena::new(),
+            array_extent_arguments: SparseHandleMap::default(),
+            integer_family_arguments: SparseHandleMap::default(),
+            operand_lifetime_owners: SparseHandleMap::default(),
+            operand_lifetime_spans: SparseHandleMap::default(),
             operand_lifetimes: Arena::new(),
-            operand_origins: Arena::new(),
+            operand_origins: SparseHandleMap::default(),
             named_rows: NamedRowIndex::default(),
             arithmetic_rows: ArithmeticRowIndex::default(),
             slice_views: SliceViewIndex::default(),
@@ -307,25 +374,6 @@ impl TypeReferenceTable {
             _ => None,
         };
         let handle = self.type_references.insert(type_reference);
-        let origins = self.constant_origin_spans.insert(HandleSpan::empty());
-        let extent_argument = self
-            .array_extent_arguments
-            .insert(TypeReferenceHandle::invalid());
-        debug_assert_eq!(handle.arena_index(), extent_argument.arena_index());
-        debug_assert_eq!(handle.generation(), extent_argument.generation());
-        let integer_family_argument = self
-            .integer_family_arguments
-            .insert(IntegerFamilyOrigin::default());
-        debug_assert_eq!(handle.arena_index(), integer_family_argument.arena_index());
-        debug_assert_eq!(handle.generation(), integer_family_argument.generation());
-        let lifetime_owner = self.operand_lifetime_owners.insert(SymbolHandle::invalid());
-        let lifetime_span = self.operand_lifetime_spans.insert(HandleSpan::empty());
-        debug_assert_eq!(handle.arena_index(), lifetime_span.arena_index());
-        let operand_origin = self.operand_origins.insert(TypeOperandOrigin::Lexical);
-        debug_assert_eq!(handle.arena_index(), operand_origin.arena_index());
-        debug_assert_eq!(handle.arena_index(), lifetime_owner.arena_index());
-        debug_assert_eq!(handle.arena_index(), origins.arena_index());
-        debug_assert_eq!(handle.generation(), origins.generation());
         if let Some(symbol) = named {
             self.note_named_row(symbol, handle);
         }
@@ -415,49 +463,32 @@ impl TypeReferenceTable {
 
     pub fn fresh_occurrence(&mut self, reference: TypeReferenceHandle) -> TypeReferenceHandle {
         let fresh = self.insert(self.type_reference(reference).clone());
-        let src_index = reference.arena_index();
-        let src_gen = reference.generation();
-        let dst_index = fresh.arena_index();
-        let dst_gen = fresh.generation();
-        let constant_origin_span = *self
-            .constant_origin_spans
-            .get(Handle::from_parts(src_index, src_gen));
-        if !constant_origin_span.is_empty() {
-            *self
-                .constant_origin_spans
-                .get_mut(Handle::from_parts(dst_index, dst_gen)) = constant_origin_span;
+        if let Some(&constant_origin_span) = self.constant_origin_spans.get(reference)
+            && !constant_origin_span.is_empty()
+        {
+            self.constant_origin_spans
+                .insert(fresh, constant_origin_span);
         }
         let extent_argument = self.array_extent_argument(reference);
         if extent_argument.is_valid() {
-            *self
-                .array_extent_arguments
-                .get_mut(Handle::from_parts(dst_index, dst_gen)) = extent_argument;
+            self.array_extent_arguments.insert(fresh, extent_argument);
         }
         let family_origin = self.raw_integer_family_origin(reference);
         if family_origin != IntegerFamilyOrigin::default() {
-            *self
-                .integer_family_arguments
-                .get_mut(Handle::from_parts(dst_index, dst_gen)) = family_origin;
+            self.integer_family_arguments.insert(fresh, family_origin);
         }
         let lifetime_owner = self.operand_lifetime_owner(reference);
         if lifetime_owner.is_valid() {
-            *self
-                .operand_lifetime_owners
-                .get_mut(Handle::from_parts(dst_index, dst_gen)) = lifetime_owner;
+            self.operand_lifetime_owners.insert(fresh, lifetime_owner);
         }
-        let lifetime_span = *self
-            .operand_lifetime_spans
-            .get(Handle::from_parts(src_index, src_gen));
-        if !lifetime_span.is_empty() {
-            *self
-                .operand_lifetime_spans
-                .get_mut(Handle::from_parts(dst_index, dst_gen)) = lifetime_span;
+        if let Some(&lifetime_span) = self.operand_lifetime_spans.get(reference)
+            && !lifetime_span.is_empty()
+        {
+            self.operand_lifetime_spans.insert(fresh, lifetime_span);
         }
         let operand_origin = self.operand_origin(reference);
         if operand_origin != TypeOperandOrigin::Lexical {
-            *self
-                .operand_origins
-                .get_mut(Handle::from_parts(dst_index, dst_gen)) = operand_origin;
+            self.operand_origins.insert(fresh, operand_origin);
         }
         if !self.type_alias_applications.is_empty() {
             let applications = self
@@ -478,11 +509,9 @@ impl TypeReferenceTable {
 
     pub fn operand_origin(&self, reference: TypeReferenceHandle) -> TypeOperandOrigin {
         self.operand_origins
-            .get(Handle::from_parts(
-                reference.arena_index(),
-                reference.generation(),
-            ))
-            .clone()
+            .get(reference)
+            .cloned()
+            .unwrap_or(TypeOperandOrigin::Lexical)
     }
 
     pub fn set_operand_origin(
@@ -490,9 +519,10 @@ impl TypeReferenceTable {
         reference: TypeReferenceHandle,
         origin: TypeOperandOrigin,
     ) {
-        let row = Handle::from_parts(reference.arena_index(), reference.generation());
-        if *self.operand_origins.get(row) != origin {
-            *self.operand_origins.get_mut(row) = origin;
+        if origin == TypeOperandOrigin::Lexical {
+            self.operand_origins.remove(reference);
+        } else if self.operand_origins.get(reference) != Some(&origin) {
+            self.operand_origins.insert(reference, origin);
         }
     }
 
@@ -507,9 +537,14 @@ impl TypeReferenceTable {
         if !owner.is_valid() {
             return Ok(());
         }
-        let row = Handle::from_parts(reference.arena_index(), reference.generation());
-        if !self.operand_lifetime_owners.get(row).is_valid() {
-            *self.operand_lifetime_owners.get_mut(row) = owner;
+        if !self
+            .operand_lifetime_owners
+            .get(reference)
+            .copied()
+            .unwrap_or_else(SymbolHandle::invalid)
+            .is_valid()
+        {
+            self.operand_lifetime_owners.insert(reference, owner);
         }
         Ok(())
     }
@@ -518,10 +553,10 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return SymbolHandle::invalid();
         }
-        *self.operand_lifetime_owners.get(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        ))
+        self.operand_lifetime_owners
+            .get(reference)
+            .copied()
+            .unwrap_or_else(SymbolHandle::invalid)
     }
 
     pub fn operand_lifetimes(
@@ -531,8 +566,9 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return &[];
         }
-        let row = Handle::from_parts(reference.arena_index(), reference.generation());
-        let span = *self.operand_lifetime_spans.get(row);
+        let Some(&span) = self.operand_lifetime_spans.get(reference) else {
+            return &[];
+        };
         if span.is_empty() {
             return &[];
         }
@@ -566,12 +602,9 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return Err("resolved regions have no registered type row");
         }
-        let row = Handle::from_parts(reference.arena_index(), reference.generation());
         let mut lifetimes = lifetimes.into_iter().peekable();
         if lifetimes.peek().is_none() {
-            if !self.operand_lifetime_spans.get(row).is_empty() {
-                *self.operand_lifetime_spans.get_mut(row) = HandleSpan::empty();
-            }
+            self.operand_lifetime_spans.remove(reference);
             return Ok(());
         }
         let lifetimes = lifetimes.collect::<Vec<_>>();
@@ -588,7 +621,7 @@ impl TypeReferenceTable {
             return Err("resolved regions do not match the complete type lifetime roster");
         }
         let span = self.operand_lifetimes.insert_many(lifetimes);
-        *self.operand_lifetime_spans.get_mut(row) = span;
+        self.operand_lifetime_spans.insert(reference, span);
         Ok(())
     }
 
@@ -607,10 +640,8 @@ impl TypeReferenceTable {
                 combined.push(origin);
             }
         }
-        *self.constant_origin_spans.get_mut(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        )) = self.constant_origins.insert_many(combined);
+        let span = self.constant_origins.insert_many(combined);
+        self.constant_origin_spans.insert(reference, span);
         Ok(())
     }
 
@@ -618,12 +649,12 @@ impl TypeReferenceTable {
         &self,
         reference: TypeReferenceHandle,
     ) -> Result<&[TypeConstantOrigin], &'static str> {
-        let owner = Handle::from_parts(reference.arena_index(), reference.generation());
-        if !self.type_references.is_valid(reference) || !self.constant_origin_spans.is_valid(owner)
-        {
+        if !self.type_references.is_valid(reference) {
             return Err("constant type origin has a stale receiving type");
         }
-        let span = *self.constant_origin_spans.get(owner);
+        let Some(&span) = self.constant_origin_spans.get(reference) else {
+            return Ok(&[]);
+        };
         if span.is_empty() {
             return Ok(&[]);
         }
@@ -673,7 +704,6 @@ impl TypeReferenceTable {
         self.type_references.reserve(type_references);
         self.type_reference_handles.reserve(type_references / 2);
         self.constraints.reserve(constraints);
-        self.operand_origins.reserve(type_references);
     }
 
     pub fn insert_type_reference_handles(
@@ -815,10 +845,10 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return TypeReferenceHandle::invalid();
         }
-        *self.array_extent_arguments.get(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        ))
+        self.array_extent_arguments
+            .get(reference)
+            .copied()
+            .unwrap_or_else(TypeReferenceHandle::invalid)
     }
 
     pub fn retain_array_extent_argument(
@@ -836,10 +866,7 @@ impl TypeReferenceTable {
         {
             return Err("array extent custody has no exact array and argument rows");
         }
-        *self.array_extent_arguments.get_mut(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        )) = argument;
+        self.array_extent_arguments.insert(reference, argument);
         Ok(())
     }
 
@@ -850,10 +877,10 @@ impl TypeReferenceTable {
         if !self.contains_type_reference(reference) {
             return IntegerFamilyOrigin::default();
         }
-        *self.integer_family_arguments.get(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        ))
+        self.integer_family_arguments
+            .get(reference)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn integer_family_argument(
@@ -882,10 +909,8 @@ impl TypeReferenceTable {
         {
             return Err("integer family custody has no exact carrier and width rows");
         }
-        *self.integer_family_arguments.get_mut(Handle::from_parts(
-            reference.arena_index(),
-            reference.generation(),
-        )) = IntegerFamilyOrigin { family, argument };
+        self.integer_family_arguments
+            .insert(reference, IntegerFamilyOrigin { family, argument });
         Ok(())
     }
 

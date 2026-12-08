@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use crate::AcceptedTerminalSource;
+use super::SelectionSourceView;
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_values::RuntimeCallableContractHandle;
 use crate::source_state::references::StaticArgumentRole;
@@ -86,11 +86,11 @@ pub(super) struct Declarations<'source> {
 
 impl<'source> Declarations<'source> {
     pub(super) fn new(
-        source: &'source AcceptedTerminalSource,
+        source: SelectionSourceView<'source>,
         module: &TerminalModule,
     ) -> Result<Self, Diagnostic> {
         let mut identities = SymbolRows::new(source.source().symbols.symbols().nodes().len());
-        let elaboration = &source.closure().elaboration();
+        let elaboration = &source.elaboration();
         for machine in &module.machines {
             let symbol = elaboration
                 .machines

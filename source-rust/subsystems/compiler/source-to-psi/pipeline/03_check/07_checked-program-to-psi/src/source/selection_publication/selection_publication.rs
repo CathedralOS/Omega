@@ -20,7 +20,78 @@ use symbols::SymbolHandle;
 use terminal_psi::TerminalModule;
 
 use crate::AcceptedTerminalSource;
+use crate::source_state::FrozenTypedTrees;
 use questions::Questions;
+
+#[derive(Clone, Copy)]
+pub(crate) struct SelectionSourceView<'a> {
+    source: &'a FrozenTypedTrees,
+    elaboration: &'a terminal_check_tables::program::Elaboration,
+    correspondence: &'a lowered_source_publication::SourceCorrespondence,
+}
+
+impl<'a> SelectionSourceView<'a> {
+    pub(crate) fn new(
+        source: &'a FrozenTypedTrees,
+        elaboration: &'a terminal_check_tables::program::Elaboration,
+        correspondence: &'a lowered_source_publication::SourceCorrespondence,
+    ) -> Self {
+        Self {
+            source,
+            elaboration,
+            correspondence,
+        }
+    }
+
+    pub(crate) fn from_lowered(
+        lowered: &'a lowered_source_publication::LoweredSourcePublication,
+    ) -> Option<Self> {
+        let terminal_check_tables::TerminalCompilation::Prepared(prepared) = lowered.program()
+        else {
+            return None;
+        };
+        let elaboration = prepared.closure.as_ref().ok()?;
+        lowered.source().correspondence.forms.first()?.as_ref()?;
+        Some(Self {
+            source: lowered.source().owner.trees(),
+            elaboration,
+            correspondence: &lowered.source().correspondence,
+        })
+    }
+
+    pub(crate) fn source(&self) -> &'a FrozenTypedTrees {
+        self.source
+    }
+
+    pub(crate) fn elaboration(&self) -> &'a terminal_check_tables::program::Elaboration {
+        self.elaboration
+    }
+
+    pub(crate) fn correspondence(
+        &self,
+    ) -> &'a lowered_source_publication::SourceFormCorrespondence {
+        self.correspondence.forms[0]
+            .as_ref()
+            .expect("selection view requires the root source form correspondence")
+    }
+
+    pub(crate) fn selection_forms(
+        &self,
+    ) -> impl ExactSizeIterator<
+        Item = Option<&'a lowered_source_publication::selection_questions::RawSelectionQuestions>,
+    > + 'a {
+        self.correspondence.forms.iter().map(|form| {
+            form.as_ref()
+                .and_then(|form| form.selection_questions.as_ref())
+        })
+    }
+
+    pub(crate) fn dependency_calls(
+        &self,
+    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
+        crate::production::accepted::dependency_calls_for(self.source, &self.correspondence().calls)
+    }
+}
 
 // The source arena bounds the slot table. Each occupied row retains the full
 // handle so a reused arena slot cannot name an earlier declaration generation.
@@ -100,6 +171,14 @@ pub(crate) fn prepare(
     module: &TerminalModule,
     consent: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
 ) -> Result<PreparedSelections, Diagnostic> {
+    prepare_view(source.selection_view(), module, consent)
+}
+
+pub(crate) fn prepare_view(
+    source: SelectionSourceView<'_>,
+    module: &TerminalModule,
+    consent: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
+) -> Result<PreparedSelections, Diagnostic> {
     let mut prepared = Questions::new(source, module)?;
     prepared.retain_build_sites()?;
     for (ordinal, form) in source.selection_forms().enumerate() {
@@ -129,7 +208,6 @@ pub(crate) fn prepare(
         let Some(consent) = consent else { return false };
         let symbols = &source.source().symbols;
         let Some(span) = source
-            .closure()
             .elaboration()
             .machines
             .get(id)

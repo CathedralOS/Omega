@@ -351,6 +351,22 @@ pub(super) fn judge_terminal_source_with_timings(
     )
 }
 
+/// Minimal `CompilationForPublication` wrapper for check-only compilations that
+/// already extracted declaration usage and selection admission before Stage 06,
+/// allowing `PreparedTypedTrees` (`FrozenTypedTrees`) to be dropped before Stage 06
+/// allocates its checking structures.
+struct CheckOnlyLowering {
+    program: terminal_check_tables::TerminalCompilation,
+}
+
+impl terminal_check_tables::compilation::CompilationForPublication for CheckOnlyLowering {
+    type Source = ();
+
+    fn into_program_and_source(self) -> (terminal_check_tables::TerminalCompilation, Self::Source) {
+        (self.program, ())
+    }
+}
+
 /// Source preparation may judge a new roster before the fixed product is published.
 #[derive(Debug)]
 pub struct SourcePublication {
@@ -470,6 +486,42 @@ impl SourcePublication {
         timings: &mut CompileTimings,
     ) -> Result<Self, Vec<Diagnostic>> {
         Self::judge_lowered_with_policy(lowered, optimizations, ProofWorkPolicy::default(), timings)
+    }
+
+    pub fn judge_lowered_check_only(
+        program: terminal_check_tables::TerminalCompilation,
+        policy: ProofWorkPolicy,
+        timings: &mut CompileTimings,
+    ) -> Result<AcceptedAdvisories, Vec<Diagnostic>> {
+        let lowered_instructions = timings
+            .is_enabled()
+            .then(|| program.lowered_instruction_count());
+        let (judgment, advisories) = timings
+            .record_result_counted(
+                stages::CHECK,
+                || {
+                    judge_publication(
+                        CheckOnlyLowering { program },
+                        PsiOptimizationSelections::default(),
+                        policy,
+                    )
+                },
+                |result| {
+                    let input = lowered_instructions.unwrap_or(0);
+                    match result {
+                        Ok((judgment, _)) => BoundaryCounts::new(
+                            input,
+                            "lowered_instructions",
+                            judgment.checked_instruction_count(),
+                            "checked_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
+                    }
+                },
+            )
+            .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
+        drop(judgment);
+        Ok(advisories)
     }
 
     pub fn judge_lowered_with_policy(

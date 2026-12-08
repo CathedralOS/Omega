@@ -59,6 +59,13 @@ pub struct StageSource<'a> {
     pub product: ProductSourceInputs<'a>,
 }
 
+/// Release process-local retained parse and core-typing caches once frontend
+/// resolution has completed and Stage 06 checking is about to run.
+pub fn release_in_process_frontend_caches() {
+    driver::parse_source_batch::clear_in_process_parses();
+    driver::resolve_and_type::clear_in_process_cores();
+}
+
 /// Return the source judgment's advisories as soon as the Product is checked.
 pub fn check(
     source: StageSource<'_>,
@@ -85,20 +92,32 @@ pub fn check_with_retained_typing_and_declaration_usage(
         Some(RetainedProductTyping(checkpoint)) => (source.product, checkpoint),
         None => source.resolve(timings)?,
     };
-    let checked = product.judge(
+    match compile_product::check_product_source(
         resolved,
-        ProductEntry::BuildBindings,
+        product.clone(),
         &mut Default::default(),
         timings,
-    )?;
-    checked.admit_dependency_uses()?;
-    if let Some(declaration_usage) = declaration_usage {
-        declaration_usage.extend(&checked.declaration_usage);
+    )? {
+        compile_product::CheckProductOutcome::Checked {
+            advisories,
+            declaration_usage: observed,
+        } => {
+            if let Some(declaration_usage) = declaration_usage {
+                declaration_usage.extend(&observed);
+            }
+            Ok(advisories)
+        }
+        compile_product::CheckProductOutcome::Full(checked) => {
+            checked.admit_dependency_uses()?;
+            if let Some(declaration_usage) = declaration_usage {
+                declaration_usage.extend(&checked.declaration_usage);
+            }
+            checked.terminal_publication.check(
+                product.declaration_scope.as_deref().map(|scope| scope as _),
+                timings,
+            )
+        }
     }
-    checked.terminal_publication.check(
-        product.declaration_scope.as_deref().map(|scope| scope as _),
-        timings,
-    )
 }
 
 pub fn compile(

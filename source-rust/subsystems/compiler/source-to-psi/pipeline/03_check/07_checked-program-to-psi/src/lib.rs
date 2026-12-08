@@ -180,7 +180,7 @@ pub use production::accepted::{
     AcceptedTerminalSource, DeclaredBoundaryRequirement, PreparedTerminalPublication,
     boundary_requirements_declared_for,
 };
-pub use source::publication::SourcePublication;
+pub use source::publication::{SourcePublication, check_lowered_selections};
 pub use source::selections::TerminalSourceSelections;
 
 pub use build::bindings::{

@@ -271,6 +271,22 @@ impl PlannedProduct {
     pub fn preparation(&self) -> &SourcePreparation {
         &self.preparation
     }
+
+    /// Release retained per-file syntax caches and Build-stage frontend snapshots
+    /// on this Product and its dependency suppliers once Product checking starts.
+    pub fn release_frontend_caches(&self) {
+        self.preparation.release_retained_frontends();
+        for supplier in self.suppliers.values() {
+            supplier.release_frontend_caches();
+        }
+    }
+
+    /// Release this Product's parsed syntax trees when it is kept only for
+    /// advisory collection (e.g. dependency suppliers during `--check`).
+    pub fn release_syntax_trees(&mut self) {
+        self.source.parsed.syntax = source_compiler::SourceSyntax::default();
+        self.release_frontend_caches();
+    }
     pub fn timings(&self) -> &CompileTimings {
         &self.timings
     }

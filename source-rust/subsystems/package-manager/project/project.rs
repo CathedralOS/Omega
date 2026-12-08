@@ -1023,10 +1023,18 @@ fn open_products_with(
                         target,
                         Rc::new(RefCell::new(OwedRechecks::Running(rechecks))),
                     ));
+                    let dependency_timings = dependencies.take_timings();
+                    let handoff_timings = dependencies.take_handoff_timings();
+                    let mut suppliers = dependencies.into_suppliers();
+                    if alongside {
+                        for supplier in suppliers.values_mut() {
+                            supplier.release_syntax_trees();
+                        }
+                    }
                     let planned = planned
-                        .with_dependency_timings(dependencies.take_timings())
-                        .with_handoff_timings(dependencies.take_handoff_timings())
-                        .with_component_suppliers(dependencies.into_suppliers());
+                        .with_dependency_timings(dependency_timings)
+                        .with_handoff_timings(handoff_timings)
+                        .with_component_suppliers(suppliers);
                     Ok(Rc::new(if accepted.is_some() {
                         planned.with_runtime_consents(Arc::clone(&policies))
                     } else {

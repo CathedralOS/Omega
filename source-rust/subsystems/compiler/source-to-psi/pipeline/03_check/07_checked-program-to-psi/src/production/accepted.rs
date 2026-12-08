@@ -461,25 +461,17 @@ impl AcceptedTerminalSource {
     pub(crate) fn dependency_calls(
         &self,
     ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
-        let typed = self.source();
-        let mut origins = semantic_vocabulary::dependency_reach::DependencyCallOrigins::new();
-        for call in self.emitted_source_calls() {
-            let Some((path, span)) = dependency_call_path(typed, call.source) else {
-                continue;
-            };
-            if let Some((alias, package)) = typed.symbols.dependency_file_use(span.source_id, path)
-            {
-                origins
-                    .entry((call.machine, CallableInvocationSite::Invocation(call.site)))
-                    .or_default()
-                    .insert(DependencyCallOrigin {
-                        alias: alias.to_owned(),
-                        package,
-                    });
-            }
-        }
-        origins
+        dependency_calls_for(self.source(), self.emitted_source_calls())
+    }
+
+    pub(crate) fn selection_view(
+        &self,
+    ) -> crate::source::selection_publication::SelectionSourceView<'_> {
+        crate::source::selection_publication::SelectionSourceView::new(
+            self.source(),
+            self.closure.elaboration(),
+            &self.correspondence,
+        )
     }
 
     /// Capture the selections and source coordinates while their typed owner is
@@ -973,17 +965,6 @@ impl AcceptedTerminalSource {
             .expect("judge retained every accepted source form")
     }
 
-    pub(crate) fn selection_forms(
-        &self,
-    ) -> impl ExactSizeIterator<
-        Item = Option<&lowered_source_publication::selection_questions::RawSelectionQuestions>,
-    > {
-        self.correspondence.forms.iter().map(|form| {
-            form.as_ref()
-                .and_then(|form| form.selection_questions.as_ref())
-        })
-    }
-
     pub const fn publication(&self) -> terminal_codec::TerminalPublication {
         self.publication
     }
@@ -1154,6 +1135,29 @@ pub fn boundary_requirements_declared_for(
         });
     }
     Ok(declared)
+}
+
+pub(crate) fn dependency_calls_for(
+    typed: &FrozenTypedTrees,
+    calls: &[crate::source_state::SourceCallCorrespondence],
+) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
+    use semantic_vocabulary::{CallableInvocationSite, dependency_reach::DependencyCallOrigin};
+    let mut origins = semantic_vocabulary::dependency_reach::DependencyCallOrigins::new();
+    for call in calls {
+        let Some((path, span)) = dependency_call_path(typed, call.source) else {
+            continue;
+        };
+        if let Some((alias, package)) = typed.symbols.dependency_file_use(span.source_id, path) {
+            origins
+                .entry((call.machine, CallableInvocationSite::Invocation(call.site)))
+                .or_default()
+                .insert(DependencyCallOrigin {
+                    alias: alias.to_owned(),
+                    package,
+                });
+        }
+    }
+    origins
 }
 
 fn dependency_call_path(

@@ -7,6 +7,45 @@ use optimization::PsiOptimizationSelections;
 use std::sync::{Arc, OnceLock};
 use terminal_codec::CanonicalTerminalArtifact;
 
+/// Check the package selections against a lowered source publication before
+/// Stage 06 runs, so unoptimized check-only compilations can release frontend
+/// typed trees before Stage 06 allocates its checking structures.
+pub fn check_lowered_selections(
+    lowered: &lowered_source_publication::LoweredSourcePublication,
+    authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+    timings: &mut artifacts::compile_timings::CompileTimings,
+) -> Option<Result<(), Vec<Diagnostic>>> {
+    let view = crate::source::selection_publication::SelectionSourceView::from_lowered(lowered)?;
+    let module = &view.elaboration().module;
+    Some(check_selection_view(view, module, authority, timings))
+}
+
+fn check_selection_view(
+    view: crate::source::selection_publication::SelectionSourceView<'_>,
+    module: &terminal_psi::TerminalModule,
+    authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+    timings: &mut artifacts::compile_timings::CompileTimings,
+) -> Result<(), Vec<Diagnostic>> {
+    timings.record_result(artifacts::compile_timings::source::CHECK_SELECTIONS, || {
+        let selections = crate::source::selection_publication::prepare_view(view, module, None)
+            .map_err(|diagnostic| vec![diagnostic])?;
+        psi_authorization::selection_questions::admit_selection_questions(
+            module,
+            &selections.questions,
+            &psi_authorization::selection_questions::SelectionAuthorities {
+                build: None,
+                product: authority,
+            },
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(PublicationRefusalKind::DeclarationSelectionAdmissionFailed),
+            ]
+        })
+    })
+}
+
 pub struct SourcePublication {
     optimizations: PsiOptimizationSelections,
     program: OnceLock<Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>>>,
@@ -112,26 +151,12 @@ impl SourcePublication {
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<(), Vec<Diagnostic>> {
         let accepted = self.accepted()?;
-        timings.record_result(artifacts::compile_timings::source::CHECK_SELECTIONS, || {
-            let module = accepted.module();
-            let selections = crate::source::selection_publication::prepare(accepted, module, None)
-                .map_err(|diagnostic| vec![diagnostic])?;
-            psi_authorization::selection_questions::admit_selection_questions(
-                module,
-                &selections.questions,
-                &psi_authorization::selection_questions::SelectionAuthorities {
-                    build: None,
-                    product: authority,
-                },
-            )
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason).with_refusal_kind(
-                        PublicationRefusalKind::DeclarationSelectionAdmissionFailed,
-                    ),
-                ]
-            })
-        })
+        check_selection_view(
+            accepted.selection_view(),
+            accepted.module(),
+            authority,
+            timings,
+        )
     }
 
     /// Publish the accepted source once, with the declaration authority admitted

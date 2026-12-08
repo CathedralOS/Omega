@@ -123,25 +123,27 @@ impl TypeCopy<'_, '_, '_> {
                 .retain_integer_family_argument(copied, family, argument)
                 .expect("copied integer family width child");
         }
-        let source_owner = Handle::from_parts(reference.arena_index(), reference.generation());
-        let target_owner = Handle::from_parts(copied.arena_index(), copied.generation());
         let source = &self.source.type_reference_table;
         let target = &mut self.target.type_reference_table;
-        let span = *source.constant_origin_spans.get(source_owner);
-        *target.constant_origin_spans.get_mut(target_owner) = target
-            .constant_origins
-            .insert_many(source.constant_origins.span_or_empty(span).iter().copied());
-        *target.operand_lifetime_owners.get_mut(Handle::from_parts(
-            copied.arena_index(),
-            copied.generation(),
-        )) = source.operand_lifetime_owner(reference);
-        let span = target
-            .operand_lifetimes
-            .insert_many(source.operand_lifetimes(reference).iter().copied());
-        *target.operand_lifetime_spans.get_mut(Handle::from_parts(
-            copied.arena_index(),
-            copied.generation(),
-        )) = span;
+        if let Some(&span) = source.constant_origin_spans.get(reference)
+            && !span.is_empty()
+        {
+            let copied_span = target
+                .constant_origins
+                .insert_many(source.constant_origins.span_or_empty(span).iter().copied());
+            target.constant_origin_spans.insert(copied, copied_span);
+        }
+        let owner = source.operand_lifetime_owner(reference);
+        if owner.is_valid() {
+            target.operand_lifetime_owners.insert(copied, owner);
+        }
+        let lifetimes = source.operand_lifetimes(reference);
+        if !lifetimes.is_empty() {
+            let span = target
+                .operand_lifetimes
+                .insert_many(lifetimes.iter().copied());
+            target.operand_lifetime_spans.insert(copied, span);
+        }
         target.set_operand_origin(copied, source.operand_origin(reference));
         let applications = source
             .type_alias_applications(reference)
