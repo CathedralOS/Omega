@@ -299,3 +299,386 @@ fn non_case_patterns_reject_outcome_proof_selectors_as_violations() {
     assert_eq!(scalar_refusal.reason, RefusalReason::Violation);
     assert!(scalar_refusal.detail.contains("outcome proof selectors"));
 }
+
+#[test]
+fn places_and_storage_refusals_cover_quotient_recursive_erased_and_dynamic_zero() {
+    use crate::body::{DomainInstance, DomainSet, ErasedField, Qualification};
+    use crate::source_state::TypedTrees;
+    use crate::source_state::data::{DataDefinition, DataMember, DataVariant, QuotientDefinition};
+    use crate::source_state::domain::{DomainDefinition, ProofFact};
+    use crate::source_state::expression::{
+        ExpressionNode, TableStructLiteral, TableStructLiteralField,
+    };
+    use crate::source_state::statement::OutcomeProofSelector;
+    use crate::source_state::types::TypeReferenceHandle;
+    use crate::source_symbols::SymbolTableBuilder;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, ScalarApplicationId, StructuralCaseId, StructuralFieldId,
+    };
+    use symbols::{SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::Unsupported;
+    use terminal_psi::{ArrayExtent, StructuralMultiplicity};
+
+    // 1. Quotient data declaration refuses as Unsupported (`shapes.rs:97`).
+    let (mut quotient_data, quotient_members) = plain();
+    quotient_data.quotient = Some(Box::new(QuotientDefinition {
+        carrier: TypeReferenceHandle::invalid(),
+        relation: Vec::new(),
+        relation_symbol: SymbolHandle::invalid(),
+        relation_arguments: HandleSpan::empty(),
+        equivalence: None,
+    }));
+    assert_eq!(
+        detail(&quotient_data, &quotient_members),
+        "type quotient data"
+    );
+
+    // Build shared TypedTrees for remaining place refusals.
+    let mut symbols = SymbolTableBuilder::default();
+    let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+    let children = symbols.insert_children(
+        root,
+        crate::source_symbols::builtin_type_symbols()
+            .into_iter()
+            .chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Sum")),
+                (SymbolKind::Data, SymbolNameRef::Static("Payload")),
+                (SymbolKind::Data, SymbolNameRef::Static("RecReq")),
+                (SymbolKind::Data, SymbolNameRef::Static("RecErased")),
+                (SymbolKind::Domain, SymbolNameRef::Static("Marked")),
+            ]),
+    );
+    let handles: Vec<_> = children.handles().collect();
+    let sum_sym = handles[handles.len() - 5];
+    let payload_sym = handles[handles.len() - 4];
+    let rec_req_sym = handles[handles.len() - 3];
+    let rec_erased_sym = handles[handles.len() - 2];
+    let marked_sym = handles[handles.len() - 1];
+    let u8_sym = handles[symbols::BuiltinTypeAtom::Integer(
+        numerics::integer_carrier::FixedInteger::unsigned(8),
+    )
+    .ordinal()];
+    let payload_case_sym = SymbolTableBuilder::child_handles(symbols.insert_children(
+        payload_sym,
+        [(SymbolKind::Variant, SymbolNameRef::Static("Wrap"))],
+    ))
+    .next()
+    .unwrap();
+    let payload_field_sym = SymbolTableBuilder::child_handles(symbols.insert_children(
+        payload_case_sym,
+        [(SymbolKind::Field, SymbolNameRef::Static("v"))],
+    ))
+    .next()
+    .unwrap();
+    let rec_req_case = SymbolTableBuilder::child_handles(symbols.insert_children(
+        rec_req_sym,
+        [(SymbolKind::Variant, SymbolNameRef::Static("Node"))],
+    ))
+    .next()
+    .unwrap();
+    let rec_erased_case = SymbolTableBuilder::child_handles(symbols.insert_children(
+        rec_erased_sym,
+        [(SymbolKind::Variant, SymbolNameRef::Static("Node"))],
+    ))
+    .next()
+    .unwrap();
+    let rec_erased_field = SymbolTableBuilder::child_handles(symbols.insert_children(
+        rec_erased_case,
+        [(SymbolKind::Field, SymbolNameRef::Static("tag"))],
+    ))
+    .next()
+    .unwrap();
+
+    let mut typed = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: u8_sym,
+        name: Identifier::generated("u8"),
+    });
+    let sum_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: sum_sym,
+        name: Identifier::generated("Sum"),
+    });
+    let _payload_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: payload_sym,
+        name: Identifier::generated("Payload"),
+    });
+    let rec_req_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: rec_req_sym,
+        name: Identifier::generated("RecReq"),
+    });
+    let rec_erased_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: rec_erased_sym,
+        name: Identifier::generated("RecErased"),
+    });
+
+    // Self-containing recursive sums for `records.rs:643` and `records.rs:841`.
+    let req_expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let req_facts = typed
+        .proof_facts
+        .insert_many([ProofFact::Expression(req_expr)]);
+    let rec_req_payload = typed.data_payload_fields.insert_many([DataField {
+        symbol: payload_field_sym,
+        name: Identifier::generated("next"),
+        type_reference: rec_req_ref,
+        ..Default::default()
+    }]);
+    let rec_req_members = typed
+        .data_members
+        .insert_many([DataMember::Variant(DataVariant {
+            symbol: rec_req_case,
+            name: Identifier::generated("Node"),
+            payload: rec_req_payload,
+            ..Default::default()
+        })]);
+    typed.push_data_definition(DataDefinition {
+        symbol: rec_req_sym,
+        name: Identifier::generated("RecReq"),
+        members: rec_req_members,
+        requires_facts: req_facts,
+        ..Default::default()
+    });
+
+    let rec_erased_payload = typed.data_payload_fields.insert_many([
+        DataField {
+            symbol: payload_field_sym,
+            name: Identifier::generated("next"),
+            type_reference: rec_erased_ref,
+            ..Default::default()
+        },
+        DataField {
+            symbol: rec_erased_field,
+            name: Identifier::generated("tag"),
+            type_reference: u8_ref,
+            relevance: language_core::BindingRelevance::Erased,
+            ..Default::default()
+        },
+    ]);
+    let rec_erased_members = typed
+        .data_members
+        .insert_many([DataMember::Variant(DataVariant {
+            symbol: rec_erased_case,
+            name: Identifier::generated("Node"),
+            payload: rec_erased_payload,
+            ..Default::default()
+        })]);
+    typed.push_data_definition(DataDefinition {
+        symbol: rec_erased_sym,
+        name: Identifier::generated("RecErased"),
+        members: rec_erased_members,
+        ..Default::default()
+    });
+
+    // Expressions for `cases.rs:189` and `value_indices.rs:541, 558`.
+    let selectors = typed
+        .expression_table
+        .insert_match_proof_selectors([OutcomeProofSelector {
+            output_field: Identifier::generated("selected"),
+            binding: Identifier::generated("local"),
+        }]);
+    let case_pattern = TableDestructurePattern {
+        proof_selectors: selectors,
+        ..TableDestructurePattern::default()
+    };
+    let bool_expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+    let int_expr = typed.expression_table.insert(ExpressionNode::Integer(
+        numeric_literals::IntegerLiteral::from_value(1),
+    ));
+    let payload_fields = typed
+        .expression_table
+        .insert_struct_fields([TableStructLiteralField {
+            name: Identifier::generated("v"),
+            field_symbol: payload_field_sym,
+            value: int_expr,
+        }]);
+    let payload_lit =
+        typed
+            .expression_table
+            .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+                package: None,
+                zero_omitted_fields: false,
+                application_type: TypeReferenceHandle::invalid(),
+                type_name: Identifier::generated("Payload"),
+                type_symbol: payload_sym,
+                case_name: Some(Identifier::generated("Wrap")),
+                case_symbol: Some(payload_case_sym),
+                fields: payload_fields,
+            }));
+
+    let marked_id = typed.semantic_domains.intern("Marked");
+    typed.push_domain_definition(DomainDefinition {
+        symbol: marked_sym,
+        name: Identifier::generated("Marked"),
+        semantic_id: marked_id,
+        target_type: u8_ref,
+        ..Default::default()
+    });
+
+    let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+    let mut program = Program::new(&typed, false);
+    let sum_row = program.push_record_row(
+        RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "Sum".into(),
+            shape: StorageShape::Sum(vec![crate::body::CaseType {
+                id: StructuralCaseId::new(1).unwrap(),
+                identity: "Only".into(),
+                fields: Vec::new(),
+            }]),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        },
+        RecordSource {
+            declaration: sum_sym,
+            ..RecordSource::default()
+        },
+    );
+    let opened_sum = program
+        .opened(machine(), Some(ValueType::record(sum_row)), Access::Read)
+        .unwrap()
+        .unwrap();
+
+    // 2. Case pattern with proof selectors refuses as Unsupported (`cases.rs:189`).
+    let case_sel_err = program
+        .case_pattern(machine(), opened_sum, &case_pattern, origin)
+        .unwrap_err();
+    assert_eq!(case_sel_err.reason, Unsupported);
+    assert_eq!(
+        case_sel_err.detail,
+        "transition pattern with proof selectors"
+    );
+
+    // 3. Mathematical self-containing data with `requires_facts` refuses as Unsupported (`records.rs:643`).
+    program.mathematical = true;
+    let rec_req_err = program.record_at(machine(), rec_req_ref).unwrap_err();
+    assert_eq!(rec_req_err.reason, Unsupported);
+    assert_eq!(
+        rec_req_err.detail,
+        "type applied, constrained or boundary data that contains itself"
+    );
+
+    // 4. Mathematical self-containing data with an erased field refuses as Unsupported (`records.rs:841`).
+    let rec_erased_err = program.record_at(machine(), rec_erased_ref).unwrap_err();
+    assert_eq!(rec_erased_err.reason, Unsupported);
+    assert_eq!(
+        rec_erased_err.detail,
+        "type data that contains itself with an erased field"
+    );
+    program.mathematical = false;
+
+    // 5. Erased data term non-constructor (`value_indices.rs:541`) and non-nullary case (`value_indices.rs:558`).
+    let _ = sum_ref;
+    let erased_non_ctor = program
+        .erased_data_term(machine(), sum_row, bool_expr)
+        .unwrap_err();
+    assert_eq!(erased_non_ctor.reason, Unsupported);
+    assert_eq!(
+        erased_non_ctor.detail,
+        "expression erased field of data supplied by a term other than a constructor without fields"
+    );
+    let payload_row = program.push_record_row(
+        RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "Payload".into(),
+            shape: StorageShape::Sum(vec![crate::body::CaseType {
+                id: StructuralCaseId::new(1).unwrap(),
+                identity: "Wrap".into(),
+                fields: Vec::new(),
+            }]),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: vec![ErasedField {
+                id: StructuralFieldId::new(1).unwrap(),
+                identity: "e".into(),
+                type_identity: "u8".into(),
+                value_type: ValueType::plain(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                )),
+                evidence: false,
+                mathematical_type: None,
+                value_index: false,
+                case: Some(0),
+                position: 0,
+            }],
+        },
+        RecordSource {
+            declaration: payload_sym,
+            cases: vec![(payload_case_sym, Vec::new())],
+            ..RecordSource::default()
+        },
+    );
+    let erased_non_nullary = program
+        .erased_data_term(machine(), payload_row, payload_lit)
+        .unwrap_err();
+    assert_eq!(erased_non_nullary.reason, Unsupported);
+    assert_eq!(
+        erased_non_nullary.detail,
+        "expression erased field of data supplied by a term other than a constructor without fields"
+    );
+
+    // 6. Zero value of dynamic-extent array with domain establishment (`value_indices.rs:825`).
+    let u8_scalar =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
+    let u8_row = program.push_record_row(
+        RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "u8".into(),
+            shape: StorageShape::PrimitiveScalar {
+                scalar_type: u8_scalar,
+                qualification: Qualification::NONE,
+            },
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        },
+        RecordSource::default(),
+    );
+    let marked_qual = Qualification {
+        policy: None,
+        domains: DomainSet::EMPTY
+            .with(DomainInstance {
+                declaration: marked_sym,
+                identity: marked_id,
+            })
+            .unwrap(),
+    };
+    let dynamic_arr = program.push_record_row(
+        RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "[u8 in Marked; N]".into(),
+            shape: StorageShape::FixedArray {
+                element: u8_row,
+                qualification: marked_qual,
+                length: ArrayExtent::Application(ScalarApplicationId::new(1).unwrap()),
+            },
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        },
+        RecordSource::default(),
+    );
+    let zero_err = program
+        .zero_value(
+            machine(),
+            ValueType::Record(dynamic_arr, marked_qual, Default::default()),
+            Some("element"),
+            origin,
+        )
+        .unwrap_err();
+    assert_eq!(zero_err.reason, Unsupported);
+    assert_eq!(
+        zero_err.detail,
+        "statement zero-established dynamic-extent array with domain establishment"
+    );
+}

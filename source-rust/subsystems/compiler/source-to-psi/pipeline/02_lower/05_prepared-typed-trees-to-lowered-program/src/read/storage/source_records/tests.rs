@@ -83,9 +83,11 @@ fn missing_wrong_owner_and_unbound_applications_do_not_gain_identities() {
         "record application selects another retained declaration"
     );
     data.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
-    assert!(
-        source_application(&typed, &data, reference, machine()).is_err(),
-        "missing substitutions are not empty substitutions"
+    let unbound = source_application(&typed, &data, reference, machine()).unwrap_err();
+    assert_eq!(unbound.reason, RefusalReason::Unsupported);
+    assert_eq!(
+        unbound.detail,
+        "type record application with unresolved type binders"
     );
 }
 
@@ -624,6 +626,7 @@ fn a_closed_marker_cannot_authorize_the_wrong_substituted_payload() {
     let refusal = program
         .record_at(machine(), unretained_application)
         .unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::Unsupported);
     assert!(
         refusal
             .detail
@@ -672,6 +675,7 @@ fn a_closed_marker_cannot_authorize_the_wrong_substituted_payload() {
         )),
     ));
     let refusal = program.record_at(machine(), open).unwrap_err();
+    assert_eq!(refusal.reason, RefusalReason::Unsupported);
     assert!(
         refusal
             .detail
@@ -964,4 +968,449 @@ fn sampler_and_record_operations_classify_handoff_defects_and_arity_violations()
         check_record_operations(&typed, required_ops, &scope, &app(non_conformance_generic)),
         Err(Stop::Rejected(reason)) if reason == "a static record operand must name a conformance"
     ));
+}
+
+#[test]
+fn source_application_refuses_unserved_parameter_and_operand_cases_cleanly() {
+    use crate::source_state::data::{
+        MachineParameterContract, QuotientDefinition, TypeParameter, TypeParameterKind,
+    };
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::signature::StateSignature;
+    use crate::source_state::trait_definition::{Conformance, TraitDefinition};
+    use crate::source_state::types::TypeReferenceNode;
+    use crate::source_symbols::{SymbolTableBuilder, builtin_type_symbols};
+    use numerics::integer_carrier::FixedInteger;
+    use symbols::{BuiltinTypeAtom, SymbolKind, SymbolNameRef};
+
+    let apply_with_param = |mut typed: crate::source_state::TypedTrees,
+                            template_symbol: SymbolHandle,
+                            parameter: Option<TypeParameter>,
+                            bounds: Vec<crate::source_state::machine::GenericConformanceBound>,
+                            argument: Option<TypeReferenceHandle>,
+                            quotient: Option<Box<QuotientDefinition>>| {
+        let param_span = match parameter {
+            Some(param) => typed.data_type_parameters.insert_many([param]),
+            None => HandleSpan::empty(),
+        };
+        let template = DataDefinition {
+            symbol: template_symbol,
+            name: "Box".into(),
+            type_parameters: param_span,
+            conformance_bounds: bounds,
+            quotient,
+            ..Default::default()
+        };
+        typed.push_data_definition(template.clone());
+        let args = match argument {
+            Some(arg) => typed
+                .type_reference_table
+                .insert_type_reference_handles([arg]),
+            None => HandleSpan::empty(),
+        };
+        let app_ref = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: template_symbol,
+                base_name: "Box".into(),
+                lifetime_arguments: Vec::new(),
+                arguments: args,
+            });
+        let applied = DataDefinition {
+            symbol: template_symbol,
+            name: "Box".into(),
+            generic_instance: Some(app_ref),
+            ..Default::default()
+        };
+        typed.retain_data_application_definition(app_ref, applied.clone(), true);
+        source_application(&typed, &applied, app_ref, machine()).unwrap_err()
+    };
+
+    // 1. Quotient template (applications.rs:227).
+    {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let box_sym = SymbolTableBuilder::child_handles(
+            builder.insert_children(root, [(SymbolKind::Data, SymbolNameRef::Static("Box"))]),
+        )
+        .next()
+        .unwrap();
+        let typed = crate::source_state::TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            None,
+            Vec::new(),
+            None,
+            Some(Box::new(QuotientDefinition {
+                carrier: TypeReferenceHandle::invalid(),
+                relation: Vec::new(),
+                relation_symbol: SymbolHandle::invalid(),
+                relation_arguments: HandleSpan::empty(),
+                equivalence: None,
+            })),
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record application with unlowered quotient premises"
+        );
+    }
+
+    // 2. Machine parameter with non-closed machine argument (applications.rs:359)
+    //    and static record schema parameter with unbound supplying binder (applications.rs:408).
+    {
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let mut kids = SymbolTableBuilder::child_handles(builder.insert_children(
+            root,
+            builtin_type_symbols().into_iter().chain([
+                (SymbolKind::Data, SymbolNameRef::Static("Box")),
+                (SymbolKind::Machine, SymbolNameRef::Static("sampler")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Ops")),
+                (SymbolKind::Data, SymbolNameRef::Static("Carrier")),
+                (SymbolKind::Conformance, SymbolNameRef::Static("GoodOps")),
+            ]),
+        ));
+        let handles: Vec<_> = kids.by_ref().collect();
+        let box_sym = handles[handles.len() - 5];
+        let sampler_sym = handles[handles.len() - 4];
+        let ops_trait = handles[handles.len() - 3];
+        let carrier_sym = handles[handles.len() - 2];
+        let good_ops_sym = handles[handles.len() - 1];
+        let u32_sym = handles[BuiltinTypeAtom::Integer(FixedInteger::unsigned(32)).ordinal()];
+        let f64_sym = handles[BuiltinTypeAtom::F64.ordinal()];
+        let bool_sym = handles[BuiltinTypeAtom::Bool.ordinal()];
+        let mut box_kids = SymbolTableBuilder::child_handles(builder.insert_children(
+            box_sym,
+            [
+                (
+                    SymbolKind::MachineParameter,
+                    SymbolNameRef::Static("sampler"),
+                ),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("OPS")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("P")),
+                (SymbolKind::ConformanceParameter, SymbolNameRef::Static("I")),
+            ],
+        ));
+        let sampler_param_sym = box_kids.next().unwrap();
+        let ops_param_sym = box_kids.next().unwrap();
+        let proof_param_sym = box_kids.next().unwrap();
+        let impl_param_sym = box_kids.next().unwrap();
+        let mut carrier_kids = SymbolTableBuilder::child_handles(builder.insert_children(
+            carrier_sym,
+            [(SymbolKind::TypeParameter, SymbolNameRef::Static("FW_OPS"))],
+        ));
+        let fw_ops_sym = carrier_kids.next().unwrap();
+        let mut base_typed = crate::source_state::TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_ref = base_typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: u32_sym,
+                name: "u32".into(),
+            });
+        let f64_ref = base_typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: f64_sym,
+                name: "f64".into(),
+            });
+        let bool_ref = base_typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: bool_sym,
+                name: "bool".into(),
+            });
+        let ops_trait_ref = base_typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: ops_trait,
+                name: "Ops".into(),
+            });
+        base_typed.push_trait_definition(TraitDefinition {
+            symbol: ops_trait,
+            name: "Ops".into(),
+            ..Default::default()
+        });
+        base_typed.push_conformance(Conformance {
+            symbol: good_ops_sym,
+            trait_symbol: ops_trait,
+            ..Default::default()
+        });
+        let fw_span = base_typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: fw_ops_sym,
+            name: "FW_OPS".into(),
+            kind: TypeParameterKind::Const {
+                type_reference: ops_trait_ref,
+            },
+            ..Default::default()
+        }]);
+        base_typed.push_data_definition(DataDefinition {
+            symbol: carrier_sym,
+            name: "Carrier".into(),
+            type_parameters: fw_span,
+            ..Default::default()
+        });
+        let arr_expr = base_typed
+            .expression_table
+            .insert(ExpressionNode::ArrayLiteral(HandleSpan::empty()));
+        let arr_arg = base_typed
+            .type_reference_table
+            .insert(TypeReferenceNode::ConstExpression(arr_expr));
+
+        // 2a: machine parameter with generic machine reference -> SelectedMachine::Unserved (line 359).
+        let mut typed = base_typed.clone();
+        let generic_machine = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: sampler_sym,
+                base_name: "sampler".into(),
+                lifetime_arguments: Vec::new(),
+                arguments: HandleSpan::empty(),
+            });
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: sampler_param_sym,
+                name: "sampler".into(),
+                kind: TypeParameterKind::Machine {
+                    contract: MachineParameterContract::Structural(Box::new(StateSignature {
+                        return_type: u32_ref,
+                        ..Default::default()
+                    })),
+                },
+                ..Default::default()
+            }),
+            Vec::new(),
+            Some(generic_machine),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert!(
+            refusal
+                .detail
+                .contains("record machine argument that names no closed machine"),
+            "{refusal:?}"
+        );
+
+        // 2b: static record schema parameter with unbound TypeParameter operand -> Stop::Unserved (line 408).
+        let mut typed = base_typed.clone();
+        let fw_ops_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: fw_ops_sym,
+            name: "FW_OPS".into(),
+        });
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: ops_param_sym,
+                name: "OPS".into(),
+                kind: TypeParameterKind::Const {
+                    type_reference: ops_trait_ref,
+                },
+                ..Default::default()
+            }),
+            Vec::new(),
+            Some(fw_ops_ref),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "record operation argument has an unresolved supplying binder"
+        );
+
+        // 2c: integer const parameter with unlowered array-literal const expression (line 467).
+        let typed = base_typed.clone();
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: ops_param_sym,
+                name: "N".into(),
+                kind: TypeParameterKind::Const {
+                    type_reference: u32_ref,
+                },
+                ..Default::default()
+            }),
+            Vec::new(),
+            Some(arr_arg),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record const argument does not inhabit its declared carrier"
+        );
+
+        // 2d: unsupported canonical const carrier f64 (line 479).
+        let typed = base_typed.clone();
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: ops_param_sym,
+                name: "F".into(),
+                kind: TypeParameterKind::Const {
+                    type_reference: f64_ref,
+                },
+                ..Default::default()
+            }),
+            Vec::new(),
+            Some(arr_arg),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record const argument with an unsupported canonical carrier"
+        );
+
+        // 2e: canonical boolean const carrier with non-canonical const expression (line 538).
+        let typed = base_typed.clone();
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: ops_param_sym,
+                name: "B".into(),
+                kind: TypeParameterKind::Const {
+                    type_reference: bool_ref,
+                },
+                ..Default::default()
+            }),
+            Vec::new(),
+            Some(arr_arg),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record const argument has no canonical value"
+        );
+
+        // 2f: Implementation parameter bounded by an applied trait (line 556).
+        let typed = base_typed.clone();
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: impl_param_sym,
+                name: "I".into(),
+                kind: TypeParameterKind::Implementation,
+                ..Default::default()
+            }),
+            vec![crate::source_state::machine::GenericConformanceBound {
+                binder: impl_param_sym,
+                binder_name: "I".into(),
+                trait_symbol: ops_trait,
+                trait_name: "Ops".into(),
+                lifetime_arguments: Vec::new(),
+                arguments: vec![u32_ref],
+            }],
+            Some(u32_ref),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record application implementation parameter bounded by an applied trait"
+        );
+
+        // 2g: Implementation parameter supplied with Generic Conformance -> Unsupported (line 580).
+        let mut typed = base_typed.clone();
+        let good_ops_generic = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: good_ops_sym,
+                base_name: "GoodOps".into(),
+                lifetime_arguments: Vec::new(),
+                arguments: HandleSpan::empty(),
+            });
+        let bound = vec![crate::source_state::machine::GenericConformanceBound {
+            binder: impl_param_sym,
+            binder_name: "I".into(),
+            trait_symbol: ops_trait,
+            trait_name: "Ops".into(),
+            lifetime_arguments: Vec::new(),
+            arguments: Vec::new(),
+        }];
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: impl_param_sym,
+                name: "I".into(),
+                kind: TypeParameterKind::Implementation,
+                ..Default::default()
+            }),
+            bound.clone(),
+            Some(good_ops_generic),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record application implementation argument is an applied conformance"
+        );
+
+        // 2h: Reclassified Generic non-conformance for Implementation parameter -> Violation (line 585).
+        let mut typed = base_typed.clone();
+        let carrier_generic = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Generic {
+                base_symbol: carrier_sym,
+                base_name: "Carrier".into(),
+                lifetime_arguments: Vec::new(),
+                arguments: HandleSpan::empty(),
+            });
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: impl_param_sym,
+                name: "I".into(),
+                kind: TypeParameterKind::Implementation,
+                ..Default::default()
+            }),
+            bound,
+            Some(carrier_generic),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Violation);
+        assert_eq!(
+            refusal.detail,
+            "record implementation argument must name a conformance"
+        );
+
+        // 2i: Proof type parameter (line 626).
+        let typed = base_typed;
+        let refusal = apply_with_param(
+            typed,
+            box_sym,
+            Some(TypeParameter {
+                symbol: proof_param_sym,
+                name: "P".into(),
+                kind: TypeParameterKind::Proof {
+                    contract: Box::default(),
+                },
+                ..Default::default()
+            }),
+            Vec::new(),
+            Some(u32_ref),
+            None,
+        );
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type record application with unsupported parameter kinds"
+        );
+    }
 }

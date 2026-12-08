@@ -549,18 +549,26 @@ pub(super) fn checked_source_application(
                         .type_reference_table
                         .type_reference(supplied.reference)
                     else {
-                        if matches!(
-                            typed
-                                .type_reference_table
-                                .type_reference(supplied.reference),
-                            TypeReferenceNode::Generic { .. }
-                        ) {
-                            return Err(refuse_at(
-                                machine,
-                                Unserved::Type(
-                                    "record application implementation argument is an applied conformance",
-                                ),
-                            ));
+                        if let TypeReferenceNode::Generic { base_symbol, .. } = typed
+                            .type_reference_table
+                            .type_reference(supplied.reference)
+                        {
+                            if !typed.symbols.symbols().nodes().is_valid(*base_symbol) {
+                                return Err(malformed(
+                                    machine,
+                                    "record application implementation argument lost its symbol",
+                                ));
+                            }
+                            if typed.symbols.get(*base_symbol).kind
+                                == symbols::SymbolKind::Conformance
+                            {
+                                return Err(refuse_at(
+                                    machine,
+                                    Unserved::Type(
+                                        "record application implementation argument is an applied conformance",
+                                    ),
+                                ));
+                            }
                         }
                         return Err(crate::reject(
                             machine,

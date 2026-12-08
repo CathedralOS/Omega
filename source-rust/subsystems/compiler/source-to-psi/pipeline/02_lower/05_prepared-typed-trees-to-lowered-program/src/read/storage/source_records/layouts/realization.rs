@@ -1,7 +1,6 @@
 //! Join the fields of one evaluated policy with their represented and semantic
 //! coordinates. Payload members are looked up inside their declaring case.
 use super::{Coordinates, ScopeCoordinates, malformed};
-use crate::read::unavailable;
 use crate::source_state::{PlanLaidLayout, PlanLaidTargetLayout};
 use semantic_vocabulary::{
     AuthoredFieldStorage, AuthoredRecordStorage, MachineId, StructuralFieldId,
@@ -72,7 +71,7 @@ pub(super) fn realization(
         .geometry
         .validated_layout
         .extent()
-        .ok_or_else(|| unavailable(machine, "layout has no fixed complete extent"))?;
+        .ok_or_else(|| malformed(machine, "layout has no fixed complete extent"))?;
     let mut placements = Vec::new();
     let (arguments, tagged) = match &member.geometry.validated_layout {
         crate::source_state::FixedStoragePlan::Record(record)
@@ -345,4 +344,95 @@ fn publish_fields<'a>(
         ));
     }
     Ok(arguments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{RecordType, StorageShape};
+    use crate::read::places::RecordSource;
+    use crate::source_state::{
+        PlanLaidGeometry, PlanLaidRealizations, PlanLaidSchemaArgument, TypedTrees,
+    };
+    use arena::HandleSpan;
+    use terminal_check_tables::RefusalReason;
+    use terminal_psi::StructuralMultiplicity;
+
+    #[test]
+    fn realization_refuses_missing_validated_extent_as_foreign_identity() {
+        let typed = TypedTrees::default();
+        let record = RecordType {
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "Box".to_string(),
+            shape: StorageShape::Record(Vec::new()),
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        };
+        let source = RecordSource {
+            constant_input_owner: None,
+            declaration: SymbolHandle::invalid(),
+            application: None,
+            cleanup: None,
+            region_owner: SymbolHandle::invalid(),
+            fields: Vec::new(),
+            cases: Vec::new(),
+            erased: Vec::new(),
+        };
+        let coordinates = Coordinates {
+            common: ScopeCoordinates {
+                fields: &[],
+                schema_fields: &[],
+            },
+            represented: &record,
+            semantic: &record,
+            source: &source,
+            schema_source: &source,
+        };
+        let plan = PlanLaidLayout {
+            application: crate::source_state::types::TypeReferenceHandle::invalid(),
+            semantic_type: crate::source_state::types::TypeReferenceHandle::invalid(),
+            target_inputs: Vec::new(),
+            data_name: "Box".to_string(),
+            data_symbol: SymbolHandle::invalid(),
+            field_symbols: Vec::new(),
+            schema_symbol: SymbolHandle::invalid(),
+            schema_field_symbols: Vec::new(),
+            policy_symbol: SymbolHandle::invalid(),
+            policy_plan_machine_symbol: SymbolHandle::invalid(),
+            schema_argument: None,
+            realizations: PlanLaidRealizations::Invariant(PlanLaidGeometry::default()),
+        };
+        let member = PlanLaidTargetLayout {
+            schema_argument: Some(PlanLaidSchemaArgument {
+                abi_version: 1,
+                fields: HandleSpan::default(),
+                cases: HandleSpan::default(),
+                retired_identities: HandleSpan::default(),
+            }),
+            geometry: PlanLaidGeometry::default(),
+            ..PlanLaidTargetLayout::default()
+        };
+        let input = TargetLayoutInput {
+            target: "linux_x86_64".to_string(),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 8,
+            case_tag_alignment: 8,
+            little_endian: true,
+        };
+        let refusal = realization(
+            &typed,
+            &plan,
+            &member,
+            &coordinates,
+            &input,
+            MachineId::new(1).unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(refusal.detail, "layout has no fixed complete extent");
+    }
 }

@@ -66,9 +66,15 @@ impl Program<'_> {
             return Ok(false);
         };
         if parameter.bounds != crate::source_state::data::DataProperties::default() {
-            return Err(crate::read::unavailable(
+            return Err(crate::reject(
                 id,
-                "static record parameter needs its complete declared storage and multiplicity obligations",
+                crate::SourceOrigin::of(
+                    typed
+                        .symbols
+                        .symbol_source_span(parameter.symbol)
+                        .unwrap_or_default(),
+                ),
+                "only a type parameter can carry a property bound",
             ));
         }
         self.read_trait_schema(id, root.declaration)?;
@@ -1352,5 +1358,94 @@ mod tests {
                 .is_err(),
             "the actual Ops record cannot supply an Other binder"
         );
+    }
+
+    #[test]
+    fn prepare_record_parameter_rejects_property_bounds_as_violation_and_value_fields_as_unsupported()
+     {
+        use crate::source_state::data::{DataField, DataProperties};
+        use terminal_check_tables::RefusalReason::{Unsupported, Violation};
+
+        // 1. A static record parameter carrying property bounds ([copy]/[linear]) rejects as Violation.
+        let mut bounded_fixture = fixture();
+        let owner = bounded_fixture.caller;
+        let param_symbol = bounded_fixture.parameters[0];
+        let ops_trait_sym = bounded_fixture.typed.traits()[0].symbol;
+        let bounded_param = TypeParameter {
+            symbol: param_symbol,
+            name: Identifier::generated("BoundedOps"),
+            kind: TypeParameterKind::Const {
+                type_reference: bounded_fixture.typed.type_reference_table.insert(
+                    TypeReferenceNode::Named {
+                        symbol: ops_trait_sym,
+                        name: Identifier::generated("Ops"),
+                    },
+                ),
+            },
+            bounds: DataProperties {
+                multiplicity: language_core::Multiplicity::Unrestricted,
+            },
+        };
+        let mut program = Program::new(&bounded_fixture.typed, false);
+        let id = MachineId::new(1).unwrap();
+        let bounded_err = program
+            .prepare_record_parameter(id, owner, &bounded_param)
+            .unwrap_err();
+        assert_eq!(bounded_err.reason, Violation);
+        assert_eq!(
+            bounded_err.detail,
+            "only a type parameter can carry a property bound"
+        );
+
+        // 2. A static record schema trait that declares a value/evidence field stays Unsupported.
+        let mut field_fixture = fixture();
+        let trait_sym = field_fixture.typed.traits()[0].symbol;
+        let u64_sym = field_fixture
+            .typed
+            .symbols
+            .builtin_atom_symbol(symbols::BuiltinTypeAtom::U64)
+            .unwrap_or(SymbolHandle::invalid());
+        let u64_ref = field_fixture
+            .typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                symbol: u64_sym,
+                name: Identifier::generated("u64"),
+            });
+        let field_sym =
+            SymbolTableBuilder::child_handles(field_fixture.typed.symbols.append_children(
+                trait_sym,
+                [(SymbolKind::Field, SymbolNameRef::Static("value"))],
+            ))
+            .next()
+            .unwrap();
+        let fields = field_fixture.typed.trait_fields.insert_many([DataField {
+            symbol: field_sym,
+            name: Identifier::generated("value"),
+            type_reference: u64_ref,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        }]);
+        let mut trait_def = field_fixture.typed.traits()[0].clone();
+        trait_def.fields = fields;
+        field_fixture.typed.push_trait_definition(trait_def);
+        let plain_param = TypeParameter {
+            symbol: field_fixture.parameters[0],
+            name: Identifier::generated("OpsWithField"),
+            kind: TypeParameterKind::Const {
+                type_reference: field_fixture.typed.type_reference_table.insert(
+                    TypeReferenceNode::Named {
+                        symbol: trait_sym,
+                        name: Identifier::generated("Ops"),
+                    },
+                ),
+            },
+            bounds: DataProperties::default(),
+        };
+        let mut program = Program::new(&field_fixture.typed, false);
+        let field_err = program
+            .prepare_record_parameter(id, field_fixture.caller, &plain_param)
+            .unwrap_err();
+        assert_eq!(field_err.reason, Unsupported);
     }
 }

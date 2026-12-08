@@ -1181,4 +1181,75 @@ mod tests {
             ForeignIdentity
         );
     }
+
+    #[test]
+    fn rigid_reference_type_refuses_as_unsupported() {
+        use crate::source_state::{TypedTrees, name::Identifier, types::TypeReferenceNode};
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason::Unsupported;
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [(SymbolKind::Machine, SymbolNameRef::Static("owner"))],
+        );
+        let owner = children.handle_at(0);
+        let param = symbols
+            .insert_children(
+                owner,
+                [(SymbolKind::TypeParameter, SymbolNameRef::Static("T"))],
+            )
+            .handle_at(0);
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let machine_params =
+            typed
+                .data_type_parameters
+                .insert_many([crate::source_state::data::TypeParameter {
+                    symbol: param,
+                    name: Identifier::generated("T"),
+                    kind: crate::source_state::data::TypeParameterKind::Type,
+                    ..Default::default()
+                }]);
+        typed.push_machine(crate::source_state::machine::Machine {
+            symbol: owner,
+            type_parameters: machine_params,
+            lifetime_parameters: vec![Identifier::generated("a")],
+            ..Default::default()
+        });
+        let rigid_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: param,
+            name: Identifier::generated("T"),
+        });
+        let borrowed = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: rigid_ref,
+                access: language_core::ReferenceAccess::Shared,
+                lifetime: Some(Identifier::generated("a")),
+            });
+        let mut program = Program::new(&typed, false);
+        let machine = program.reserve_row(owner).unwrap();
+        program.lifetime_owner = owner;
+        program.reading_schema = true;
+        program.source_scope = std::sync::Arc::new(crate::source_state::SourceTypeScope {
+            rigid_parameters: vec![param],
+            ..Default::default()
+        });
+        program.scope.push((
+            param,
+            ValueType::Rigid(terminal_check_tables::values::RigidType(0)),
+        ));
+
+        let refusal = program.reference_type(machine, borrowed).unwrap_err();
+        assert_eq!(refusal.reason, Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "type reference to a rigid value without storage"
+        );
+    }
 }

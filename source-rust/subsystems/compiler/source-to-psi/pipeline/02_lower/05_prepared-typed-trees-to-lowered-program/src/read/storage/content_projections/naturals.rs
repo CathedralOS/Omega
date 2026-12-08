@@ -336,3 +336,219 @@ impl Program<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{RecordField, RecordType, StorageShape, ValueType};
+    use crate::read::places::RecordSource;
+    use crate::source_state::TypedTrees;
+    use crate::source_state::expression::{NamePath, TableCastExpression};
+    use crate::source_state::name::Identifier;
+    use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+    use crate::source_symbols::SymbolTableBuilder;
+    use language_core::cast_form::CastForm;
+    use numerics::arithmetic::ArithmeticDomain;
+    use semantic_vocabulary::{
+        CanonicalStructuralPathSegment, IntegerMathLiteral, IntegerMathTerm, IntegerSign,
+        IntegerType, PlaceId, ScalarReadProjection, ScalarTerm, ScalarType, StructuralFieldId,
+    };
+    use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+    use terminal_check_tables::RefusalReason::Unsupported;
+    use terminal_psi::StructuralMultiplicity;
+
+    #[test]
+    fn content_natural_and_terms_refuse_outside_closed_fragment_as_unsupported() {
+        let nat_source = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../../source/library/core/math/nat.omg"
+        ));
+        let nat_pos = nat_source
+            .find("Nat")
+            .expect("bundled core math/nat.omg declares Nat");
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let nat_src_id = sources
+            .add_checked_instance(
+                "core/math/nat.omg".into(),
+                nat_source,
+                "core".into(),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let mut symbols = SymbolTableBuilder::with_sources(Some(std::sync::Arc::new(sources)));
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (
+                    SymbolKind::Data,
+                    SymbolNameRef::OwnedSource {
+                        value: "Nat",
+                        source_span: source_text::SourceSpan::new(
+                            nat_src_id,
+                            source_text::Span::new(nat_pos, nat_pos + "Nat".len()),
+                        ),
+                    },
+                ),
+                (SymbolKind::Data, SymbolNameRef::Static("NotNat")),
+                (SymbolKind::Data, SymbolNameRef::Static("Subject")),
+                (SymbolKind::Parameter, SymbolNameRef::Static("self")),
+                (SymbolKind::Machine, SymbolNameRef::Static("entry")),
+            ],
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let nat_sym = handles[0];
+        let not_nat_sym = handles[1];
+        let subject_data_sym = handles[2];
+        let subject_param = handles[3];
+        let entry_sym = handles[4];
+        let not_nat_variant = SymbolTableBuilder::child_handles(symbols.insert_children(
+            not_nat_sym,
+            [(SymbolKind::Variant, SymbolNameRef::Static("Other"))],
+        ))
+        .next()
+        .unwrap();
+        let _ = subject_data_sym;
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let nat_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: nat_sym,
+            name: Identifier::generated("Nat"),
+        });
+        let bool_expr = typed.expression_table.insert(ExpressionNode::Boolean(true));
+        let non_nat_name = typed.expression_table.insert_name_path(&NamePath::resolved(
+            vec![Identifier::generated("Other")],
+            not_nat_variant,
+            not_nat_variant,
+        ));
+        let cast_non_closed =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Cast(TableCastExpression {
+                    value: bool_expr,
+                    target_type: nat_ref,
+                    operand_type: TypeReferenceHandle::invalid(),
+                    recast_storage_type: TypeReferenceHandle::invalid(),
+                    result_type: nat_ref,
+                    target_label: arena::HandleSpan::empty(),
+                    domain: ArithmeticDomain::Exact,
+                    semantic_domain: arena::HandleSpan::empty(),
+                    semantic_domain_arguments: arena::HandleSpan::empty(),
+                    semantic_domain_symbol: SymbolHandle::invalid(),
+                    semantic_domain_id: semantic_vocabulary::SemanticDomainId::NULL,
+                    form: CastForm::Value,
+                }));
+
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+        let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid");
+        let u64_scalar = ScalarType::Integer(u64_int);
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let subject_record = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Subject".into(),
+                shape: StorageShape::Record(vec![RecordField {
+                    id: field_id,
+                    identity: "count".into(),
+                    value_type: ValueType::plain(u64_scalar),
+                    byte_predicates: Default::default(),
+                }]),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let carrier = ValueType::record(subject_record);
+        let origin = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let place = PlaceId::new(1).unwrap();
+
+        // `content_natural` lines 46, 186, 226:
+        assert_eq!(
+            program
+                .content_natural(id, non_nat_name, subject_param, entry_sym, carrier)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        assert_eq!(
+            program
+                .content_natural(id, cast_non_closed, subject_param, entry_sym, carrier)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        assert_eq!(
+            program
+                .content_natural(id, bool_expr, subject_param, entry_sym, carrier)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+
+        // `nonnegative_content_term` lines 281, 284, 311, 335:
+        // 1. StructuralRead with fixed index segment -> static_read_path returns None (line 281).
+        let indexed_read = IntegerMathTerm::Embed(Box::new(ScalarTerm::StructuralRead {
+            root: place,
+            path: vec![ScalarReadProjection::Static(
+                CanonicalStructuralPathSegment::FixedIndex(0),
+            )],
+            scalar_type: u64_scalar,
+        }));
+        assert_eq!(
+            program
+                .nonnegative_content_term(id, &indexed_read, carrier, place, origin)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        // 2. Non-field/non-structural-read ScalarTerm inside Embed (line 284).
+        let non_field_embed = IntegerMathTerm::Embed(Box::new(ScalarTerm::Boolean(true)));
+        assert_eq!(
+            program
+                .nonnegative_content_term(id, &non_field_embed, carrier, place, origin)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        // 3. Non-Field segment in ScalarTerm::IntegerField (line 311).
+        let deref_embed = IntegerMathTerm::Embed(Box::new(ScalarTerm::IntegerField {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
+            root: place,
+            path: vec![CanonicalStructuralPathSegment::Referent],
+            scalar_type: u64_int,
+        }));
+        assert_eq!(
+            program
+                .nonnegative_content_term(id, &deref_embed, carrier, place, origin)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+        // 4. Non-add/multiply arithmetic (Subtract, line 335).
+        let sub_term = IntegerMathTerm::Subtract(
+            Box::new(IntegerMathTerm::IntegerLiteral(
+                IntegerMathLiteral::new(false, 1).unwrap(),
+            )),
+            Box::new(IntegerMathTerm::IntegerLiteral(
+                IntegerMathLiteral::new(false, 0).unwrap(),
+            )),
+        );
+        assert_eq!(
+            program
+                .nonnegative_content_term(id, &sub_term, carrier, place, origin)
+                .unwrap_err()
+                .reason,
+            Unsupported
+        );
+    }
+}

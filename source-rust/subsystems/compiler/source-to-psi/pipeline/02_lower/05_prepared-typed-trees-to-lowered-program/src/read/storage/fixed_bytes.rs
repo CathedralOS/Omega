@@ -358,4 +358,76 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn fixed_byte_predicate_clause_refuses_open_extent_as_unsupported() {
+        use crate::body::{Qualification, RecordType, StorageShape, ValueType};
+        use crate::read::places::RecordSource;
+        use crate::source_state::TypedTrees;
+        use crate::source_symbols::SymbolTableBuilder;
+        use semantic_vocabulary::{
+            ByteSequencePredicate, IntegerSign, IntegerType, ScalarApplicationId, ScalarType,
+        };
+        use symbols::{SymbolKind, SymbolNameRef};
+        use terminal_check_tables::RefusalReason;
+        use terminal_psi::{ArrayExtent, StructuralMultiplicity};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let _root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let mut program = Program::new(&typed, false);
+        let id = MachineId::new(1).unwrap();
+        let u8_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid"));
+        let u8_row = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "u8".into(),
+                shape: StorageShape::PrimitiveScalar {
+                    scalar_type: u8_scalar,
+                    qualification: Qualification::NONE,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let open_array = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "[u8; N]".into(),
+                shape: StorageShape::FixedArray {
+                    element: u8_row,
+                    qualification: Qualification::NONE,
+                    length: ArrayExtent::Application(ScalarApplicationId::new(1).unwrap()),
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let refusal = program
+            .fixed_byte_predicate_clause(
+                id,
+                PlaceId::new(1).unwrap(),
+                Vec::new(),
+                ValueType::record(open_array),
+                ByteSequencePredicate::AsciiOnly,
+            )
+            .unwrap_err();
+        assert_eq!(refusal.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            refusal.detail,
+            "contract byte predicate of an array without a fixed extent"
+        );
+    }
 }
