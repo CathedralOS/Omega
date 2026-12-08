@@ -450,6 +450,14 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             AbsI8x16 => writer.u8(27),
             AbsI32x4 => writer.u8(28),
+            ShiftLeftBytesU8x16 { count } => {
+                writer.u8(29);
+                writer.u8(*count);
+            }
+            ShiftRightBytesU8x16 { count } => {
+                writer.u8(30);
+                writer.u8(*count);
+            }
         }
         Ok(())
     }
@@ -559,6 +567,24 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             }
             27 => AbsI8x16,
             28 => AbsI32x4,
+            29 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftLeftBytesU8x16 { count }
+            }
+            30 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightBytesU8x16 { count }
+            }
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

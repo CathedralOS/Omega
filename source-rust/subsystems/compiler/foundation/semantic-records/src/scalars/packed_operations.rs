@@ -102,6 +102,8 @@ pub enum PackedIntegerUnaryOperation {
     ShiftRightLogicalU64x2 { count: u8 },
     AbsI8x16,
     AbsI32x4,
+    ShiftLeftBytesU8x16 { count: u8 },
+    ShiftRightBytesU8x16 { count: u8 },
 }
 
 /// Unary packed IEEE-754 binary32 and binary64 operations.

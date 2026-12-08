@@ -141,6 +141,8 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_shift_right_logical_i16x8: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8),
             packed_shift_left_u64x2: Some(crate::AARCH64_PACKED_SHIFT_LEFT_U64X2),
             packed_shift_right_logical_u64x2: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2),
+            packed_shift_left_bytes_u8x16: Some(crate::AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16),
+            packed_shift_right_bytes_u8x16: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16),
             packed_add_u32x4: Some(crate::AARCH64_PACKED_ADD_U32X4),
             packed_udot_u8x16_to_u32x4: Some(crate::AARCH64_PACKED_UDOT_U8X16_TO_U32X4),
             packed_bit_xor_u64x2: Some(crate::AARCH64_PACKED_BIT_XOR_U64X2),
@@ -252,6 +254,12 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_shift_left_u64x2_reg: Some(crate::AARCH64_PACKED_SHIFT_LEFT_U64X2_REG),
             packed_shift_right_logical_u64x2_reg: Some(
                 crate::AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG,
+            ),
+            packed_shift_left_bytes_u8x16_reg: Some(
+                crate::AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16_REG,
+            ),
+            packed_shift_right_bytes_u8x16_reg: Some(
+                crate::AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG,
             ),
             packed_add_u32x4_reg: Some(crate::AARCH64_PACKED_ADD_U32X4_REG),
             packed_udot_u8x16_to_u32x4_reg: Some(crate::AARCH64_PACKED_UDOT_U8X16_TO_U32X4_REG),

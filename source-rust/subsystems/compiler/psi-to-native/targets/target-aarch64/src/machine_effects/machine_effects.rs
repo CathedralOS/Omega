@@ -347,6 +347,8 @@ fn declaration(
                 | MachineSemanticKind::PackedShiftRightLogicalI16x8
                 | MachineSemanticKind::PackedShiftLeftU64x2
                 | MachineSemanticKind::PackedShiftRightLogicalU64x2
+                | MachineSemanticKind::PackedShiftLeftBytesU8x16
+                | MachineSemanticKind::PackedShiftRightBytesU8x16
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -506,6 +508,8 @@ fn declaration(
                 | MachineSemanticKind::PackedShiftRightLogicalI16x8
                 | MachineSemanticKind::PackedShiftLeftU64x2
                 | MachineSemanticKind::PackedShiftRightLogicalU64x2
+                | MachineSemanticKind::PackedShiftLeftBytesU8x16
+                | MachineSemanticKind::PackedShiftRightBytesU8x16
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -1255,6 +1259,27 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("q31")?;
             effects
         }
+        S::PackedShiftLeftBytesU8x16Reg | S::PackedShiftRightBytesU8x16Reg => {
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = units("q31")?;
+            effects
+        }
+        S::PackedShiftLeftBytesU8x16 | S::PackedShiftRightBytesU8x16 => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            clobbers.extend(units("q1")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
         S::PackedDeinterleave3U8x16 | S::PackedInterleave3U8x16 => {
             let mut effects = memory(
                 vec![0, 1],
@@ -1564,7 +1589,9 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulI32x4
         | MachineSemanticKind::PackedSubI32x4
         | MachineSemanticKind::PackedConcatU8x8
-        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => MachineSizeKnowledge::ExactBytes(16),
+        | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
+        | MachineSemanticKind::PackedShiftLeftBytesU8x16
+        | MachineSemanticKind::PackedShiftRightBytesU8x16 => MachineSizeKnowledge::ExactBytes(16),
         MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedFmaF64x2
@@ -1581,6 +1608,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedFmaF64x2Reg
         | MachineSemanticKind::PackedMulAddI32x4Reg
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg
+        | MachineSemanticKind::PackedShiftLeftBytesU8x16Reg
+        | MachineSemanticKind::PackedShiftRightBytesU8x16Reg
         | MachineSemanticKind::TrailingZerosU64
         | MachineSemanticKind::TrailingZerosU32 => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedClmulStepU64x2Reg

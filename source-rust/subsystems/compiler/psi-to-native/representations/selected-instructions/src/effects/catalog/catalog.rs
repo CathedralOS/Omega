@@ -145,6 +145,8 @@ machine_semantic_kinds! {
     { fixed PackedShiftRightLogicalI16x8 },
     { fixed PackedShiftLeftU64x2 },
     { fixed PackedShiftRightLogicalU64x2 },
+    { fixed PackedShiftLeftBytesU8x16 },
+    { fixed PackedShiftRightBytesU8x16 },
     { fixed PackedLoad128 },
     { fixed PackedStore128 },
     { fixed PackedLoad64ZeroExtend },
@@ -179,6 +181,8 @@ machine_semantic_kinds! {
     { fixed PackedShiftRightLogicalI16x8Reg },
     { fixed PackedShiftLeftU64x2Reg },
     { fixed PackedShiftRightLogicalU64x2Reg },
+    { fixed PackedShiftLeftBytesU8x16Reg },
+    { fixed PackedShiftRightBytesU8x16Reg },
     { fixed PackedAddU32x4 },
     { fixed PackedUdotU8x16ToU32x4 },
     { fixed PackedBitXorU64x2 },
@@ -649,6 +653,8 @@ pub enum MachineAlternativeFamily {
     PackedShiftRightLogicalI16x8,
     PackedShiftLeftU64x2,
     PackedShiftRightLogicalU64x2,
+    PackedShiftLeftBytesU8x16,
+    PackedShiftRightBytesU8x16,
     PackedLoad128,
     PackedStore128,
     PackedLoad64ZeroExtend,
@@ -683,6 +689,8 @@ pub enum MachineAlternativeFamily {
     PackedShiftRightLogicalI16x8Reg,
     PackedShiftLeftU64x2Reg,
     PackedShiftRightLogicalU64x2Reg,
+    PackedShiftLeftBytesU8x16Reg,
+    PackedShiftRightBytesU8x16Reg,
     PackedAddU32x4,
     PackedUdotU8x16ToU32x4,
     PackedBitXorU64x2,
@@ -1055,6 +1063,8 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedShiftRightLogicalI16x8 => Self::PackedShiftRightLogicalI16x8,
             MachineSemanticKind::PackedShiftLeftU64x2 => Self::PackedShiftLeftU64x2,
             MachineSemanticKind::PackedShiftRightLogicalU64x2 => Self::PackedShiftRightLogicalU64x2,
+            MachineSemanticKind::PackedShiftLeftBytesU8x16 => Self::PackedShiftLeftBytesU8x16,
+            MachineSemanticKind::PackedShiftRightBytesU8x16 => Self::PackedShiftRightBytesU8x16,
             MachineSemanticKind::PackedLoad128 => Self::PackedLoad128,
             MachineSemanticKind::PackedStore128 => Self::PackedStore128,
             MachineSemanticKind::PackedLoad64ZeroExtend => Self::PackedLoad64ZeroExtend,
@@ -1098,6 +1108,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedShiftLeftU64x2Reg => Self::PackedShiftLeftU64x2Reg,
             MachineSemanticKind::PackedShiftRightLogicalU64x2Reg => {
                 Self::PackedShiftRightLogicalU64x2Reg
+            }
+            MachineSemanticKind::PackedShiftLeftBytesU8x16Reg => Self::PackedShiftLeftBytesU8x16Reg,
+            MachineSemanticKind::PackedShiftRightBytesU8x16Reg => {
+                Self::PackedShiftRightBytesU8x16Reg
             }
             MachineSemanticKind::PackedAddU32x4 => Self::PackedAddU32x4,
             MachineSemanticKind::PackedUdotU8x16ToU32x4 => Self::PackedUdotU8x16ToU32x4,

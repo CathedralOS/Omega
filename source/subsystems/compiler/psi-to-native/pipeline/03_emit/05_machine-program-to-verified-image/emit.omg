@@ -6691,7 +6691,7 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
 
     machine check_shape(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, pk: u64, aux: u64, shape: u64) -> bool
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
-        let is_w16: bool = pk == 21 || pk == 112 || pk == 113;
+        let is_w16: bool = pk == 21 || pk == 112 || pk == 113 || pk == 125 || pk == 126;
         let is_q64: bool = pk == 114 || pk == 115;
         let shape_ok: bool = shape == 1
             || (shape == 2 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS)
@@ -6866,6 +6866,8 @@ machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
             122 -> (push_u8(out, 196) && push_u8(out, 226) && push_u8(out, 241) && push_u8(out, 168) && push_u8(out, 194)), // vfmadd213pd xmm0, xmm1, xmm2 (C4 E2 F1 A8 C2)
             123 -> emit_ssse3_rr(out, 28, 192),                        // vpabsb: pabsb xmm0, xmm0 (66 0F 38 1C C0)
             124 -> emit_ssse3_rr(out, 30, 192),                        // vpabsd: pabsd xmm0, xmm0 (66 0F 38 1E C0)
+            125 -> emit_sse2_sh_imm(out, 115, 248, (aux & 15) as u8),  // vpslldq: pslldq xmm0, imm8 (66 0F 73 F8 ib)
+            126 -> emit_sse2_sh_imm(out, 115, 216, (aux & 15) as u8),  // vpsrldq: psrldq xmm0, imm8 (66 0F 73 D8 ib)
             _ -> false
         }
     }

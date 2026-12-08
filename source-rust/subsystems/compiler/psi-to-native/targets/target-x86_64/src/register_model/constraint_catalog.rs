@@ -84,9 +84,11 @@ use crate::register_model::{
     X86_64_PACKED_SATURATING_SUB_I16X8, X86_64_PACKED_SATURATING_SUB_I16X8_REG,
     X86_64_PACKED_SATURATING_SUB_U8X16, X86_64_PACKED_SATURATING_SUB_U8X16_REG,
     X86_64_PACKED_SATURATING_SUB_U16X8, X86_64_PACKED_SATURATING_SUB_U16X8_REG,
+    X86_64_PACKED_SHIFT_LEFT_BYTES_U8X16, X86_64_PACKED_SHIFT_LEFT_BYTES_U8X16_REG,
     X86_64_PACKED_SHIFT_LEFT_I16X8, X86_64_PACKED_SHIFT_LEFT_I16X8_REG,
     X86_64_PACKED_SHIFT_LEFT_U32X4, X86_64_PACKED_SHIFT_LEFT_U32X4_REG,
     X86_64_PACKED_SHIFT_LEFT_U64X2, X86_64_PACKED_SHIFT_LEFT_U64X2_REG,
+    X86_64_PACKED_SHIFT_RIGHT_BYTES_U8X16, X86_64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG,
     X86_64_PACKED_SHIFT_RIGHT_I16X8, X86_64_PACKED_SHIFT_RIGHT_I16X8_REG,
     X86_64_PACKED_SHIFT_RIGHT_I32X4, X86_64_PACKED_SHIFT_RIGHT_I32X4_REG,
     X86_64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8, X86_64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG,
@@ -1711,6 +1713,16 @@ pub fn x86_64_register_constraint_catalog(
             xmm0.clone(),
         ),
         (
+            X86_64_PACKED_SHIFT_LEFT_BYTES_U8X16,
+            super::operand_lane(2, 2),
+            xmm0.clone(),
+        ),
+        (
+            X86_64_PACKED_SHIFT_RIGHT_BYTES_U8X16,
+            super::operand_lane(2, 2),
+            xmm0.clone(),
+        ),
+        (
             X86_64_PACKED_BIT_AND_U32X4,
             super::operand_lane(3, 3),
             xmm0_xmm1.clone(),
@@ -1857,6 +1869,19 @@ pub fn x86_64_register_constraint_catalog(
             clobbers,
         });
     }
+    let vec128_unary = || {
+        vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Def, VECTOR128),
+        ]
+    };
+    let vec128_binary = || {
+        vec![
+            allocatable(0, Access::Use, VECTOR128),
+            allocatable(1, Access::Use, VECTOR128),
+            allocatable(2, Access::Def, VECTOR128),
+        ]
+    };
     for (key, operands) in [
         (
             X86_64_PACKED_LOAD_128,
@@ -2456,183 +2481,31 @@ pub fn x86_64_register_constraint_catalog(
                 allocatable(2, Access::Def, VECTOR128),
             ],
         ),
-        (
-            X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_CMPEQ_U64X2_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_CMPGT_I64X2_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_CMPGT_I8X16_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_AND_U8X16_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_LEFT_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_LEFT_I16X8_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_LEFT_U64X2_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_RIGHT_I32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_AND_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_ANDNOT_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_MUL_I32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SUB_I32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_XOR_U64X2_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_XOR_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_OR_U8X16_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_BIT_OR_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_ADD_U32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_SUB_F32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
-        (
-            X86_64_PACKED_MUL_F32X4_REG,
-            vec![
-                allocatable(0, Access::Use, VECTOR128),
-                allocatable(1, Access::Use, VECTOR128),
-                allocatable(2, Access::Def, VECTOR128),
-            ],
-        ),
+        (X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG, vec128_binary()),
+        (X86_64_PACKED_CMPEQ_U64X2_REG, vec128_binary()),
+        (X86_64_PACKED_CMPGT_I64X2_REG, vec128_binary()),
+        (X86_64_PACKED_CMPGT_I8X16_REG, vec128_binary()),
+        (X86_64_PACKED_BIT_AND_U8X16_REG, vec128_binary()),
+        (X86_64_PACKED_SHIFT_LEFT_U32X4_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_LEFT_I16X8_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_LEFT_U64X2_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_LEFT_BYTES_U8X16_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_RIGHT_I32X4_REG, vec128_unary()),
+        (X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U32X4_REG, vec128_unary()),
+        (X86_64_PACKED_BIT_AND_U32X4_REG, vec128_binary()),
+        (X86_64_PACKED_BIT_ANDNOT_U32X4_REG, vec128_binary()),
+        (X86_64_PACKED_MUL_I32X4_REG, vec128_binary()),
+        (X86_64_PACKED_SUB_I32X4_REG, vec128_binary()),
+        (X86_64_PACKED_BIT_XOR_U64X2_REG, vec128_binary()),
+        (X86_64_PACKED_BIT_XOR_U32X4_REG, vec128_binary()),
+        (X86_64_PACKED_BIT_OR_U8X16_REG, vec128_binary()),
+        (X86_64_PACKED_BIT_OR_U32X4_REG, vec128_binary()),
+        (X86_64_PACKED_ADD_U32X4_REG, vec128_binary()),
+        (X86_64_PACKED_SUB_F32X4_REG, vec128_binary()),
+        (X86_64_PACKED_MUL_F32X4_REG, vec128_binary()),
         (
             X86_64_PACKED_FMA_F32X4_REG,
             vec![

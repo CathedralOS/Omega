@@ -51,6 +51,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedShiftRightLogicalI16x8 { .. }
             | Kind::PackedShiftLeftU64x2 { .. }
             | Kind::PackedShiftRightLogicalU64x2 { .. }
+            | Kind::PackedShiftLeftBytesU8x16 { .. }
+            | Kind::PackedShiftRightBytesU8x16 { .. }
             | Kind::PackedAddU32x4
             | Kind::PackedUdotU8x16ToU32x4
             | Kind::PackedBitXorU64x2
@@ -170,6 +172,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedShiftRightLogicalI16x8Reg { .. }
             | Kind::PackedShiftLeftU64x2Reg { .. }
             | Kind::PackedShiftRightLogicalU64x2Reg { .. }
+            | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+            | Kind::PackedShiftRightBytesU8x16Reg { .. }
             | Kind::PackedAddU32x4Reg
             | Kind::PackedUdotU8x16ToU32x4Reg
             | Kind::PackedBitXorU64x2Reg
@@ -1340,6 +1344,46 @@ fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedShiftLeftBytesU8x16 { count } | Kind::PackedShiftRightBytesU8x16 { count } => {
+            if count >= 16 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, is_left) = match kind {
+                Kind::PackedShiftLeftBytesU8x16 { .. } => (Fam::PackedShiftLeftBytesU8x16, true),
+                _ => (Fam::PackedShiftRightBytesU8x16, false),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let r = [
+                resolve_gpr(physical, src_id)?,
+                resolve_gpr(physical, dst_id)?,
+            ];
+            let (vn, vm, imm4) = if is_left && count > 0 {
+                (1u32, 0u32, u32::from(16 - count))
+            } else {
+                (0u32, 1u32, u32::from(count))
+            };
+            let words = [
+                0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [x(r0)]
+                0x6f00_e401,                          // movi v1.2d, #0
+                0x6e00_0000 | (vm << 16) | (imm4 << 11) | (vn << 5), // ext v0.16b, vn, vm, #imm4
+                0x3d80_0000 | (u32::from(r[1]) << 5), // str q0, [x(r1)]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                Vec::new(),
+                &["q0", "q1"],
+                MemEff::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedLoad128 { byte_offset }
         | Kind::PackedLoad64ZeroExtend { byte_offset }
         | Kind::PackedLoad32ZeroExtend { byte_offset }
@@ -2164,6 +2208,42 @@ fn encode(
                 operands,
                 vec![0, 1],
                 vec![2],
+                &["q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedShiftLeftBytesU8x16Reg { count }
+        | Kind::PackedShiftRightBytesU8x16Reg { count } => {
+            if count >= 16 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, is_left) = match kind {
+                Kind::PackedShiftLeftBytesU8x16Reg { .. } => {
+                    (Fam::PackedShiftLeftBytesU8x16Reg, true)
+                }
+                _ => (Fam::PackedShiftRightBytesU8x16Reg, false),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let (vn, vm, imm4) = if is_left && count > 0 {
+                (31u32, u32::from(s), u32::from(16 - count))
+            } else {
+                (u32::from(s), 31u32, u32::from(count))
+            };
+            let words = [
+                0x6f00_e41f, // movi v31.2d, #0
+                0x6e00_0000 | (vm << 16) | (imm4 << 11) | (vn << 5) | u32::from(d),
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
                 &["q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,

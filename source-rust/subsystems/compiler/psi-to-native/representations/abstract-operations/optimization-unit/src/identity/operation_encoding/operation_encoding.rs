@@ -237,6 +237,14 @@ field!(
         }
         semantic_vocabulary::PackedIntegerUnaryOperation::AbsI8x16 => bytes.u8(27),
         semantic_vocabulary::PackedIntegerUnaryOperation::AbsI32x4 => bytes.u8(28),
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftLeftBytesU8x16 { count } => {
+            bytes.u8(29);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightBytesU8x16 { count } => {
+            bytes.u8(30);
+            bytes.u8(*count);
+        }
     }
 );
 field!(

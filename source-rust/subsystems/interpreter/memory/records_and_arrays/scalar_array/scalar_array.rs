@@ -1970,7 +1970,10 @@ impl TerminalExecution<'_> {
             return self.scalar_array_values.publish(result.place, snapshot);
         }
         if let OperationKind::PackedIntegerUnary {
-            operation: op @ PackedIntegerUnaryOperation::AbsI8x16,
+            operation:
+                op @ (PackedIntegerUnaryOperation::AbsI8x16
+                | PackedIntegerUnaryOperation::ShiftLeftBytesU8x16 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightBytesU8x16 { .. }),
             source,
         } = &operation.kind
         {
@@ -1981,11 +1984,40 @@ impl TerminalExecution<'_> {
                 check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
             let in_arr: [i16; 16] =
                 self.packed_input_lanes(source, |ty| check(ty, PackedArrayRole::Input))?;
-            let elements = in_arr.into_iter().map(|v| {
-                let abs = (v as u8 as i8).wrapping_abs() as u8;
+            let out_bytes: [u8; 16] = match *op {
+                PackedIntegerUnaryOperation::AbsI8x16 => {
+                    std::array::from_fn(|i| (in_arr[i] as u8 as i8).wrapping_abs() as u8)
+                }
+                PackedIntegerUnaryOperation::ShiftLeftBytesU8x16 { count: c @ 0..=15 } => {
+                    let shift = usize::from(c);
+                    std::array::from_fn(|i| {
+                        if i >= shift {
+                            in_arr[i - shift] as u8
+                        } else {
+                            0u8
+                        }
+                    })
+                }
+                PackedIntegerUnaryOperation::ShiftRightBytesU8x16 { count: c @ 0..=15 } => {
+                    let shift = usize::from(c);
+                    std::array::from_fn(|i| {
+                        if i + shift < 16 {
+                            in_arr[i + shift] as u8
+                        } else {
+                            0u8
+                        }
+                    })
+                }
+                PackedIntegerUnaryOperation::ShiftLeftBytesU8x16 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightBytesU8x16 { .. } => {
+                    return Err(malformed());
+                }
+                _ => unreachable!(),
+            };
+            let elements = out_bytes.into_iter().map(|byte| {
                 Ok(TerminalScalarValue::Integer {
                     scalar_type: result_int,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(abs)),
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
                 })
             });
             let snapshot = TerminalScalarArrayValue::collect(
@@ -2371,6 +2403,8 @@ fn packed_unary_lanes(
         | ShiftRightLogicalU64x2 { .. }
         | AbsI8x16
         | AbsI32x4
+        | ShiftLeftBytesU8x16 { .. }
+        | ShiftRightBytesU8x16 { .. }
         | LoadLeU32x4 => return Err(malformed()),
     })
 }

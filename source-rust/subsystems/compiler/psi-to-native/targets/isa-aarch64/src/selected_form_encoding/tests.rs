@@ -1725,6 +1725,36 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q0"],
             &[0x6f41_0420],
         ),
+        (
+            Kind::PackedShiftLeftBytesU8x16 { count: 4 },
+            Fam::PackedShiftLeftBytesU8x16,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x6f00_e401, 0x6e00_6020, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedShiftRightBytesU8x16 { count: 15 },
+            Fam::PackedShiftRightBytesU8x16,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x6f00_e401, 0x6e01_7800, 0x3d80_0020],
+        ),
+        (
+            Kind::PackedShiftLeftBytesU8x16Reg { count: 4 },
+            Fam::PackedShiftLeftBytesU8x16Reg,
+            &["q1", "q0"],
+            &[0x6f00_e41f, 0x6e01_63e0],
+        ),
+        (
+            Kind::PackedShiftLeftBytesU8x16Reg { count: 0 },
+            Fam::PackedShiftLeftBytesU8x16Reg,
+            &["q1", "q0"],
+            &[0x6f00_e41f, 0x6e1f_0020],
+        ),
+        (
+            Kind::PackedShiftRightBytesU8x16Reg { count: 15 },
+            Fam::PackedShiftRightBytesU8x16Reg,
+            &["q1", "q0"],
+            &[0x6f00_e41f, 0x6e1f_7820],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);

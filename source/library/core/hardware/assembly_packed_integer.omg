@@ -631,3 +631,15 @@ reaches none
 public machine vpabsd<'input>(source: @'input [i32; 4]) -> [i32; 4]
 reaches none
 ;
+
+// Shift 16 packed bytes left toward higher byte indices by a constant byte count in 0..16, shifting in zeros.
+public machine vpslldq<'input, const Count: u64>(source: @'input [u8; 16]) -> [u8; 16]
+reaches none
+requires Count < 16u64
+;
+
+// Shift 16 packed bytes right toward lower byte indices by a constant byte count in 0..16, shifting in zeros.
+public machine vpsrldq<'input, const Count: u64>(source: @'input [u8; 16]) -> [u8; 16]
+reaches none
+requires Count < 16u64
+;

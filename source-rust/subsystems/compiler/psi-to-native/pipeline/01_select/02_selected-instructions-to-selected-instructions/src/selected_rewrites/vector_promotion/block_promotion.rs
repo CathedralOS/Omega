@@ -1754,6 +1754,34 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
+            SelectedInstructionKind::PackedShiftLeftBytesU8x16 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftLeftBytesU8x16Reg { count: *count },
+                    self.packed_keys
+                        .shift_left_bytes_u8x16_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftRightBytesU8x16 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { count: *count },
+                    self.packed_keys
+                        .shift_right_bytes_u8x16_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
             SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { count } => {
                 let (id, v) = self.emit_def_inst(
                     out,

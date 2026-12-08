@@ -1617,9 +1617,14 @@ fn spec(
         | Kind::PackedShiftLeftI16x8 { count }
         | Kind::PackedShiftRightLogicalI16x8 { count }
         | Kind::PackedShiftLeftU64x2 { count }
-        | Kind::PackedShiftRightLogicalU64x2 { count } => {
+        | Kind::PackedShiftRightLogicalU64x2 { count }
+        | Kind::PackedShiftLeftBytesU8x16 { count }
+        | Kind::PackedShiftRightBytesU8x16 { count } => {
             let max_count = match kind {
-                Kind::PackedShiftLeftI16x8 { .. } | Kind::PackedShiftRightLogicalI16x8 { .. } => 16,
+                Kind::PackedShiftLeftI16x8 { .. }
+                | Kind::PackedShiftRightLogicalI16x8 { .. }
+                | Kind::PackedShiftLeftBytesU8x16 { .. }
+                | Kind::PackedShiftRightBytesU8x16 { .. } => 16,
                 Kind::PackedShiftLeftU64x2 { .. } | Kind::PackedShiftRightLogicalU64x2 { .. } => 64,
                 _ => 32,
             };
@@ -1654,6 +1659,22 @@ fn spec(
                 Kind::PackedShiftRightLogicalU64x2 { .. } => (
                     Family::PackedShiftRightLogicalU64x2,
                     Insn::ShiftRightLogicalQuadwords { xmm: 0, count },
+                ),
+                Kind::PackedShiftLeftBytesU8x16 { .. } => (
+                    Family::PackedShiftLeftBytesU8x16,
+                    Insn::VpslldqImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
+                ),
+                Kind::PackedShiftRightBytesU8x16 { .. } => (
+                    Family::PackedShiftRightBytesU8x16,
+                    Insn::VpsrldqImm {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        count,
+                    },
                 ),
                 _ => (
                     Family::PackedShiftRightLogicalU32x4,
@@ -2617,11 +2638,15 @@ fn spec(
         | Kind::PackedShiftRightLogicalI16x8Reg { .. }
         | Kind::PackedShiftLeftU64x2Reg { .. }
         | Kind::PackedShiftRightLogicalU64x2Reg { .. }
+        | Kind::PackedShiftLeftBytesU8x16Reg { .. }
+        | Kind::PackedShiftRightBytesU8x16Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg => {
             if let Kind::PackedShiftRightArithmeticI16x8Reg { count }
             | Kind::PackedShiftLeftI16x8Reg { count }
-            | Kind::PackedShiftRightLogicalI16x8Reg { count } = kind
+            | Kind::PackedShiftRightLogicalI16x8Reg { count }
+            | Kind::PackedShiftLeftBytesU8x16Reg { count }
+            | Kind::PackedShiftRightBytesU8x16Reg { count } = kind
                 && count >= 16
             {
                 return Err(Error::EncodedFormMismatch);
@@ -2663,6 +2688,8 @@ fn spec(
                 Kind::PackedShiftRightLogicalU64x2Reg { .. } => {
                     Family::PackedShiftRightLogicalU64x2Reg
                 }
+                Kind::PackedShiftLeftBytesU8x16Reg { .. } => Family::PackedShiftLeftBytesU8x16Reg,
+                Kind::PackedShiftRightBytesU8x16Reg { .. } => Family::PackedShiftRightBytesU8x16Reg,
                 Kind::PackedWidenU8x8ToI16x8Reg => Family::PackedWidenU8x8ToI16x8Reg,
                 _ => Family::PackedNarrowI16x8ToU8x8SaturatingReg,
             };
@@ -2731,6 +2758,16 @@ fn spec(
                     count,
                 },
                 Kind::PackedShiftRightLogicalU64x2Reg { count } => Insn::VpsrlqImm {
+                    destination_xmm: d,
+                    source_xmm: s,
+                    count,
+                },
+                Kind::PackedShiftLeftBytesU8x16Reg { count } => Insn::VpslldqImm {
+                    destination_xmm: d,
+                    source_xmm: s,
+                    count,
+                },
+                Kind::PackedShiftRightBytesU8x16Reg { count } => Insn::VpsrldqImm {
                     destination_xmm: d,
                     source_xmm: s,
                     count,

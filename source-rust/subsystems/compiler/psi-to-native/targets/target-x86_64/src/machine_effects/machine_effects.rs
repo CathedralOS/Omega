@@ -630,6 +630,8 @@ fn encoded_effects(
         | Semantic::PackedShiftRightLogicalI16x8Reg
         | Semantic::PackedShiftLeftU64x2Reg
         | Semantic::PackedShiftRightLogicalU64x2Reg
+        | Semantic::PackedShiftLeftBytesU8x16Reg
+        | Semantic::PackedShiftRightBytesU8x16Reg
         | Semantic::PackedWidenLowI16x8ToI32x4Reg
         | Semantic::PackedWidenHighI16x8ToI32x4Reg
         | Semantic::PackedWidenI16x4ToI32x4Reg
@@ -909,7 +911,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedShiftLeftI16x8Reg
         | Semantic::PackedShiftRightLogicalI16x8Reg
         | Semantic::PackedShiftLeftU64x2Reg
-        | Semantic::PackedShiftRightLogicalU64x2Reg => crate::encoder_resolved(5, Some(6)),
+        | Semantic::PackedShiftRightLogicalU64x2Reg
+        | Semantic::PackedShiftLeftBytesU8x16Reg
+        | Semantic::PackedShiftRightBytesU8x16Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedWidenI16x4ToI32x4Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedWidenLowI16x8ToI32x4Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedWidenHighI16x8ToI32x4Reg => crate::encoder_resolved(9, Some(10)),
