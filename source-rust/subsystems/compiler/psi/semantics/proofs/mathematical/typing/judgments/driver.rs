@@ -50,24 +50,31 @@ fn drive_loop<'a>(
 ) -> Result<JudgmentValue, CoreError> {
     let mut current = operation;
     loop {
-        if let Operation::Infer(term) = &current {
-            let term = *term;
+        let mut value = if let Operation::Infer(term) = current {
             let scope = if arena.required_bindings(term) == Some(0) {
                 InferenceScope(0)
             } else {
                 inferred_types.scope(context)
             };
             if let Some(ty) = inferred_types.get(scope, term) {
-                current = Operation::ReusedInference(ty);
+                JudgmentValue::Inferred(ty)
             } else {
                 pending.push(Pending::RememberInference { scope, term });
+                match step_operation(arena, context, pending, Operation::Infer(term), budget)? {
+                    StepOutcome::Value(value) => value,
+                    StepOutcome::Next(next) => {
+                        current = next;
+                        continue;
+                    }
+                }
             }
-        }
-        let mut value = match step_operation(arena, context, pending, current, budget)? {
-            StepOutcome::Value(value) => value,
-            StepOutcome::Next(next) => {
-                current = next;
-                continue;
+        } else {
+            match step_operation(arena, context, pending, current, budget)? {
+                StepOutcome::Value(value) => value,
+                StepOutcome::Next(next) => {
+                    current = next;
+                    continue;
+                }
             }
         };
         loop {

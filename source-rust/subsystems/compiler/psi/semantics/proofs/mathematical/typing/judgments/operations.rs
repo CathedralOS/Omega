@@ -15,7 +15,6 @@ pub(super) fn step_operation<'a>(
     budget: &mut Budget,
 ) -> Result<StepOutcome<'a>, CoreError> {
     let value = match current {
-        Operation::ReusedInference(ty) => JudgmentValue::Inferred(ty),
         Operation::CheckConversion(query) => {
             pending.push(Pending::ConversionType(query));
             return Ok(StepOutcome::Next(Operation::Infer(query.shared_type)));
@@ -40,42 +39,45 @@ pub(super) fn step_operation<'a>(
             expected,
             sort,
         } => {
-            if let Term::Pair { first, second } = *arena.node(term) {
-                let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
-                if let Term::Sigma { domain, codomain } = *arena.node(head) {
-                    let prefix = context.bindings.len();
-                    pending.push(Pending::CheckScope { prefix });
-                    pending.push(Pending::CheckPairSecond {
-                        first,
-                        second,
-                        codomain,
-                        prefix,
-                    });
-                    return Ok(StepOutcome::Next(Operation::CheckFormed {
-                        term: first,
-                        expected: domain,
-                        sort: None,
-                    }));
+            match *arena.node(term) {
+                Term::Pair { first, second } => {
+                    let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
+                    if let Term::Sigma { domain, codomain } = *arena.node(head) {
+                        let prefix = context.bindings.len();
+                        pending.push(Pending::CheckScope { prefix });
+                        pending.push(Pending::CheckPairSecond {
+                            first,
+                            second,
+                            codomain,
+                            prefix,
+                        });
+                        return Ok(StepOutcome::Next(Operation::CheckFormed {
+                            term: first,
+                            expected: domain,
+                            sort: None,
+                        }));
+                    }
                 }
-            }
-            if let Term::Lambda { domain, body } = *arena.node(term) {
-                let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
-                if let Term::Pi {
-                    domain: expected_domain,
-                    codomain,
-                } = *arena.node(head)
-                {
-                    pending.push(Pending::CheckScope {
-                        prefix: context.bindings.len(),
-                    });
-                    pending.push(Pending::CheckLambdaDomain {
-                        domain,
-                        body,
-                        expected_domain,
+                Term::Lambda { domain, body } => {
+                    let head = weak_head_normalize(arena, context.signature(), expected, budget)?;
+                    if let Term::Pi {
+                        domain: expected_domain,
                         codomain,
-                    });
-                    return Ok(StepOutcome::Next(Operation::Infer(expected_domain)));
+                    } = *arena.node(head)
+                    {
+                        pending.push(Pending::CheckScope {
+                            prefix: context.bindings.len(),
+                        });
+                        pending.push(Pending::CheckLambdaDomain {
+                            domain,
+                            body,
+                            expected_domain,
+                            codomain,
+                        });
+                        return Ok(StepOutcome::Next(Operation::Infer(expected_domain)));
+                    }
                 }
+                _ => {}
             }
             let Some(expected_sort) = sort else {
                 return Ok(StepOutcome::Next(Operation::Check { term, expected }));
