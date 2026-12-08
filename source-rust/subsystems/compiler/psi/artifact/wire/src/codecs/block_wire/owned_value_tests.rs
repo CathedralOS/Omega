@@ -259,6 +259,21 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
     ] {
         assert!(super::decode_operation_kind(&mut Reader::new(&bytes(kind))).is_err());
     }
+    for op in [
+        semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4,
+        semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,
+    ] {
+        let kind = OperationKind::PackedFloatUnary {
+            operation: op,
+            source: operand.clone(),
+        };
+        let encoded = bytes(kind.clone());
+        assert_eq!(encoded[0], 153);
+        assert_eq!(
+            super::decode_operation_kind(&mut Reader::new(&encoded)).unwrap(),
+            kind
+        );
+    }
 }
 
 #[test]

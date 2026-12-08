@@ -673,6 +673,41 @@ impl TerminalExecution<'_> {
             )?;
             return self.scalar_array_values.publish(result.place, snapshot);
         }
+        if let OperationKind::PackedFloatUnary {
+            operation: op @ PackedFloatUnaryOperation::SqrtF64x2,
+            source,
+        } = &operation.kind
+        {
+            terminal_semantics::packed_float_unary_operand_type(
+                self.structural_types().values(),
+                result.structural_type,
+                *op,
+                PackedFloatRole::Result,
+            )
+            .ok_or(malformed())?;
+            let s = self.packed_input_f64_lanes(source, |ty| {
+                terminal_semantics::packed_float_unary_operand_type(
+                    self.structural_types().values(),
+                    ty,
+                    *op,
+                    PackedFloatRole::FirstInput,
+                )
+            })?;
+            let out_vals = [s[0].sqrt(), s[1].sqrt()];
+            let elements = out_vals.into_iter().map(|v| {
+                Ok(TerminalScalarValue::IeeeFloat(
+                    semantic_vocabulary::IeeeFloatValue::Binary64(v.to_bits()),
+                ))
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                2,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
         let out_vals: Vec<f32> = match &operation.kind {
             OperationKind::PackedFloatBinary {
                 operation: op,
@@ -776,6 +811,18 @@ impl TerminalExecution<'_> {
                         let s = [a[0] + a[4], a[1] + a[5], a[2] + a[6], a[3] + a[7]];
                         vec![(s[0] + s[1]) + (s[2] + s[3])]
                     }
+                    PackedFloatUnaryOperation::SqrtF32x4 => {
+                        let a = self.packed_input_f32_vec(source, 4, |ty| {
+                            terminal_semantics::packed_float_unary_operand_type(
+                                self.structural_types().values(),
+                                ty,
+                                *op,
+                                PackedFloatRole::FirstInput,
+                            )
+                        })?;
+                        vec![a[0].sqrt(), a[1].sqrt(), a[2].sqrt(), a[3].sqrt()]
+                    }
+                    PackedFloatUnaryOperation::SqrtF64x2 => unreachable!(),
                 }
             }
             OperationKind::PackedFloatTernary {

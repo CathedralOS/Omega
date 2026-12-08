@@ -309,6 +309,10 @@ fn keys() -> SelectedConstraintKeys {
             packed_mul_add_words_to_i32x4_reg: Some(instruction(1173)),
             packed_cmpeq_u64x2_reg: Some(instruction(1174)),
             packed_cmpgt_i64x2_reg: Some(instruction(1175)),
+            packed_sqrt_f32x4: Some(instruction(1176)),
+            packed_sqrt_f64x2: Some(instruction(1177)),
+            packed_sqrt_f32x4_reg: Some(instruction(1178)),
+            packed_sqrt_f64x2_reg: Some(instruction(1179)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -998,7 +1002,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 391] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 395] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1338,6 +1342,10 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 391] = [
     (MachineAlternativeFamily::PackedMulAddWordsToI32x4Reg, 517),
     (MachineAlternativeFamily::PackedCmpEqU64x2Reg, 518),
     (MachineAlternativeFamily::PackedCmpGtI64x2Reg, 519),
+    (MachineAlternativeFamily::PackedSqrtF32x4, 520),
+    (MachineAlternativeFamily::PackedSqrtF64x2, 521),
+    (MachineAlternativeFamily::PackedSqrtF32x4Reg, 522),
+    (MachineAlternativeFamily::PackedSqrtF64x2Reg, 523),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

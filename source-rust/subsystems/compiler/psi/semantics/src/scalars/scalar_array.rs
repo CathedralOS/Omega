@@ -276,14 +276,27 @@ pub fn packed_float_unary_operand_type<'types>(
     role: PackedFloatRole,
 ) -> Option<ScalarType> {
     use semantic_vocabulary::PackedFloatUnaryOperation::*;
-    let expected_lanes = match (operation, role) {
-        (SplatF32x8, PackedFloatRole::FirstInput) => 1,
-        (SplatF32x8, PackedFloatRole::Result) => 8,
-        (HsumF32x8, PackedFloatRole::FirstInput) => 8,
-        (HsumF32x8, PackedFloatRole::Result) => 1,
-        (_, PackedFloatRole::SecondInput | PackedFloatRole::ThirdInput) => return None,
-    };
-    plain_f32_array_type(types, root, expected_lanes).map(ScalarType::IeeeFloat)
+    match (operation, role) {
+        (SplatF32x8, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
+        }
+        (SplatF32x8, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
+        (HsumF32x8, PackedFloatRole::FirstInput) => {
+            plain_f32_array_type(types, root, 8).map(ScalarType::IeeeFloat)
+        }
+        (HsumF32x8, PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 1).map(ScalarType::IeeeFloat)
+        }
+        (SqrtF32x4, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
+            plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat)
+        }
+        (SqrtF64x2, PackedFloatRole::FirstInput | PackedFloatRole::Result) => {
+            plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat)
+        }
+        (_, PackedFloatRole::SecondInput | PackedFloatRole::ThirdInput) => None,
+    }
 }
 
 pub fn packed_float_binary_operand_type<'types>(

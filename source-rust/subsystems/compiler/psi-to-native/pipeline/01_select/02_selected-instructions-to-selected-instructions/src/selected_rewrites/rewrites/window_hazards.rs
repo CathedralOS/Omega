@@ -106,6 +106,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedBitAndI16x8Reg
         | PackedBitAndNotI16x8Reg
         | PackedAbsI16x8Reg
+        | PackedSqrtF32x4Reg
+        | PackedSqrtF64x2Reg
         | PackedAddU32x4Reg
         | PackedUdotU8x16ToU32x4Reg
         | PackedBitXorU64x2Reg
@@ -287,6 +289,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedBitAndI16x8
         | PackedBitAndNotI16x8
         | PackedAbsI16x8
+        | PackedSqrtF32x4
+        | PackedSqrtF64x2
         | PackedAddU32x4
         | PackedUdotU8x16ToU32x4
         | PackedBitXorU64x2

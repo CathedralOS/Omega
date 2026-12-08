@@ -1580,6 +1580,8 @@ fn spec(
             ))
         }
         Kind::PackedAbsI16x8
+        | Kind::PackedSqrtF32x4
+        | Kind::PackedSqrtF64x2
         | Kind::PackedWidenU8x8ToI16x8
         | Kind::PackedNarrowI16x8ToU8x8Saturating
         | Kind::PackedLoadI16x4ZeroExtend
@@ -1587,6 +1589,8 @@ fn spec(
         | Kind::PackedNarrowI16x8ToU8x4Saturating => {
             let (family, clobbers, memory) = match kind {
                 Kind::PackedAbsI16x8 => (Family::PackedAbsI16x8, XMM0, UNARY_16_16),
+                Kind::PackedSqrtF32x4 => (Family::PackedSqrtF32x4, XMM0, UNARY_16_16),
+                Kind::PackedSqrtF64x2 => (Family::PackedSqrtF64x2, XMM0, UNARY_16_16),
                 Kind::PackedWidenU8x8ToI16x8 => (
                     Family::PackedWidenU8x8ToI16x8,
                     XMM01,
@@ -1636,6 +1640,34 @@ fn spec(
                         base: src,
                     },
                     Insn::AbsWordsSigned {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                Kind::PackedSqrtF32x4 => vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::Vsqrtps {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                Kind::PackedSqrtF64x2 => vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::Vsqrtpd {
                         destination_xmm: 0,
                         source_xmm: 0,
                     },
@@ -2371,6 +2403,8 @@ fn spec(
             Ok(pure_spec(insns, operands, 2))
         }
         Kind::PackedAbsI16x8Reg
+        | Kind::PackedSqrtF32x4Reg
+        | Kind::PackedSqrtF64x2Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
@@ -2391,6 +2425,8 @@ fn spec(
             }
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
+                Kind::PackedSqrtF32x4Reg => Family::PackedSqrtF32x4Reg,
+                Kind::PackedSqrtF64x2Reg => Family::PackedSqrtF64x2Reg,
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
                     Family::PackedShiftRightArithmeticI16x8Reg
                 }
@@ -2414,6 +2450,14 @@ fn spec(
             );
             let insn = match kind {
                 Kind::PackedAbsI16x8Reg => Insn::Vpabsw {
+                    destination_xmm: d,
+                    source_xmm: s,
+                },
+                Kind::PackedSqrtF32x4Reg => Insn::Vsqrtps {
+                    destination_xmm: d,
+                    source_xmm: s,
+                },
+                Kind::PackedSqrtF64x2Reg => Insn::Vsqrtpd {
                     destination_xmm: d,
                     source_xmm: s,
                 },

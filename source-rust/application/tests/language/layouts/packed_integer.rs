@@ -3872,3 +3872,104 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_vsqrtps_vsqrtpd_ops_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. Portable f32x4::sqrt (exact squares, IEEE-754 rounding of sqrt(2), signed -0.0)
+    let neg_zero_f32: f32 = |flt|::from_bits(0x80000000u32);
+    let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[0.0f32, 4.0f32, 2.0f32, neg_zero_f32]);
+    let s32: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@a32);
+    // Chained op to exercise promoted register forms: sqrt(sqrt([16, 81, 256, 625])) = [2, 3, 4, 5]
+    let p32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[16.0f32, 81.0f32, 256.0f32, 625.0f32]);
+    let c32_mid: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@p32);
+    let c32: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@c32_mid);
+
+    let ok_f32: bool =
+        |flt|::to_bits(s32.values[0]) == 0x00000000u32
+        && s32.values[1] == 2.0f32
+        && |flt|::to_bits(s32.values[2]) == 0x3fb504f3u32
+        && |flt|::to_bits(s32.values[3]) == 0x80000000u32
+        && c32.values[0] == 2.0f32
+        && c32.values[1] == 3.0f32
+        && c32.values[2] == 4.0f32
+        && c32.values[3] == 5.0f32;
+
+    // 2. Portable f64x2::sqrt (exact, IEEE-754 rounding of sqrt(2), signed -0.0, chained)
+    let neg_zero_f64: f64 = |flt|::from_bits(0x8000000000000000u64);
+    let a64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[2.0f64, neg_zero_f64]);
+    let s64: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@a64);
+    let p64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[16.0f64, 81.0f64]);
+    let c64_mid: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@p64);
+    let c64: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@c64_mid);
+
+    let ok_f64: bool =
+        |flt|::to_bits(s64.values[0]) == 0x3ff6a09e667f3bcdu64
+        && |flt|::to_bits(s64.values[1]) == 0x8000000000000000u64
+        && c64.values[0] == 2.0f64
+        && c64.values[1] == 3.0f64;
+
+    // 3. Per-architecture wrappers: x86_64 mm_sqrt_ps / mm_sqrt_pd and aarch64 vsqrtq_f32 / vsqrtq_f64
+    let x32_in: |x86|::M128 = |x86|::M128 { lanes: [1.0f32, 9.0f32, 25.0f32, 0.25f32] };
+    let x32: |x86|::M128 = |x86|::mm_sqrt_ps(@x32_in);
+    let x64_in: |x86|::M128d = |x86|::M128d { lanes: [2.25f64, 49.0f64] };
+    let x64: |x86|::M128d = |x86|::mm_sqrt_pd(@x64_in);
+
+    let r32_in: |arm|::Float32x4 = |arm|::Float32x4 { lanes: [1.0f32, 9.0f32, 25.0f32, 0.25f32] };
+    let r32: |arm|::Float32x4 = |arm|::vsqrtq_f32(@r32_in);
+    let r64_in: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [2.25f64, 49.0f64] };
+    let r64: |arm|::Float64x2 = |arm|::vsqrtq_f64(@r64_in);
+
+    let ok_arch: bool =
+        x32.lanes[0] == 1.0f32
+        && x32.lanes[1] == 3.0f32
+        && x32.lanes[2] == 5.0f32
+        && x32.lanes[3] == 0.5f32
+        && x64.lanes[0] == 1.5f64
+        && x64.lanes[1] == 7.0f64
+        && r32.lanes[0] == 1.0f32
+        && r32.lanes[1] == 3.0f32
+        && r32.lanes[2] == 5.0f32
+        && r32.lanes[3] == 0.5f32
+        && r64.lanes[0] == 1.5f64
+        && r64.lanes[1] == 7.0f64;
+
+    let ok: bool = ok_f32 && ok_f64 && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

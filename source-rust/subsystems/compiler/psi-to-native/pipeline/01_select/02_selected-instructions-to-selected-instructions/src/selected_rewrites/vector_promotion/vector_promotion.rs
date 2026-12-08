@@ -153,6 +153,8 @@ struct PackedRegKeys {
     sub_f64x2_reg: Option<RegisterConstraintKey>,
     mul_f64x2_reg: Option<RegisterConstraintKey>,
     div_f64x2_reg: Option<RegisterConstraintKey>,
+    sqrt_f32x4_reg: Option<RegisterConstraintKey>,
+    sqrt_f64x2_reg: Option<RegisterConstraintKey>,
     mul_high_i16x8_reg: Option<RegisterConstraintKey>,
     mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
     add_u64x2_reg: Option<RegisterConstraintKey>,
@@ -262,6 +264,8 @@ impl PackedRegKeys {
             sub_f64x2_reg: keys.packed_sub_f64x2_reg,
             mul_f64x2_reg: keys.packed_mul_f64x2_reg,
             div_f64x2_reg: keys.packed_div_f64x2_reg,
+            sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
+            sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
             mul_high_i16x8_reg: keys.packed_mul_high_i16x8_reg,
             mul_high_round_scale_i16x8_reg: keys.packed_mul_high_round_scale_i16x8_reg,
             add_u64x2_reg: keys.packed_add_u64x2_reg,
@@ -536,7 +540,9 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
         | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
-        | SelectedInstructionKind::PackedAbsI16x8 => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedAbsI16x8
+        | SelectedInstructionKind::PackedSqrtF32x4
+        | SelectedInstructionKind::PackedSqrtF64x2 => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 16,

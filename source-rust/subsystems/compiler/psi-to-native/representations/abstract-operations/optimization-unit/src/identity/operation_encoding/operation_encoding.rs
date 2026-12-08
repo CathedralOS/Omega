@@ -331,6 +331,8 @@ field!(
     |bytes, value| match value {
         semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8 => bytes.u8(0),
         semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => bytes.u8(1),
+        semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4 => bytes.u8(2),
+        semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => bytes.u8(3),
     }
 );
 field!(

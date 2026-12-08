@@ -784,6 +784,12 @@ public machine mm_div_ps(a: @M128, b: @M128) -> M128 {
     M128 { lanes: out }
 }
 
+public machine mm_sqrt_ps(a: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vsqrtps out, a.lanes }
+    M128 { lanes: out }
+}
+
 public machine mm_add_pd(a: @M128d, b: @M128d) -> M128d {
     mutable out: [f64; 2];
     asm { vaddpd out, a.lanes, b.lanes }
@@ -805,6 +811,12 @@ public machine mm_mul_pd(a: @M128d, b: @M128d) -> M128d {
 public machine mm_div_pd(a: @M128d, b: @M128d) -> M128d {
     mutable out: [f64; 2];
     asm { vdivpd out, a.lanes, b.lanes }
+    M128d { lanes: out }
+}
+
+public machine mm_sqrt_pd(a: @M128d) -> M128d {
+    mutable out: [f64; 2];
+    asm { vsqrtpd out, a.lanes }
     M128d { lanes: out }
 }
 

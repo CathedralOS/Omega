@@ -206,6 +206,8 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedShiftLeftU32x4
                 | MachineSemanticKind::PackedShiftRightLogicalU32x4
                 | MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedSqrtF32x4
+                | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedDeinterleave3U8x16
                 | MachineSemanticKind::PackedInterleave3U8x16
                 | MachineSemanticKind::PackedDeinterleave4U8x16

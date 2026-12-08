@@ -98,11 +98,13 @@ pub enum PackedIntegerUnaryOperation {
     LoadLeU32x4,
 }
 
-/// Unary packed IEEE-754 binary32 operations.
+/// Unary packed IEEE-754 binary32 and binary64 operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedFloatUnaryOperation {
     SplatF32x8,
     HsumF32x8,
+    SqrtF32x4,
+    SqrtF64x2,
 }
 
 /// Binary packed IEEE-754 binary32 and binary64 operations.

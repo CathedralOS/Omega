@@ -235,6 +235,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedShiftLeftU32x4
         | MachineSemanticKind::PackedShiftRightLogicalU32x4
         | MachineSemanticKind::PackedAbsI16x8
+        | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedDeinterleave3U8x16
         | MachineSemanticKind::PackedInterleave3U8x16
         | MachineSemanticKind::PackedDeinterleave4U8x16
@@ -445,6 +447,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
         | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
         | MachineSemanticKind::PackedAbsI16x8
+        | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedLoad128
         | MachineSemanticKind::PackedStore128
         | MachineSemanticKind::PackedLoad256

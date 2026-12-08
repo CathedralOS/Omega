@@ -283,10 +283,12 @@ pub enum PackedIntegerPrimitive {
     MulAddWordsToI32x4,
     CmpEqU64x2,
     CmpGtI64x2,
+    SqrtF32x4,
+    SqrtF64x2,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 110] = [
+    pub const ALL: [Self; 112] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -397,6 +399,8 @@ impl PackedIntegerPrimitive {
         Self::MulAddWordsToI32x4,
         Self::CmpEqU64x2,
         Self::CmpGtI64x2,
+        Self::SqrtF32x4,
+        Self::SqrtF64x2,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -516,6 +520,8 @@ impl PackedIntegerPrimitive {
             Self::MulAddWordsToI32x4 => "vpmaddwd",
             Self::CmpEqU64x2 => "vpcmpeqq",
             Self::CmpGtI64x2 => "vpcmpgtq",
+            Self::SqrtF32x4 => "vsqrtps",
+            Self::SqrtF64x2 => "vsqrtpd",
         }
     }
 
@@ -635,7 +641,9 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightLogicalU32x4
             | Self::LoadLeU32x4
             | Self::SplatF32x8
-            | Self::HsumF32x8 => 1,
+            | Self::HsumF32x8
+            | Self::SqrtF32x4
+            | Self::SqrtF64x2 => 1,
         }
     }
 
@@ -1676,6 +1684,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::DivF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vsqrtps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SqrtF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vsqrtpd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::SqrtF64x2,
         )),
     ),
     row(
