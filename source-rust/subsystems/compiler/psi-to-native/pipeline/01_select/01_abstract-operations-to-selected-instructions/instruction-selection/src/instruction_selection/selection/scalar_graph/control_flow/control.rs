@@ -331,9 +331,10 @@ pub(crate) fn build(
                     }
                     let output = builder.register(value, site, value_type)?;
                     builder.registers[output.0 as usize].class = reg_keys.float64_class;
+                    let (bridge_kind, bridge_key) = reg_keys.arith_bridge_to_float64();
                     builder.emit(
-                        SelectedInstructionKind::Vector128ToFloat64,
-                        reg_keys.vec128_to_float64_key,
+                        bridge_kind,
+                        bridge_key,
                         &[vec_input, output],
                         super::super::value_provenance(value),
                     )?;

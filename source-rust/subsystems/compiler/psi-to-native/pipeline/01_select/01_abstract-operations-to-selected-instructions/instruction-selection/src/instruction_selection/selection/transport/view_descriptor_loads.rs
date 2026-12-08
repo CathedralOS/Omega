@@ -1973,6 +1973,8 @@ enum PureExpr {
     // Same-block-only pure expressions (never extend constant live ranges across blocks):
     MaterializeI64(u64),
     PackedFromGpr64ZeroExtend(VirtualRegisterId),
+    BitsToFloat64(VirtualRegisterId),
+    BitsToFloat32(VirtualRegisterId),
     MaterializeScalarFloatImm(u8, u64),
 }
 
@@ -1982,6 +1984,8 @@ impl PureExpr {
             self,
             Self::MaterializeI64(_)
                 | Self::PackedFromGpr64ZeroExtend(_)
+                | Self::BitsToFloat64(_)
+                | Self::BitsToFloat32(_)
                 | Self::MaterializeScalarFloatImm(_, _)
         )
     }
@@ -2059,6 +2063,22 @@ fn pure_expr_of(
             let src = resolve(&inst.operands[0])?;
             let dst = def(&inst.operands[1])?;
             Some((PureExpr::PackedFromGpr64ZeroExtend(src), dst))
+        }
+        SelectedInstructionKind::BitsToFloat64 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::BitsToFloat64(src), dst))
+        }
+        SelectedInstructionKind::BitsToFloat32 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::BitsToFloat32(src), dst))
         }
         SelectedInstructionKind::ExactAddI64 { .. }
         | SelectedInstructionKind::WrappingAddI64
