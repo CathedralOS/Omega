@@ -98,21 +98,22 @@ pub fn encode_aarch64_selected_frame_form(
         }
         w
     } else if let Some(scratch) = scratch {
-        let pages = u64::from(displacement >> 12);
-        let mut w = if pages == 0 {
-            vec![ADD_IMMEDIATE | (1 << 22) | (31 << 5) | u32::from(scratch)]
+        if displacement <= 4095 * 8 {
+            // Unsigned scaled-offset `str xReg, [sp, #displacement]` covers
+            // 0..=32,760 bytes directly without a scratch address add.
+            vec![enc::ldst_imm(0xf900_0000, reg, 31, displacement / 8)]
         } else {
+            let pages = u64::from(displacement >> 12);
             let mut w = Vec::new();
             append_page_steps(&mut w, ADD_IMMEDIATE, scratch, 31, pages);
+            w.push(enc::ldst_imm(
+                0xf900_0000,
+                reg,
+                scratch,
+                (displacement & 4095) / 8,
+            ));
             w
-        };
-        w.push(enc::ldst_imm(
-            0xf900_0000,
-            reg,
-            scratch,
-            (displacement & 4095) / 8,
-        ));
-        w
+        }
     } else {
         address_words(reg, 31, u64::from(displacement))
     };

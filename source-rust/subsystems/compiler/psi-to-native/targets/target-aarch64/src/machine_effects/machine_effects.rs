@@ -1487,7 +1487,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         }
         MachineSemanticKind::Crash => MachineSizeKnowledge::ExactBytes(4),
         MachineSemanticKind::Store64 => MachineSizeKnowledge::EncoderResolved {
-            minimum_bytes: 8,
+            minimum_bytes: 4,
             maximum_bytes: Some(
                 crate::form_effects::MAX_STORE64_BYTES + crate::form_effects::MAX_ADDRESS_BYTES + 8,
             ),

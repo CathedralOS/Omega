@@ -2570,3 +2570,67 @@ fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
         .is_err()
     );
 }
+
+#[test]
+fn store64_uses_direct_sp_offset_through_32760_and_page_steps_above() {
+    let p = crate::validated_aarch64_physical_register_model();
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Structural {
+        operation: OperationId::new(104).unwrap(),
+        place: PlaceId::new(102).unwrap(),
+    });
+    let kind = Kind::Store64 {
+        slot,
+        byte_offset: 0,
+    };
+
+    // Direct 4-byte `str xReg, [sp, #disp]` at 0, 0x90, and max scaled offset 32760 (4095 * 8).
+    for (ops, disp, expected) in [
+        (&["x0", "x1"][..], 0_u32, 0xf900_03e0_u32),
+        (&["x0", "x1"][..], 0x90_u32, 0xf900_4be0_u32),
+        (&["x9", "x10"][..], 32760_u32, 0xf93f_ffe9_u32),
+    ] {
+        let encoded =
+            encode_aarch64_selected_frame_form(p, kind, key(Fam::Store64), &vs(p, ops), disp, 1)
+                .unwrap();
+        assert_eq!(encoded.bytes(), &expected.to_le_bytes(), "disp={disp}");
+        reject_every_bit_flip(encoded.bytes(), "direct store64", |b| {
+            validate_aarch64_selected_frame_form(
+                p,
+                kind,
+                key(Fam::Store64),
+                &vs(p, ops),
+                disp,
+                1,
+                b,
+            )
+            .is_err()
+        });
+    }
+
+    // Above 32760 bytes (32768 = 8 * 4096), falls back to page-step add + str (8 bytes).
+    let large = encode_aarch64_selected_frame_form(
+        p,
+        kind,
+        key(Fam::Store64),
+        &vs(p, &["x9", "x10"]),
+        32768,
+        1,
+    )
+    .unwrap();
+    assert_eq!(
+        large.bytes(),
+        enc::to_bytes(&[0x9140_23ea, 0xf900_0149]).as_slice()
+    );
+    reject_every_bit_flip(large.bytes(), "paged store64", |b| {
+        validate_aarch64_selected_frame_form(
+            p,
+            kind,
+            key(Fam::Store64),
+            &vs(p, &["x9", "x10"]),
+            32768,
+            1,
+            b,
+        )
+        .is_err()
+    });
+}
