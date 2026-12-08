@@ -327,6 +327,51 @@ impl WindowsFilesystem {
         }
     }
 
+    fn lookup_raw(&mut self, guest: i64) -> Option<HANDLE> {
+        match self.lookup(guest) {
+            Ok(issued) => Some(issued.handle.as_raw_handle() as HANDLE),
+            Err(code) => {
+                self.record_error(code);
+                None
+            }
+        }
+    }
+
+    fn lookup_writable_raw(&mut self, guest: i64) -> Option<(HANDLE, bool)> {
+        match self.lookup(guest) {
+            Ok(issued) if issued.access == DirectoryAccess::ReadWrite => {
+                Some((issued.handle.as_raw_handle() as HANDLE, issued.root))
+            }
+            Ok(_) => {
+                self.record_error(ERROR_ACCESS_DENIED);
+                None
+            }
+            Err(code) => {
+                self.record_error(code);
+                None
+            }
+        }
+    }
+
+    fn finish_win32_bool(&mut self, ok: i32) -> i32 {
+        if ok == 0 {
+            self.record_os_error();
+            0
+        } else {
+            1
+        }
+    }
+
+    fn finish_result(&mut self, result: Result<(), u32>) -> i32 {
+        match result {
+            Ok(()) => 1,
+            Err(code) => {
+                self.record_error(code);
+                0
+            }
+        }
+    }
+
     fn resolve_guest_path(&self, guest_path: &[u8]) -> Result<ResolvedEntry, u32> {
         let (mapping, suffix) = self
             .roots
@@ -645,26 +690,13 @@ impl WindowsFilesystem {
                 return None;
             }
         };
-        let mut duplicated: HANDLE = std::ptr::null_mut();
-        // SAFETY: `native` is a live owned handle and `duplicated` is valid output storage.
-        let ok = unsafe {
-            let process = GetCurrentProcess();
-            DuplicateHandle(
-                process,
-                native,
-                process,
-                &mut duplicated,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
+        let owned = match duplicate_raw_handle(native) {
+            Ok(handle) => handle,
+            Err(code) => {
+                self.record_error(code);
+                return None;
+            }
         };
-        if ok == 0 || duplicated.is_null() || duplicated == INVALID_HANDLE_VALUE {
-            self.record_os_error();
-            return None;
-        }
-        // SAFETY: `duplicated` was just issued by `DuplicateHandle`.
-        let owned = unsafe { OwnedHandle::from_raw_handle(duplicated as _) };
         match self.issue(IssuedHandle {
             handle: owned,
             access,
@@ -725,12 +757,8 @@ impl WindowsFilesystem {
     }
 
     pub fn read_file(&mut self, guest: i64, output: &mut [u8]) -> (i32, u32) {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return (0, 0);
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return (0, 0);
         };
         let Ok(count) = u32::try_from(output.len()) else {
             self.record_error(ERROR_INVALID_PARAMETER);
@@ -747,27 +775,12 @@ impl WindowsFilesystem {
                 std::ptr::null_mut(),
             )
         };
-        if ok == 0 {
-            self.record_os_error();
-            (0, transferred)
-        } else {
-            (1, transferred)
-        }
+        (self.finish_win32_bool(ok), transferred)
     }
 
     pub fn write_file(&mut self, guest: i64, input: &[u8]) -> (i32, u32) {
-        let native = match self.lookup(guest) {
-            Ok(issued) if issued.access == DirectoryAccess::ReadWrite => {
-                issued.handle.as_raw_handle() as HANDLE
-            }
-            Ok(_) => {
-                self.record_error(ERROR_ACCESS_DENIED);
-                return (0, 0);
-            }
-            Err(code) => {
-                self.record_error(code);
-                return (0, 0);
-            }
+        let Some((native, _)) = self.lookup_writable_raw(guest) else {
+            return (0, 0);
         };
         let Ok(count) = u32::try_from(input.len()) else {
             self.record_error(ERROR_INVALID_PARAMETER);
@@ -784,45 +797,26 @@ impl WindowsFilesystem {
                 std::ptr::null_mut(),
             )
         };
-        if ok == 0 {
-            self.record_os_error();
-            (0, transferred)
-        } else {
-            (1, transferred)
-        }
+        (self.finish_win32_bool(ok), transferred)
     }
 
     pub fn flush_file_buffers(&mut self, guest: i64) -> i32 {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return 0;
         };
         // SAFETY: `native` is a live owned handle.
         let ok = unsafe { FlushFileBuffers(native) };
-        if ok == 0 {
-            self.record_os_error();
-            0
-        } else {
-            1
-        }
+        self.finish_win32_bool(ok)
     }
 
     pub fn set_file_pointer_ex(&mut self, guest: i64, distance: i64, method: u32) -> (i32, i64) {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return (0, 0);
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return (0, 0);
         };
         let mut new_position = 0i64;
         // SAFETY: `native` is a live owned handle.
         let ok = unsafe { SetFilePointerEx(native, distance, &mut new_position, method) };
-        if ok == 0 {
-            self.record_os_error();
+        if self.finish_win32_bool(ok) == 0 {
             (0, 0)
         } else {
             (1, new_position)
@@ -830,12 +824,8 @@ impl WindowsFilesystem {
     }
 
     pub fn get_file_type(&mut self, guest: i64) -> u32 {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return 0;
         };
         // SAFETY: `native` is a live owned handle.
         let kind = unsafe { GetFileType(native) };
@@ -850,12 +840,8 @@ impl WindowsFilesystem {
     }
 
     pub fn get_file_time(&mut self, guest: i64) -> (i32, u64, u64) {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return (0, 0, 0);
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return (0, 0, 0);
         };
         let mut access = FILETIME {
             dwLowDateTime: 0,
@@ -867,8 +853,7 @@ impl WindowsFilesystem {
         };
         // SAFETY: `native` is a live owned handle and output pointers are valid.
         let ok = unsafe { GetFileTime(native, std::ptr::null_mut(), &mut access, &mut write) };
-        if ok == 0 {
-            self.record_os_error();
+        if self.finish_win32_bool(ok) == 0 {
             (0, 0, 0)
         } else {
             let pack =
@@ -878,18 +863,8 @@ impl WindowsFilesystem {
     }
 
     pub fn set_file_time(&mut self, guest: i64, access: [u32; 2], write: [u32; 2]) -> i32 {
-        let native = match self.lookup(guest) {
-            Ok(issued) if issued.access == DirectoryAccess::ReadWrite => {
-                issued.handle.as_raw_handle() as HANDLE
-            }
-            Ok(_) => {
-                self.record_error(ERROR_ACCESS_DENIED);
-                return 0;
-            }
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some((native, _)) = self.lookup_writable_raw(guest) else {
+            return 0;
         };
         let access_ft = FILETIME {
             dwLowDateTime: access[0],
@@ -901,12 +876,7 @@ impl WindowsFilesystem {
         };
         // SAFETY: `native` is a live owned handle and input FILETIME pointers are valid.
         let ok = unsafe { SetFileTime(native, std::ptr::null(), &access_ft, &write_ft) };
-        if ok == 0 {
-            self.record_os_error();
-            0
-        } else {
-            1
-        }
+        self.finish_win32_bool(ok)
     }
 
     pub fn get_file_information_by_handle_ex(
@@ -915,12 +885,8 @@ impl WindowsFilesystem {
         class: u32,
         output: &mut [u8],
     ) -> i32 {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return 0;
         };
         let Ok(bytes) = u32::try_from(output.len()) else {
             self.record_error(ERROR_INVALID_PARAMETER);
@@ -930,27 +896,12 @@ impl WindowsFilesystem {
         let ok = unsafe {
             GetFileInformationByHandleEx(native, class as i32, output.as_mut_ptr().cast(), bytes)
         };
-        if ok == 0 {
-            self.record_os_error();
-            0
-        } else {
-            1
-        }
+        self.finish_win32_bool(ok)
     }
 
     pub fn set_file_information_by_handle(&mut self, guest: i64, class: u32, input: &[u8]) -> i32 {
-        let (native, root) = match self.lookup(guest) {
-            Ok(issued) if issued.access == DirectoryAccess::ReadWrite => {
-                (issued.handle.as_raw_handle() as HANDLE, issued.root)
-            }
-            Ok(_) => {
-                self.record_error(ERROR_ACCESS_DENIED);
-                return 0;
-            }
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some((native, root)) = self.lookup_writable_raw(guest) else {
+            return 0;
         };
         if class == FILE_DISPOSITION_INFO_CLASS as u32 && root {
             self.record_error(ERROR_ACCESS_DENIED);
@@ -964,12 +915,7 @@ impl WindowsFilesystem {
         let ok = unsafe {
             SetFileInformationByHandle(native, class as i32, input.as_ptr().cast(), bytes)
         };
-        if ok == 0 {
-            self.record_os_error();
-            0
-        } else {
-            1
-        }
+        self.finish_win32_bool(ok)
     }
 
     pub fn nt_query_information_file_mode(&mut self, guest: i64) -> (i32, i64, u64, u32) {
@@ -1072,68 +1018,43 @@ impl WindowsFilesystem {
                 let id = handle_identity(raw);
                 (raw, issued.guest_path.clone(), id)
             }
-            Err(_) => {
-                return (
-                    STATUS_INVALID_HANDLE,
-                    0,
-                    i64::from(STATUS_INVALID_HANDLE),
-                    0,
-                );
-            }
+            Err(_) => return nt_open_error(STATUS_INVALID_HANDLE),
         };
         let Ok(root_id) = root_id else {
-            return (
-                STATUS_INVALID_HANDLE,
-                0,
-                i64::from(STATUS_INVALID_HANDLE),
-                0,
-            );
+            return nt_open_error(STATUS_INVALID_HANDLE);
         };
         let Ok(child_name) = String::from_utf16(child_utf16) else {
-            return (
-                STATUS_INVALID_PARAMETER,
-                0,
-                i64::from(STATUS_INVALID_PARAMETER),
-                0,
-            );
+            return nt_open_error(STATUS_INVALID_PARAMETER);
         };
         if child_name.is_empty()
             || child_name == "."
             || child_name == ".."
             || child_name.contains(['/', '\\', ':', '\0'])
         {
-            return (STATUS_ACCESS_DENIED, 0, i64::from(STATUS_ACCESS_DENIED), 0);
+            return nt_open_error(STATUS_ACCESS_DENIED);
         }
         let base = root_path.strip_suffix(b"/").unwrap_or(&root_path);
         let child_guest = [base, b"/", child_name.as_bytes()].concat();
         let entry = match self.resolve_guest_path(&child_guest) {
             Ok(entry) => entry,
-            Err(code) => {
-                let status = win32_to_nt_status(code);
-                return (status, 0, i64::from(status), 0);
-            }
+            Err(code) => return nt_open_error(win32_to_nt_status(code)),
         };
         if entry.root {
-            return (STATUS_ACCESS_DENIED, 0, i64::from(STATUS_ACCESS_DENIED), 0);
+            return nt_open_error(STATUS_ACCESS_DENIED);
         }
         if access & WRITE_ACCESS_MASK != 0 && entry.mapping.access() == DirectoryAccess::ReadOnly {
-            return (STATUS_ACCESS_DENIED, 0, i64::from(STATUS_ACCESS_DENIED), 0);
+            return nt_open_error(STATUS_ACCESS_DENIED);
         }
         let Ok(resolved_parent_id) = platform_custody::filesystem_handle_identity(&entry.parent)
         else {
-            return (STATUS_ACCESS_DENIED, 0, i64::from(STATUS_ACCESS_DENIED), 0);
+            return nt_open_error(STATUS_ACCESS_DENIED);
         };
         if resolved_parent_id != root_id {
-            return (STATUS_ACCESS_DENIED, 0, i64::from(STATUS_ACCESS_DENIED), 0);
+            return nt_open_error(STATUS_ACCESS_DENIED);
         }
         let mut wide: Vec<u16> = child_utf16.to_vec();
         let Ok(byte_len) = u16::try_from(wide.len().saturating_mul(2)) else {
-            return (
-                STATUS_INVALID_PARAMETER,
-                0,
-                i64::from(STATUS_INVALID_PARAMETER),
-                0,
-            );
+            return nt_open_error(STATUS_INVALID_PARAMETER);
         };
         let unicode = UnicodeString {
             length: byte_len,
@@ -1174,18 +1095,12 @@ impl WindowsFilesystem {
             root: false,
         }) {
             Ok(guest) => (0, guest, i64::from(iosb_status), iosb.information as u64),
-            Err(_) => (STATUS_ACCESS_DENIED, 0, i64::from(STATUS_ACCESS_DENIED), 0),
+            Err(_) => nt_open_error(STATUS_ACCESS_DENIED),
         }
     }
 
     pub fn create_directory(&mut self, path: &[u16]) -> i32 {
-        match self.create_directory_inner(path) {
-            Ok(()) => 1,
-            Err(code) => {
-                self.record_error(code);
-                0
-            }
-        }
+        self.finish_result(self.create_directory_inner(path))
     }
 
     fn create_directory_inner(&self, path: &[u16]) -> Result<(), u32> {
@@ -1208,23 +1123,11 @@ impl WindowsFilesystem {
     }
 
     pub fn delete_file(&mut self, path: &[u16]) -> i32 {
-        match self.delete_entry_inner(path, false) {
-            Ok(()) => 1,
-            Err(code) => {
-                self.record_error(code);
-                0
-            }
-        }
+        self.finish_result(self.delete_entry_inner(path, false))
     }
 
     pub fn remove_directory(&mut self, path: &[u16]) -> i32 {
-        match self.delete_entry_inner(path, true) {
-            Ok(()) => 1,
-            Err(code) => {
-                self.record_error(code);
-                0
-            }
-        }
+        self.finish_result(self.delete_entry_inner(path, true))
     }
 
     fn delete_entry_inner(&self, path: &[u16], directory: bool) -> Result<(), u32> {
@@ -1264,13 +1167,7 @@ impl WindowsFilesystem {
     }
 
     pub fn set_file_attributes(&mut self, path: &[u16], attributes: u32) -> i32 {
-        match self.set_file_attributes_inner(path, attributes) {
-            Ok(()) => 1,
-            Err(code) => {
-                self.record_error(code);
-                0
-            }
-        }
+        self.finish_result(self.set_file_attributes_inner(path, attributes))
     }
 
     fn set_file_attributes_inner(&self, path: &[u16], attributes: u32) -> Result<(), u32> {
@@ -1312,23 +1209,11 @@ impl WindowsFilesystem {
     }
 
     pub fn move_file_ex(&mut self, from: &[u16], to: &[u16], flags: u32) -> i32 {
-        match self.move_or_link_inner(from, to, flags, false) {
-            Ok(()) => 1,
-            Err(code) => {
-                self.record_error(code);
-                0
-            }
-        }
+        self.finish_result(self.move_or_link_inner(from, to, flags, false))
     }
 
     pub fn create_hard_link(&mut self, link: &[u16], original: &[u16]) -> i32 {
-        match self.move_or_link_inner(original, link, 0, true) {
-            Ok(()) => 1,
-            Err(code) => {
-                self.record_error(code);
-                0
-            }
-        }
+        self.finish_result(self.move_or_link_inner(original, link, 0, true))
     }
 
     fn move_or_link_inner(
@@ -1479,40 +1364,22 @@ impl WindowsFilesystem {
         length_low: u32,
         length_high: u32,
     ) -> i32 {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return 0;
         };
         let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
         // SAFETY: `native` is a live synchronous handle and `overlapped` is zero-initialized.
         let ok = unsafe { LockFileEx(native, flags, 0, length_low, length_high, &mut overlapped) };
-        if ok == 0 {
-            self.record_os_error();
-            0
-        } else {
-            1
-        }
+        self.finish_win32_bool(ok)
     }
 
     pub fn unlock_file(&mut self, guest: i64, length_low: u32, length_high: u32) -> i32 {
-        let native = match self.lookup(guest) {
-            Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
-            Err(code) => {
-                self.record_error(code);
-                return 0;
-            }
+        let Some(native) = self.lookup_raw(guest) else {
+            return 0;
         };
         // SAFETY: `native` is a live synchronous handle.
         let ok = unsafe { UnlockFile(native, 0, 0, length_low, length_high) };
-        if ok == 0 {
-            self.record_os_error();
-            0
-        } else {
-            1
-        }
+        self.finish_win32_bool(ok)
     }
 }
 
@@ -1679,9 +1546,13 @@ fn truncate_to_zero(handle: &OwnedHandle) -> Result<(), u32> {
     Ok(())
 }
 
-fn handle_identity(raw: HANDLE) -> io::Result<(u64, u64)> {
-    // SAFETY: borrow the handle temporarily without closing it by duplicating or calling `GetFileInformationByHandle`.
+fn nt_open_error(status: i32) -> (i32, i64, i64, u64) {
+    (status, 0, i64::from(status), 0)
+}
+
+fn duplicate_raw_handle(raw: HANDLE) -> Result<OwnedHandle, u32> {
     let mut duplicated: HANDLE = std::ptr::null_mut();
+    // SAFETY: `raw` is a live owned handle and `duplicated` is valid output storage.
     let ok = unsafe {
         let process = GetCurrentProcess();
         DuplicateHandle(
@@ -1695,10 +1566,17 @@ fn handle_identity(raw: HANDLE) -> io::Result<(u64, u64)> {
         )
     };
     if ok == 0 || duplicated.is_null() || duplicated == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+        // SAFETY: reads error of the failed Win32 call immediately.
+        return Err(unsafe { GetLastError() });
     }
-    // SAFETY: `duplicated` is owned by this temporary `File`.
-    let file = unsafe { File::from_raw_handle(duplicated as _) };
+    // SAFETY: `duplicated` was just issued by `DuplicateHandle`.
+    Ok(unsafe { OwnedHandle::from_raw_handle(duplicated as _) })
+}
+
+fn handle_identity(raw: HANDLE) -> io::Result<(u64, u64)> {
+    let duplicated = duplicate_raw_handle(raw)
+        .map_err(|code| io::Error::from_raw_os_error(code as i32))?;
+    let file = File::from(duplicated);
     platform_custody::filesystem_handle_identity(&file)
 }
 
