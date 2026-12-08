@@ -132,12 +132,11 @@ public machine cmp_eq(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] == right.values[0]),
-            bool_to_u64_mask(left.values[1] == right.values[1])
-        ]
-    }
+    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    mutable out: [u64; 2];
+    asm { vpcmpeqq out, l.values, r.values }
+    |mask|::Mask { lanes: out }
 }
 
 public machine cmp_ne(
@@ -152,12 +151,11 @@ public machine cmp_gt(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] > right.values[0]),
-            bool_to_u64_mask(left.values[1] > right.values[1])
-        ]
-    }
+    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    mutable out: [u64; 2];
+    asm { vpcmpgtq out, l.values, r.values }
+    |mask|::Mask { lanes: out }
 }
 
 public machine cmp_lt(

@@ -336,6 +336,54 @@ pub(crate) fn emit(
                         .packed_max_u32x4
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::AvgU8x16 => (
+                    SelectedInstructionKind::PackedAvgU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_avg_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::AvgU16x8 => (
+                    SelectedInstructionKind::PackedAvgU16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_avg_u16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MulHighU16x8 => (
+                    SelectedInstructionKind::PackedMulHighU16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_high_u16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MulAddWordsToI32x4 => (
+                    SelectedInstructionKind::PackedMulAddWordsToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_add_words_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpEqU64x2 => (
+                    SelectedInstructionKind::PackedCmpEqU64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpeq_u64x2
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::CmpGtI64x2 => (
+                    SelectedInstructionKind::PackedCmpGtI64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_cmpgt_i64x2
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
                     SelectedInstructionKind::PackedTblU8x16,
                     builder
@@ -1480,6 +1528,55 @@ fn packed_reg_equivalent(
         K::PackedSubF64x2 => Some((K::PackedSubF64x2Reg, keys.packed_sub_f64x2_reg?)),
         K::PackedMulF64x2 => Some((K::PackedMulF64x2Reg, keys.packed_mul_f64x2_reg?)),
         K::PackedDivF64x2 => Some((K::PackedDivF64x2Reg, keys.packed_div_f64x2_reg?)),
+        K::PackedSaturatingAddU8x16 => Some((
+            K::PackedSaturatingAddU8x16Reg,
+            keys.packed_saturating_add_u8x16_reg?,
+        )),
+        K::PackedSaturatingSubU8x16 => Some((
+            K::PackedSaturatingSubU8x16Reg,
+            keys.packed_saturating_sub_u8x16_reg?,
+        )),
+        K::PackedSaturatingAddI8x16 => Some((
+            K::PackedSaturatingAddI8x16Reg,
+            keys.packed_saturating_add_i8x16_reg?,
+        )),
+        K::PackedSaturatingSubI8x16 => Some((
+            K::PackedSaturatingSubI8x16Reg,
+            keys.packed_saturating_sub_i8x16_reg?,
+        )),
+        K::PackedSaturatingAddI16x8 => Some((
+            K::PackedSaturatingAddI16x8Reg,
+            keys.packed_saturating_add_i16x8_reg?,
+        )),
+        K::PackedSaturatingSubI16x8 => Some((
+            K::PackedSaturatingSubI16x8Reg,
+            keys.packed_saturating_sub_i16x8_reg?,
+        )),
+        K::PackedSaturatingAddU16x8 => Some((
+            K::PackedSaturatingAddU16x8Reg,
+            keys.packed_saturating_add_u16x8_reg?,
+        )),
+        K::PackedSaturatingSubU16x8 => Some((
+            K::PackedSaturatingSubU16x8Reg,
+            keys.packed_saturating_sub_u16x8_reg?,
+        )),
+        K::PackedMinI8x16 => Some((K::PackedMinI8x16Reg, keys.packed_min_i8x16_reg?)),
+        K::PackedMaxI8x16 => Some((K::PackedMaxI8x16Reg, keys.packed_max_i8x16_reg?)),
+        K::PackedMinU16x8 => Some((K::PackedMinU16x8Reg, keys.packed_min_u16x8_reg?)),
+        K::PackedMaxU16x8 => Some((K::PackedMaxU16x8Reg, keys.packed_max_u16x8_reg?)),
+        K::PackedMinI32x4 => Some((K::PackedMinI32x4Reg, keys.packed_min_i32x4_reg?)),
+        K::PackedMaxI32x4 => Some((K::PackedMaxI32x4Reg, keys.packed_max_i32x4_reg?)),
+        K::PackedMinU32x4 => Some((K::PackedMinU32x4Reg, keys.packed_min_u32x4_reg?)),
+        K::PackedMaxU32x4 => Some((K::PackedMaxU32x4Reg, keys.packed_max_u32x4_reg?)),
+        K::PackedAvgU8x16 => Some((K::PackedAvgU8x16Reg, keys.packed_avg_u8x16_reg?)),
+        K::PackedAvgU16x8 => Some((K::PackedAvgU16x8Reg, keys.packed_avg_u16x8_reg?)),
+        K::PackedMulHighU16x8 => Some((K::PackedMulHighU16x8Reg, keys.packed_mul_high_u16x8_reg?)),
+        K::PackedMulAddWordsToI32x4 => Some((
+            K::PackedMulAddWordsToI32x4Reg,
+            keys.packed_mul_add_words_to_i32x4_reg?,
+        )),
+        K::PackedCmpEqU64x2 => Some((K::PackedCmpEqU64x2Reg, keys.packed_cmpeq_u64x2_reg?)),
+        K::PackedCmpGtI64x2 => Some((K::PackedCmpGtI64x2Reg, keys.packed_cmpgt_i64x2_reg?)),
         _ => None,
     }
 }
@@ -1724,6 +1821,24 @@ fn packed_consumer_admits_aarch64_vector(
                 }
                 PackedIntegerBinaryOperation::MaxU32x4 => {
                     (SelectedInstructionKind::PackedMaxU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::AvgU8x16 => {
+                    (SelectedInstructionKind::PackedAvgU8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::AvgU16x8 => {
+                    (SelectedInstructionKind::PackedAvgU16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MulHighU16x8 => {
+                    (SelectedInstructionKind::PackedMulHighU16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MulAddWordsToI32x4 => {
+                    (SelectedInstructionKind::PackedMulAddWordsToI32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpEqU64x2 => {
+                    (SelectedInstructionKind::PackedCmpEqU64x2, 16, 16)
+                }
+                PackedIntegerBinaryOperation::CmpGtI64x2 => {
+                    (SelectedInstructionKind::PackedCmpGtI64x2, 16, 16)
                 }
             };
             packed_reg_equivalent(sel_kind, keys).is_some()

@@ -3707,3 +3707,168 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_avg_mulhuw_maddwd_cmp64_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/u64x2.omg as u64x2;
+use {system}/simd/i64x2.omg as i64x2;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. u8x16::avg (vpavgb / urhadd.16b) including 255+255=255 and odd sums rounding up
+    let u8a: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        0u8, 1u8, 255u8, 254u8, 100u8, 10u8, 128u8, 127u8,
+        0u8, 255u8, 3u8, 4u8, 200u8, 50u8, 1u8, 250u8
+    ]);
+    let u8b: |simd|::Lanes<u8, 16> = |u8x16|::load(@[
+        0u8, 0u8, 255u8, 255u8, 101u8, 20u8, 128u8, 128u8,
+        255u8, 0u8, 4u8, 4u8, 200u8, 51u8, 2u8, 255u8
+    ]);
+    let u8_avg: |simd|::Lanes<u8, 16> = |u8x16|::avg(@u8a, @u8b);
+    let u8_chain: |simd|::Lanes<u8, 16> = |u8x16|::avg(@u8_avg, @u8b);
+    let ok_u8: bool =
+        u8_avg.values[0] == 0u8 && u8_avg.values[1] == 1u8
+        && u8_avg.values[2] == 255u8 && u8_avg.values[3] == 255u8
+        && u8_avg.values[4] == 101u8 && u8_avg.values[5] == 15u8
+        && u8_avg.values[8] == 128u8 && u8_chain.values[5] == 18u8;
+
+    // 2. u16x8::avg (vpavgw) and u16x8::mul_high (vpmulhuw)
+    let u16a: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        0u16, 65535u16, 65534u16, 32768u16, 40000u16, 1000u16, 50000u16, 65535u16
+    ]);
+    let u16b: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        1u16, 65535u16, 65535u16, 32768u16, 50000u16, 2000u16, 2u16, 2u16
+    ]);
+    let u16_avg: |simd|::Lanes<u16, 8> = |u16x8|::avg(@u16a, @u16b);
+    let u16_hi: |simd|::Lanes<u16, 8> = |u16x8|::mul_high(@u16a, @u16b);
+    let u16_chain: |simd|::Lanes<u16, 8> = |u16x8|::avg(@u16_avg, @u16_hi);
+    // 65535*65535 = 4294836225 >> 16 = 65534
+    // 65534*65535 = 4294770690 >> 16 = 65533
+    // 32768*32768 = 1073741824 >> 16 = 16384
+    // 40000*50000 = 2000000000 >> 16 = 30517
+    // 50000*2     = 100000     >> 16 = 1
+    let ok_u16: bool =
+        u16_avg.values[0] == 1u16 && u16_avg.values[1] == 65535u16
+        && u16_avg.values[2] == 65535u16 && u16_avg.values[3] == 32768u16
+        && u16_avg.values[4] == 45000u16
+        && u16_hi.values[0] == 0u16 && u16_hi.values[1] == 65534u16
+        && u16_hi.values[2] == 65533u16 && u16_hi.values[3] == 16384u16
+        && u16_hi.values[4] == 30517u16 && u16_hi.values[6] == 1u16
+        && u16_chain.values[3] == 24576u16;
+
+    // 3. i16x8::madd_i32 (vpmaddwd) including the (-32768,-32768) wrapping corner case
+    let i16a: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        -32768i16, -32768i16, 100i16, -200i16, 32767i16, 1i16, -1000i16, 500i16
+    ]);
+    let i16b: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        -32768i16, -32768i16, 300i16, 400i16, 2i16, -32768i16, -3i16, 7i16
+    ]);
+    let madd: |simd|::Lanes<i32, 4> = |i16x8|::madd_i32(@i16a, @i16b);
+    // pair 0: (-32768)*(-32768) + (-32768)*(-32768) = 2^31 wraps to -2147483648
+    // pair 1: 100*300 + (-200)*400 = 30000 - 80000 = -50000
+    // pair 2: 32767*2 + 1*(-32768) = 65534 - 32768 = 32766
+    // pair 3: (-1000)*(-3) + 500*7 = 3000 + 3500 = 6500
+    let ok_madd: bool =
+        madd.values[0] == -2147483648i32
+        && madd.values[1] == -50000i32
+        && madd.values[2] == 32766i32
+        && madd.values[3] == 6500i32;
+
+    // 4. u64x2::cmp_eq (vpcmpeqq) and i64x2::cmp_eq / cmp_gt (vpcmpeqq / vpcmpgtq)
+    let u64a: |simd|::Lanes<u64, 2> = |u64x2|::load(@[0x1122334455667788u64, 42u64]);
+    let u64b: |simd|::Lanes<u64, 2> = |u64x2|::load(@[0x1122334455667788u64, 43u64]);
+    let u64_eq: |mask|::Mask<u64, 2> = |u64x2|::cmp_eq(@u64a, @u64b);
+
+    let i64a: |simd|::Lanes<i64, 2> = |i64x2|::load(@[-5i64, 1000000000000i64]);
+    let i64b: |simd|::Lanes<i64, 2> = |i64x2|::load(@[5i64, -1000000000000i64]);
+    let i64_gt: |mask|::Mask<u64, 2> = |i64x2|::cmp_gt(@i64a, @i64b);
+    let i64_eq: |mask|::Mask<u64, 2> = |i64x2|::cmp_eq(@i64a, @i64a);
+    let ok_64: bool =
+        |mask|::to_bitmask_u64x2(@u64_eq) == 1u64
+        && |mask|::to_bitmask_u64x2(@i64_gt) == 2u64
+        && |mask|::to_bitmask_u64x2(@i64_eq) == 3u64;
+
+    // 5. Per-architecture x86_64 and aarch64 wrappers
+    let xb1: |x86|::M128i = |x86|::mm_set1_epi8(10i8);
+    let xb2: |x86|::M128i = |x86|::mm_set1_epi8(11i8);
+    let x_avg8: |x86|::M128i = |x86|::mm_avg_epu8(@xb1, @xb2);
+
+    let xw1: |x86|::M128i = |x86|::mm_set1_epi16(1000i16);
+    let xw2: |x86|::M128i = |x86|::mm_set1_epi16(2001i16);
+    let x_avg16: |x86|::M128i = |x86|::mm_avg_epu16(@xw1, @xw2);
+    let x_mulhu: |x86|::M128i = |x86|::mm_mulhi_epu16(@xw1, @xw2);
+    let x_madd: |x86|::M128i = |x86|::mm_madd_epi16(@xw1, @xw2);
+
+    let xq1: |x86|::M128i = |x86|::mm_set1_epi64x(-1i64);
+    let xq2: |x86|::M128i = |x86|::mm_set1_epi64x(0i64);
+    let x_eq64: |x86|::M128i = |x86|::mm_cmpeq_epi64(@xq1, @xq1);
+    let x_gt64: |x86|::M128i = |x86|::mm_cmpgt_epi64(@xq2, @xq1);
+
+    let au8a: |arm|::Uint8x16 = |arm|::vdupq_n_u8(10u8);
+    let au8b: |arm|::Uint8x16 = |arm|::vdupq_n_u8(11u8);
+    let a_avg8: |arm|::Uint8x16 = |arm|::vrhaddq_u8(@au8a, @au8b);
+
+    let au16a: |arm|::Uint16x8 = |arm|::vdupq_n_u16(40000u16);
+    let au16b: |arm|::Uint16x8 = |arm|::vdupq_n_u16(50000u16);
+    let a_avg16: |arm|::Uint16x8 = |arm|::vrhaddq_u16(@au16a, @au16b);
+    let a_mulhu: |arm|::Uint16x8 = |arm|::vmulhq_u16(@au16a, @au16b);
+
+    let as16a: |arm|::Int16x8 = |arm|::vdupq_n_s16(100i16);
+    let as16b: |arm|::Int16x8 = |arm|::vdupq_n_s16(3i16);
+    let a_madd: |arm|::Int32x4 = |arm|::vmadd_s16_s32(@as16a, @as16b);
+
+    let as64a: |arm|::Int64x2 = |arm|::vdupq_n_s64(5i64);
+    let as64b: |arm|::Int64x2 = |arm|::vdupq_n_s64(-5i64);
+    let a_eq64: |arm|::Uint64x2 = |arm|::vceqq_s64(@as64a, @as64a);
+    let a_gt64: |arm|::Uint64x2 = |arm|::vcgtq_s64(@as64a, @as64b);
+
+    // 1000*2001 = 2001000 >> 16 = 30; madd = 4002000 = 0x003D_10D0 (le bytes 0xD0=208, 0x10=16)
+    let ok_arch: bool =
+        x_avg8.bytes[0] == 11u8
+        && x_avg16.bytes[0] == 221u8 && x_avg16.bytes[1] == 5u8 // 1501 = 0x05DD
+        && x_mulhu.bytes[0] == 30u8 && x_mulhu.bytes[1] == 0u8
+        && x_madd.bytes[0] == 208u8 && x_madd.bytes[1] == 16u8
+        && x_eq64.bytes[0] == 255u8 && x_gt64.bytes[0] == 255u8
+        && a_avg8.lanes[0] == 11u8 && a_avg16.lanes[0] == 45000u16
+        && a_mulhu.lanes[0] == 30517u16 && a_madd.lanes[0] == 600i32
+        && a_eq64.lanes[0] == 18446744073709551615u64
+        && a_gt64.lanes[0] == 18446744073709551615u64;
+
+    let ok: bool = ok_u8 && ok_u16 && ok_madd && ok_64 && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

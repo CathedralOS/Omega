@@ -62,6 +62,12 @@ pub enum PackedIntegerBinaryOperation {
     MaxI32x4,
     MinU32x4,
     MaxU32x4,
+    AvgU8x16,
+    AvgU16x8,
+    MulHighU16x8,
+    MulAddWordsToI32x4,
+    CmpEqU64x2,
+    CmpGtI64x2,
 }
 
 /// One read-only packed array produces a fresh fixed array.

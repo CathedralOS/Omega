@@ -181,6 +181,30 @@ public machine wrapping_mul(
     from_i16_array(@out)
 }
 
+// Unsigned 16-bit rounding average: (left[i] + right[i] + 1) >> 1.
+public machine avg(
+    left: @|simd|::Lanes<u16, 8>,
+    right: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpavgw out, l, r }
+    from_i16_array(@out)
+}
+
+// Unsigned 16-bit high multiply: ((left[i] as u32 * right[i] as u32) >> 16) as u16.
+public machine mul_high(
+    left: @|simd|::Lanes<u16, 8>,
+    right: @|simd|::Lanes<u16, 8>
+) -> |simd|::Lanes<u16, 8> {
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpmulhuw out, l, r }
+    from_i16_array(@out)
+}
+
 public machine bit_and(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>

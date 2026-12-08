@@ -187,6 +187,12 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMaxI32x4
             | SelectedInstructionKind::PackedMinU32x4
             | SelectedInstructionKind::PackedMaxU32x4
+            | SelectedInstructionKind::PackedAvgU8x16
+            | SelectedInstructionKind::PackedAvgU16x8
+            | SelectedInstructionKind::PackedMulHighU16x8
+            | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedCmpEqU64x2
+            | SelectedInstructionKind::PackedCmpGtI64x2
             | SelectedInstructionKind::PackedShuffleI16x8 { .. }
             | SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
@@ -231,6 +237,12 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMaxI32x4Reg
             | SelectedInstructionKind::PackedMinU32x4Reg
             | SelectedInstructionKind::PackedMaxU32x4Reg
+            | SelectedInstructionKind::PackedAvgU8x16Reg
+            | SelectedInstructionKind::PackedAvgU16x8Reg
+            | SelectedInstructionKind::PackedMulHighU16x8Reg
+            | SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
+            | SelectedInstructionKind::PackedCmpEqU64x2Reg
+            | SelectedInstructionKind::PackedCmpGtI64x2Reg
             | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
             | SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
             | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg

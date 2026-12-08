@@ -57,6 +57,7 @@ pub const fn packed_primitive_features(
     let sse2 = X86FeatureSet::from_feature(X86::Sse2);
     let ssse3 = X86FeatureSet::from_feature(X86::Ssse3);
     let sse4_1 = X86FeatureSet::from_feature(X86::Sse4_1);
+    let sse4_2 = X86FeatureSet::from_feature(X86::Sse4_2);
     let pclmul = X86FeatureSet::from_feature(X86::Pclmulqdq);
     let avx = X86FeatureSet::from_feature(X86::Avx);
     let fma3 = X86FeatureSet::from_feature(X86::Fma3);
@@ -146,7 +147,11 @@ pub const fn packed_primitive_features(
         | P::SaturatingAddI16x8
         | P::SaturatingSubI16x8
         | P::SaturatingAddU16x8
-        | P::SaturatingSubU16x8 => SimdTargetFeatureRequirement {
+        | P::SaturatingSubU16x8
+        | P::AvgU8x16
+        | P::AvgU16x8
+        | P::MulHighU16x8
+        | P::MulAddWordsToI32x4 => SimdTargetFeatureRequirement {
             x86_64: sse2,
             aarch64: neon,
         },
@@ -172,8 +177,15 @@ pub const fn packed_primitive_features(
         | P::MinI32x4
         | P::MaxI32x4
         | P::MinU32x4
-        | P::MaxU32x4 => SimdTargetFeatureRequirement {
+        | P::MaxU32x4
+        | P::CmpEqU64x2 => SimdTargetFeatureRequirement {
             x86_64: sse4_1,
+            aarch64: neon,
+        },
+
+        // SSE4.2: pcmpgtq.
+        P::CmpGtI64x2 => SimdTargetFeatureRequirement {
+            x86_64: sse4_2,
             aarch64: neon,
         },
 

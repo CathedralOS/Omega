@@ -73,6 +73,12 @@ macro_rules! declared_semantics {
             | Semantic::PackedMaxI32x4
             | Semantic::PackedMinU32x4
             | Semantic::PackedMaxU32x4
+            | Semantic::PackedAvgU8x16
+            | Semantic::PackedAvgU16x8
+            | Semantic::PackedMulHighU16x8
+            | Semantic::PackedMulAddWordsToI32x4
+            | Semantic::PackedCmpEqU64x2
+            | Semantic::PackedCmpGtI64x2
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
@@ -224,6 +230,12 @@ pub(super) fn declaration(
         | Semantic::PackedMaxI32x4
         | Semantic::PackedMinU32x4
         | Semantic::PackedMaxU32x4
+        | Semantic::PackedAvgU8x16
+        | Semantic::PackedAvgU16x8
+        | Semantic::PackedMulHighU16x8
+        | Semantic::PackedMulAddWordsToI32x4
+        | Semantic::PackedCmpEqU64x2
+        | Semantic::PackedCmpGtI64x2
         | Semantic::PackedSubF32x4
         | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8
@@ -259,6 +271,8 @@ pub(super) fn declaration(
                     | Semantic::PackedMaxI32x4
                     | Semantic::PackedMinU32x4
                     | Semantic::PackedMaxU32x4
+                    | Semantic::PackedCmpEqU64x2
+                    | Semantic::PackedCmpGtI64x2
             ) {
                 crate::encoder_resolved(17, Some(23))
             } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {

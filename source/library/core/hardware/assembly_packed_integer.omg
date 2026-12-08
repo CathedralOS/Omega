@@ -522,3 +522,33 @@ reaches none
 public machine vpmaxud<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
 reaches none
 ;
+
+// 8-bit unsigned rounding average: (left[i] + right[i] + 1) >> 1.
+public machine vpavgb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 16-bit unsigned rounding average (encoded in i16 lanes): (left[i] + right[i] + 1) >> 1.
+public machine vpavgw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 16-bit unsigned high multiply (encoded in i16 lanes): ((left[i] * right[i]) >> 16) as u16.
+public machine vpmulhuw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// Pairwise signed 16-bit multiply-add into four wrapping 32-bit signed lanes.
+public machine vpmaddwd<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i32; 4]
+reaches none
+;
+
+// 64-bit lane equality mask: all 1s when equal and 0 otherwise.
+public machine vpcmpeqq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
+reaches none
+;
+
+// 64-bit signed greater-than mask (encoded in u64 lanes): all 1s when left > right and 0 otherwise.
+public machine vpcmpgtq<'left, 'right>(left: @'left [u64; 2], right: @'right [u64; 2]) -> [u64; 2]
+reaches none
+;

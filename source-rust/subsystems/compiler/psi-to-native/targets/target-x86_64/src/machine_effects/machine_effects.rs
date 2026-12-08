@@ -560,6 +560,12 @@ fn encoded_effects(
         | Semantic::PackedMaxI32x4Reg
         | Semantic::PackedMinU32x4Reg
         | Semantic::PackedMaxU32x4Reg
+        | Semantic::PackedAvgU8x16Reg
+        | Semantic::PackedAvgU16x8Reg
+        | Semantic::PackedMulHighU16x8Reg
+        | Semantic::PackedMulAddWordsToI32x4Reg
+        | Semantic::PackedCmpEqU64x2Reg
+        | Semantic::PackedCmpGtI64x2Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
         Semantic::PackedUdotU8x16ToU32x4Reg => {
@@ -841,6 +847,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSaturatingSubI16x8Reg
         | Semantic::PackedSaturatingAddU16x8Reg
         | Semantic::PackedSaturatingSubU16x8Reg
+        | Semantic::PackedAvgU8x16Reg
+        | Semantic::PackedAvgU16x8Reg
+        | Semantic::PackedMulHighU16x8Reg
+        | Semantic::PackedMulAddWordsToI32x4Reg
         | Semantic::PackedSubF32x4Reg
         | Semantic::PackedMulF32x4Reg => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
@@ -887,7 +897,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedMinI32x4Reg
         | Semantic::PackedMaxI32x4Reg
         | Semantic::PackedMinU32x4Reg
-        | Semantic::PackedMaxU32x4Reg => crate::encoder_resolved(5, Some(5)),
+        | Semantic::PackedMaxU32x4Reg
+        | Semantic::PackedCmpEqU64x2Reg
+        | Semantic::PackedCmpGtI64x2Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => {
             crate::encoder_resolved(0, Some(5))

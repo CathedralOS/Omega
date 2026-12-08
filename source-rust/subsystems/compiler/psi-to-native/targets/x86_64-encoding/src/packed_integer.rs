@@ -140,6 +140,30 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    AvgBytesUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    AvgWordsUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MulHighWordsUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MulAddWordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CompareEqualQuadwords {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    CompareGreaterQuadwordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     CompareGreaterWordsSigned {
         destination_xmm: u8,
         source_xmm: u8,
@@ -448,6 +472,31 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpmaxud {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpavgb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpavgw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmulhuw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpeqq {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpcmpgtq {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -1120,6 +1169,51 @@ impl Instruction {
                 w: false,
                 vvvv: left_xmm,
                 opcode: 0x3f,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpavgb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe0, destination_xmm, left_xmm, right_xmm),
+            Self::Vpavgw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe3, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulhuw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe4, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpeqq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x29,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpcmpgtq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x37,
                 reg: destination_xmm,
                 rm: right_xmm,
                 mem_disp: None,
@@ -2179,6 +2273,46 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xe0) => (
+                    Self::Vpavgb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe3) => (
+                    Self::Vpavgw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe4) => (
+                    Self::Vpmulhuw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x29) => (
+                    Self::Vpcmpeqq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x37) => (
+                    Self::Vpcmpgtq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0x65) => (
                     Self::Vpcmpgtw {
                         destination_xmm: reg,
@@ -2750,6 +2884,14 @@ impl Instruction {
         | Self::MaxDoublewordsUnsigned {
             destination_xmm,
             source_xmm,
+        }
+        | Self::CompareEqualQuadwords {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::CompareGreaterQuadwordsSigned {
+            destination_xmm,
+            source_xmm,
         } = self
         {
             if destination_xmm >= 16 || source_xmm >= 16 {
@@ -2758,6 +2900,8 @@ impl Instruction {
             let op3 = match self {
                 Self::AbsWordsSigned { .. } => 0x1d,
                 Self::MulHighRoundScaleWords { .. } => 0x0b,
+                Self::CompareEqualQuadwords { .. } => 0x29,
+                Self::CompareGreaterQuadwordsSigned { .. } => 0x37,
                 Self::MinBytesSigned { .. } => 0x38,
                 Self::MinDoublewordsSigned { .. } => 0x39,
                 Self::MinWordsUnsigned { .. } => 0x3a,
@@ -2875,6 +3019,22 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xd9, destination_xmm, source_xmm, true, None),
+            Self::AvgBytesUnsigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xe0, destination_xmm, source_xmm, true, None),
+            Self::AvgWordsUnsigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xe3, destination_xmm, source_xmm, true, None),
+            Self::MulHighWordsUnsigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xe4, destination_xmm, source_xmm, true, None),
+            Self::MulAddWordsSigned {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xf5, destination_xmm, source_xmm, true, None),
             Self::CompareGreaterWordsSigned {
                 destination_xmm,
                 source_xmm,
@@ -3096,7 +3256,8 @@ impl Instruction {
         if let [
             0x0f,
             0x38,
-            op3 @ (0x1d | 0x0b | 0x38 | 0x39 | 0x3a | 0x3b | 0x3c | 0x3d | 0x3e | 0x3f),
+            op3 @ (0x1d | 0x0b | 0x29 | 0x37 | 0x38 | 0x39 | 0x3a | 0x3b | 0x3c | 0x3d | 0x3e
+            | 0x3f),
             modrm,
             rest @ ..,
         ] = bytes
@@ -3110,6 +3271,14 @@ impl Instruction {
                         source_xmm,
                     },
                     0x0b => Self::MulHighRoundScaleWords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x29 => Self::CompareEqualQuadwords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x37 => Self::CompareGreaterQuadwordsSigned {
                         destination_xmm,
                         source_xmm,
                     },
@@ -3286,6 +3455,34 @@ impl Instruction {
                 )),
                 0xd9 => Some((
                     Self::SubWordsUnsignedSaturating {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xe0 => Some((
+                    Self::AvgBytesUnsigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xe3 => Some((
+                    Self::AvgWordsUnsigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xe4 => Some((
+                    Self::MulHighWordsUnsigned {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xf5 => Some((
+                    Self::MulAddWordsSigned {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },

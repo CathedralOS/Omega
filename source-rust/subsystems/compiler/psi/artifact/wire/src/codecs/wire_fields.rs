@@ -292,6 +292,12 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             MaxI32x4 => writer.u8(58),
             MinU32x4 => writer.u8(59),
             MaxU32x4 => writer.u8(60),
+            AvgU8x16 => writer.u8(61),
+            AvgU16x8 => writer.u8(62),
+            MulHighU16x8 => writer.u8(63),
+            MulAddWordsToI32x4 => writer.u8(64),
+            CmpEqU64x2 => writer.u8(65),
+            CmpGtI64x2 => writer.u8(66),
         }
         Ok(())
     }
@@ -369,6 +375,12 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             58 => MaxI32x4,
             59 => MinU32x4,
             60 => MaxU32x4,
+            61 => AvgU8x16,
+            62 => AvgU16x8,
+            63 => MulHighU16x8,
+            64 => MulAddWordsToI32x4,
+            65 => CmpEqU64x2,
+            66 => CmpGtI64x2,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

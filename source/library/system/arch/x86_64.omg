@@ -505,6 +505,36 @@ public machine mm_mulhrs_epi16(a: @M128i, b: @M128i) -> M128i {
     i16x8_to_m128i(@out)
 }
 
+public machine mm_mulhi_epu16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpmulhuw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_madd_epi16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i32; 4];
+    asm { vpmaddwd out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+public machine mm_avg_epu8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpavgb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_avg_epu16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpavgw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
 public machine mm_min_epi16(a: @M128i, b: @M128i) -> M128i {
     let la: [i16; 8] = m128i_to_i16x8(a);
     let lb: [i16; 8] = m128i_to_i16x8(b);
@@ -708,6 +738,24 @@ public machine mm_max_epu32(a: @M128i, b: @M128i) -> M128i {
     mutable out: [u32; 4];
     asm { vpmaxud out, la, lb }
     u32x4_to_m128i(@out)
+}
+
+public machine mm_cmpeq_epi64(a: @M128i, b: @M128i) -> M128i {
+    let la: [u64; 2] = m128i_to_u64x2(a);
+    let lb: [u64; 2] = m128i_to_u64x2(b);
+    mutable out: [u64; 2];
+    asm { vpcmpeqq out, la, lb }
+    u64x2_to_m128i(@out)
+}
+
+// --- SSE4.2 ---
+
+public machine mm_cmpgt_epi64(a: @M128i, b: @M128i) -> M128i {
+    let la: [u64; 2] = m128i_to_u64x2(a);
+    let lb: [u64; 2] = m128i_to_u64x2(b);
+    mutable out: [u64; 2];
+    asm { vpcmpgtq out, la, lb }
+    u64x2_to_m128i(@out)
 }
 
 // --- SSE / FMA3 / AVX 128-bit & 256-bit float ---

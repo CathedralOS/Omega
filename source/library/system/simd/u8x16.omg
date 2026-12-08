@@ -40,6 +40,13 @@ public machine bit_and(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 1
     |simd|::Lanes { values: values }
 }
 
+// Unsigned 8-bit rounding average: (left[i] + right[i] + 1) >> 1.
+public machine avg(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    mutable values: [u8; 16];
+    asm { vpavgb values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 // --- Portable SIMD operations (std::simd parity + zero-filling shifts) ---
 
 public machine splat(value: u8) -> |simd|::Lanes<u8, 16> {

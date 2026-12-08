@@ -238,6 +238,18 @@ pub const X86_64_PACKED_MIN_I32X4_REG: Key = Key::instruction(1132);
 pub const X86_64_PACKED_MAX_I32X4_REG: Key = Key::instruction(1133);
 pub const X86_64_PACKED_MIN_U32X4_REG: Key = Key::instruction(1134);
 pub const X86_64_PACKED_MAX_U32X4_REG: Key = Key::instruction(1135);
+pub const X86_64_PACKED_AVG_U8X16: Key = Key::instruction(1137);
+pub const X86_64_PACKED_AVG_U16X8: Key = Key::instruction(1138);
+pub const X86_64_PACKED_MUL_HIGH_U16X8: Key = Key::instruction(1139);
+pub const X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4: Key = Key::instruction(1140);
+pub const X86_64_PACKED_CMPEQ_U64X2: Key = Key::instruction(1141);
+pub const X86_64_PACKED_CMPGT_I64X2: Key = Key::instruction(1142);
+pub const X86_64_PACKED_AVG_U8X16_REG: Key = Key::instruction(1143);
+pub const X86_64_PACKED_AVG_U16X8_REG: Key = Key::instruction(1144);
+pub const X86_64_PACKED_MUL_HIGH_U16X8_REG: Key = Key::instruction(1145);
+pub const X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG: Key = Key::instruction(1146);
+pub const X86_64_PACKED_CMPEQ_U64X2_REG: Key = Key::instruction(1147);
+pub const X86_64_PACKED_CMPGT_I64X2_REG: Key = Key::instruction(1148);
 pub const X86_64_PACKED_BIT_XOR_U32X4: Key = Key::instruction(980);
 pub const X86_64_PACKED_BIT_OR_U32X4: Key = Key::instruction(981);
 pub const X86_64_PACKED_SHIFT_LEFT_U32X4_REG: Key = Key::instruction(982);
@@ -363,7 +375,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 310] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 322] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -561,6 +573,18 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 310] = [
     X86_64_PACKED_MAX_I32X4_REG,
     X86_64_PACKED_MIN_U32X4_REG,
     X86_64_PACKED_MAX_U32X4_REG,
+    X86_64_PACKED_AVG_U8X16,
+    X86_64_PACKED_AVG_U16X8,
+    X86_64_PACKED_MUL_HIGH_U16X8,
+    X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4,
+    X86_64_PACKED_CMPEQ_U64X2,
+    X86_64_PACKED_CMPGT_I64X2,
+    X86_64_PACKED_AVG_U8X16_REG,
+    X86_64_PACKED_AVG_U16X8_REG,
+    X86_64_PACKED_MUL_HIGH_U16X8_REG,
+    X86_64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG,
+    X86_64_PACKED_CMPEQ_U64X2_REG,
+    X86_64_PACKED_CMPGT_I64X2_REG,
     X86_64_SYSTEM_V_CALL,
     X86_64_MICROSOFT_CALL,
     X86_64_SYSTEM_V_RETURN,

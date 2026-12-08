@@ -312,6 +312,12 @@ pub enum SelectedInstructionKind {
     PackedMaxI32x4,
     PackedMinU32x4,
     PackedMaxU32x4,
+    PackedAvgU8x16,
+    PackedAvgU16x8,
+    PackedMulHighU16x8,
+    PackedMulAddWordsToI32x4,
+    PackedCmpEqU64x2,
+    PackedCmpGtI64x2,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -431,6 +437,12 @@ pub enum SelectedInstructionKind {
     PackedMaxI32x4Reg,
     PackedMinU32x4Reg,
     PackedMaxU32x4Reg,
+    PackedAvgU8x16Reg,
+    PackedAvgU16x8Reg,
+    PackedMulHighU16x8Reg,
+    PackedMulAddWordsToI32x4Reg,
+    PackedCmpEqU64x2Reg,
+    PackedCmpGtI64x2Reg,
     PackedAbsI16x8Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
@@ -845,6 +857,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMaxI32x4
             | $crate::SelectedInstructionKind::PackedMinU32x4
             | $crate::SelectedInstructionKind::PackedMaxU32x4
+            | $crate::SelectedInstructionKind::PackedAvgU8x16
+            | $crate::SelectedInstructionKind::PackedAvgU16x8
+            | $crate::SelectedInstructionKind::PackedMulHighU16x8
+            | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | $crate::SelectedInstructionKind::PackedCmpEqU64x2
+            | $crate::SelectedInstructionKind::PackedCmpGtI64x2
             | $crate::SelectedInstructionKind::PackedMulI32x4
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4
@@ -945,6 +963,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMaxI32x4Reg
             | $crate::SelectedInstructionKind::PackedMinU32x4Reg
             | $crate::SelectedInstructionKind::PackedMaxU32x4Reg
+            | $crate::SelectedInstructionKind::PackedAvgU8x16Reg
+            | $crate::SelectedInstructionKind::PackedAvgU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulHighU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulAddWordsToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqU64x2Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI64x2Reg
             | $crate::SelectedInstructionKind::PackedMulI32x4Reg
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg

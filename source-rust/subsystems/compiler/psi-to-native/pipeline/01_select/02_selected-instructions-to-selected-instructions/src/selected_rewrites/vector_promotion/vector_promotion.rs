@@ -175,6 +175,12 @@ struct PackedRegKeys {
     max_i32x4_reg: Option<RegisterConstraintKey>,
     min_u32x4_reg: Option<RegisterConstraintKey>,
     max_u32x4_reg: Option<RegisterConstraintKey>,
+    avg_u8x16_reg: Option<RegisterConstraintKey>,
+    avg_u16x8_reg: Option<RegisterConstraintKey>,
+    mul_high_u16x8_reg: Option<RegisterConstraintKey>,
+    mul_add_words_to_i32x4_reg: Option<RegisterConstraintKey>,
+    cmpeq_u64x2_reg: Option<RegisterConstraintKey>,
+    cmpgt_i64x2_reg: Option<RegisterConstraintKey>,
     mul_i32x4_reg: Option<RegisterConstraintKey>,
     shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
@@ -278,6 +284,12 @@ impl PackedRegKeys {
             max_i32x4_reg: keys.packed_max_i32x4_reg,
             min_u32x4_reg: keys.packed_min_u32x4_reg,
             max_u32x4_reg: keys.packed_max_u32x4_reg,
+            avg_u8x16_reg: keys.packed_avg_u8x16_reg,
+            avg_u16x8_reg: keys.packed_avg_u16x8_reg,
+            mul_high_u16x8_reg: keys.packed_mul_high_u16x8_reg,
+            mul_add_words_to_i32x4_reg: keys.packed_mul_add_words_to_i32x4_reg,
+            cmpeq_u64x2_reg: keys.packed_cmpeq_u64x2_reg,
+            cmpgt_i64x2_reg: keys.packed_cmpgt_i64x2_reg,
             mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
             widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
@@ -498,6 +510,12 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedMaxI32x4
         | SelectedInstructionKind::PackedMinU32x4
         | SelectedInstructionKind::PackedMaxU32x4
+        | SelectedInstructionKind::PackedAvgU8x16
+        | SelectedInstructionKind::PackedAvgU16x8
+        | SelectedInstructionKind::PackedMulHighU16x8
+        | SelectedInstructionKind::PackedMulAddWordsToI32x4
+        | SelectedInstructionKind::PackedCmpEqU64x2
+        | SelectedInstructionKind::PackedCmpGtI64x2
         | SelectedInstructionKind::PackedMulI32x4
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating

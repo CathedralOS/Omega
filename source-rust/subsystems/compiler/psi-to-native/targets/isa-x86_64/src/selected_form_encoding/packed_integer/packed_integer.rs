@@ -418,6 +418,12 @@ fn spec(
         | Kind::PackedMaxI32x4
         | Kind::PackedMinU32x4
         | Kind::PackedMaxU32x4
+        | Kind::PackedAvgU8x16
+        | Kind::PackedAvgU16x8
+        | Kind::PackedMulHighU16x8
+        | Kind::PackedMulAddWordsToI32x4
+        | Kind::PackedCmpEqU64x2
+        | Kind::PackedCmpGtI64x2
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -613,6 +619,48 @@ fn spec(
                 Kind::PackedMaxU32x4 => (
                     Family::PackedMaxU32x4,
                     Insn::MaxDoublewordsUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedAvgU8x16 => (
+                    Family::PackedAvgU8x16,
+                    Insn::AvgBytesUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedAvgU16x8 => (
+                    Family::PackedAvgU16x8,
+                    Insn::AvgWordsUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulHighU16x8 => (
+                    Family::PackedMulHighU16x8,
+                    Insn::MulHighWordsUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMulAddWordsToI32x4 => (
+                    Family::PackedMulAddWordsToI32x4,
+                    Insn::MulAddWordsSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpEqU64x2 => (
+                    Family::PackedCmpEqU64x2,
+                    Insn::CompareEqualQuadwords {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpGtI64x2 => (
+                    Family::PackedCmpGtI64x2,
+                    Insn::CompareGreaterQuadwordsSigned {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1865,6 +1913,12 @@ fn spec(
         | Kind::PackedMaxI32x4Reg
         | Kind::PackedMinU32x4Reg
         | Kind::PackedMaxU32x4Reg
+        | Kind::PackedAvgU8x16Reg
+        | Kind::PackedAvgU16x8Reg
+        | Kind::PackedMulHighU16x8Reg
+        | Kind::PackedMulAddWordsToI32x4Reg
+        | Kind::PackedCmpEqU64x2Reg
+        | Kind::PackedCmpGtI64x2Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1921,6 +1975,12 @@ fn spec(
                 Kind::PackedMaxI32x4Reg => Family::PackedMaxI32x4Reg,
                 Kind::PackedMinU32x4Reg => Family::PackedMinU32x4Reg,
                 Kind::PackedMaxU32x4Reg => Family::PackedMaxU32x4Reg,
+                Kind::PackedAvgU8x16Reg => Family::PackedAvgU8x16Reg,
+                Kind::PackedAvgU16x8Reg => Family::PackedAvgU16x8Reg,
+                Kind::PackedMulHighU16x8Reg => Family::PackedMulHighU16x8Reg,
+                Kind::PackedMulAddWordsToI32x4Reg => Family::PackedMulAddWordsToI32x4Reg,
+                Kind::PackedCmpEqU64x2Reg => Family::PackedCmpEqU64x2Reg,
+                Kind::PackedCmpGtI64x2Reg => Family::PackedCmpGtI64x2Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -2080,6 +2140,36 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedMaxU32x4Reg => Insn::Vpmaxud {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAvgU8x16Reg => Insn::Vpavgb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedAvgU16x8Reg => Insn::Vpavgw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulHighU16x8Reg => Insn::Vpmulhuw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMulAddWordsToI32x4Reg => Insn::Vpmaddwd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpEqU64x2Reg => Insn::Vpcmpeqq {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedCmpGtI64x2Reg => Insn::Vpcmpgtq {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
