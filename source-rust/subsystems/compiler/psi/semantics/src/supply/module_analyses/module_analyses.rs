@@ -634,6 +634,10 @@ pub struct ReusableModuleAnalyses {
 }
 
 impl<'m> ModuleAnalyses<'m> {
+    pub fn type_index(&self) -> &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'m> {
+        self.zeroed_cases.types()
+    }
+
     /// Refuses a module that declares one machine identity twice.
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
         let machine_slots = MachineSlots::new(module)?;

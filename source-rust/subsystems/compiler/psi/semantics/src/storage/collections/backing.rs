@@ -68,11 +68,11 @@ pub fn collection_view_descriptor(
 }
 
 pub fn collection_backing<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     collection: StructuralTypeId,
     element: StructuralTypeId,
 ) -> Option<CollectionBacking> {
-    let declaration = crate::structural_declaration(types.clone(), collection)?;
+    let declaration = types.unique(collection)?;
     collection_shape_backing(types, &declaration.shape, element)
 }
 
@@ -81,9 +81,16 @@ pub(crate) fn collection_backing_indexed(
     collection: StructuralTypeId,
     element: StructuralTypeId,
 ) -> Option<CollectionBacking> {
-    let declaration = types.unique(collection)?;
-    collection_shape_backing_with(&declaration.shape, element, |id| {
-        types.any_with_id(id, |declaration| {
+    collection_backing(types, collection, element)
+}
+
+fn collection_shape_backing<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    shape: &StructuralTypeShape,
+    element: StructuralTypeId,
+) -> Option<CollectionBacking> {
+    collection_shape_backing_with(shape, element, |id| {
+        types.find_declaration(id).is_some_and(|declaration| {
             matches!(
                 declaration.shape,
                 StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
@@ -91,25 +98,6 @@ pub(crate) fn collection_backing_indexed(
                         && integer.bits() == Some(8)
                         && !integer.is_address()
             )
-        })
-    })
-}
-
-fn collection_shape_backing<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
-    shape: &StructuralTypeShape,
-    element: StructuralTypeId,
-) -> Option<CollectionBacking> {
-    collection_shape_backing_with(shape, element, |id| {
-        types.clone().any(|declaration| {
-            declaration.id == id
-                && matches!(
-                    declaration.shape,
-                    StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
-                        if integer.sign() == IntegerSign::Unsigned
-                            && integer.bits() == Some(8)
-                            && !integer.is_address()
-                )
         })
     })
 }
@@ -169,7 +157,7 @@ fn collection_shape_backing_with(
 }
 
 pub(crate) fn collection_shape_view_backing<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     shape: &StructuralTypeShape,
     element: StructuralTypeId,
     access: terminal_psi::StructuralAccess,
@@ -192,7 +180,7 @@ pub(crate) fn collection_shape_view_backing<'a>(
 }
 
 pub fn collection_view_preserves_coordinates<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     collection: StructuralTypeId,
     element: StructuralTypeId,
     region: terminal_psi::ElementViewRegion,
@@ -207,6 +195,5 @@ pub(crate) fn collection_view_preserves_coordinates_indexed(
     element: StructuralTypeId,
     region: terminal_psi::ElementViewRegion,
 ) -> bool {
-    matches!(region, terminal_psi::ElementViewRegion::WholeCollection)
-        && collection_backing_indexed(types, collection, element).is_some()
+    collection_view_preserves_coordinates(types, collection, element, region)
 }

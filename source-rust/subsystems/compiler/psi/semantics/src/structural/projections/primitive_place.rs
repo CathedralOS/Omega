@@ -503,7 +503,7 @@ struct LookupWithList<I, F> {
 
 impl<'a, I, F> StructuralDeclarations<'a> for LookupWithList<I, F>
 where
-    I: Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    I: StructuralDeclarations<'a>,
     F: Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Clone,
 {
     fn find_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
@@ -1117,7 +1117,7 @@ pub fn scalar_index_bound(
 
 /// Use the visited goals only when the indexed prefix is valid.
 pub fn visit_runtime_index_goals<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     declaration: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],

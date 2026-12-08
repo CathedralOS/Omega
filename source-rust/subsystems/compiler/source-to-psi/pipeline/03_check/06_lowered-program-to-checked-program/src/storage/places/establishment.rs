@@ -676,7 +676,7 @@ impl<'a> Storage<'a> {
         let mut exclusive_crossing = false;
         let mut frozen_from = usize::MAX;
         let ty = terminal_semantics::structural_read_type_with_crossings(
-            self.types.iter(),
+            self.type_index,
             input.structural_type,
             &rebased,
             |position, extent| {

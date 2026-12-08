@@ -416,7 +416,7 @@ impl AtCall<'_, '_> {
                         )
                     && callee.access == StructuralAccess::SharedBorrow
                     && terminal_semantics::indexed_borrowed_scalar_declaration(
-                        self.storage.types.iter(),
+                        self.storage.type_index,
                         caller.structural_type,
                         &observed.path,
                     ) == Some(callee.structural_type)

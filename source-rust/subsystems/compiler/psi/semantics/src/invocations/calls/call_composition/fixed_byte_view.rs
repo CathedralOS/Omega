@@ -89,39 +89,24 @@ pub fn fixed_byte_extent<'types>(
 }
 
 pub fn fixed_byte_array_window<'types, 'path>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     actual: &StructuralParameterDeclaration,
     argument: &'path StructuralArgument,
     expected: &StructuralParameterDeclaration,
 ) -> Option<FixedCollectionWindow<'path>> {
-    if !readable_collection_loan(actual, argument, expected)
-        || !types.clone().any(|declaration| {
-            declaration.id == expected.structural_type
-                && matches!(
-                    declaration.shape,
-                    StructuralTypeShape::ByteSequence(
-                        terminal_psi::byte_sequence_view_carrier_pattern!()
-                    )
-                )
-        })
-    {
+    if !readable_collection_loan(actual, argument, expected) {
         return None;
     }
-    let bounded_capacity = types.clone().find_map(|declaration| {
-        match (
-            declaration.id == expected.structural_type,
-            &declaration.shape,
-        ) {
-            (
-                true,
-                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
-                    capacity,
-                    ..
-                }),
-            ) => Some(*capacity),
-            _ => None,
+    let expected_decl = types.find_declaration(expected.structural_type)?;
+    let bounded_capacity = match &expected_decl.shape {
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+            capacity, ..
+        }) => Some(*capacity),
+        StructuralTypeShape::ByteSequence(terminal_psi::byte_sequence_view_carrier_pattern!()) => {
+            None
         }
-    });
+        _ => return None,
+    };
     if bounded_capacity.is_some()
         && matches!(
             argument.path.last(),
@@ -138,7 +123,7 @@ pub fn fixed_byte_array_window<'types, 'path>(
 }
 
 pub fn fixed_byte_storage_window<'types, 'path>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: semantic_vocabulary::StructuralTypeId,
     path: &'path [StructuralPathSegment],
 ) -> Option<FixedCollectionWindow<'path>> {
@@ -159,7 +144,7 @@ pub fn fixed_byte_storage_window<'types, 'path>(
 }
 
 pub fn fixed_collection_storage_window<'types, 'path>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: semantic_vocabulary::StructuralTypeId,
     path: &'path [StructuralPathSegment],
 ) -> Option<FixedCollectionWindow<'path>> {
@@ -190,7 +175,7 @@ pub fn fixed_collection_storage_window<'types, 'path>(
 }
 
 pub fn fixed_element_array_extent<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     actual: &StructuralParameterDeclaration,
     argument: &StructuralArgument,
     expected: &StructuralParameterDeclaration,
@@ -206,15 +191,13 @@ pub fn fixed_element_array_extent<'types>(
     {
         return None;
     }
-    let expected_element = types.clone().find_map(|declaration| {
-        match (
-            declaration.id == expected.structural_type,
-            &declaration.shape,
-        ) {
-            (true, StructuralTypeShape::ElementView { element, .. }) => Some(*element),
-            _ => None,
-        }
-    })?;
+    let StructuralTypeShape::ElementView {
+        element: expected_element,
+        ..
+    } = types.find_declaration(expected.structural_type)?.shape
+    else {
+        return None;
+    };
     let declaration =
         runtime_structural_path_tip(types.clone(), actual.structural_type, &argument.path)?;
     let StructuralTypeShape::FixedArray {
@@ -255,7 +238,7 @@ fn readable_collection_loan(
 }
 
 pub fn fixed_byte_array_loan<'types, 'domain, 'path>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain terminal_psi::StructuralDomainDeclaration> + Clone,
     actual: &StructuralParameterDeclaration,
     argument: &'path StructuralArgument,

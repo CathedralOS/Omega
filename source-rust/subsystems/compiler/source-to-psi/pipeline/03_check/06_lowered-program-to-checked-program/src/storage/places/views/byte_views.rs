@@ -271,7 +271,7 @@ impl<'a> Storage<'a> {
         let backing =
             self.collection_backing_source(argument, parameter.position, Some(*element), concerns)?;
         if terminal_semantics::fixed_byte_array_loan(
-            self.types.iter(),
+            self.type_index,
             self.module.types.structural_domains.iter(),
             &backing,
             argument,
@@ -452,11 +452,8 @@ impl<'a> Storage<'a> {
             &source.path,
         )
         .ok_or_else(|| self.foreign(concerns, "array view lost its captured storage"))?;
-        let backing =
-            terminal_semantics::collection_backing(self.types.iter(), selected.id, element)
-                .ok_or_else(|| {
-                    self.foreign(concerns, "collection view changes its element type")
-                })?;
+        let backing = terminal_semantics::collection_backing(self.type_index, selected.id, element)
+            .ok_or_else(|| self.foreign(concerns, "collection view changes its element type"))?;
         // Typed views keep element defaults; byte views expose raw byte layout instead.
         let keeps_element = typed
             && matches!(
@@ -558,14 +555,14 @@ impl<'a> Storage<'a> {
                 return Err(self.foreign(concerns, "a byte array forms a typed element view"));
             }
             terminal_semantics::fixed_collection_storage_window(
-                self.types.iter(),
+                self.type_index,
                 actual.structural_type,
                 &source.path,
             )
         } else {
             // Allow empty arrays here; call-site presentation separately requires nonempty backing.
             terminal_semantics::fixed_collection_storage_window(
-                self.types.iter(),
+                self.type_index,
                 actual.structural_type,
                 &source.path,
             )
@@ -626,7 +623,7 @@ impl<'a> Storage<'a> {
             source: source_layout,
             target: target_layout,
         }) = terminal_semantics::element_view_shape_region_geometry(
-            self.types.iter(),
+            self.type_index,
             &selected.shape,
             *element,
             *region,
@@ -1033,8 +1030,8 @@ impl<'a> Storage<'a> {
             .as_structural()
             .ok_or_else(|| self.foreign(concerns, "a subslice has no descriptor result"))?;
         let destination = &self.declaration(result.structural_type, concerns)?.shape;
-        let access = terminal_semantics::descriptor_results::descriptor_value_access(
-            self.types.iter(),
+        let access = terminal_semantics::descriptor_results::descriptor_value_access_in(
+            self.type_index,
             result.structural_type,
             result.multiplicity,
         )

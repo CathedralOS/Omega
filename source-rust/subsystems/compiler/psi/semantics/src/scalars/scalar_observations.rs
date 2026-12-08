@@ -453,7 +453,7 @@ enum Target {
 }
 
 pub fn structural_read_scalar_type<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
 ) -> Option<ScalarType> {
@@ -463,7 +463,7 @@ pub fn structural_read_scalar_type<'a>(
 /// Resolves a structural read's scalar type and reports each indexed array's
 /// declared length (`None` for views, whose length is dynamic).
 pub fn structural_read_type_with_extents<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
     indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
@@ -474,7 +474,7 @@ pub fn structural_read_type_with_extents<'a>(
 /// Like `structural_read_type_with_extents`, also reporting each `Referent`
 /// crossing's position and borrow access.
 pub fn structural_read_type_with_crossings<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
     indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
@@ -486,7 +486,7 @@ pub fn structural_read_type_with_crossings<'a>(
 /// Returns the primitive scalar storage type reached by a borrowed path
 /// (`None` for computed observations like view length).
 pub fn indexed_borrowed_scalar_declaration<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
 ) -> Option<StructuralTypeId> {
@@ -494,17 +494,13 @@ pub fn indexed_borrowed_scalar_declaration<'a>(
 }
 
 fn scalar_read_endpoint<'a>(
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[ScalarReadProjection],
     mut indexed: impl FnMut(usize, Option<terminal_psi::ArrayExtent>),
     mut crossed: impl FnMut(usize, StructuralAccess),
 ) -> Option<(ScalarType, Option<StructuralTypeId>)> {
-    let declaration = |identity| {
-        let mut matches = types.clone().filter(|candidate| candidate.id == identity);
-        let found = matches.next()?;
-        matches.next().is_none().then_some(found)
-    };
+    let declaration = |identity| types.unique(identity);
     let mut target = Target::Declaration(root);
     let mut case_fields: Option<&[StructuralFieldDeclaration]> = None;
     for (position, projection) in path.iter().enumerate() {

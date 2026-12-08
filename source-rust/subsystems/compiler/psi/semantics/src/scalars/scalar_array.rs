@@ -9,7 +9,7 @@ pub enum PackedArrayRole {
 }
 
 pub fn packed_integer_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedIntegerBinaryOperation,
     role: PackedArrayRole,
@@ -124,7 +124,7 @@ pub fn packed_integer_ternary_array_type<'types>(
 }
 
 pub fn packed_integer_unary_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedIntegerUnaryOperation,
     role: PackedArrayRole,
@@ -216,7 +216,7 @@ pub fn packed_integer_unary_array_type<'types>(
 
 /// Packed arithmetic constructs every bit in an unrestricted, one-dimensional array.
 fn packed_array_lane_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     sign: semantic_vocabulary::IntegerSign,
     bits: u16,
@@ -257,7 +257,7 @@ pub enum PackedFloatRole {
 }
 
 fn plain_float_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     expected_format: semantic_vocabulary::IeeeFloatFormat,
     expected_lanes: u64,
@@ -289,7 +289,7 @@ fn plain_float_array_type<'types>(
 }
 
 fn plain_f32_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     expected_lanes: u64,
 ) -> Option<semantic_vocabulary::IeeeFloatFormat> {
@@ -302,7 +302,7 @@ fn plain_f32_array_type<'types>(
 }
 
 fn plain_f64_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     expected_lanes: u64,
 ) -> Option<semantic_vocabulary::IeeeFloatFormat> {
@@ -315,14 +315,14 @@ fn plain_f64_array_type<'types>(
 }
 
 pub fn packed_float_array_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
 ) -> Option<semantic_vocabulary::IeeeFloatFormat> {
     plain_f32_array_type(types, root, 4)
 }
 
 pub fn packed_float_unary_operand_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedFloatUnaryOperation,
     role: PackedFloatRole,
@@ -361,7 +361,7 @@ pub fn packed_float_unary_operand_type<'types>(
 }
 
 pub fn packed_float_binary_operand_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedFloatBinaryOperation,
     role: PackedFloatRole,
@@ -409,7 +409,7 @@ pub fn packed_float_binary_operand_type<'types>(
 }
 
 pub fn packed_float_ternary_operand_type<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     operation: semantic_vocabulary::PackedFloatTernaryOperation,
     role: PackedFloatRole,
