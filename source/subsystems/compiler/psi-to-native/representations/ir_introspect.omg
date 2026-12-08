@@ -221,12 +221,12 @@ public machine op_shape(op: u8) -> OpShape terminates? {
         96  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_FCVT
         97  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_FCLASS
         98  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_SIMD_SPLAT
-        99  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_SIMD_LOAD
-        100 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_STORE
-        101 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_BINOP
-        102 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_SIMD_UNOP
-        103 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_SHUFFLE
-        104 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL_OPT,       IMM_META),          // OP_SIMD_LANE
+        99  -> mk_shape(false, false, EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_SIMD_LOAD
+        100 -> mk_shape(false, false, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_STORE
+        101 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_BINOP
+        102 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_SIMD_UNOP
+        103 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_SHUFFLE
+        104 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL_OPT,       IMM_META),          // OP_SIMD_LANE
         105 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL_OPT,       IMM_SIMD_PK_VAL2),  // OP_SIMD_PACKED
         106 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL_OPT,        OPD_VAL_OPT,       IMM_META),          // OP_SIMD_PACKED_MEM
         110 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_META,           OPD_NONE,          IMM_META),          // OP_SELECT_MACHINE

@@ -134,7 +134,8 @@ public machine is_scalar_float_type(ty: u16) -> bool terminates? {
 }
 
 public machine is_fp_or_vec_type(arch: u8, ty: u16) -> bool terminates? {
-    is_scalar_float_type(ty) || (arch == ARCH_A64 && |fir|::is_simd_type(ty))
+    let _a: u8 = arch;
+    is_scalar_float_type(ty) || |fir|::is_simd_type(ty)
 }
 
 public machine abi_arg_reg(arch: u8, k: u64) -> u8 terminates? {
@@ -402,12 +403,12 @@ public machine callee_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
     }
 }
 
-// FP/NEON volatile pool: Win64 xmm0..xmm4 (5, xmm5 scratch, xmm6..xmm15 untouched);
-// SysV64 xmm0..xmm6 (7, xmm7 scratch); AArch64 v0..v6, v16..v29 (21, v7/v30/v31 scratch).
+// FP/NEON volatile pool: Win64 xmm0..xmm3 (4, xmm4/xmm5 scratch, xmm6..xmm15 untouched);
+// SysV64 xmm0..xmm4, xmm6 (6, xmm5/xmm7 scratch); AArch64 v0..v6, v16..v29 (21, v7/v30/v31 scratch).
 // Callee-saved scalar FP pool: AArch64 d8..d15 (8 regs, low 64 bits only — never 128-bit SIMD!).
 machine fp_pool_len(arch: u8) -> u64 terminates? {
     transition arch {
-        1 -> 5,
+        1 -> 4,
         2 -> 6,
         _ -> 21
     }
@@ -419,9 +420,12 @@ machine fp_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
             true -> (idx as u8),
             _ -> match idx < 21 { true -> ((idx + 9) as u8), _ -> REG_NONE }
         },
-        _ -> match idx < 5 {
-            true -> (idx as u8), // xmm0..xmm4 (xmm5 reserved as emitter scratch)
-            _ -> match arch == ARCH_X64_SYSV && idx == 5 { true -> 6, _ -> REG_NONE } // SysV64 caller-saved xmm6
+        _ -> match arch == ARCH_X64_WIN {
+            true -> match idx < 4 { true -> (idx as u8), _ -> REG_NONE }, // Win64: xmm0..xmm3 (xmm4, xmm5 scratch)
+            _ -> match idx < 5 {
+                true -> (idx as u8), // SysV64: xmm0..xmm4 (xmm5, xmm7 scratch)
+                _ -> match idx == 5 { true -> 6, _ -> REG_NONE } // SysV64: xmm6
+            }
         }
     }
 }
@@ -503,6 +507,12 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             96 -> true, // OP_FCVT
             97 -> true, // OP_FCLASS
             98 -> true, // OP_SIMD_SPLAT
+            99 -> true, // OP_SIMD_LOAD
+            100 -> true, // OP_SIMD_STORE
+            101 -> true, // OP_SIMD_BINOP
+            102 -> true, // OP_SIMD_UNOP
+            103 -> true, // OP_SIMD_SHUFFLE
+            104 -> true, // OP_SIMD_LANE
             105 -> true, // OP_SIMD_PACKED
             179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm), // OP_INT_BIT_OP
             _ -> false
@@ -554,6 +564,14 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             95 -> true, // OP_FCMP
             96 -> true, // OP_FCVT
             97 -> true, // OP_FCLASS
+            98 -> true, // OP_SIMD_SPLAT
+            99 -> true, // OP_SIMD_LOAD
+            100 -> true, // OP_SIMD_STORE
+            101 -> true, // OP_SIMD_BINOP
+            102 -> true, // OP_SIMD_UNOP
+            103 -> true, // OP_SIMD_SHUFFLE
+            104 -> true, // OP_SIMD_LANE
+            105 -> ((ins.imm & 255) == 59), // OP_SIMD_PACKED: register-form PackedMovemaskU8x16
             179 -> |fir|::is_valid_int_bit_op(ins.type_id, ins.imm), // OP_INT_BIT_OP
             _ -> false
         }
@@ -1100,7 +1118,7 @@ public machine plan_regalloc(
             }
         };
         let scratch_clob: u32 = match arch != ARCH_A64 && (!reg_ok || is_real_call) { true -> 3072u32, _ -> 0 }; // r10, r11 scratch for legacy ops and call arg setup
-        let simd_clob: u32 = match (op >= 99 && op <= 106) || (op == 98 && arch != ARCH_A64) { true -> 2147483648u32, _ -> 0 }; // bit 31: legacy SIMD clobbers xmm0..1 / v0..1
+        let simd_clob: u32 = match op == 106 || (op == 105 && arch != ARCH_A64 && (ins.imm & 255) != 59) { true -> 2147483648u32, _ -> 0 }; // bit 31: legacy SIMD clobbers xmm0..4 / v0..3
         plan.clobber_mask = plan.clobber_mask | clob | scratch_clob | simd_clob;
         true
     }
@@ -1495,7 +1513,8 @@ public machine plan_regalloc(
         promote_rest(prog, ir, arch, 1, @mutable used_gpr, @mutable used_fp, plan);
     }
     machine coalesce_vec_params(arch: u8, k: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
-        transition arch == ARCH_A64 && k < (plan.vec_param_count as u64) && k < 7 && plan.has_call == 0 && (plan.clobber_mask & 2147483648u32) == 0 {
+        let lim: u64 = match arch == ARCH_A64 { true -> 7, _ -> match arch == ARCH_X64_WIN { true -> 4, _ -> 5 } };
+        transition k < (plan.vec_param_count as u64) && k < lim && plan.has_call == 0 && (plan.clobber_mask & 2147483648u32) == 0 {
             true -> step_cvp(arch, k, used_fp, plan),
             _ -> {}
         }

@@ -616,6 +616,102 @@ machine test_g11_wave3_simd_abi_and_dead_vec_dce(
     ok_a64_id && ok_x64_id && ok_dce_a64 && ok_dce_x64
 }
 
+// Group 12: Wave 4 — register-allocated OP_SIMD_LOAD/STORE/BINOP/UNOP/SHUFFLE/LANE (99..104)
+// + 16B ldr q/str q copy coalescing + register-form PackedMovemaskU8x16 (`pk == 59`).
+machine test_g12_wave4_simd_regalloc_and_movemask(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool terminates? {
+    let ty_i16x8: u16 = |fir|::TY_SIMD_BASE + 80; // i16x8 (TY_I16 = 14)
+    let ty_u8x16: u16 = |fir|::TY_SIMD_BASE + 0;  // u8x16 (TY_U8 = 3)
+
+    // 1. Register-allocated OP_SIMD_LOAD + BINOP + UNOP + STORE + LANE extract on AArch64 & x86-64:
+    //    p0: i16x8 local; v1 = simd_load(p0); v2 = add.8h(v1, v1); v3 = abs.8h(v2);
+    //    simd_store(p0, v3); v4 = lane_extract(v3, 3) -> u16; return v4.
+    |pops|::reset_program(prog);
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U16;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0, type_id: ty_i16x8, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_i16x8, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_i16x8, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_i16x8, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U16, def_inst: 5, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_LOAD, type_id: ty_i16x8, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_BINOP, type_id: ty_i16x8, dst: 2, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_UNOP, type_id: ty_i16x8, dst: 3, arg0: 2, arg1: 0, imm: 768, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_STORE, type_id: ty_i16x8, dst: 1, arg0: 0, arg1: 3, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_LANE, type_id: |fir|::TY_U16, dst: 4, arg0: 3, arg1: 0, imm: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U16, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 6, term_inst: 6 }, 0);
+    ir.frame_bytes = 16;
+    ir.ok = true;
+    cs.ok = true;
+
+    mutable plan: |ra|::RegAllocPlan;
+    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_A64, false, @mutable plan);
+    |x64|::reset_output(out);
+    let ok_a64_ops: bool = |a64|::emit_arm64_with_ready_plan(@prog, @ir, @cs, |a64|::ABI_MACOS_ARM64, @plan, out)
+        && plan.val_reg[1] != |ra|::REG_NONE
+        && plan.val_reg[2] != |ra|::REG_NONE
+        && plan.val_reg[3] != |ra|::REG_NONE
+        && plan.val_reg[4] != |ra|::REG_NONE
+        && plan.spill_slot_count == 0
+        && (plan.clobber_mask & 2147483648u32) == 0
+        && out.len > 0 && out.len <= 48;
+
+    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    |x64|::reset_output(out);
+    let ok_x64_ops: bool = |x64|::emit_x64_with_ready_plan(@prog, @ir, @cs, |obuf|::ABI_SYSV64, @plan, out)
+        && plan.val_reg[1] != |ra|::REG_NONE
+        && plan.val_reg[2] != |ra|::REG_NONE
+        && plan.val_reg[3] != |ra|::REG_NONE
+        && plan.val_reg[4] != |ra|::REG_NONE
+        && plan.spill_slot_count == 0
+        && (plan.clobber_mask & 2147483648u32) == 0
+        && out.len > 0;
+
+    // 2. Register-form PackedMovemaskU8x16 (`pk == 59`) + coalesced vec param on AArch64 & x86-64:
+    //    `(v: u8x16) -> u32 { vpmovmskb(v + v) }` -> frameless leaf on both arches!
+    |fir|::reset_flat_ir(ir);
+    ir.ret_type = |fir|::TY_U32;
+    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0, type_id: ty_u8x16, elem_type: 0, name_start: 0, name_len: 0, byte_offset: 16, check_slot: 1, field_count: 1 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: ty_u8x16, def_inst: 1, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty_u8x16, def_inst: 2, src_tok: 0 }, 0);
+    _ = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U32, def_inst: 3, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: ty_u8x16, dst: 1, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_BINOP, type_id: ty_u8x16, dst: 2, arg0: 1, arg1: 1, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_PACKED, type_id: |fir|::TY_U32, dst: 3, arg0: 2, arg1: 0, imm: 59, src_tok: 0 }, 0);
+    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    ir.frame_bytes = 16;
+    ir.ok = true;
+    cs.ok = true;
+
+    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_A64, false, @mutable plan);
+    |x64|::reset_output(out);
+    let ok_mm_a64: bool = |a64|::emit_arm64_with_ready_plan(@prog, @ir, @cs, |a64|::ABI_MACOS_ARM64, @plan, out)
+        && plan.place_reg[1] == 0
+        && plan.val_reg[2] != |ra|::REG_NONE
+        && plan.val_reg[3] != |ra|::REG_NONE
+        && plan.is_leaf_frameless == 1
+        && plan.spill_slot_count == 0
+        && out.len > 0;
+
+    |ra|::plan_regalloc(@prog, @ir, |ra|::ARCH_X64_SYSV, false, @mutable plan);
+    |x64|::reset_output(out);
+    let ok_mm_x64: bool = |x64|::emit_x64_with_ready_plan(@prog, @ir, @cs, |obuf|::ABI_SYSV64, @plan, out)
+        && plan.place_reg[1] == 0
+        && plan.val_reg[2] != |ra|::REG_NONE
+        && plan.val_reg[3] != |ra|::REG_NONE
+        && plan.is_leaf_frameless == 1
+        && plan.spill_slot_count == 0
+        && out.len > 0 && out.len <= 20;
+
+    ok_a64_ops && ok_x64_ops && ok_mm_a64 && ok_mm_x64
+}
+
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
@@ -685,6 +781,12 @@ public machine run_all_diag(
     machine g11(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
         transition test_g11_wave3_simd_abi_and_dead_vec_dce(prog, ir, cs, out) {
             false -> 11,
+            _ -> g12(prog, ir, cs, out)
+        }
+    }
+    machine g12(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u8 terminates? {
+        transition test_g12_wave4_simd_regalloc_and_movemask(prog, ir, cs, out) {
+            false -> 12,
             _ -> 0
         }
     }
