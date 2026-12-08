@@ -8888,10 +8888,9 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine match_arm() {
-        transition (field < 0) && (offset == 0) &&
-            (self.immutable_integer_cell(state_index, root, kind) == 1) &&
-            (self.statement_arm_interval(state_index, before, root, minimum, maximum) == 1) {
-            true -> return 1
+        transition self.statement_arm_goal(state_index, before, root, offset, field, kind,
+            OmegaGuardGoal::Interval(root, offset, minimum, maximum)) {
+            1 -> return 1
             _ -> preserved()
         }
     }

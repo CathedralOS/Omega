@@ -316,13 +316,71 @@ machine OmegaScalarCompiler::immutable_integer_cell(@mutable self, state: i32, r
     }
 }
 
-// Only an immutable by-value integer retains a learned interval across
-// arbitrary intervening statements. Borrowed storage still owes a write check.
-machine OmegaScalarCompiler::statement_arm_interval(@mutable self, state: i32, before: i32, root: i32,
-    minimum: i32, maximum: i32) -> i32 {
+// Walk backward from before to the start of the active arm of test, refusing
+// any intervening write, overlapping call effect, or inner branch control.
+machine OmegaScalarCompiler::preserve_statement_arm_place(
+    @mutable self, state: i32, first_statement: i32, test: i32, test_offset: i32,
+    truth: i32, before: i32, root: i32, offset: i32
+) -> i32 {
+    transition before > test_offset { true -> step(before - 1) _ -> return 0 }
+    machine step(cursor: i32) {
+        transition cursor < test_offset {
+            true -> return 0
+            _ -> edge_start(cursor)
+        }
+    }
+    machine edge_start(cursor: i32) {
+        transition (truth == 1) && (cursor == test_offset) {
+            true -> return self.call_effects.preserves_since(state, cursor + 1, before, root, offset)
+            _ -> statement(cursor, self.parser.statements[first_statement + cursor])
+        }
+    }
+    machine statement(cursor: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::MatchOtherwise -> otherwise(cursor, row)
+            OmegaStatementKind::LocalData -> step(cursor - 1)
+            OmegaStatementKind::Call -> step(cursor - 1)
+            OmegaStatementKind::Discard -> step(cursor - 1)
+            OmegaStatementKind::Assembly -> target(cursor, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> target(cursor, self.parser.assignment_statements[row.item_index].target)
+            _ -> return 0
+        }
+    }
+    machine otherwise(cursor: i32, row: OmegaStatementSyntax) {
+        transition (truth == 0) && (row.item_index == test) {
+            true -> return self.call_effects.preserves_since(state, cursor + 1, before, root, offset)
+            _ -> return 0
+        }
+    }
+    machine target(cursor: i32, target: i32) {
+        transition (self.place_roots[target] != root) ||
+            (self.place_offsets[target] + self.place_extent[target] <= offset) ||
+            (offset + 8 <= self.place_offsets[target]) {
+            true -> step(cursor - 1)
+            _ -> return 0
+        }
+    }
+}
+
+// An immutable by-value integer retains a learned bound across enclosing
+// statement matches. A mutable or borrowed place retains the active arm's
+// bound only while no intervening write or call overlaps it.
+machine OmegaScalarCompiler::statement_arm_goal(
+    @mutable self, state: i32, before: i32, root: i32, offset: i32, field: i32, kind: i32,
+    goal: OmegaGuardGoal
+) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
-    transition (before >= 0) && (before < body.statement_count) {
-        true -> next(self.enclosing_match_edges[body.first_statement + before])
+    let immutable: i32 = (field < 0) && (offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1);
+    return self.statement_arm_walk(state, body.first_statement, body.statement_count, immutable,
+        before, root, offset, goal);
+}
+
+machine OmegaScalarCompiler::statement_arm_walk(
+    @mutable self, state: i32, first_statement: i32, statement_count: i32, immutable: i32,
+    before: i32, root: i32, offset: i32, goal: OmegaGuardGoal
+) -> i32 {
+    transition (before >= 0) && (before < statement_count) {
+        true -> next(self.enclosing_match_edges[first_statement + before])
         _ -> return 0
     }
     machine next(edge: i32) {
@@ -333,10 +391,18 @@ machine OmegaScalarCompiler::statement_arm_interval(@mutable self, state: i32, b
     }
     machine inspect(test: i32, truth: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
-        transition (self.pure_value(condition) == 1) && (self.predicate_implies(
-            OmegaGuardGoal::Interval(root, 0, minimum, maximum), condition, truth) == 1) {
+        transition (self.pure_value(condition) == 1) &&
+            ((immutable == 1) || (self.preserve_statement_arm_place(state, first_statement, test,
+                test - first_statement, truth, before, root, offset) == 1)) &&
+            (self.predicate_implies(goal, condition, truth) == 1) {
             true -> return 1
-            _ -> next(self.enclosing_match_edges[test])
+            _ -> outer(test)
+        }
+    }
+    machine outer(test: i32) {
+        transition immutable == 1 {
+            true -> next(self.enclosing_match_edges[test])
+            _ -> return 0
         }
     }
 }

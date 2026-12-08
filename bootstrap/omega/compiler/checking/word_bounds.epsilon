@@ -134,6 +134,13 @@ machine OmegaScalarCompiler::prove_word_place(
     machine guarded() {
         transition self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high), guard, truth) {
             1 -> return 1
+            _ -> match_arm()
+        }
+    }
+    machine match_arm() {
+        transition self.statement_arm_goal(state_index, before, root, offset, field, kind,
+            OmegaGuardGoal::WordCeiling(root, offset, maximum, cap_high)) {
+            1 -> return 1
             _ -> preserved()
         }
     }
