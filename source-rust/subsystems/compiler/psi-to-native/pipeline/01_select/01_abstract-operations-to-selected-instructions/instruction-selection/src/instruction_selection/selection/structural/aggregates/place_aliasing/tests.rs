@@ -1,0 +1,1772 @@
+use super::PlaceAliasingFacts;
+use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
+use calling_conventions::{
+    CallSignature, CallingPolicy, ValueClass, ValueShape, evaluate_call_plan,
+};
+use legalized_operations::{
+    LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
+    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator, LegalizedStructuralBinding,
+    LegalizedStructuralContract,
+};
+use operation_evidence::provenance::EffectLink;
+use operation_operands::structural_stores::{StructuralCopyPath, StructuralWindowRoot};
+use operation_operands::values::AbstractStructuralBinding;
+use semantic_vocabulary::{
+    BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
+    StructuralTypeId,
+};
+use std::sync::Arc;
+use target::NativeTarget;
+use terminal_psi::{
+    ArrayExtent, StructuralAccess, StructuralArgument, StructuralMultiplicity,
+    StructuralOperationResult, StructuralParameterDeclaration, StructuralTypeDeclaration,
+    StructuralTypeShape, TerminalIdentityTableBuilder,
+};
+
+fn test_types(
+    elem_ty: StructuralTypeId,
+    arr_ty: StructuralTypeId,
+) -> Vec<StructuralTypeDeclaration> {
+    let mut names = TerminalIdentityTableBuilder::default();
+    let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+    vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: elem_ty,
+            identity: names.intern("i32"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(i32_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: arr_ty,
+            identity: names.intern("[i32; 4]"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: elem_ty,
+                length: ArrayExtent::Literal(4),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ]
+}
+
+fn test_result(
+    place: PlaceId,
+    ty: StructuralTypeId,
+    multiplicity: StructuralMultiplicity,
+) -> StructuralOperationResult {
+    StructuralOperationResult {
+        place,
+        structural_type: ty,
+        multiplicity,
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
+        qualification_establishments: Vec::new(),
+        claims: Vec::new(),
+    }
+}
+
+fn test_instruction(op: u64, kind: Kind) -> LegalizedScalarInstruction {
+    LegalizedScalarInstruction {
+        operation: OperationId::new(op).unwrap(),
+        result: None,
+        kind,
+        work: Vec::new(),
+        effect: EffectLink {
+            input: op,
+            output: op + 1,
+        },
+        ownership: Vec::new(),
+    }
+}
+
+fn test_shape() -> ValueShape {
+    ValueShape {
+        byte_size: 16,
+        alignment: 4,
+        class: ValueClass::IntegerAggregate,
+    }
+}
+
+fn analyze_blocks(
+    elem_ty: StructuralTypeId,
+    arr_ty: StructuralTypeId,
+    blocks: Vec<LegalizedScalarBlock>,
+) -> PlaceAliasingFacts {
+    let entry_block = blocks[0].id;
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block,
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: test_types(elem_ty, arr_ty).into(),
+            parameters: Vec::new(),
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        }),
+        blocks,
+    };
+    let geometries = NativeGeometries::new(
+        std::iter::once(function.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    PlaceAliasingFacts::analyze(&source)
+}
+
+fn ret_unit(edge: u64) -> LegalizedScalarTerminator {
+    LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+        edge: EdgeId::new(edge).unwrap(),
+        value: LegalizedScalarReturnValue::Unit,
+        work: Vec::new(),
+        effect: EffectLink {
+            input: edge,
+            output: edge + 1,
+        },
+        ownership: Vec::new(),
+    })
+}
+
+#[test]
+fn deferred_local_aliases_across_single_predecessor_jump() {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let ty = StructuralTypeId::new(2).unwrap();
+    let dest = PlaceId::new(1).unwrap();
+    let src = PlaceId::new(2).unwrap();
+    let shape = test_shape();
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let dest_res = test_result(dest, ty, StructuralMultiplicity::Affine);
+    let facts = analyze_blocks(
+        elem_ty,
+        ty,
+        vec![
+            LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    test_instruction(
+                        1,
+                        Kind::EstablishZeroedStructural {
+                            result: dest_res.clone(),
+                            shape,
+                        },
+                    ),
+                    test_instruction(
+                        2,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(src, ty, StructuralMultiplicity::Affine),
+                            shape,
+                        },
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge: EdgeId::new(1).unwrap(),
+                        target: b2,
+                        bindings: Vec::new(),
+                        work: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        cleanup_calls: Vec::new(),
+                    },
+                    effect: EffectLink {
+                        input: 3,
+                        output: 4,
+                    },
+                    ownership: Vec::new(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![test_instruction(
+                    3,
+                    Kind::StoreStructuralField {
+                        destination: StructuralWindowRoot::OwnedResult {
+                            producer: OperationId::new(1).unwrap(),
+                            result: dest_res,
+                        },
+                        path: Vec::new(),
+                        field: None,
+                        value: src,
+                        byte_offset: 0,
+                        shape,
+                        indices: Vec::new(),
+                    },
+                )],
+                terminator: ret_unit(2),
+            },
+        ],
+    );
+    assert!(facts.is_deferred_establish(OperationId::new(1).unwrap(), dest));
+    assert!(facts.is_deferred_store(OperationId::new(3).unwrap(), dest, src));
+    assert!(facts.is_immutable_source(dest));
+    assert!(facts.is_immutable_result(src));
+}
+
+#[test]
+fn deferred_local_rejects_second_store_or_intervening_read() {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let ty = StructuralTypeId::new(2).unwrap();
+    let dest = PlaceId::new(1).unwrap();
+    let src = PlaceId::new(2).unwrap();
+    let copy = PlaceId::new(3).unwrap();
+    let shape = test_shape();
+    let b1 = BlockId::new(1).unwrap();
+    let dest_res = test_result(dest, ty, StructuralMultiplicity::Affine);
+    let store_row = |op: u64| {
+        test_instruction(
+            op,
+            Kind::StoreStructuralField {
+                destination: StructuralWindowRoot::OwnedResult {
+                    producer: OperationId::new(1).unwrap(),
+                    result: dest_res.clone(),
+                },
+                path: Vec::new(),
+                field: None,
+                value: src,
+                byte_offset: 0,
+                shape,
+                indices: Vec::new(),
+            },
+        )
+    };
+
+    // Case 1: two stores to the same local must not defer.
+    let two_stores = analyze_blocks(
+        elem_ty,
+        ty,
+        vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: vec![
+                test_instruction(
+                    1,
+                    Kind::EstablishZeroedStructural {
+                        result: dest_res.clone(),
+                        shape,
+                    },
+                ),
+                test_instruction(
+                    2,
+                    Kind::EstablishZeroedStructural {
+                        result: test_result(src, ty, StructuralMultiplicity::Affine),
+                        shape,
+                    },
+                ),
+                store_row(3),
+                store_row(4),
+            ],
+            terminator: ret_unit(1),
+        }],
+    );
+    assert!(!two_stores.is_deferred_establish(OperationId::new(1).unwrap(), dest));
+    assert!(!two_stores.is_immutable_source(dest));
+
+    // Case 2: an intervening read before the sole store observes the zeroed bytes.
+    let intervening = analyze_blocks(
+        elem_ty,
+        ty,
+        vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: vec![
+                test_instruction(
+                    1,
+                    Kind::EstablishZeroedStructural {
+                        result: dest_res.clone(),
+                        shape,
+                    },
+                ),
+                test_instruction(
+                    2,
+                    Kind::EstablishZeroedStructural {
+                        result: test_result(src, ty, StructuralMultiplicity::Affine),
+                        shape,
+                    },
+                ),
+                test_instruction(
+                    3,
+                    Kind::StructuralLeafCopy {
+                        result: test_result(copy, ty, StructuralMultiplicity::Unrestricted),
+                        source: dest,
+                        byte_offset: 0,
+                        shape,
+                        indices: Vec::new(),
+                        path: StructuralCopyPath::Ordinary(Vec::new()),
+                    },
+                ),
+                store_row(4),
+            ],
+            terminator: ret_unit(1),
+        }],
+    );
+    assert!(!intervening.is_deferred_establish(OperationId::new(1).unwrap(), dest));
+    assert!(!intervening.is_immutable_source(dest));
+}
+
+#[test]
+fn linear_and_block_parameter_places_never_alias() {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let ty = StructuralTypeId::new(2).unwrap();
+    let linear = PlaceId::new(1).unwrap();
+    let passed = PlaceId::new(2).unwrap();
+    let param = PlaceId::new(3).unwrap();
+    let shape = test_shape();
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let facts = analyze_blocks(
+        elem_ty,
+        ty,
+        vec![
+            LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![
+                    test_instruction(
+                        1,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(linear, ty, StructuralMultiplicity::Linear),
+                            shape,
+                        },
+                    ),
+                    test_instruction(
+                        2,
+                        Kind::EstablishZeroedStructural {
+                            result: test_result(passed, ty, StructuralMultiplicity::Unrestricted),
+                            shape,
+                        },
+                    ),
+                ],
+                terminator: LegalizedScalarTerminator::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge: EdgeId::new(1).unwrap(),
+                        target: b2,
+                        bindings: Vec::new(),
+                        work: Vec::new(),
+                        structural_bindings: vec![LegalizedStructuralBinding {
+                            semantic: AbstractStructuralBinding {
+                                parameter: param,
+                                argument: StructuralArgument {
+                                    place: passed,
+                                    access: StructuralAccess::SharedBorrow,
+                                    path: Vec::new(),
+                                },
+                            },
+                            indices: Vec::new(),
+                        }],
+                        cleanup_calls: Vec::new(),
+                    },
+                    effect: EffectLink {
+                        input: 3,
+                        output: 4,
+                    },
+                    ownership: Vec::new(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([StructuralParameterDeclaration {
+                    position: 0,
+                    place: param,
+                    structural_type: ty,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                }]),
+                instructions: Vec::new(),
+                terminator: ret_unit(2),
+            },
+        ],
+    );
+    assert!(!facts.is_immutable_result(linear));
+    assert!(!facts.is_immutable_source(linear));
+    assert!(!facts.is_immutable_result(passed));
+    assert!(!facts.is_immutable_source(passed));
+    assert!(!facts.is_immutable_result(param));
+    assert!(!facts.is_immutable_source(param));
+}
+
+#[test]
+fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows() {
+    let mut names = TerminalIdentityTableBuilder::default();
+    let u64_closed =
+        semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u64_ty = StructuralTypeId::new(1).unwrap();
+    let rec_ty = StructuralTypeId::new(2).unwrap();
+    let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+    let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+    let lo_ident = names.intern("lo");
+    let hi_ident = names.intern("hi");
+    let types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: u64_ty,
+            identity: names.intern("u64"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: rec_ty,
+            identity: names.intern("Pair"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: f1,
+                        identity: lo_ident,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                        relevance: terminal_psi::BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: f2,
+                        identity: hi_ident,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                        relevance: terminal_psi::BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                ],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+    let shape = ValueShape::integer(16, 8);
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let borrow_call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: vec![ValueShape::borrowed_reference(16, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    let frag_place = PlaceId::new(10).unwrap();
+    let borrowed_place = PlaceId::new(11).unwrap();
+    let b1 = BlockId::new(1).unwrap();
+    let mut read_row = test_instruction(
+        3,
+        Kind::PrimitiveScalarRead {
+            source: frag_place,
+            path: vec![terminal_psi::StructuralPathSegment::Field(lo_ident)],
+            indices: Vec::new(),
+            storage_scalar: u64_scalar,
+        },
+    );
+    read_row.result = Some(legalized_operations::LegalizedValueDefinition {
+        value: semantic_vocabulary::ValueId::new(1).unwrap(),
+        definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+            block: b1,
+            node: 2,
+        },
+        scalar_type: semantic_vocabulary::ClosedScalarType::Integer(u64_closed),
+    });
+    let borrow_call = legalized_operations::LegalizedScalarCall {
+        suspension_crossing: None,
+        arguments: vec![legalized_operations::LegalizedScalarArgument::Structural {
+            semantic: StructuralArgument {
+                place: borrowed_place,
+                access: StructuralAccess::SharedBorrow,
+                path: Vec::new(),
+            },
+            indices: Vec::new(),
+            target: target_vocabulary::TargetStructuralArgument {
+                opened_referent: None,
+                place: borrowed_place,
+                access: StructuralAccess::SharedBorrow,
+                path: Vec::new(),
+                root_structural_type: rec_ty,
+                structural_type: rec_ty,
+                shape,
+                source_byte_offset: 0,
+                fixed_array_length: None,
+                element_stride: None,
+                indices: Vec::new(),
+                source: target_vocabulary::TargetStructuralArgumentSource::StructuralHome {
+                    psi_operation: OperationId::new(2).unwrap(),
+                },
+                destination: borrow_call_plan.parameters[0].clone(),
+            },
+        }],
+        call_plan: borrow_call_plan,
+        source: target_vocabulary::NativeCallOrigin::Authored,
+        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        result_placement: None,
+        structural_result: None,
+        claim_transfers: Vec::new(),
+        requirement_obligations: Vec::new(),
+        crash_continuations: Vec::new(),
+        descriptor_origins: Vec::new(),
+        access_bindings: Vec::new(),
+    };
+    let function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block: b1,
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: types.into(),
+            parameters: Vec::new(),
+            structural_places: vec![
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: frag_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(1).unwrap(),
+                        structural_type: rec_ty,
+                    },
+                },
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: borrowed_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(2).unwrap(),
+                        structural_type: rec_ty,
+                    },
+                },
+            ],
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        }),
+        blocks: vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: vec![
+                test_instruction(
+                    1,
+                    Kind::EstablishZeroedStructural {
+                        result: test_result(
+                            frag_place,
+                            rec_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                        shape,
+                    },
+                ),
+                test_instruction(
+                    2,
+                    Kind::EstablishZeroedStructural {
+                        result: test_result(
+                            borrowed_place,
+                            rec_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                        shape,
+                    },
+                ),
+                read_row,
+                test_instruction(4, Kind::Call(borrow_call)),
+            ],
+            terminator: ret_unit(1),
+        }],
+    };
+    let geometries = NativeGeometries::new(
+        std::iter::once(function.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&source);
+    assert!(facts.is_fragment_eligible(frag_place));
+    assert!(facts.is_immutable_result(borrowed_place));
+    assert!(!facts.is_fragment_eligible(borrowed_place));
+}
+
+#[test]
+fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention() {
+    let mut names = TerminalIdentityTableBuilder::default();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u64_ty = StructuralTypeId::new(1).unwrap();
+    let rec_ty = StructuralTypeId::new(2).unwrap();
+    let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+    let f2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+    let lo_ident = names.intern("lo");
+    let hi_ident = names.intern("hi");
+    let types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: u64_ty,
+            identity: names.intern("u64"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: rec_ty,
+            identity: names.intern("Pair"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: f1,
+                        identity: lo_ident,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                        relevance: terminal_psi::BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                    terminal_psi::StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: f2,
+                        identity: hi_ident,
+                        field_type: terminal_psi::StructuralFieldType::Scalar(u64_scalar),
+                        relevance: terminal_psi::BindingRelevance::Relevant,
+                        storage: None,
+                    },
+                ],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+    let shape = ValueShape::integer(16, 8);
+    let b1 = BlockId::new(1).unwrap();
+    let src_place = PlaceId::new(1).unwrap();
+    let good_dest = PlaceId::new(2).unwrap();
+    let bad_dest = PlaceId::new(3).unwrap();
+    let call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: None,
+        },
+    )
+    .unwrap();
+    let borrow_call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: vec![ValueShape::borrowed_reference(16, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    let borrow_call = legalized_operations::LegalizedScalarCall {
+        suspension_crossing: None,
+        arguments: vec![legalized_operations::LegalizedScalarArgument::Structural {
+            semantic: StructuralArgument {
+                place: bad_dest,
+                access: StructuralAccess::SharedBorrow,
+                path: Vec::new(),
+            },
+            indices: Vec::new(),
+            target: target_vocabulary::TargetStructuralArgument {
+                opened_referent: None,
+                place: bad_dest,
+                access: StructuralAccess::SharedBorrow,
+                path: Vec::new(),
+                root_structural_type: rec_ty,
+                structural_type: rec_ty,
+                shape,
+                source_byte_offset: 0,
+                fixed_array_length: None,
+                element_stride: None,
+                indices: Vec::new(),
+                source: target_vocabulary::TargetStructuralArgumentSource::StructuralHome {
+                    psi_operation: OperationId::new(4).unwrap(),
+                },
+                destination: borrow_call_plan.parameters[0].clone(),
+            },
+        }],
+        call_plan: borrow_call_plan,
+        source: target_vocabulary::NativeCallOrigin::Authored,
+        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        result_placement: None,
+        structural_result: None,
+        claim_transfers: Vec::new(),
+        requirement_obligations: Vec::new(),
+        crash_continuations: Vec::new(),
+        descriptor_origins: Vec::new(),
+        access_bindings: Vec::new(),
+    };
+    let src_call_plan = evaluate_call_plan(
+        CallingPolicy::native_for_target(NativeTarget::host()),
+        &CallSignature {
+            parameters: Vec::new(),
+            result: Some(shape),
+        },
+    )
+    .unwrap();
+    let src_call = legalized_operations::LegalizedScalarCall {
+        suspension_crossing: None,
+        arguments: Vec::new(),
+        result_placement: src_call_plan.result.clone(),
+        call_plan: src_call_plan,
+        source: target_vocabulary::NativeCallOrigin::Authored,
+        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+        structural_result: Some(test_result(
+            src_place,
+            rec_ty,
+            StructuralMultiplicity::Unrestricted,
+        )),
+        claim_transfers: Vec::new(),
+        requirement_obligations: Vec::new(),
+        crash_continuations: Vec::new(),
+        descriptor_origins: Vec::new(),
+        access_bindings: Vec::new(),
+    };
+    let full_store = |op: u64, producer: u64, dest: PlaceId| {
+        test_instruction(
+            op,
+            Kind::StoreStructuralField {
+                destination: StructuralWindowRoot::OwnedResult {
+                    producer: OperationId::new(producer).unwrap(),
+                    result: test_result(dest, rec_ty, StructuralMultiplicity::Unrestricted),
+                },
+                path: Vec::new(),
+                field: None,
+                value: src_place,
+                byte_offset: 0,
+                shape,
+                indices: Vec::new(),
+            },
+        )
+    };
+    let function = LegalizedScalarFunction {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        call_plan,
+        parameters: Vec::new(),
+        entry_block: b1,
+        structural: Some(LegalizedStructuralContract {
+            result: None,
+            structural_types: types.into(),
+            parameters: Vec::new(),
+            structural_places: vec![
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: src_place,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(1).unwrap(),
+                        structural_type: rec_ty,
+                    },
+                },
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: good_dest,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(2).unwrap(),
+                        structural_type: rec_ty,
+                    },
+                },
+                terminal_psi::StructuralPlaceDeclaration {
+                    id: bad_dest,
+                    kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                        producer: OperationId::new(4).unwrap(),
+                        structural_type: rec_ty,
+                    },
+                },
+            ],
+            entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        }),
+        blocks: vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: vec![
+                test_instruction(1, Kind::Call(src_call)),
+                test_instruction(
+                    2,
+                    Kind::EstablishStructuralLocal {
+                        result: test_result(
+                            good_dest,
+                            rec_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                        shape,
+                    },
+                ),
+                full_store(3, 2, good_dest),
+                test_instruction(
+                    4,
+                    Kind::EstablishZeroedStructural {
+                        result: test_result(bad_dest, rec_ty, StructuralMultiplicity::Unrestricted),
+                        shape,
+                    },
+                ),
+                // Intervening read/borrow before the overwrite must keep zero-fill.
+                test_instruction(5, Kind::Call(borrow_call)),
+                full_store(6, 4, bad_dest),
+            ],
+            terminator: ret_unit(1),
+        }],
+    };
+    let geometries = NativeGeometries::new(
+        std::iter::once(function.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = function.native_layout_inputs();
+    let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&source);
+    // Positive: `good_dest` is overwritten by a full-extent store from a fragment-backed
+    // call result with no intervening mention, so its zero-fill is dead.
+    assert!(facts.is_overwritten_before_read(OperationId::new(2).unwrap(), good_dest));
+    // Negative: `bad_dest` is borrowed by an intervening call before the store, so its
+    // zero-fill must be preserved.
+    assert!(!facts.is_overwritten_before_read(OperationId::new(4).unwrap(), bad_dest));
+}
+
+#[test]
+fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_hfa() {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let arr_ty = StructuralTypeId::new(2).unwrap();
+    let shape = test_shape();
+    let b1 = BlockId::new(1).unwrap();
+    let a = PlaceId::new(1).unwrap();
+    let b = PlaceId::new(2).unwrap();
+    let packed = PlaceId::new(3).unwrap();
+    let local = PlaceId::new(4).unwrap();
+    let copied = PlaceId::new(6).unwrap();
+    let op_packed = OperationId::new(1).unwrap();
+    let op_local = OperationId::new(2).unwrap();
+    let op_copy = OperationId::new(6).unwrap();
+
+    let make_fn = |return_shape: ValueShape, extra_use: bool| -> LegalizedScalarFunction {
+        let mut instructions = vec![
+            test_instruction(
+                1,
+                Kind::PackedIntegerBinary {
+                    operation: semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4,
+                    left: StructuralArgument {
+                        place: a,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    right: StructuralArgument {
+                        place: b,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    result: test_result(packed, arr_ty, StructuralMultiplicity::Unrestricted),
+                },
+            ),
+            test_instruction(
+                2,
+                Kind::EstablishStructuralLocal {
+                    result: test_result(local, arr_ty, StructuralMultiplicity::Unrestricted),
+                    shape,
+                },
+            ),
+            test_instruction(
+                3,
+                Kind::StoreStructuralField {
+                    destination: StructuralWindowRoot::OwnedResult {
+                        producer: op_local,
+                        result: test_result(local, arr_ty, StructuralMultiplicity::Unrestricted),
+                    },
+                    path: Vec::new(),
+                    field: None,
+                    value: packed,
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                },
+            ),
+            test_instruction(
+                6,
+                Kind::StructuralLeafCopy {
+                    result: test_result(copied, arr_ty, StructuralMultiplicity::Unrestricted),
+                    source: local,
+                    path: StructuralCopyPath::Ordinary(Vec::new()),
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                },
+            ),
+        ];
+        if extra_use {
+            instructions.push(test_instruction(
+                4,
+                Kind::PackedIntegerBinary {
+                    operation: semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4,
+                    left: StructuralArgument {
+                        place: packed,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    right: StructuralArgument {
+                        place: b,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    result: test_result(
+                        PlaceId::new(5).unwrap(),
+                        arr_ty,
+                        StructuralMultiplicity::Unrestricted,
+                    ),
+                },
+            ));
+        }
+        let signature = CallSignature {
+            parameters: Vec::new(),
+            result: Some(return_shape),
+        };
+        let target = NativeTarget::host();
+        let call_plan =
+            evaluate_call_plan(CallingPolicy::native_for_target(target), &signature).unwrap();
+        let mut structural_places = vec![
+            terminal_psi::StructuralPlaceDeclaration {
+                id: packed,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: op_packed,
+                    structural_type: arr_ty,
+                },
+            },
+            terminal_psi::StructuralPlaceDeclaration {
+                id: local,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: op_local,
+                    structural_type: arr_ty,
+                },
+            },
+            terminal_psi::StructuralPlaceDeclaration {
+                id: copied,
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: op_copy,
+                    structural_type: arr_ty,
+                },
+            },
+        ];
+        if extra_use {
+            structural_places.push(terminal_psi::StructuralPlaceDeclaration {
+                id: PlaceId::new(5).unwrap(),
+                kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(4).unwrap(),
+                    structural_type: arr_ty,
+                },
+            });
+        }
+        LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: test_types(elem_ty, arr_ty).into(),
+                parameters: Vec::new(),
+                structural_places,
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions,
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Structural {
+                        source:
+                            legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                operation: op_copy,
+                                result: test_result(
+                                    copied,
+                                    arr_ty,
+                                    StructuralMultiplicity::Unrestricted,
+                                ),
+                            },
+                    },
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 1,
+                        output: 2,
+                    },
+                    ownership: Vec::new(),
+                }),
+            }],
+        }
+    };
+
+    // Positive: 16B aggregate returned in two 64-bit GPRs through a deferred local.
+    let positive = make_fn(shape, false);
+    let geometries = NativeGeometries::new(
+        std::iter::once(positive.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = positive.native_layout_inputs();
+    let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&src);
+    assert!(facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
+
+    // Negative: extra non-return borrow of `packed` requires a real stack slot.
+    let extra = make_fn(shape, true);
+    let geometries = NativeGeometries::new(
+        std::iter::once(extra.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = extra.native_layout_inputs();
+    let src = NativeFunction::new(&extra, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&src);
+    assert!(!facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
+
+    // Negative: homogeneous float aggregate returned in FP/SIMD registers is not a GPR pair.
+    let hfa = make_fn(
+        ValueShape {
+            byte_size: 16,
+            alignment: 8,
+            class: ValueClass::HomogeneousFloatAggregate { members: 2 },
+        },
+        false,
+    );
+    let geometries = NativeGeometries::new(
+        std::iter::once(hfa.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = hfa.native_layout_inputs();
+    let src = NativeFunction::new(&hfa, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&src);
+    assert!(!facts.packed_result_returns_in_gprs(&src, op_packed, packed, 16));
+}
+
+#[test]
+fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let arr_ty = StructuralTypeId::new(2).unwrap();
+    let a = PlaceId::new(1).unwrap();
+    let b = PlaceId::new(2).unwrap();
+    let prod_tmp = PlaceId::new(3).unwrap();
+    let prod_local = PlaceId::new(4).unwrap();
+    let out_place = PlaceId::new(5).unwrap();
+    let op_local = OperationId::new(1).unwrap();
+    let op_udot = OperationId::new(2).unwrap();
+    let op_add = OperationId::new(4).unwrap();
+    let shape = ValueShape {
+        byte_size: 16,
+        alignment: 4,
+        class: ValueClass::Integer,
+    };
+    let make_fn = |escape_to_return: bool| {
+        let mut b2_insts = vec![
+            test_instruction(
+                2,
+                Kind::PackedIntegerBinary {
+                    operation: semantic_vocabulary::PackedIntegerBinaryOperation::UdotU8x16ToU32x4,
+                    left: StructuralArgument {
+                        place: a,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    right: StructuralArgument {
+                        place: b,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    result: test_result(prod_tmp, arr_ty, StructuralMultiplicity::Unrestricted),
+                },
+            ),
+            test_instruction(
+                3,
+                Kind::StoreStructuralField {
+                    destination: StructuralWindowRoot::OwnedResult {
+                        producer: op_local,
+                        result: test_result(
+                            prod_local,
+                            arr_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                    },
+                    path: Vec::new(),
+                    field: None,
+                    value: prod_tmp,
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                },
+            ),
+            test_instruction(
+                4,
+                Kind::PackedIntegerBinary {
+                    operation: semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddU32x4,
+                    left: StructuralArgument {
+                        place: a,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    right: StructuralArgument {
+                        place: prod_local,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                    },
+                    result: test_result(out_place, arr_ty, StructuralMultiplicity::Unrestricted),
+                },
+            ),
+        ];
+        let returned_place = if escape_to_return {
+            prod_local
+        } else {
+            out_place
+        };
+        let returned_op = if escape_to_return { op_local } else { op_add };
+        let signature = CallSignature {
+            parameters: Vec::new(),
+            result: Some(shape),
+        };
+        let target = NativeTarget::host();
+        let call_plan =
+            evaluate_call_plan(CallingPolicy::native_for_target(target), &signature).unwrap();
+        LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: test_types(elem_ty, arr_ty).into(),
+                parameters: Vec::new(),
+                structural_places: vec![
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: prod_tmp,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: op_udot,
+                            structural_type: arr_ty,
+                        },
+                    },
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: prod_local,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: op_local,
+                            structural_type: arr_ty,
+                        },
+                    },
+                    terminal_psi::StructuralPlaceDeclaration {
+                        id: out_place,
+                        kind: semantic_vocabulary::StructuralPlaceKind::OperationResult {
+                            producer: op_add,
+                            structural_type: arr_ty,
+                        },
+                    },
+                ],
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![
+                LegalizedScalarBlock {
+                    id: b1,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: vec![test_instruction(
+                        1,
+                        Kind::EstablishStructuralLocal {
+                            result: test_result(
+                                prod_local,
+                                arr_ty,
+                                StructuralMultiplicity::Unrestricted,
+                            ),
+                            shape,
+                        },
+                    )],
+                    terminator: LegalizedScalarTerminator::Jump {
+                        successor: legalized_operations::LegalizedScalarSuccessor {
+                            target: b2,
+                            edge: EdgeId::new(2).unwrap(),
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            cleanup_calls: Vec::new(),
+                            work: Vec::new(),
+                        },
+                        effect: EffectLink {
+                            input: 0,
+                            output: 1,
+                        },
+                        ownership: Vec::new(),
+                    },
+                },
+                LegalizedScalarBlock {
+                    id: b2,
+                    parameters: Vec::new(),
+                    structural_parameters: Arc::from([]),
+                    instructions: std::mem::take(&mut b2_insts),
+                    terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                        edge: EdgeId::new(1).unwrap(),
+                        value: LegalizedScalarReturnValue::Structural {
+                            source: legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                                operation: returned_op,
+                                result: test_result(
+                                    returned_place,
+                                    arr_ty,
+                                    StructuralMultiplicity::Unrestricted,
+                                ),
+                            },
+                        },
+                        work: Vec::new(),
+                        effect: EffectLink {
+                            input: 1,
+                            output: 2,
+                        },
+                        ownership: Vec::new(),
+                    }),
+                },
+            ],
+        }
+    };
+
+    let admits = |inst: &LegalizedScalarInstruction, target: PlaceId| {
+        matches!(
+            &inst.kind,
+            Kind::PackedIntegerBinary {
+                result,
+                right,
+                ..
+            } if result.place != target && right.place == target
+        )
+    };
+
+    // Positive: `prod_tmp` -> deferred store into `prod_local` (established in b1) -> packed add in b2.
+    let positive = make_fn(false);
+    let geometries = NativeGeometries::new(
+        std::iter::once(positive.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = positive.native_layout_inputs();
+    let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&src);
+    assert!(facts.packed_result_is_local_vector_only(&src, op_udot, prod_tmp, admits));
+
+    // Negative: `prod_local` escapes into the block terminator `Return`.
+    let escaping = make_fn(true);
+    let geometries = NativeGeometries::new(
+        std::iter::once(escaping.native_layout_inputs()),
+        NativeTarget::host(),
+    )
+    .unwrap();
+    let (decl, inputs) = escaping.native_layout_inputs();
+    let src = NativeFunction::new(&escaping, geometries.get(decl, inputs).unwrap());
+    let facts = PlaceAliasingFacts::analyze(&src);
+    assert!(!facts.packed_result_is_local_vector_only(&src, op_udot, prod_tmp, admits));
+}
+
+#[test]
+fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_use_or_direct_return()
+ {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let big_ty = StructuralTypeId::new(2).unwrap();
+    let mut names = TerminalIdentityTableBuilder::default();
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let big_types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: elem_ty,
+            identity: names.intern("u64"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(u64_scalar),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: big_ty,
+            identity: names.intern("[u64; 6]"),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: elem_ty,
+                length: ArrayExtent::Literal(6),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        },
+    ];
+    let big_shape = ValueShape::integer(48, 8);
+    let b1 = BlockId::new(1).unwrap();
+    let rec_place = PlaceId::new(1).unwrap();
+    let local_place = PlaceId::new(2).unwrap();
+    let extra_copy = PlaceId::new(3).unwrap();
+    let ret_place = PlaceId::new(4).unwrap();
+    let op_rec = OperationId::new(10).unwrap();
+    let op_local = OperationId::new(11).unwrap();
+
+    let analyze_case = |return_shape: ValueShape,
+                        via_deferred: bool,
+                        extra_use: bool,
+                        cleanup_ret: bool| {
+        let call_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: Vec::new(),
+                result: Some(return_shape),
+            },
+        )
+        .unwrap();
+        let mut instructions = Vec::new();
+        if via_deferred {
+            instructions.push(test_instruction(
+                11,
+                Kind::EstablishZeroedStructural {
+                    result: test_result(local_place, big_ty, StructuralMultiplicity::Unrestricted),
+                    shape: big_shape,
+                },
+            ));
+        }
+        instructions.push(test_instruction(
+            10,
+            Kind::EstablishRecord {
+                result: test_result(rec_place, big_ty, StructuralMultiplicity::Unrestricted),
+                instantiated: Default::default(),
+                fields: Vec::new(),
+                shape: big_shape,
+            },
+        ));
+        if extra_use {
+            instructions.push(test_instruction(
+                12,
+                Kind::StructuralLeafCopy {
+                    result: test_result(extra_copy, big_ty, StructuralMultiplicity::Unrestricted),
+                    source: rec_place,
+                    byte_offset: 0,
+                    shape: big_shape,
+                    indices: Vec::new(),
+                    path: StructuralCopyPath::Ordinary(Vec::new()),
+                },
+            ));
+        }
+        if via_deferred {
+            instructions.push(test_instruction(
+                13,
+                Kind::StoreStructuralField {
+                    destination: StructuralWindowRoot::OwnedResult {
+                        producer: op_local,
+                        result: test_result(
+                            local_place,
+                            big_ty,
+                            StructuralMultiplicity::Unrestricted,
+                        ),
+                    },
+                    path: Vec::new(),
+                    field: None,
+                    value: rec_place,
+                    byte_offset: 0,
+                    shape: big_shape,
+                    indices: Vec::new(),
+                },
+            ));
+        }
+        let (ret_op, ret_target) = if via_deferred {
+            (op_local, local_place)
+        } else {
+            (op_rec, rec_place)
+        };
+        let returned = LegalizedScalarReturn {
+            edge: EdgeId::new(1).unwrap(),
+            value: LegalizedScalarReturnValue::Structural {
+                source: legalized_operations::LegalizedStructuralCaseSource::OperationResult {
+                    operation: ret_op,
+                    result: test_result(ret_target, big_ty, StructuralMultiplicity::Unrestricted),
+                },
+            },
+            work: Vec::new(),
+            effect: EffectLink {
+                input: 20,
+                output: 21,
+            },
+            ownership: Vec::new(),
+        };
+        let terminator = if cleanup_ret {
+            LegalizedScalarTerminator::ReturnCleanup {
+                returned,
+                calls: Vec::new(),
+            }
+        } else {
+            LegalizedScalarTerminator::Return(returned)
+        };
+        let function = LegalizedScalarFunction {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            entry_block: b1,
+            structural: Some(LegalizedStructuralContract {
+                result: Some(terminal_psi::StructuralResultDeclaration {
+                    place: ret_place,
+                    structural_type: big_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    reference_sources: Vec::new(),
+                }),
+                structural_types: big_types.clone().into(),
+                parameters: Vec::new(),
+                structural_places: Vec::new(),
+                entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            blocks: vec![LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions,
+                terminator,
+            }],
+        };
+        let geometries = NativeGeometries::new(
+            std::iter::once(function.native_layout_inputs()),
+            NativeTarget::host(),
+        )
+        .unwrap();
+        let (decl, inputs) = function.native_layout_inputs();
+        let src = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
+        PlaceAliasingFacts::analyze(&src)
+    };
+
+    // Positive: direct indirect-returned EstablishRecord.
+    assert!(
+        analyze_case(big_shape, false, false, false)
+            .is_direct_indirect_return_record(op_rec, rec_place)
+    );
+    // Positive: EstablishRecord -> deferred local -> indirect Return.
+    assert!(
+        analyze_case(big_shape, true, false, false)
+            .is_direct_indirect_return_record(op_rec, rec_place)
+    );
+    // Negative: extra use of the established record before Return.
+    assert!(
+        !analyze_case(big_shape, false, true, false)
+            .is_direct_indirect_return_record(op_rec, rec_place)
+    );
+    // Negative: ReturnCleanup terminator.
+    assert!(
+        !analyze_case(big_shape, false, false, true)
+            .is_direct_indirect_return_record(op_rec, rec_place)
+    );
+    // Negative: direct (register-returned) 16-byte result shape.
+    assert!(
+        !analyze_case(ValueShape::integer(16, 8), false, false, false)
+            .is_direct_indirect_return_record(op_rec, rec_place)
+    );
+}
+
+#[test]
+fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_intervening_store_or_borrow_call()
+ {
+    let elem_ty = StructuralTypeId::new(1).unwrap();
+    let arr_ty = StructuralTypeId::new(2).unwrap();
+    let shape = test_shape();
+    let b1 = BlockId::new(1).unwrap();
+    let b2 = BlockId::new(2).unwrap();
+    let src_place = PlaceId::new(1).unwrap();
+    let copy_place = PlaceId::new(2).unwrap();
+    let updated_place = PlaceId::new(3).unwrap();
+    let op_copy = OperationId::new(2).unwrap();
+
+    let make_call = |access: StructuralAccess| {
+        let arg_shape = if access == StructuralAccess::Owned {
+            shape
+        } else {
+            ValueShape::borrowed_reference(shape.byte_size, shape.alignment)
+        };
+        let callee_plan = evaluate_call_plan(
+            CallingPolicy::native_for_target(NativeTarget::host()),
+            &CallSignature {
+                parameters: vec![arg_shape],
+                result: None,
+            },
+        )
+        .unwrap();
+        legalized_operations::LegalizedScalarCall {
+            suspension_crossing: None,
+            arguments: vec![legalized_operations::LegalizedScalarArgument::Structural {
+                semantic: StructuralArgument {
+                    place: copy_place,
+                    access,
+                    path: Vec::new(),
+                },
+                indices: Vec::new(),
+                target: target_vocabulary::TargetStructuralArgument {
+                    opened_referent: None,
+                    place: copy_place,
+                    access,
+                    path: Vec::new(),
+                    root_structural_type: arr_ty,
+                    structural_type: arr_ty,
+                    shape,
+                    source_byte_offset: 0,
+                    fixed_array_length: None,
+                    element_stride: None,
+                    indices: Vec::new(),
+                    source: target_vocabulary::TargetStructuralArgumentSource::StructuralHome {
+                        psi_operation: op_copy,
+                    },
+                    destination: callee_plan.parameters[0].clone(),
+                },
+            }],
+            call_plan: callee_plan,
+            source: target_vocabulary::NativeCallOrigin::Authored,
+            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            result_placement: None,
+            structural_result: None,
+            claim_transfers: Vec::new(),
+            requirement_obligations: Vec::new(),
+            crash_continuations: Vec::new(),
+            descriptor_origins: Vec::new(),
+            access_bindings: Vec::new(),
+        }
+    };
+
+    let store_to_src = |op: u64| {
+        test_instruction(
+            op,
+            Kind::StoreStructuralField {
+                destination: StructuralWindowRoot::OwnedResult {
+                    producer: OperationId::new(1).unwrap(),
+                    result: test_result(src_place, arr_ty, StructuralMultiplicity::Unrestricted),
+                },
+                path: Vec::new(),
+                field: None,
+                value: updated_place,
+                byte_offset: 0,
+                shape,
+                indices: Vec::new(),
+            },
+        )
+    };
+
+    let base_prefix = || {
+        vec![
+            test_instruction(
+                1,
+                Kind::EstablishZeroedStructural {
+                    result: test_result(src_place, arr_ty, StructuralMultiplicity::Unrestricted),
+                    shape,
+                },
+            ),
+            test_instruction(
+                9,
+                Kind::EstablishZeroedStructural {
+                    result: test_result(
+                        updated_place,
+                        arr_ty,
+                        StructuralMultiplicity::Unrestricted,
+                    ),
+                    shape,
+                },
+            ),
+            test_instruction(
+                2,
+                Kind::StructuralLeafCopy {
+                    result: test_result(copy_place, arr_ty, StructuralMultiplicity::Unrestricted),
+                    source: src_place,
+                    byte_offset: 0,
+                    shape,
+                    indices: Vec::new(),
+                    path: StructuralCopyPath::Ordinary(Vec::new()),
+                },
+            ),
+        ]
+    };
+
+    // Positive: copy consumed by Owned call, then src is mutated afterwards.
+    let mut positive_insts = base_prefix();
+    positive_insts.push(test_instruction(
+        3,
+        Kind::Call(make_call(StructuralAccess::Owned)),
+    ));
+    positive_insts.push(store_to_src(4));
+    let facts = analyze_blocks(
+        elem_ty,
+        arr_ty,
+        vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: positive_insts,
+            terminator: ret_unit(1),
+        }],
+    );
+    assert!(facts.is_same_block_unmutated_leaf_copy(op_copy, copy_place));
+
+    // Negative 1: src is mutated between the copy and its use.
+    let mut intervening_insts = base_prefix();
+    intervening_insts.push(store_to_src(3));
+    intervening_insts.push(test_instruction(
+        4,
+        Kind::Call(make_call(StructuralAccess::Owned)),
+    ));
+    let facts = analyze_blocks(
+        elem_ty,
+        arr_ty,
+        vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: intervening_insts,
+            terminator: ret_unit(1),
+        }],
+    );
+    assert!(!facts.is_same_block_unmutated_leaf_copy(op_copy, copy_place));
+
+    // Negative 2: copy is passed by SharedBorrow to a call (callee may mutate src).
+    let mut borrow_insts = base_prefix();
+    borrow_insts.push(test_instruction(
+        3,
+        Kind::Call(make_call(StructuralAccess::SharedBorrow)),
+    ));
+    let facts = analyze_blocks(
+        elem_ty,
+        arr_ty,
+        vec![LegalizedScalarBlock {
+            id: b1,
+            parameters: Vec::new(),
+            structural_parameters: Arc::from([]),
+            instructions: borrow_insts,
+            terminator: ret_unit(1),
+        }],
+    );
+    assert!(!facts.is_same_block_unmutated_leaf_copy(op_copy, copy_place));
+
+    // Negative 3: copy escapes into a successor block.
+    let mut escape_insts = base_prefix();
+    escape_insts.push(test_instruction(
+        3,
+        Kind::Call(make_call(StructuralAccess::Owned)),
+    ));
+    let facts = analyze_blocks(
+        elem_ty,
+        arr_ty,
+        vec![
+            LegalizedScalarBlock {
+                id: b1,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: escape_insts,
+                terminator: LegalizedScalarTerminator::Jump {
+                    successor: LegalizedScalarSuccessor {
+                        edge: EdgeId::new(1).unwrap(),
+                        target: b2,
+                        bindings: Vec::new(),
+                        work: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        cleanup_calls: Vec::new(),
+                    },
+                    effect: EffectLink {
+                        input: 10,
+                        output: 11,
+                    },
+                    ownership: Vec::new(),
+                },
+            },
+            LegalizedScalarBlock {
+                id: b2,
+                parameters: Vec::new(),
+                structural_parameters: Arc::from([]),
+                instructions: vec![test_instruction(
+                    5,
+                    Kind::Call(make_call(StructuralAccess::Owned)),
+                )],
+                terminator: ret_unit(2),
+            },
+        ],
+    );
+    assert!(!facts.is_same_block_unmutated_leaf_copy(op_copy, copy_place));
+}
