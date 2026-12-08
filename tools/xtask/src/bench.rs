@@ -9,10 +9,13 @@
 //! - `cargo xtask bench all [options]`      — run `suite`, `runtime`, optional `collect`, and `validate`
 //! - `cargo xtask bench validate [options]` — validate `wiki/benchmarks/data/*.json` and dashboard JS
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+#[path = "bench_apps.rs"]
+mod bench_apps;
 
 use serde_json::Value;
 
@@ -36,6 +39,7 @@ usage: cargo xtask bench <subcommand> [options]
 
 subcommands:
   suite      Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg
+  apps       Run real-application compiler benchmarks (omega_self_host, omega_prism, squalr)
   runtime    Build frozen kernels, stage rust_lexer if present, and run runtime/v1
   collect    Compute binary SHA-256 natively, update dashboard JSON, and validate
   all        Run suite -> runtime -> optional collect -> validate in one command
@@ -66,6 +70,9 @@ common options:
   --profile-name <name>   Dashboard profile display name
   --app-json <path>       Repeatable app benchmark carveout JSON (collect/all)
   --replace-apps          Replace existing app carveouts instead of merging
+  --app-dir <id=path>     Override local checkout directory for one app (apps)
+  --use-local-head        Use local sibling checkout HEAD instead of pinned SHA (apps)
+  --list                  List registered real-app benchmarks and exit (apps)
   --data-dir <dir>        Directory to validate (default: wiki/benchmarks/data)
   --skip-js-check         Skip deno/node syntax check of wiki/benchmarks/benchmarks.js"
 }
@@ -99,6 +106,9 @@ struct BenchArgs {
     profile_name: Option<String>,
     app_jsons: Vec<PathBuf>,
     replace_apps: bool,
+    app_dirs: BTreeMap<String, PathBuf>,
+    use_local_head: bool,
+    list_only: bool,
     data_dir: Option<PathBuf>,
     skip_js_check: bool,
 }
@@ -156,6 +166,18 @@ fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
             "--profile-name" => parsed.profile_name = Some(next(&mut i, flag)?),
             "--app-json" => parsed.app_jsons.push(PathBuf::from(next(&mut i, flag)?)),
             "--replace-apps" => parsed.replace_apps = true,
+            "--app-dir" => {
+                let raw = next(&mut i, flag)?;
+                let (id, path) = raw
+                    .split_once('=')
+                    .ok_or_else(|| format!("--app-dir expects `<id>=<path>`, got `{raw}`"))?;
+                if id.is_empty() || path.is_empty() {
+                    return Err(format!("--app-dir expects non-empty `<id>=<path>`, got `{raw}`"));
+                }
+                parsed.app_dirs.insert(id.to_owned(), PathBuf::from(path));
+            }
+            "--use-local-head" => parsed.use_local_head = true,
+            "--list" => parsed.list_only = true,
             "--data-dir" => parsed.data_dir = Some(PathBuf::from(next(&mut i, flag)?)),
             "--skip-js-check" => parsed.skip_js_check = true,
             other => return Err(format!("unknown flag `{other}`")),
@@ -190,6 +212,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let root = repo_root()?;
     let res = match sub {
         "suite" => run_suite(&root, &parsed).map(|_| ()),
+        "apps" => run_apps(&root, &parsed).map(|_| ()),
         "runtime" => run_runtime(&root, &parsed).map(|_| ()),
         "collect" => run_collect(&root, &parsed),
         "all" => run_all(&root, &parsed),
@@ -440,6 +463,35 @@ fn run_suite(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
 
     run_status(&mut cmd, "tools/bench suite/v1")?;
     Ok(tsv_host)
+}
+
+fn run_apps(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
+    let out_dir = resolve_path(
+        root,
+        args.out_dir
+            .as_deref()
+            .unwrap_or_else(|| Path::new("build/bench-out")),
+    );
+    let omega = if args.list_only {
+        PathBuf::new()
+    } else {
+        resolve_omega(root, args.omega.as_deref())?
+    };
+    let opts = bench_apps::AppsRunOptions {
+        omega: &omega,
+        out_dir: &out_dir,
+        out_file: args.out_file.as_deref(),
+        mode: args.mode.as_deref().unwrap_or("build"),
+        runs: args.runs.unwrap_or(3),
+        warmup: args.warmup,
+        stage_runs: args.stage_runs,
+        only: args.only.as_deref(),
+        target: args.target.as_deref(),
+        list_only: args.list_only,
+        use_local_head: args.use_local_head,
+        app_dirs: &args.app_dirs,
+    };
+    bench_apps::run_apps(root, &opts)
 }
 
 fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
