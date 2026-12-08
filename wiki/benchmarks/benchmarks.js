@@ -79,6 +79,7 @@
     { key: "omega_lexer", label: "omega_lexer", unit: "MiB/s", color: "#4a6b43", legacyKey: "lexer_mibs" },
     { key: "call_heavy", label: "call_heavy", unit: "M/s", color: "#8f6b29", legacyKey: "call_heavy_ms" },
     { key: "simd", label: "simd", unit: "M/s", color: "#587082", legacyKey: "simd_ms" },
+    { key: "prism_dsp", label: "prism_dsp", unit: "M/s", color: "#4f7b7a", legacyKey: "prism_dsp_ms" },
     { key: "aggregate_memory", label: "aggregate_memory", unit: "M/s", color: "#7d647c", legacyKey: "aggregate_memory_ms" },
     { key: "numerical", label: "numerical", unit: "M/s", color: "#a65d53", legacyKey: "numerical_rt_ms" },
   ];
@@ -697,7 +698,7 @@
         } else if (preset === "lexer") {
           meta.set.add("omega_lexer");
         } else if (preset === "kernels") {
-          ["call_heavy", "simd", "aggregate_memory", "numerical"].forEach((k) => meta.set.add(k));
+          ["call_heavy", "simd", "prism_dsp", "aggregate_memory", "numerical"].forEach((k) => meta.set.add(k));
         }
         flushFilterChange(group);
       });
