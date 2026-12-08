@@ -193,7 +193,6 @@ members = [
     "source-rust/subsystems/package-manager",
     "source-rust/subsystems/package-manager/review/evidence",
     "tools/xtask",
-    "tools/benchmark",
     "samples/programs/scientific/capture-check",
 ]
 resolver = "3"

@@ -101,8 +101,7 @@ mbx bench -p source-compiler --features test-support --bench parsing_parser_timi
 ```
 
 Use the repository's host build budget. Cargo runs the harness from its package
-directory, so use absolute input paths. Save the executable printed by `--no-run`
-for each source revision and compare immutable inputs with
-[omega-bench](../../../../../../tools/benchmark/README.md) `reported_work` plans.
+directory, so use absolute input paths. For standardized stage-throughput
+comparisons, use [tools/bench](../../../../../../tools/bench/README.md) (`suite/v1`).
 Published per-host compiler baselines live in
 [wiki/benchmarks](../../../../../../wiki/benchmarks/README.md).

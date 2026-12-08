@@ -50,5 +50,5 @@ fingerprint and consumed token/root counts.
 For paired comparisons, build without running with
 `mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run`. Retain the
 executable at the printed path and compare it with [tools/bench](../../../../../../tools/bench/README.md)
-(`runtime/v1`) or [omega-bench](../../../../../../tools/benchmark/README.md).
+(`runtime/v1`).
 Published per-host benchmark baselines live in [wiki/benchmarks](../../../../../../wiki/benchmarks/README.md).

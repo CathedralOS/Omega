@@ -572,8 +572,8 @@ target directories (1.9 GiB logical, 0 abandoned and 2 live)`—wiping
 `target/debug/deps` and deleting a freshly built `corpus_runner`.
 
 When `target/debug/omega` vanishes, a missing binary prints nothing and a
-pipeline can appear to succeed. Always verify `test -x target/debug/omega` and
-`tools/benchmark/binary_fresh.sh` before measurements, treat `exit 127` as a
+pipeline can appear to succeed. Always verify `test -x target/debug/omega`
+before measurements, treat `exit 127` as a
 missing binary, and copy binaries out or chain runs for long measurements.
 
 Fix both eviction pressure and slow copies with

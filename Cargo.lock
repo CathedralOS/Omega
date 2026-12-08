@@ -1701,17 +1701,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "omega-bench"
-version = "0.1.0"
-dependencies = [
- "bounded-process",
- "libc",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
 name = "omega-source"
 version = "0.1.0"
 dependencies = [
