@@ -2263,10 +2263,49 @@ public machine emit_simd_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuff
     }
     machine emit_splat(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
         transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
-            true -> (|xops|::emit_sse_rbp(out, 243, 126, |xops|::val_off(plan, vb, ins.arg0))    // movq xmm0, [a0]
-                && |xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 112) && |xops|::push_u8(out, 192) && |xops|::push_u8(out, 0) // pshufd xmm0, xmm0, 0
-                && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst))),     // movdqu [dst], xmm0
+            true -> do_splat(out, plan, vb, ins),
             _ -> false
+        }
+        machine do_splat(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
+        requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS terminates? {
+            let ety: u16 = |fir|::simd_elem_ty_of(ins.type_id);
+            let ebytes: u64 = |fir|::scalar_byte_size(ety);
+            let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+            let is_fp0: bool = ins.arg0 < 1024 && (plan.val_flags[ins.arg0] & |ra|::VF_FLOAT) != 0;
+            // Load scalar into xmm0 directly from GPR (`movq`/`movd xmm0, r0`) or XMM (`movaps`), else from spill slot.
+            let ok_in: bool = match {
+                r0 != |ra|::REG_NONE && is_fp0 -> match r0 == 0 {
+                    true -> true,
+                    _ -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 40) && |xops|::push_u8(out, (192 + (r0 & 7)) as u8)) // movaps xmm0, xmmR0
+                },
+                r0 != |ra|::REG_NONE -> emit_mov_gpr_to_xmm0(out, r0, ebytes == 8),
+                _ -> |xops|::emit_sse_rbp(out, 243, 126, |xops|::val_off(plan, vb, ins.arg0)) // movq xmm0, [rbp - off]
+            };
+            // Lane-width-aware SSE2 broadcast:
+            //   1B (u8x16/i8x16): punpcklbw + punpcklwd + pshufd
+            //   2B (u16x8/i16x8): punpcklwd + pshufd
+            //   8B (u64x2/f64x2): punpcklqdq
+            //   4B (u32x4/f32x4): pshufd
+            let ok_bcast: bool = ok_in && match ebytes {
+                1 -> (|xops|::emit_sse2_rr(out, 96, 192)    // punpcklbw xmm0, xmm0
+                    && |xops|::emit_sse2_rr(out, 97, 192)   // punpcklwd xmm0, xmm0
+                    && |xops|::emit_sse2_sh_imm(out, 112, 192, 0)), // pshufd xmm0, xmm0, 0
+                2 -> (|xops|::emit_sse2_rr(out, 97, 192)    // punpcklwd xmm0, xmm0
+                    && |xops|::emit_sse2_sh_imm(out, 112, 192, 0)), // pshufd xmm0, xmm0, 0
+                8 -> |xops|::emit_sse2_rr(out, 108, 192),   // punpcklqdq xmm0, xmm0
+                _ -> |xops|::emit_sse2_sh_imm(out, 112, 192, 0)     // pshufd xmm0, xmm0, 0
+            };
+            ok_bcast && |xops|::emit_sse_rbp(out, 243, 127, |xops|::val_off(plan, vb, ins.dst)) // movdqu [dst], xmm0
+        }
+        machine emit_mov_gpr_to_xmm0(out: @mutable |obuf|::OutputBuffer, r: u8, is_64: bool) -> bool terminates? {
+            // 66 [REX] 0F 6E ModRM(11, 0, r&7): movd/movq xmm0, r32/r64
+            let rex: u8 = (match is_64 { true -> 72u8, _ -> 64u8 }) | (match r >= 8 { true -> 1u8, _ -> 0u8 });
+            let need_rex: bool = is_64 || r >= 8;
+            |xops|::push_u8(out, 102)
+                && match need_rex { true -> |xops|::push_u8(out, rex), _ -> true }
+                && |xops|::push_u8(out, 15)
+                && |xops|::push_u8(out, 110)
+                && |xops|::push_u8(out, (192 + (r & 7)) as u8)
         }
     }
     machine emit_sload(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {

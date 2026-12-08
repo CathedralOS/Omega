@@ -983,9 +983,29 @@ public machine enc_str_d_uimm(rt: u32, rn: u32, byte_off: u32) -> u32 terminates
     let scaled: u32 = (byte_off >> 3) & 4095;
     (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
+public machine enc_dup_v16b(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1308691456u32 as + |numeric_policy|::Wrapping; // 0x4E010C00
+    (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+public machine enc_dup_v8h(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1308756992u32 as + |numeric_policy|::Wrapping; // 0x4E020C00
+    (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
 public machine enc_dup_v4s(rd: u32, rn: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 1308888064u32 as + |numeric_policy|::Wrapping; // 0x4E040C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+public machine enc_dup_v2d(rd: u32, rn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1309150208u32 as + |numeric_policy|::Wrapping; // 0x4E080C00
+    (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+public machine enc_dup_v4s_elem(rd: u32, vn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1308886016u32 as + |numeric_policy|::Wrapping; // 0x4E040400 (dup vD.4s, vN.s[0])
+    (base | (((vn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+public machine enc_dup_v2d_elem(rd: u32, vn: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 1309148160u32 as + |numeric_policy|::Wrapping; // 0x4E080400 (dup vD.2d, vN.d[0])
+    (base | (((vn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_add_v8h(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 1314948096u32 as + |numeric_policy|::Wrapping; // 0x4E608400
@@ -1223,9 +1243,15 @@ public machine a64_place_span(ir: @|fir|::FlatIR, pid: u64) -> u64 terminates? {
     }
 }
 
-public machine val_off(place_slots: u64, vid: u64) -> u32 terminates? {
-    transition place_slots <= 3072 && vid >= 1 && vid < 1024 {
-        true -> ((place_slots + vid - 1) * 8) as u32,
+public machine val_off(plan: @|ra|::RegAllocPlan, place_slots: u64, vid: u64) -> u32 terminates? {
+    let slot: u64 = |ra|::get_val_spill_slot(plan, vid);
+    let is_2: bool = vid > 0 && vid < 1024 && (plan.val_flags[vid] & |ra|::VF_SIMD_2SLOT) != 0;
+    let rel: u64 = match is_2 && slot >= 2 {
+        true -> (slot - 2),
+        _ -> match slot >= 1 { true -> (slot - 1), _ -> 0 }
+    };
+    transition place_slots <= 3072 && slot >= 1 && slot <= 2048 {
+        true -> ((place_slots + rel) * 8) as u32,
         _ -> 0
     }
 }
@@ -1262,7 +1288,7 @@ public machine a64_load_val_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, p
     transition {
         vr != |ra|::REG_NONE -> a64_mov_rr(out, dst_r, vr as u32),
         |ra|::is_const_imm(plan, vid) -> emit_mov_imm64(out, dst_r, |ra|::val_const_bits(ir, plan, vid)),
-        _ -> emit_word(out, enc_ldr_uimm(dst_r, REG_SP, val_off(pc, vid)))
+        _ -> emit_word(out, enc_ldr_uimm(dst_r, REG_SP, val_off(plan, pc, vid)))
     }
 }
 
@@ -1270,7 +1296,7 @@ public machine a64_store_gpr_val(plan: @|ra|::RegAllocPlan, pc: u64, src_r: u32,
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_mov_rr(out, vr as u32, src_r),
-        _ -> emit_word(out, enc_str_uimm(src_r, REG_SP, val_off(pc, vid)))
+        _ -> emit_word(out, enc_str_uimm(src_r, REG_SP, val_off(plan, pc, vid)))
     }
 }
 
@@ -1278,7 +1304,7 @@ public machine a64_load_val_fp(plan: @|ra|::RegAllocPlan, pc: u64, vid: u64, dst
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, dst_v, vr as u32),
-        _ -> emit_word(out, enc_ldr_d_uimm(dst_v, REG_SP, val_off(pc, vid)))
+        _ -> emit_word(out, enc_ldr_d_uimm(dst_v, REG_SP, val_off(plan, pc, vid)))
     }
 }
 
@@ -1286,7 +1312,7 @@ public machine a64_store_fp_val(plan: @|ra|::RegAllocPlan, pc: u64, src_v: u32, 
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, vr as u32, src_v),
-        _ -> emit_word(out, enc_str_d_uimm(src_v, REG_SP, val_off(pc, vid)))
+        _ -> emit_word(out, enc_str_d_uimm(src_v, REG_SP, val_off(plan, pc, vid)))
     }
 }
 
