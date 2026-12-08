@@ -225,6 +225,8 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         128 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1319221248u32, vd, vn)),      // vcvttps2dq: fcvtzs.4s (0x4ea1b800)
         129 -> match aux < 16 { true -> |enc|::emit_word(out, 1845493760u32 | ((vn & 31) << 16) | (((aux & 15) as u32) << 11) | ((vm & 31) << 5) | (vd & 31)), _ -> false }, // vpalignr: ext.16b vd, vm (low), vn (high), #aux
         130 -> emit_pk_shufd(aux, vd, vn, out),                                       // vpshufd: dup/mov/rev64/ext or 4x ins.s
+        131 -> emit_pk_sqshrun_pair(aux, vd, vn, vm, out),                            // sqshrun.8b + sqshrun2.16b
+        132 -> emit_pk_sqshrun_low8(aux, vd, vn, out),                                // sqshrun.8b
         _ -> false
     }
 }
@@ -387,6 +389,34 @@ machine emit_pk_sqrshrn(cnt: u64, vd: u32, vn: u32, vm: u32, out: @mutable |obuf
         _ -> (|enc|::a64_mov_v16b(|enc|::REG_V30, vm, out)
             && |enc|::emit_word(out, lo)
             && |enc|::emit_word(out, (1325440000u32 | imm | (|enc|::REG_V30 << 5) | (vd & 31))))
+    }
+}
+machine emit_pk_sqshrun_pair(cnt: u64, vd: u32, vn: u32, vm: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition cnt >= 1 && cnt <= 8 {
+        true -> do_pair(cnt, vd, vn, vm, out),
+        _ -> false
+    }
+    machine do_pair(cnt: u64, vd: u32, vn: u32, vm: u32, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires cnt >= 1, cnt <= 8 terminates? {
+        let imm: u32 = ((16 - cnt) as u32) << 16;
+        let lo: u32 = 788562944u32 | imm | ((vn & 31) << 5) | (vd & 31); // sqshrun.8b (0x2f008400)
+        transition vd != vm {
+            true -> (|enc|::emit_word(out, lo) && |enc|::emit_word(out, (1862304768u32 | imm | ((vm & 31) << 5) | (vd & 31)))), // sqshrun2.16b (0x6f008400)
+            _ -> (|enc|::a64_mov_v16b(|enc|::REG_V31, vm, out)
+                && |enc|::emit_word(out, lo)
+                && |enc|::emit_word(out, (1862304768u32 | imm | (|enc|::REG_V31 << 5) | (vd & 31))))
+        }
+    }
+}
+machine emit_pk_sqshrun_low8(cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition cnt >= 1 && cnt <= 8 {
+        true -> do_low8(cnt, vd, vn, out),
+        _ -> false
+    }
+    machine do_low8(cnt: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool
+    requires cnt >= 1, cnt <= 8 terminates? {
+        let imm: u32 = ((16 - cnt) as u32) << 16;
+        |enc|::emit_word(out, 788562944u32 | imm | ((vn & 31) << 5) | (vd & 31)) // sqshrun.8b (0x2f008400)
     }
 }
 // Generic AoS <-> SoA structure load/store primitives (OP_SIMD_PACKED_MEM = 106).
