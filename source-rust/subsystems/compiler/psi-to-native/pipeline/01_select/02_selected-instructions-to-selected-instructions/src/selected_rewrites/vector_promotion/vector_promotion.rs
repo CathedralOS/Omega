@@ -1910,8 +1910,24 @@ fn promote_function(
         &folded_ext_load_ids,
     );
 
-    // Hoist loop-invariant constants and bit-transfers out of call-free natural loops.
-    licm::hoist_loop_invariants(function, &multi_def_vregs);
+    // Hoist loop-invariant constants, bit-transfers, and immutable vector loads
+    // out of call-free natural loops.
+    if licm::hoist_loop_invariants(
+        function,
+        environment,
+        vec128_class,
+        &slot_sizes,
+        &multi_def_vregs,
+    ) {
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            &multi_def_vregs,
+            &folded_ext_load_ids,
+        );
+    }
 
     // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
     // dead local stores are eliminated so promoted vregs have single-use counts.

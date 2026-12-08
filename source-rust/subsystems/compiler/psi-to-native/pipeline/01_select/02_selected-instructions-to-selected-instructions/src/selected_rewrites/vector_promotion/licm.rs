@@ -1,6 +1,12 @@
 use super::*;
+use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
+use calling_conventions::ValueLocation;
+use semantic_vocabulary::PlaceId;
+use terminal_psi::StructuralAccess;
 
 const MAX_HOISTED_PER_LOOP: usize = 16;
+const MAX_HOISTED_VEC_LOADS_PER_LOOP: usize = 16;
+const VEC_PRESSURE_RESERVE: usize = 4;
 
 fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
     matches!(
@@ -21,6 +27,587 @@ fn is_licm_hoistable_kind(kind: &SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::FrameAddress { .. }
             | SelectedInstructionKind::AddressOffset { .. }
     )
+}
+
+fn packed_vec_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
+    match *kind {
+        SelectedInstructionKind::PackedLoad128 { byte_offset } => Some((byte_offset, 16)),
+        SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some((byte_offset, 8)),
+        SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => Some((byte_offset, 4)),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum LicmPtrRoot {
+    Local(LocalStorageSlotId),
+    StructuralParam {
+        place: PlaceId,
+        access: StructuralAccess,
+    },
+    External(VirtualRegisterId),
+}
+
+struct PtrOriginInfo {
+    origins: HashMap<VirtualRegisterId, (LicmPtrRoot, u32)>,
+    escaped_locals: HashSet<LocalStorageSlotId>,
+    escaped_owned_params: Vec<PlaceId>,
+}
+
+fn lookup_place_access(
+    table: &[(PlaceId, StructuralAccess)],
+    place: PlaceId,
+) -> Option<StructuralAccess> {
+    table
+        .iter()
+        .find_map(|&(p, access)| (p == place).then_some(access))
+}
+
+fn push_unique_place(places: &mut Vec<PlaceId>, place: PlaceId) {
+    if !places.contains(&place) {
+        places.push(place);
+    }
+}
+
+fn build_pointer_origins(
+    function: &SelectedFunction,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> PtrOriginInfo {
+    let mut param_access_by_place: Vec<(PlaceId, StructuralAccess)> = Vec::new();
+    let mut stack_by_value_places: Vec<PlaceId> = Vec::new();
+    if let Some(structural) = &function.structural {
+        for p in &structural.parameters {
+            if lookup_place_access(&param_access_by_place, p.semantic.place).is_none() {
+                param_access_by_place.push((p.semantic.place, p.semantic.access));
+            }
+            if matches!(
+                p.target.placement.locations.first(),
+                Some(ValueLocation::Stack { .. })
+            ) {
+                push_unique_place(&mut stack_by_value_places, p.semantic.place);
+            }
+        }
+    }
+    for (_, params) in &function.structural_block_parameters {
+        for p in params.iter() {
+            if lookup_place_access(&param_access_by_place, p.place).is_none() {
+                param_access_by_place.push((p.place, p.access));
+            }
+        }
+    }
+
+    let vreg_origins: HashMap<VirtualRegisterId, VirtualRegisterOrigin> = function
+        .virtual_registers
+        .iter()
+        .map(|r| (r.id, r.origin))
+        .collect();
+
+    let mut origins: HashMap<VirtualRegisterId, (LicmPtrRoot, u32)> = HashMap::new();
+    for r in &function.virtual_registers {
+        match r.origin {
+            VirtualRegisterOrigin::StructuralParameter { place, .. } => {
+                if let Some(access) = lookup_place_access(&param_access_by_place, place) {
+                    origins.insert(r.id, (LicmPtrRoot::StructuralParam { place, access }, 0));
+                }
+            }
+            VirtualRegisterOrigin::EntryParameter { .. } => {
+                origins.insert(r.id, (LicmPtrRoot::External(r.id), 0));
+            }
+            _ => {}
+        }
+    }
+
+    let mut incoming_addr_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
+                && !inst.operands.is_empty()
+            {
+                let dst = inst.operands[0].virtual_register;
+                if multi_def_vregs.contains(&dst) {
+                    continue;
+                }
+                match slot {
+                    FrameStorageSlotId::Local(s) => {
+                        origins.insert(dst, (LicmPtrRoot::Local(s), byte_offset));
+                    }
+                    FrameStorageSlotId::Incoming { .. } => {
+                        if byte_offset == 0 {
+                            incoming_addr_vregs.insert(dst);
+                        }
+                        if let Some(VirtualRegisterOrigin::AbiTransport {
+                            place,
+                            byte_offset: 0,
+                            ..
+                        }) = vreg_origins.get(&dst).copied()
+                            && stack_by_value_places.contains(&place)
+                            && let Some(access) = lookup_place_access(&param_access_by_place, place)
+                        {
+                            origins.insert(
+                                dst,
+                                (LicmPtrRoot::StructuralParam { place, access }, byte_offset),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if !incoming_addr_vregs.is_empty() {
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                if let SelectedInstructionKind::Load64 { byte_offset: 0 } = inst.kind
+                    && inst.operands.len() == 2
+                    && incoming_addr_vregs.contains(&inst.operands[0].virtual_register)
+                {
+                    let dst = inst.operands[1].virtual_register;
+                    if !multi_def_vregs.contains(&dst)
+                        && let Some(VirtualRegisterOrigin::AbiTransport {
+                            place,
+                            byte_offset: 0,
+                            ..
+                        }) = vreg_origins.get(&dst).copied()
+                        && !stack_by_value_places.contains(&place)
+                        && let Some(access) = lookup_place_access(&param_access_by_place, place)
+                    {
+                        origins.insert(dst, (LicmPtrRoot::StructuralParam { place, access }, 0));
+                    }
+                }
+            }
+        }
+    }
+
+    for _ in 0..4 {
+        let prev_len = origins.len();
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                match inst.kind {
+                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(&orig) = origins.get(&inst.operands[0].virtual_register)
+                        {
+                            origins.insert(dst, orig);
+                        }
+                    }
+                    SelectedInstructionKind::AddressOffset { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(&(root, off)) =
+                                origins.get(&inst.operands[0].virtual_register)
+                            && let Some(sum) = off.checked_add(byte_offset)
+                        {
+                            origins.insert(dst, (root, sum));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if origins.len() == prev_len {
+            break;
+        }
+    }
+
+    let mut escaped_locals: HashSet<LocalStorageSlotId> = HashSet::new();
+    let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
+    let mark_escaped = |root: LicmPtrRoot,
+                        escaped_locals: &mut HashSet<LocalStorageSlotId>,
+                        escaped_owned_params: &mut Vec<PlaceId>| {
+        match root {
+            LicmPtrRoot::Local(s) => {
+                escaped_locals.insert(s);
+            }
+            LicmPtrRoot::StructuralParam {
+                place,
+                access: StructuralAccess::Owned,
+            } => {
+                push_unique_place(escaped_owned_params, place);
+            }
+            LicmPtrRoot::StructuralParam { .. } | LicmPtrRoot::External(_) => {}
+        }
+    };
+
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for (pos, op) in inst.operands.iter().enumerate() {
+                if matches!(op.access, RegisterOperandAccess::Def) {
+                    continue;
+                }
+                let Some(&(root, _)) = origins.get(&op.virtual_register) else {
+                    continue;
+                };
+                let safe_use = (pos == 0
+                    && (matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::AddressOffset { .. }
+                            | SelectedInstructionKind::CopyBytes
+                            | SelectedInstructionKind::ZeroBytes
+                            | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+                            | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+                            | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
+                            | SelectedInstructionKind::PackedDeinterleave3U8x16MemToRegs
+                            | SelectedInstructionKind::PackedDeinterleave4U8x16MemToRegs
+                    ) || pointer_access(&inst.kind).is_some()))
+                    || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
+                    || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
+                if !safe_use {
+                    mark_escaped(root, &mut escaped_locals, &mut escaped_owned_params);
+                }
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        for op in &term.operands {
+            if let Some(&(root, _)) = origins.get(&op.virtual_register) {
+                mark_escaped(root, &mut escaped_locals, &mut escaped_owned_params);
+            }
+        }
+    }
+
+    PtrOriginInfo {
+        origins,
+        escaped_locals,
+        escaped_owned_params,
+    }
+}
+
+struct LoopWriteSummary {
+    has_any_write: bool,
+    has_unknown_write: bool,
+    written_locals: HashSet<LocalStorageSlotId>,
+    written_places: Vec<PlaceId>,
+}
+
+fn analyze_loop_writes(
+    function: &SelectedFunction,
+    loop_blocks: &HashSet<usize>,
+    loop_ptr_origins: &HashMap<VirtualRegisterId, (LicmPtrRoot, u32)>,
+) -> LoopWriteSummary {
+    let mut summary = LoopWriteSummary {
+        has_any_write: false,
+        has_unknown_write: false,
+        written_locals: HashSet::new(),
+        written_places: Vec::new(),
+    };
+    let mut loop_inst_ids: HashSet<SelectedInstructionId> = HashSet::new();
+
+    let record_ptr_write = |ptr: VirtualRegisterId, summary: &mut LoopWriteSummary| {
+        summary.has_any_write = true;
+        if let Some(&(root, _)) = loop_ptr_origins.get(&ptr) {
+            match root {
+                LicmPtrRoot::Local(s) => {
+                    summary.written_locals.insert(s);
+                }
+                LicmPtrRoot::StructuralParam { place, .. } => {
+                    push_unique_place(&mut summary.written_places, place);
+                }
+                LicmPtrRoot::External(_) => {}
+            }
+        }
+    };
+
+    for &b in loop_blocks {
+        for inst in &function.blocks[b].instructions {
+            loop_inst_ids.insert(inst.id);
+            match inst.kind {
+                SelectedInstructionKind::Store64 { slot, .. } => {
+                    summary.has_any_write = true;
+                    if let FrameStorageSlotId::Local(s) = slot {
+                        summary.written_locals.insert(s);
+                    } else {
+                        summary.has_unknown_write = true;
+                    }
+                }
+                SelectedInstructionKind::CopyBytes => {
+                    summary.has_any_write = true;
+                    if let Some(dst) = inst.operands.get(1) {
+                        record_ptr_write(dst.virtual_register, &mut summary);
+                    } else {
+                        summary.has_unknown_write = true;
+                    }
+                }
+                SelectedInstructionKind::ZeroBytes
+                | SelectedInstructionKind::PackedInterleave3U8x16RegsToMem
+                | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
+                | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
+                | SelectedInstructionKind::StorePacked { .. }
+                | SelectedInstructionKind::StoreEncodedScalar => {
+                    summary.has_any_write = true;
+                    if let Some(dst) = inst.operands.first() {
+                        record_ptr_write(dst.virtual_register, &mut summary);
+                    } else {
+                        summary.has_unknown_write = true;
+                    }
+                }
+                _ if pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes) => {
+                    summary.has_any_write = true;
+                    if let Some(dst) = inst.operands.first() {
+                        record_ptr_write(dst.virtual_register, &mut summary);
+                    } else {
+                        summary.has_unknown_write = true;
+                    }
+                }
+                _ if packed_op_spec(&inst.kind).is_some() => {
+                    let spec = packed_op_spec(&inst.kind).unwrap();
+                    summary.has_any_write = true;
+                    if let Some(dst) = inst.operands.get(spec.in_count) {
+                        record_ptr_write(dst.virtual_register, &mut summary);
+                    } else {
+                        summary.has_unknown_write = true;
+                    }
+                }
+                _ => match unrostered_reach(inst) {
+                    UnrosteredReach::Private => {}
+                    UnrosteredReach::Store | UnrosteredReach::Unaccounted => {
+                        summary.has_any_write = true;
+                        summary.has_unknown_write = true;
+                    }
+                },
+            }
+        }
+    }
+
+    for access in &function.memory_accesses {
+        if !loop_inst_ids.contains(&access.instruction) {
+            continue;
+        }
+        match access.role {
+            SelectedMemoryAccessRole::WriteLocal { slot } => {
+                summary.has_any_write = true;
+                summary.written_locals.insert(slot);
+                push_unique_place(&mut summary.written_places, access.place);
+            }
+            SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. } => {
+                summary.has_any_write = true;
+                push_unique_place(&mut summary.written_places, access.place);
+            }
+            _ => {}
+        }
+    }
+
+    summary
+}
+
+/// Computes the peak number of simultaneously live `vec128_class` virtual registers
+/// across all instructions in `loop_blocks`.
+fn compute_loop_peak_vec_live(
+    function: &SelectedFunction,
+    loop_blocks: &HashSet<usize>,
+    succs: &[Vec<usize>],
+    block_index_by_id: &HashMap<SelectedBlockId, usize>,
+    vec_vregs: &HashSet<VirtualRegisterId>,
+) -> usize {
+    if vec_vregs.is_empty() {
+        return 0;
+    }
+
+    // Any vec vreg used outside the loop is conservatively treated as live-out at loop exit blocks.
+    let mut used_outside_loop: HashSet<VirtualRegisterId> = HashSet::new();
+    for (b_idx, block) in function.blocks.iter().enumerate() {
+        if loop_blocks.contains(&b_idx) {
+            continue;
+        }
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && vec_vregs.contains(&op.virtual_register)
+                {
+                    used_outside_loop.insert(op.virtual_register);
+                }
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if !matches!(op.access, RegisterOperandAccess::Def)
+                && vec_vregs.contains(&op.virtual_register)
+            {
+                used_outside_loop.insert(op.virtual_register);
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
+                    && vec_vregs.contains(&reg)
+                {
+                    used_outside_loop.insert(reg);
+                }
+            });
+        }
+    }
+
+    let mut block_params: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+    for r in &function.virtual_registers {
+        if vec_vregs.contains(&r.id)
+            && let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
+            && let Some(&b_idx) = block_index_by_id.get(&block)
+            && loop_blocks.contains(&b_idx)
+        {
+            block_params.entry(b_idx).or_default().insert(r.id);
+        }
+    }
+
+    let mut ordered: Vec<usize> = loop_blocks.iter().copied().collect();
+    ordered.sort_unstable();
+
+    let mut use_sets: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+    let mut def_sets: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+    let mut exit_live: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+
+    for &b in &ordered {
+        let block = &function.blocks[b];
+        let mut defs: HashSet<VirtualRegisterId> =
+            block_params.get(&b).cloned().unwrap_or_default();
+        let mut uses: HashSet<VirtualRegisterId> = HashSet::new();
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && vec_vregs.contains(&op.virtual_register)
+                    && !defs.contains(&op.virtual_register)
+                {
+                    uses.insert(op.virtual_register);
+                }
+            }
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) && vec_vregs.contains(&op.virtual_register)
+                {
+                    defs.insert(op.virtual_register);
+                }
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if !matches!(op.access, RegisterOperandAccess::Def)
+                && vec_vregs.contains(&op.virtual_register)
+                && !defs.contains(&op.virtual_register)
+            {
+                uses.insert(op.virtual_register);
+            }
+        }
+        let mut has_outside_succ = false;
+        for succ in terminator_successors(&block.terminator) {
+            if let Some(&s_idx) = block_index_by_id.get(&succ.block)
+                && !loop_blocks.contains(&s_idx)
+            {
+                has_outside_succ = true;
+            }
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
+                    && vec_vregs.contains(&reg)
+                    && !defs.contains(&reg)
+                {
+                    uses.insert(reg);
+                }
+            });
+        }
+        if has_outside_succ && !used_outside_loop.is_empty() {
+            exit_live.insert(b, used_outside_loop.clone());
+        }
+        use_sets.insert(b, uses);
+        def_sets.insert(b, defs);
+    }
+
+    let mut live_in: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+    let mut live_out: HashMap<usize, HashSet<VirtualRegisterId>> = HashMap::new();
+    for &b in &ordered {
+        live_in.insert(b, HashSet::new());
+        live_out.insert(b, exit_live.get(&b).cloned().unwrap_or_default());
+    }
+
+    loop {
+        let mut changed = false;
+        for &b in ordered.iter().rev() {
+            let mut out_set = exit_live.get(&b).cloned().unwrap_or_default();
+            for &s in &succs[b] {
+                if !loop_blocks.contains(&s) {
+                    continue;
+                }
+                if let Some(s_in) = live_in.get(&s) {
+                    let s_params = block_params.get(&s);
+                    for &v in s_in {
+                        if !s_params.is_some_and(|ps| ps.contains(&v)) {
+                            out_set.insert(v);
+                        }
+                    }
+                }
+            }
+            for succ in terminator_successors(&function.blocks[b].terminator) {
+                successor_registers(succ, |role, reg| {
+                    if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural)
+                        && vec_vregs.contains(&reg)
+                    {
+                        out_set.insert(reg);
+                    }
+                });
+            }
+            let mut in_set = use_sets[&b].clone();
+            let defs = &def_sets[&b];
+            for &v in &out_set {
+                if !defs.contains(&v) {
+                    in_set.insert(v);
+                }
+            }
+            if out_set != live_out[&b] || in_set != live_in[&b] {
+                live_out.insert(b, out_set);
+                live_in.insert(b, in_set);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut peak = 0usize;
+    for &b in &ordered {
+        let block = &function.blocks[b];
+        let mut live = live_out[&b].clone();
+        for op in &terminator_instruction(&block.terminator).operands {
+            if !matches!(op.access, RegisterOperandAccess::Def)
+                && vec_vregs.contains(&op.virtual_register)
+            {
+                live.insert(op.virtual_register);
+            }
+        }
+        peak = peak.max(live.len());
+        for inst in block.instructions.iter().rev() {
+            for op in &inst.operands {
+                if matches!(op.access, RegisterOperandAccess::Def)
+                    && vec_vregs.contains(&op.virtual_register)
+                {
+                    live.insert(op.virtual_register);
+                }
+            }
+            peak = peak.max(live.len());
+            for op in &inst.operands {
+                if matches!(op.access, RegisterOperandAccess::Def) {
+                    live.remove(&op.virtual_register);
+                }
+            }
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def)
+                    && vec_vregs.contains(&op.virtual_register)
+                {
+                    live.insert(op.virtual_register);
+                }
+            }
+            peak = peak.max(live.len());
+        }
+    }
+    peak
 }
 
 /// Computes block dominator bitsets (`doms[b]` has bit `d` set iff `d` dominates `b`).
@@ -111,12 +698,18 @@ fn dominates(doms: &[Vec<u64>], a: usize, b: usize) -> bool {
 }
 
 /// Stage 06 Loop-Invariant Code Motion (LICM):
-/// Hoists pure, non-trapping constant materializations and bit-transfers
+/// Hoists pure, non-trapping constant materializations, bit-transfers
 /// (`MaterializeI64`, `BitsToFloat32/64`, `PackedMaterializeZero`, `FrameAddress`,
-/// `AddressOffset`) out of call-free natural loops into their unique `Jump` preheader.
+/// `AddressOffset`), and loop-invariant vector loads (`PackedLoad128`,
+/// `PackedLoad64ZeroExtend`, `PackedLoad32ZeroExtend`) from provably immutable
+/// or non-aliased storage out of call-free natural loops into their unique
+/// `Jump` preheader, with CSE and a target-aware vector register pressure cap.
 /// Preserves `blocks_and_calls_unchanged` and exact `provenance` accounting.
 pub(super) fn hoist_loop_invariants(
     function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    vec128_class: RegisterClassId,
+    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
 ) -> bool {
     let num_blocks = function.blocks.len();
@@ -147,7 +740,7 @@ pub(super) fn hoist_loop_invariants(
 
     let doms = compute_dominators(num_blocks, entry_idx, &preds, &succs);
 
-    // Collect natural loops keyed by header block index.
+    // Collect natural loops keyed by header block index, ordered innermost-first.
     let mut loops_by_header: Vec<(usize, HashSet<usize>)> = Vec::new();
     for h in 0..num_blocks {
         let back_sources: Vec<usize> = preds[h]
@@ -175,9 +768,11 @@ pub(super) fn hoist_loop_invariants(
     if loops_by_header.is_empty() {
         return false;
     }
+    loops_by_header.sort_by_key(|(h, body)| (body.len(), *h));
 
     // Track single-def virtual registers across the entire function.
     let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    let mut term_used_vregs: HashSet<VirtualRegisterId> = HashSet::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -189,7 +784,22 @@ pub(super) fn hoist_loop_invariants(
                 }
             }
         }
+        for op in &terminator_instruction(&block.terminator).operands {
+            term_used_vregs.insert(op.virtual_register);
+        }
     }
+    let reg_class_map: HashMap<VirtualRegisterId, RegisterClassId> = function
+        .virtual_registers
+        .iter()
+        .map(|r| (r.id, r.class))
+        .collect();
+    let vec_vregs: HashSet<VirtualRegisterId> = function
+        .virtual_registers
+        .iter()
+        .filter(|r| r.class == vec128_class)
+        .map(|r| r.id)
+        .collect();
+
     // BlockParameters are also defs inside their defining block.
     let mut param_block: HashMap<VirtualRegisterId, usize> = HashMap::new();
     for r in &function.virtual_registers {
@@ -225,6 +835,29 @@ pub(super) fn hoist_loop_invariants(
             });
         }
     }
+
+    // Memory reads carrying obligation evidence must not be dropped or speculatively hoisted.
+    let obligation_read_insts: HashSet<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .filter(|access| {
+            matches!(
+                access.role,
+                SelectedMemoryAccessRole::ReadByteSpan { .. }
+                    | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::ReadElementView { .. }
+            )
+        })
+        .map(|access| access.instruction)
+        .collect();
+
+    let ptr_info = build_pointer_origins(function, multi_def_vregs);
+    let allocatable_vecs = environment
+        .physical()
+        .model()
+        .class(vec128_class)
+        .map_or(0, |c| c.views.len());
 
     let mut total_changed = false;
 
@@ -279,19 +912,125 @@ pub(super) fn hoist_loop_invariants(
             }
         }
 
-        let mut hoisted_count = 0usize;
+        // Detect pass-through loop-invariant header BlockParameters: bound to `outside`
+        // from `preheader` and passed back to themselves on every backedge.
+        let header_id = function.blocks[header].id;
+        let mut invariant_header_params: HashMap<VirtualRegisterId, VirtualRegisterId> =
+            HashMap::new();
+        if let SelectedTerminator::Jump { successor, .. } = &function.blocks[preheader].terminator {
+            let mut candidates: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                    && !loop_defs.contains(&argument)
+                    && !multi_def_vregs.contains(&argument)
+                    && param_block.get(&parameter).copied() == Some(header)
+                {
+                    candidates.push((parameter, argument));
+                }
+            }
+            if !candidates.is_empty() {
+                let back_preds: Vec<usize> = preds[header]
+                    .iter()
+                    .copied()
+                    .filter(|p| loop_blocks.contains(p))
+                    .collect();
+                for (param, outside) in candidates {
+                    let all_self = !back_preds.is_empty()
+                        && back_preds.iter().all(|&bp| {
+                            terminator_successors(&function.blocks[bp].terminator)
+                                .into_iter()
+                                .filter(|s| s.block == header_id)
+                                .all(|s| {
+                                    s.bindings.iter().any(|b| {
+                                        matches!(
+                                            b.transport,
+                                            SelectedValueTransport::Registers {
+                                                argument,
+                                                parameter,
+                                            } if parameter == param && argument == param
+                                        )
+                                    })
+                                })
+                        });
+                    if all_self {
+                        invariant_header_params.insert(param, outside);
+                    }
+                }
+            }
+        }
+
+        // Build loop-local pointer origin map incorporating invariant header params.
+        let mut loop_ptr_origins = ptr_info.origins.clone();
+        if !invariant_header_params.is_empty() {
+            for (&param, &outside) in &invariant_header_params {
+                if let Some(&orig) = ptr_info.origins.get(&outside) {
+                    loop_ptr_origins.insert(param, orig);
+                }
+            }
+            for _ in 0..3 {
+                let prev = loop_ptr_origins.len();
+                for &b in &loop_blocks {
+                    for inst in &function.blocks[b].instructions {
+                        match inst.kind {
+                            SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                                let dst = inst.operands[1].virtual_register;
+                                if !multi_def_vregs.contains(&dst)
+                                    && let Some(&orig) =
+                                        loop_ptr_origins.get(&inst.operands[0].virtual_register)
+                                {
+                                    loop_ptr_origins.insert(dst, orig);
+                                }
+                            }
+                            SelectedInstructionKind::AddressOffset { byte_offset }
+                                if inst.operands.len() == 2 =>
+                            {
+                                let dst = inst.operands[1].virtual_register;
+                                if !multi_def_vregs.contains(&dst)
+                                    && let Some(&(root, off)) =
+                                        loop_ptr_origins.get(&inst.operands[0].virtual_register)
+                                    && let Some(sum) = off.checked_add(byte_offset)
+                                {
+                                    loop_ptr_origins.insert(dst, (root, sum));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if loop_ptr_origins.len() == prev {
+                    break;
+                }
+            }
+        }
+
+        let write_summary = analyze_loop_writes(function, &loop_blocks, &loop_ptr_origins);
+        let peak_live_vecs = compute_loop_peak_vec_live(
+            function,
+            &loop_blocks,
+            &succs,
+            &block_index_by_id,
+            &vec_vregs,
+        );
+        let vec_headroom = allocatable_vecs
+            .saturating_sub(VEC_PRESSURE_RESERVE)
+            .saturating_sub(peak_live_vecs)
+            .min(MAX_HOISTED_VEC_LOADS_PER_LOOP);
+
+        let mut hoisted_scalar_count = 0usize;
+        let mut hoisted_vec_load_count = 0usize;
+        let mut hoisted_vec_loads: HashMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
+            HashMap::new();
+        let mut cse_remap: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+
         let mut ordered_blocks: Vec<usize> = loop_blocks.iter().copied().collect();
         ordered_blocks.sort_unstable();
 
         loop {
-            if hoisted_count >= MAX_HOISTED_PER_LOOP {
-                break;
-            }
             let mut hoisted_any = false;
             for &b in &ordered_blocks {
-                if hoisted_count >= MAX_HOISTED_PER_LOOP {
-                    break;
-                }
                 let can_transfer_to_term = !matches!(
                     function.blocks[b].terminator,
                     SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -304,15 +1043,17 @@ pub(super) fn hoist_loop_invariants(
                 let mut keep = Vec::with_capacity(function.blocks[b].instructions.len());
                 let mut to_hoist = Vec::new();
                 let mut left_provs = Vec::new();
+                let mut header_prefix_non_trapping = b == header;
+
                 for mut inst in std::mem::take(&mut function.blocks[b].instructions) {
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_to_term
                             && inst.provenance.edges.is_empty()
                             && inst.provenance.obligations.is_empty());
-                    let can_hoist = hoisted_count < MAX_HOISTED_PER_LOOP
-                        && is_licm_hoistable_kind(&inst.kind)
-                        && prov_ok
-                        && inst.implicit_uses.is_empty()
+                    let implicit_uses_ok = inst.implicit_uses.is_empty()
+                        || matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. });
+                    let common_ok = prov_ok
+                        && implicit_uses_ok
                         && inst.implicit_defs.is_empty()
                         && inst.clobbers.is_empty()
                         && inst
@@ -329,12 +1070,24 @@ pub(super) fn hoist_loop_invariants(
                                     && !protected_same_home_vregs.contains(&o.virtual_register)
                                     && def_counts.get(&o.virtual_register).copied() == Some(1)
                             }
-                            RegisterOperandAccess::Use => !loop_defs.contains(&o.virtual_register),
+                            RegisterOperandAccess::Use => {
+                                !loop_defs.contains(&o.virtual_register)
+                                    || invariant_header_params.contains_key(&o.virtual_register)
+                            }
                             RegisterOperandAccess::UseDef => false,
                         });
-                    if can_hoist {
-                        for op in &inst.operands {
-                            if op.access == RegisterOperandAccess::Def {
+
+                    if common_ok
+                        && hoisted_scalar_count < MAX_HOISTED_PER_LOOP
+                        && is_licm_hoistable_kind(&inst.kind)
+                    {
+                        for op in &mut inst.operands {
+                            if op.access == RegisterOperandAccess::Use
+                                && let Some(&outside) =
+                                    invariant_header_params.get(&op.virtual_register)
+                            {
+                                op.virtual_register = outside;
+                            } else if op.access == RegisterOperandAccess::Def {
                                 loop_defs.remove(&op.virtual_register);
                             }
                         }
@@ -342,12 +1095,111 @@ pub(super) fn hoist_loop_invariants(
                             left_provs.push(std::mem::take(&mut inst.provenance));
                         }
                         to_hoist.push(inst);
-                        hoisted_count += 1;
+                        hoisted_scalar_count += 1;
                         hoisted_any = true;
                         total_changed = true;
-                    } else {
-                        keep.push(inst);
+                        continue;
                     }
+
+                    if common_ok
+                        && !write_summary.has_unknown_write
+                        && !obligation_read_insts.contains(&inst.id)
+                        && let Some((byte_offset, load_width)) = packed_vec_load_info(&inst.kind)
+                        && inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                    {
+                        let ptr_vreg = inst.operands[0].virtual_register;
+                        let dst_vreg = inst.operands[1].virtual_register;
+                        let effective_ptr = invariant_header_params
+                            .get(&ptr_vreg)
+                            .copied()
+                            .unwrap_or(ptr_vreg);
+
+                        let safe_load_key = match loop_ptr_origins.get(&ptr_vreg).copied() {
+                            Some((
+                                root @ LicmPtrRoot::StructuralParam {
+                                    place,
+                                    access: StructuralAccess::SharedBorrow,
+                                },
+                                base_off,
+                            )) if !write_summary.written_places.contains(&place) => {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            Some((
+                                root @ LicmPtrRoot::StructuralParam {
+                                    place,
+                                    access: StructuralAccess::Owned,
+                                },
+                                base_off,
+                            )) if !ptr_info.escaped_owned_params.contains(&place)
+                                && !write_summary.written_places.contains(&place) =>
+                            {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            Some((root @ LicmPtrRoot::Local(slot), base_off))
+                                if !ptr_info.escaped_locals.contains(&slot)
+                                    && !write_summary.written_locals.contains(&slot) =>
+                            {
+                                let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
+                                base_off
+                                    .checked_add(byte_offset)
+                                    .filter(|t| {
+                                        (*t as usize)
+                                            .checked_add(load_width as usize)
+                                            .is_some_and(|end| end <= slot_size)
+                                    })
+                                    .map(|t| (root, t))
+                            }
+                            Some((root @ LicmPtrRoot::External(_), base_off))
+                                if !write_summary.has_any_write && header_prefix_non_trapping =>
+                            {
+                                base_off.checked_add(byte_offset).map(|t| (root, t))
+                            }
+                            None if !write_summary.has_any_write && header_prefix_non_trapping => {
+                                Some((LicmPtrRoot::External(effective_ptr), byte_offset))
+                            }
+                            _ => None,
+                        };
+
+                        if let Some((root, total_off)) = safe_load_key {
+                            let cse_key = (root, total_off, load_width);
+                            if let Some(&existing) = hoisted_vec_loads.get(&cse_key)
+                                && !term_used_vregs.contains(&dst_vreg)
+                                && reg_class_map.get(&existing) == reg_class_map.get(&dst_vreg)
+                            {
+                                loop_defs.remove(&dst_vreg);
+                                if !is_pure_provenance(&inst.provenance) {
+                                    left_provs.push(std::mem::take(&mut inst.provenance));
+                                }
+                                cse_remap.insert(dst_vreg, existing);
+                                hoisted_any = true;
+                                total_changed = true;
+                                continue;
+                            }
+                            if hoisted_vec_load_count < vec_headroom {
+                                inst.operands[0].virtual_register = effective_ptr;
+                                loop_defs.remove(&dst_vreg);
+                                if !is_pure_provenance(&inst.provenance) {
+                                    left_provs.push(std::mem::take(&mut inst.provenance));
+                                }
+                                hoisted_vec_loads.insert(cse_key, dst_vreg);
+                                to_hoist.push(inst);
+                                hoisted_vec_load_count += 1;
+                                hoisted_any = true;
+                                total_changed = true;
+                                continue;
+                            }
+                        }
+                    }
+
+                    if header_prefix_non_trapping
+                        && register_op_purity(&inst.kind).is_none()
+                        && !is_licm_hoistable_kind(&inst.kind)
+                    {
+                        header_prefix_non_trapping = false;
+                    }
+                    keep.push(inst);
                 }
                 function.blocks[b].instructions = keep;
                 if !left_provs.is_empty() {
@@ -362,6 +1214,22 @@ pub(super) fn hoist_loop_invariants(
             }
             if !hoisted_any {
                 break;
+            }
+        }
+
+        if !cse_remap.is_empty() {
+            for block in &mut function.blocks {
+                for inst in &mut block.instructions {
+                    for op in &mut inst.operands {
+                        if matches!(op.access, RegisterOperandAccess::Use) {
+                            let mut cur = op.virtual_register;
+                            while let Some(&next) = cse_remap.get(&cur) {
+                                cur = next;
+                            }
+                            op.virtual_register = cur;
+                        }
+                    }
+                }
             }
         }
     }
