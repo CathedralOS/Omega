@@ -239,8 +239,10 @@ impl<T: Default> RetainedArena<T> {
         if !handle.is_valid() {
             return self.appended.dummy();
         }
-        self.try_get(handle)
-            .unwrap_or_else(|| refuse_unresolved("get", handle.arena_index(), handle.generation()))
+        match self.try_get(handle) {
+            Some(row) => row,
+            None => refuse_unresolved("get", handle.arena_index(), handle.generation()),
+        }
     }
 
     pub fn is_valid(&self, handle: Handle<T>) -> bool {
@@ -257,8 +259,10 @@ impl<T: Default> RetainedArena<T> {
 
     #[track_caller]
     pub fn span_or_empty(&self, span: HandleSpan<T>) -> &[T] {
-        self.span(span)
-            .unwrap_or_else(|| refuse_unresolved_span("span_or_empty", span))
+        match self.span(span) {
+            Some(rows) => rows,
+            None => refuse_unresolved_span("span_or_empty", span),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -506,8 +510,10 @@ impl<T: Default + Clone> RetainedArena<T> {
 
     #[track_caller]
     pub fn span_mut_or_empty(&mut self, span: HandleSpan<T>) -> &mut [T] {
-        self.span_mut(span)
-            .unwrap_or_else(|| refuse_unresolved_span("span_mut_or_empty", span))
+        match self.span_mut(span) {
+            Some(rows) => rows,
+            None => refuse_unresolved_span("span_mut_or_empty", span),
+        }
     }
 
     pub fn copy_span_pair(&mut self, first: HandleSpan<T>, second: HandleSpan<T>) -> HandleSpan<T> {

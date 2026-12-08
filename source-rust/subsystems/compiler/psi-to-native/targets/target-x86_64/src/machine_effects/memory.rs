@@ -744,7 +744,7 @@ pub(super) fn declaration(
                 base_pointer_operand: 0,
                 count_operand: 1,
             },
-            crate::encoder_resolved(16, None),
+            crate::encoder_resolved(13, None),
         ),
         Semantic::CompareByteSequences => (
             MachineMemoryEffect::CompareByteSequencesV1,

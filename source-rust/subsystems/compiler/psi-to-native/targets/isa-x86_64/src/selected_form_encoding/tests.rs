@@ -852,17 +852,29 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         ByteSequencePredicate::AsciiOnly,
         ByteSequencePredicate::ValidUtf8,
     ] {
-        let ops = views(p, &["r13", "r14", "r12", "r15", "r8"]);
-        let kind = Kind::ScanByteSequence { predicate: pred };
-        let key = Key {
-            family: Family::ScanByteSequence,
-            variant: 0,
-        };
-        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
-        assert_eq!(
-            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
-            enc
-        );
+        for reg_names in [
+            ["r13", "r14", "r12", "r15", "r8"],
+            ["rax", "rcx", "rdx", "rsi", "rdi"],
+        ] {
+            let ops = views(p, &reg_names);
+            let kind = Kind::ScanByteSequence { predicate: pred };
+            let key = Key {
+                family: Family::ScanByteSequence,
+                variant: 0,
+            };
+            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            assert!(
+                enc.bytes().len() >= 13,
+                "ScanByteSequence {:?} with {:?} encoded {} bytes < declared min 13",
+                pred,
+                reg_names,
+                enc.bytes().len()
+            );
+            assert_eq!(
+                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+                enc
+            );
+        }
     }
 }
 
