@@ -157,7 +157,10 @@ impl Program<'_> {
             return Err(crate::reject(id, match_source, "empty contract match"));
         }
 
-        let mut seen = std::collections::HashSet::with_capacity(captures.len());
+        let mut seen = std::collections::HashSet::with_capacity_and_hasher(
+            captures.len(),
+            arena::BuildIndexHasher,
+        );
         let mut subjects = Vec::with_capacity(captures.len());
         let mut bindings = Vec::with_capacity(captures.len());
         for &capture in captures {
@@ -229,7 +232,10 @@ impl Program<'_> {
         if patterns.len() != captures.len() {
             return Ok(None);
         }
-        let mut seen = std::collections::HashSet::with_capacity(captures.len());
+        let mut seen = std::collections::HashSet::with_capacity_and_hasher(
+            captures.len(),
+            arena::BuildIndexHasher,
+        );
         let mut subjects = Vec::with_capacity(captures.len());
         let mut bindings = Vec::with_capacity(captures.len());
         for &capture in captures {

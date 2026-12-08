@@ -48,7 +48,7 @@ pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
     })
 }
 
-pub(crate) type WidthParameterTypes = std::collections::HashMap<
+pub(crate) type WidthParameterTypes = arena::HandleKeyMap<
     (semantic_vocabulary::IntegerSign, symbols::SymbolHandle),
     crate::source_state::types::TypeReferenceHandle,
 >;
@@ -87,7 +87,7 @@ type CallingCatalog = Result<
     String,
 >;
 
-type SealedCollectionCatalog = std::collections::HashMap<
+type SealedCollectionCatalog = arena::HandleKeyMap<
     language_core::sealed_intrinsics::CollectionPrimitive,
     Result<SymbolHandle, &'static str>,
 >;
@@ -146,7 +146,7 @@ impl SharedProgram {
             source_provenance::DependencyScope::Build => 1,
         };
         let catalog = self.sealed_collections[slot].get_or_init(|| {
-            let mut entries = SealedCollectionCatalog::new();
+            let mut entries = SealedCollectionCatalog::default();
             for machine in typed.machines() {
                 // Specialized applications of a generic core indexing declaration
                 // inherit `sealed_callable` from their template but do not carry

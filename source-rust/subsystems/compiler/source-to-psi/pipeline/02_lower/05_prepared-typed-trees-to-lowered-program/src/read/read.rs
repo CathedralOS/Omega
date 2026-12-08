@@ -462,7 +462,7 @@ pub(crate) struct Program<'t> {
     inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// The symbols each record type was resolved from, by the same identity.
     record_sources: IdTable<StructuralTypeId, places::RecordSource>,
-    record_applications: std::collections::BTreeMap<
+    record_applications: arena::HandleKeyMap<
         (
             usize,
             Option<crate::source_state::type_identity::NormalizedTypeIdentity>,
@@ -470,12 +470,12 @@ pub(crate) struct Program<'t> {
         Vec<StructuralTypeId>,
     >,
     /// Machine rows indexed by `SymbolHandle::arena_index()` for O(1) lookup.
-    machines_by_symbol: std::collections::BTreeMap<usize, Vec<MachineId>>,
-    closed_machines_by_symbol: std::collections::HashMap<usize, MachineId>,
+    machines_by_symbol: arena::HandleKeyMap<usize, Vec<MachineId>>,
+    closed_machines_by_symbol: arena::HandleKeyMap<usize, MachineId>,
     /// Structural records indexed by `source.declaration.arena_index()`.
-    records_by_declaration: std::collections::BTreeMap<usize, Vec<StructuralTypeId>>,
+    records_by_declaration: arena::HandleKeyMap<usize, Vec<StructuralTypeId>>,
     /// Structural records indexed by `RecordType::identity`.
-    records_by_identity: std::collections::BTreeMap<String, Vec<StructuralTypeId>>,
+    records_by_identity: arena::HandleKeyMap<String, Vec<StructuralTypeId>>,
     /// Synthetic `StorageShape::PrimitiveScalar` records.
     primitive_scalar_records: Vec<(
         semantic_vocabulary::ScalarType,
@@ -526,11 +526,11 @@ pub(crate) struct Program<'t> {
     /// the empty tuple (`regions`).
     region_tuples: Vec<Vec<regions::Region>>,
     /// Index of non-empty interned `region_tuples` for O(1) deduplication.
-    region_tuple_index: std::collections::HashMap<Vec<regions::Region>, crate::body::Regions>,
+    region_tuple_index: arena::HandleKeyMap<Vec<regions::Region>, crate::body::Regions>,
     /// The text identities of `regions::Region::Fixed`, by position.
     fixed_regions: Vec<String>,
     /// Index of interned `fixed_regions` for O(1) deduplication.
-    fixed_region_index: std::collections::HashMap<String, regions::Region>,
+    fixed_region_index: arena::HandleKeyMap<String, regions::Region>,
     /// Region variables, their resolved regions, and enclosing loan bounds.
     region_variables: Vec<regions::RegionVariable>,
     /// What an elided lifetime stands for where a type is being read.
@@ -544,7 +544,7 @@ pub(crate) struct Program<'t> {
     )>,
     /// How many fresh lifetime parameters each machine's signature was
     /// given for its elided applications.
-    elided_lifetimes: std::collections::HashMap<usize, usize>,
+    elided_lifetimes: arena::HandleKeyMap<usize, usize>,
     /// Expected type passed from `expression` to calls or literals, consumed before
     /// reading nested subexpressions (`regions`).
     expected: Option<ValueType>,
@@ -583,8 +583,7 @@ pub(crate) struct Program<'t> {
     /// Unique realizing machine symbol for each boundary requirement with one
     /// unambiguous fused Build-selected provider across this compilation's
     /// provider selections (`None` marks ambiguity or independent composition).
-    pub(crate) selected_boundary_providers:
-        std::collections::BTreeMap<(u32, u32), Option<SymbolHandle>>,
+    pub(crate) selected_boundary_providers: arena::HandleKeyMap<(u32, u32), Option<SymbolHandle>>,
     pub witness_boundary_requirement: Option<(MachineId, SymbolHandle)>,
     /// `Some` when collecting all read refusals across a compilation
     /// (`elaborate_source_for`); `None` stops at the first refusal.

@@ -223,7 +223,7 @@ impl Program<'_> {
         })?;
         let table = &self.typed.type_reference_table;
         let references = self.shared.width_parameter_types.get_or_init(|| {
-            let mut references = crate::WidthParameterTypes::new();
+            let mut references = crate::WidthParameterTypes::default();
             for (reference, node) in table.type_reference_rows() {
                 if let TypeReferenceNode::Generic {
                     base_symbol,

@@ -6,8 +6,8 @@ use crate::body::{Regions, ValueType};
 use crate::source_state::SourceNode;
 use crate::source_state::expression::ExpressionHandle;
 use crate::source_state::package_openings::PackageOpeningHandle;
+use arena::HandleKeyMap;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
-use std::collections::HashMap;
 use symbols::SymbolHandle;
 use terminal_check_tables::Checked;
 
@@ -18,7 +18,7 @@ pub(crate) struct FieldOpening {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct FieldOpenings(HashMap<(MachineId, ExpressionHandle), FieldOpening>);
+pub(crate) struct FieldOpenings(HandleKeyMap<(MachineId, ExpressionHandle), FieldOpening>);
 
 impl FieldOpenings {
     pub(crate) fn is_empty(&self) -> bool {

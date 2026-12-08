@@ -47,7 +47,7 @@ impl Program<'_> {
         // closed application header, keyed by its own applied symbol) when the
         // primary form has no schema for it.
         if !self.rigid && !self.boundaries.rows.is_empty() {
-            let reviewed: std::collections::HashSet<_> = signatures
+            let reviewed: std::collections::HashSet<_, arena::BuildIndexHasher> = signatures
                 .iter()
                 .map(|&(declaration, _, _)| declaration)
                 .collect();

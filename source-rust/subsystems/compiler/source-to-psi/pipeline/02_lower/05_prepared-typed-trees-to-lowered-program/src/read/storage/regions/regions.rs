@@ -236,7 +236,7 @@ impl Program<'_> {
         matches: impl Fn(Region) -> bool,
     ) -> bool {
         let mut pending = vec![region];
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
         while let Some(region) = pending.pop() {
             match self.resolved(region) {
                 Region::Variable(variable) => {

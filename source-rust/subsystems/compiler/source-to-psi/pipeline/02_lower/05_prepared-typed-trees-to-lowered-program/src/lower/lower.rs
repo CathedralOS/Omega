@@ -645,7 +645,7 @@ impl<'a> Lowering<'a> {
             point: None,
             slots: vec![None; slot_types.len()],
             erased_applications: Vec::new(),
-            place_value_indices: std::collections::HashMap::new(),
+            place_value_indices: Default::default(),
             selected: Vec::new(),
             observed: Vec::new(),
             statement_temporaries: Vec::new(),
@@ -1036,7 +1036,7 @@ struct Lowering<'a> {
     slots: Vec<Option<Bound>>,
     erased_applications: Vec<semantic_vocabulary::ScalarTerm>,
     /// Original erased value-index terms per root for checking reassignments.
-    place_value_indices: std::collections::HashMap<
+    place_value_indices: arena::HandleKeyMap<
         (PlaceId, semantic_vocabulary::StructuralFieldId),
         semantic_vocabulary::ScalarTerm,
     >,
