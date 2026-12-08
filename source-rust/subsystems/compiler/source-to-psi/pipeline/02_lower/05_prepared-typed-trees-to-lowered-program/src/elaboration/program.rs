@@ -1151,8 +1151,14 @@ pub(super) fn lower_program_with_parallel<'source>(
         },
     };
     if declarations.is_none() {
-        references::results::publish(&mut prepared.program, &[], parallel)?;
-        finish_storage(diagnostic, &mut prepared.program, &mut Vec::new(), parallel)?;
+        let carried = references::results::publish(&mut prepared.program, &[], parallel)?;
+        finish_storage(
+            diagnostic,
+            &mut prepared.program,
+            &mut Vec::new(),
+            carried,
+            parallel,
+        )?;
     }
     Ok(prepared)
 }

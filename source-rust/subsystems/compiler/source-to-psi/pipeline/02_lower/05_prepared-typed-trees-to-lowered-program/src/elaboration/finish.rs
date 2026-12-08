@@ -394,8 +394,9 @@ pub(super) fn finish_reading_into<'source>(
         selected_providers.as_ref(),
         &mut elaboration,
         |elaboration| {
-            references::results::publish(elaboration, &program.selections, parallel_machines)
-                .map_err(|refusal| {
+            let carried =
+                references::results::publish(elaboration, &program.selections, parallel_machines)
+                    .map_err(|refusal| {
                     let span = refusal.source_span.or_else(|| {
                         program
                             .machine_context(refusal.site.in_machine()?.0)
@@ -404,17 +405,19 @@ pub(super) fn finish_reading_into<'source>(
                     });
                     refusal.with_source_span(span)
                 })?;
-            finish_storage(diagnostic, elaboration, further, parallel_machines).map_err(|refusal| {
-                let refusal =
-                    references::results::moved_use_behind(elaboration, &refusal).unwrap_or(refusal);
-                let span = refusal.source_span.or_else(|| {
-                    program
-                        .machine_context(refusal.site.in_machine()?.0)
-                        .map(|row| &row.names)
-                        .and_then(|names| names.declared)
-                });
-                refusal.with_source_span(span)
-            })
+            finish_storage(diagnostic, elaboration, further, carried, parallel_machines).map_err(
+                |refusal| {
+                    let refusal = references::results::moved_use_behind(elaboration, &refusal)
+                        .unwrap_or(refusal);
+                    let span = refusal.source_span.or_else(|| {
+                        program
+                            .machine_context(refusal.site.in_machine()?.0)
+                            .map(|row| &row.names)
+                            .and_then(|names| names.declared)
+                    });
+                    refusal.with_source_span(span)
+                },
+            )
         },
     )?;
     elaboration.generic_storage = program.generic_storage_bindings(diagnostic)?;

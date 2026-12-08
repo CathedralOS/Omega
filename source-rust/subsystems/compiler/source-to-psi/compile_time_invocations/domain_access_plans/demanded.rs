@@ -1,0 +1,1475 @@
+//! Demand-scoped discovery of policy-governed domains whose `AccessPolicy::plan`
+//! is actually needed by reachable operations (`as +D`, `is D`, governed field
+//! / element / borrow / atomic / match / write / zero-init access, `LayoutStorage`
+//! views, `ProofFact::Membership`, or scalar domain usage).
+//!
+//! Signature-only mentions of record domains and unreferenced default provider
+//! bodies never trigger compile-time `AccessPolicy::plan` evaluation.
+
+use arena::Handle;
+use language_core::core_vocabulary::CoreVocabulary;
+use language_core::sealed_intrinsics::SealedIntrinsic;
+use symbols::SymbolHandle;
+
+use super::policy_roots;
+use crate::compile_time_invocations::FixedLayoutTargetScope;
+use crate::source_state::TypedTrees;
+use crate::source_state::domain::{AccessPlanJudgment, DomainDefinition, ProofFact};
+use crate::source_state::expression::{
+    ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern, MemberSelection,
+    TableDestructurePattern, TableMatchExpression,
+};
+use crate::source_state::references::ComputationDependencyRows;
+use crate::source_state::signature::StateParameter;
+use crate::source_state::statement::{StatementNode, TableLocalData};
+use crate::source_state::static_applications::{
+    StaticMachineApplicationHandle, StaticMachineBindingValue,
+};
+use crate::source_state::types::{TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
+
+pub(super) struct CandidateDomain {
+    pub handle: Handle<DomainDefinition>,
+    is_scalar: bool,
+    demanded: bool,
+}
+
+fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+fn type_key(ty: TypeReferenceHandle) -> (u32, u32) {
+    (ty.arena_index(), ty.generation())
+}
+
+fn expr_key(expr: ExpressionHandle) -> (u32, u32) {
+    (expr.arena_index(), expr.generation())
+}
+
+fn unwrap_constrained(program: &TypedTrees, mut ty: TypeReferenceHandle) -> TypeReferenceHandle {
+    while ty.is_valid() {
+        match program.type_reference_table.type_reference(ty) {
+            TypeReferenceNode::Constrained { base_type, .. } => ty = *base_type,
+            _ => break,
+        }
+    }
+    ty
+}
+
+fn is_scalar_domain(
+    program: &TypedTrees,
+    type_aliases: &[(SymbolHandle, TypeReferenceHandle)],
+    target_type: TypeReferenceHandle,
+) -> bool {
+    let mut visited = Vec::new();
+    let mut pending = vec![target_type];
+    while let Some(ty) = pending.pop() {
+        if !ty.is_valid() {
+            continue;
+        }
+        let k = type_key(ty);
+        if visited.binary_search(&k).is_ok() {
+            continue;
+        }
+        visited.insert(visited.partition_point(|x| *x < k), k);
+
+        for alias_app in program.type_reference_table.type_alias_applications(ty) {
+            if let Ok(pos) = type_aliases
+                .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| symbol_key(*s))
+            {
+                pending.push(type_aliases[pos].1);
+            }
+        }
+        match program.type_reference_table.type_reference(ty) {
+            TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
+            TypeReferenceNode::Named { symbol, .. } => {
+                if symbol.is_valid() && program.symbols.builtin_type_atom(*symbol).is_some() {
+                    return true;
+                }
+                if let Ok(pos) =
+                    type_aliases.binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                {
+                    pending.push(type_aliases[pos].1);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_layout_storage_type(program: &TypedTrees, base_type: TypeReferenceHandle) -> bool {
+    let unwrapped = unwrap_constrained(program, base_type);
+    if !unwrapped.is_valid() {
+        return false;
+    }
+    if program.layout_storage_arguments(unwrapped).is_some() {
+        return true;
+    }
+    match program.type_reference_table.type_reference(unwrapped) {
+        TypeReferenceNode::Named { symbol, .. }
+        | TypeReferenceNode::Generic {
+            base_symbol: symbol,
+            ..
+        } => {
+            symbol.is_valid()
+                && program.symbols.symbols().nodes().is_valid(*symbol)
+                && (program.core_layout_declaration(*symbol, SealedIntrinsic::LayoutStorageData)
+                    || program.symbols.name(*symbol) == "LayoutStorage")
+        }
+        _ => false,
+    }
+}
+
+fn is_access_vocabulary_call(program: &TypedTrees, target: SymbolHandle) -> bool {
+    if !target.is_valid() || !program.symbols.symbols().nodes().is_valid(target) {
+        return false;
+    }
+    matches!(
+        program.core_vocabulary(target),
+        Some(
+            CoreVocabulary::AccessCustody
+                | CoreVocabulary::Extent
+                | CoreVocabulary::ExtentDomain(_)
+                | CoreVocabulary::Run
+        )
+    ) || program
+        .symbols
+        .sealed_intrinsic(target)
+        .is_some_and(|intrinsic| {
+            matches!(
+                intrinsic,
+                SealedIntrinsic::OwnedActivation(_)
+                    | SealedIntrinsic::EmptyRunRelease
+                    | SealedIntrinsic::CompilerPrimitive(_)
+            )
+        })
+}
+
+fn is_access_vocabulary_call_or_template(program: &TypedTrees, target: SymbolHandle) -> bool {
+    if is_access_vocabulary_call(program, target) {
+        return true;
+    }
+    program
+        .machine_instantiation(target)
+        .ok()
+        .flatten()
+        .is_some_and(|inst| is_access_vocabulary_call(program, inst.template()))
+}
+
+struct DomainDemandCollector<'a> {
+    program: &'a TypedTrees,
+    candidates: Vec<CandidateDomain>,
+    /// Sorted by `symbol_key(symbol)` -> index in `candidates`.
+    candidate_index: Vec<(SymbolHandle, usize)>,
+    /// Sorted by `symbol_key(symbol)` -> `target_type`.
+    type_aliases: Vec<(SymbolHandle, TypeReferenceHandle)>,
+    pending_roots: Vec<SymbolHandle>,
+}
+
+impl<'a> DomainDemandCollector<'a> {
+    fn new(program: &'a TypedTrees) -> Self {
+        let mut type_aliases = program
+            .type_aliases()
+            .iter()
+            .map(|alias| (alias.symbol, alias.expansion))
+            .collect::<Vec<_>>();
+        type_aliases.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
+
+        let mut candidates = Vec::new();
+        let mut candidate_index = Vec::new();
+        for (handle, domain) in program.domain_definitions.iter() {
+            let needs_eval = domain
+                .access_policy
+                .as_ref()
+                .is_some_and(|policy| policy.plan == AccessPlanJudgment::Unevaluated)
+                && !program.symbols.is_build_prelude_symbol(domain.symbol)
+                && program.deferred_refusal(domain.symbol).is_none();
+            if needs_eval {
+                let idx = candidates.len();
+                let is_scalar = is_scalar_domain(program, &type_aliases, domain.target_type);
+                candidates.push(CandidateDomain {
+                    handle,
+                    is_scalar,
+                    demanded: false,
+                });
+                candidate_index.push((domain.symbol, idx));
+            }
+        }
+        candidate_index.sort_unstable_by_key(|(sym, _)| symbol_key(*sym));
+        Self {
+            program,
+            candidates,
+            candidate_index,
+            type_aliases,
+            pending_roots: Vec::new(),
+        }
+    }
+
+    fn demand_domain(&mut self, symbol: SymbolHandle) {
+        if !symbol.is_valid() {
+            return;
+        }
+        let Ok(pos) = self
+            .candidate_index
+            .binary_search_by_key(&symbol_key(symbol), |(sym, _)| symbol_key(*sym))
+        else {
+            return;
+        };
+        let idx = self.candidate_index[pos].1;
+        if !self.candidates[idx].demanded {
+            self.candidates[idx].demanded = true;
+            let domain = self
+                .program
+                .domain_definitions
+                .get(self.candidates[idx].handle);
+            self.pending_roots.push(domain.symbol);
+            if let Some(policy) = &domain.access_policy {
+                self.pending_roots
+                    .extend(policy_roots(self.program, &policy.selection));
+            }
+        }
+    }
+
+    fn demand_proof_facts(&mut self, facts: arena::HandleSpan<ProofFact>) {
+        for fact in self.program.proof_facts.span_or_empty(facts) {
+            if let ProofFact::Membership(membership) = fact {
+                self.demand_domain(membership.domain_symbol);
+            }
+        }
+    }
+
+    /// Collect candidate domains constraining `ty`, unwrapping `Reference`,
+    /// `Constrained`, and type aliases. When `only_scalar_or_layout_storage` is
+    /// true, record domains in plain parameter/return/field signatures are
+    /// skipped (since whole-value record passing does not require an
+    /// evaluated access plan), while scalar domains and `LayoutStorage<T, L> in D`
+    /// still trigger evaluation.
+    fn scan_type_domains(
+        &mut self,
+        root_ty: TypeReferenceHandle,
+        only_scalar_or_layout_storage: bool,
+        unwrap_reference: bool,
+    ) {
+        let mut visited = Vec::new();
+        let mut pending = vec![root_ty];
+        while let Some(ty) = pending.pop() {
+            if !ty.is_valid() {
+                continue;
+            }
+            let k = type_key(ty);
+            if visited.binary_search(&k).is_ok() {
+                continue;
+            }
+            visited.insert(visited.partition_point(|x| *x < k), k);
+
+            for alias_app in self
+                .program
+                .type_reference_table
+                .type_alias_applications(ty)
+            {
+                if let Ok(pos) = self
+                    .type_aliases
+                    .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
+                        symbol_key(*s)
+                    })
+                {
+                    pending.push(self.type_aliases[pos].1);
+                }
+            }
+
+            match self.program.type_reference_table.type_reference(ty) {
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    let layout_storage = is_layout_storage_type(self.program, *base_type);
+                    for constraint in self.program.type_reference_table.constraints(*constraints) {
+                        if let TypeConstraintNode::Domain(domain) = constraint {
+                            if !only_scalar_or_layout_storage || layout_storage {
+                                self.demand_domain(domain.symbol);
+                            } else if let Ok(pos) = self
+                                .candidate_index
+                                .binary_search_by_key(&symbol_key(domain.symbol), |(sym, _)| {
+                                    symbol_key(*sym)
+                                })
+                                && self.candidates[self.candidate_index[pos].1].is_scalar
+                            {
+                                self.demand_domain(domain.symbol);
+                            }
+                        }
+                    }
+                    pending.push(*base_type);
+                }
+                TypeReferenceNode::Reference { referee, .. } => {
+                    if unwrap_reference {
+                        pending.push(*referee);
+                    }
+                }
+                TypeReferenceNode::Named { symbol, .. } => {
+                    if !only_scalar_or_layout_storage {
+                        self.demand_domain(*symbol);
+                    }
+                    if let Ok(pos) = self
+                        .type_aliases
+                        .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                    {
+                        pending.push(self.type_aliases[pos].1);
+                    }
+                }
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    arguments,
+                    ..
+                } => {
+                    if !only_scalar_or_layout_storage {
+                        self.demand_domain(*base_symbol);
+                        for arg in self
+                            .program
+                            .type_reference_table
+                            .type_reference_handles(*arguments)
+                        {
+                            pending.push(*arg);
+                        }
+                    } else if base_symbol.is_valid()
+                        && self
+                            .program
+                            .symbols
+                            .symbols()
+                            .nodes()
+                            .is_valid(*base_symbol)
+                        && matches!(
+                            self.program.core_vocabulary(*base_symbol),
+                            Some(
+                                CoreVocabulary::Run
+                                    | CoreVocabulary::Extent
+                                    | CoreVocabulary::ExtentDomain(_)
+                                    | CoreVocabulary::AccessCustody
+                            )
+                        )
+                    {
+                        for arg in self
+                            .program
+                            .type_reference_table
+                            .type_reference_handles(*arguments)
+                        {
+                            self.scan_type_domains(*arg, false, unwrap_reference);
+                        }
+                    }
+                }
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type }
+                    if !only_scalar_or_layout_storage =>
+                {
+                    pending.push(*element_type);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Walks static type bindings attached to a `Run` / access-vocabulary call
+    /// (both `authored_machine_application` and any `machine_instantiation`
+    /// receipt) so placement index `P` domains such as
+    /// `Run::initialize_zeroed::<MyRecord in ZeroedAccess, MyRecord>` are demanded.
+    fn scan_call_static_bindings(
+        &mut self,
+        target_symbol: SymbolHandle,
+        authored_application: StaticMachineApplicationHandle,
+    ) {
+        if authored_application.is_valid()
+            && self
+                .program
+                .expression_table
+                .static_machine_application_is_valid(authored_application)
+        {
+            for binding in self
+                .program
+                .expression_table
+                .static_machine_application_bindings(authored_application)
+            {
+                if let StaticMachineBindingValue::Type(tr) = binding.value {
+                    self.scan_type_domains(tr, false, true);
+                }
+            }
+        }
+        if target_symbol.is_valid()
+            && let Ok(Some(inst)) = self.program.machine_instantiation(target_symbol)
+            && inst.binding_application().is_valid()
+            && self
+                .program
+                .expression_table
+                .static_machine_application_is_valid(inst.binding_application())
+        {
+            for binding in self
+                .program
+                .expression_table
+                .static_machine_application_bindings(inst.binding_application())
+            {
+                if let StaticMachineBindingValue::Type(tr) = binding.value {
+                    self.scan_type_domains(tr, false, true);
+                }
+            }
+        }
+    }
+
+    /// Recursively demands policy-governed domains across `root_ty` and any
+    /// nested `DataDefinition` / `FixedArray` / `Slice` fields checked by
+    /// `Psi 05`'s `zero_needs_field_construction`.
+    fn scan_zeroed_type_domains(&mut self, root_ty: TypeReferenceHandle) {
+        let mut visited_types = Vec::new();
+        let mut visited_data = Vec::new();
+        let mut pending = vec![root_ty];
+        while let Some(ty) = pending.pop() {
+            if !ty.is_valid() {
+                continue;
+            }
+            let k = type_key(ty);
+            if visited_types.binary_search(&k).is_ok() {
+                continue;
+            }
+            visited_types.insert(visited_types.partition_point(|x| *x < k), k);
+            self.scan_type_domains(ty, false, true);
+            for alias_app in self
+                .program
+                .type_reference_table
+                .type_alias_applications(ty)
+            {
+                if let Ok(pos) = self
+                    .type_aliases
+                    .binary_search_by_key(&symbol_key(alias_app.declaration), |(s, _)| {
+                        symbol_key(*s)
+                    })
+                {
+                    pending.push(self.type_aliases[pos].1);
+                }
+            }
+            match self.program.type_reference_table.type_reference(ty) {
+                TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
+                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => pending.push(*element_type),
+                TypeReferenceNode::Named { symbol, .. }
+                | TypeReferenceNode::Generic {
+                    base_symbol: symbol,
+                    ..
+                } => {
+                    if let Ok(pos) = self
+                        .type_aliases
+                        .binary_search_by_key(&symbol_key(*symbol), |(s, _)| symbol_key(*s))
+                    {
+                        pending.push(self.type_aliases[pos].1);
+                    }
+                    if let Some(data) = self.program.data_definition_by_symbol(*symbol) {
+                        let dk = symbol_key(data.symbol);
+                        if visited_data.binary_search(&dk).is_err() {
+                            visited_data.insert(visited_data.partition_point(|x| *x < dk), dk);
+                            for member in self.program.data_members(data).iter() {
+                                match member {
+                                    crate::source_state::data::DataMember::Field(field) => {
+                                        pending.push(field.type_reference);
+                                    }
+                                    crate::source_state::data::DataMember::Variant(variant) => {
+                                        for field in
+                                            self.program.data_payload_fields(variant).iter()
+                                        {
+                                            pending.push(field.type_reference);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn scan_expr_type_domains(
+        &mut self,
+        expr: ExpressionHandle,
+        locals: &[(SymbolHandle, TypeReferenceHandle)],
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        depth: usize,
+    ) {
+        if !expr.is_valid() || depth > 16 {
+            return;
+        }
+        let constructed = self
+            .program
+            .expression_table
+            .constructed_value_type_reference(expr);
+        if constructed.is_valid() {
+            self.scan_type_domains(constructed, false, true);
+        }
+        let required = self
+            .program
+            .expression_table
+            .construction_required_type_reference(expr);
+        if required.is_valid() {
+            self.scan_type_domains(required, false, true);
+        }
+        match self.program.expression_table.expression(expr) {
+            ExpressionNode::Name(path) => {
+                if path.symbol.is_valid() {
+                    for &(sym, ty) in locals {
+                        if sym == path.symbol {
+                            self.scan_type_domains(ty, false, true);
+                        }
+                    }
+                    for param in params.into_iter().flat_map(|rows| rows.iter()) {
+                        if param.symbol == path.symbol {
+                            self.scan_type_domains(param.type_reference, false, true);
+                        }
+                    }
+                    if let Some(c) = self.program.const_declaration_by_symbol(path.symbol) {
+                        self.scan_type_domains(c.declared_type, false, true);
+                    }
+                }
+            }
+            ExpressionNode::Cast(cast) => {
+                self.demand_domain(cast.semantic_domain_symbol);
+                self.scan_type_domains(cast.target_type, false, true);
+                self.scan_type_domains(cast.result_type, false, true);
+            }
+            ExpressionNode::Member(member) => {
+                self.scan_expr_type_domains(member.receiver, locals, params, depth + 1);
+                if let MemberSelection::Field(field_sym) = member.selection
+                    && field_sym.is_valid()
+                    && self.program.symbols.symbols().nodes().is_valid(field_sym)
+                {
+                    let parent = self.program.symbols.get(field_sym).parent;
+                    if let Some(data) = self.program.data_definition_by_symbol(parent)
+                        && let Some(field) = self.program.data_field(data, field_sym)
+                    {
+                        self.scan_type_domains(field.type_reference, false, true);
+                    }
+                }
+            }
+            ExpressionNode::Indexed(indexed) => {
+                self.scan_expr_type_domains(indexed.collection, locals, params, depth + 1);
+            }
+            ExpressionNode::Borrow(borrow) => {
+                self.scan_expr_type_domains(borrow.target, locals, params, depth + 1);
+            }
+            ExpressionNode::Call(call) => {
+                if self
+                    .program
+                    .access_borrow_factory(call.target_symbol)
+                    .is_some()
+                    || is_access_vocabulary_call_or_template(self.program, call.target_symbol)
+                {
+                    self.scan_call_static_bindings(
+                        call.target_symbol,
+                        call.authored_machine_application,
+                    );
+                }
+                if call.requirement_application.is_valid() {
+                    self.scan_type_domains(call.requirement_application, false, true);
+                }
+                if call.target_symbol.is_valid() {
+                    if let Some(machine) = self.program.machine_by_symbol(call.target_symbol) {
+                        for state in self.program.machine_states(machine) {
+                            self.scan_type_domains(state.return_type, false, true);
+                        }
+                    } else if let Some((_, sig)) =
+                        self.program.trait_machine_signature(call.target_symbol)
+                    {
+                        self.scan_type_domains(sig.return_type, false, true);
+                    }
+                }
+            }
+            ExpressionNode::StructLiteral(lit) => {
+                self.scan_type_domains(lit.application_type, false, true);
+            }
+            ExpressionNode::ZeroValue(tr) => {
+                self.scan_zeroed_type_domains(*tr);
+            }
+            ExpressionNode::Block(block) => {
+                self.scan_expr_type_domains(block.tail, locals, params, depth + 1);
+            }
+            _ => {}
+        }
+    }
+
+    fn scan_expression(
+        &mut self,
+        expr: ExpressionHandle,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        seen_exprs: &mut Vec<(u32, u32)>,
+    ) {
+        if !expr.is_valid() {
+            return;
+        }
+        let ek = expr_key(expr);
+        if seen_exprs.binary_search(&ek).is_ok() {
+            return;
+        }
+        seen_exprs.insert(seen_exprs.partition_point(|x| *x < ek), ek);
+
+        if let Some(resolved_cast) = self.program.expression_table.resolved_domain_cast(expr) {
+            for entry in &resolved_cast.added_domains {
+                self.demand_domain(entry.symbol);
+            }
+            for entry in &resolved_cast.removed_domains {
+                self.demand_domain(entry.symbol);
+            }
+        }
+        for test in self.program.expression_table.executable_domain_tests(expr) {
+            self.demand_domain(test.domain);
+        }
+
+        let constructed = self
+            .program
+            .expression_table
+            .constructed_value_type_reference(expr);
+        if constructed.is_valid() {
+            self.scan_type_domains(constructed, true, false);
+        }
+        let required = self
+            .program
+            .expression_table
+            .construction_required_type_reference(expr);
+        if required.is_valid() {
+            self.scan_type_domains(required, true, false);
+        }
+
+        let authored = self.program.expression_table.materialization_source(expr);
+        if authored.is_valid() {
+            self.scan_expression(authored, locals, params, seen_exprs);
+        }
+
+        match self.program.expression_table.expression(expr) {
+            ExpressionNode::Block(block) => {
+                for stmt in self.program.statement_table.statements(block.statements) {
+                    self.scan_statement(stmt, locals, params, seen_exprs);
+                }
+                self.scan_expression(block.tail, locals, params, seen_exprs);
+            }
+            ExpressionNode::Match(match_expr) => {
+                self.scan_match_expression(match_expr, locals, params, seen_exprs);
+            }
+            ExpressionNode::SavedSubject(saved) => {
+                let capture = self.program.expression_table.value_capture(saved.capture);
+                self.scan_expression(capture.subject, locals, params, seen_exprs);
+                self.scan_expression(saved.pattern_head, locals, params, seen_exprs);
+            }
+            ExpressionNode::ArrayLiteral(elements) => {
+                for &el in self.program.expression_table.expression_handles(*elements) {
+                    self.scan_expression(el, locals, params, seen_exprs);
+                }
+            }
+            ExpressionNode::Atomic(atomic) => {
+                for input in atomic.inputs() {
+                    self.scan_expr_type_domains(input, locals, params, 0);
+                    self.scan_expression(input, locals, params, seen_exprs);
+                }
+                self.scan_expr_type_domains(atomic.result, locals, params, 0);
+                self.scan_expression(atomic.result, locals, params, seen_exprs);
+            }
+            ExpressionNode::Binary(binary) => {
+                self.scan_expr_type_domains(binary.left, locals, params, 0);
+                self.scan_expr_type_domains(binary.right, locals, params, 0);
+                self.scan_expression(binary.left, locals, params, seen_exprs);
+                self.scan_expression(binary.right, locals, params, seen_exprs);
+            }
+            ExpressionNode::Unary(unary) => {
+                self.scan_expr_type_domains(unary.operand, locals, params, 0);
+                self.scan_expression(unary.operand, locals, params, seen_exprs);
+            }
+            ExpressionNode::Cast(cast) => {
+                self.demand_domain(cast.semantic_domain_symbol);
+                self.scan_type_domains(cast.target_type, false, true);
+                self.scan_type_domains(cast.result_type, false, true);
+                self.scan_expression(cast.value, locals, params, seen_exprs);
+            }
+            ExpressionNode::Call(call) => {
+                if self
+                    .program
+                    .access_borrow_factory(call.target_symbol)
+                    .is_some()
+                    || is_access_vocabulary_call_or_template(self.program, call.target_symbol)
+                {
+                    if call.requirement_application.is_valid() {
+                        self.scan_type_domains(call.requirement_application, false, true);
+                    }
+                    self.scan_call_static_bindings(
+                        call.target_symbol,
+                        call.authored_machine_application,
+                    );
+                    self.scan_expr_type_domains(call.receiver, locals, params, 0);
+                    for &arg in self
+                        .program
+                        .expression_table
+                        .expression_handles(call.arguments)
+                    {
+                        self.scan_expr_type_domains(arg, locals, params, 0);
+                    }
+                }
+                self.scan_expression(call.receiver, locals, params, seen_exprs);
+                for &arg in self
+                    .program
+                    .expression_table
+                    .expression_handles(call.arguments)
+                {
+                    self.scan_expression(arg, locals, params, seen_exprs);
+                }
+            }
+            ExpressionNode::Indexed(indexed) => {
+                self.scan_expr_type_domains(indexed.collection, locals, params, 0);
+                self.scan_expression(indexed.collection, locals, params, seen_exprs);
+                self.scan_expression(indexed.index, locals, params, seen_exprs);
+            }
+            ExpressionNode::Member(member) => {
+                self.scan_expr_type_domains(member.receiver, locals, params, 0);
+                self.scan_expression(member.receiver, locals, params, seen_exprs);
+            }
+            ExpressionNode::Borrow(borrow) => {
+                self.scan_expr_type_domains(borrow.target, locals, params, 0);
+                self.scan_expression(borrow.target, locals, params, seen_exprs);
+            }
+            ExpressionNode::Range(range) => {
+                self.scan_expression(range.start, locals, params, seen_exprs);
+                self.scan_expression(range.end, locals, params, seen_exprs);
+            }
+            ExpressionNode::StructLiteral(lit) => {
+                if constructed.is_valid() {
+                    self.scan_type_domains(constructed, false, true);
+                }
+                if required.is_valid() {
+                    self.scan_type_domains(required, false, true);
+                }
+                self.scan_type_domains(lit.application_type, false, true);
+                if let Some(package) = &lit.package {
+                    for &witness in &package.witnesses {
+                        self.scan_type_domains(witness, false, true);
+                    }
+                }
+                for field in self.program.expression_table.struct_fields(lit.fields) {
+                    self.scan_expression(field.value, locals, params, seen_exprs);
+                }
+            }
+            ExpressionNode::ZeroValue(tr) => {
+                self.scan_zeroed_type_domains(*tr);
+            }
+            ExpressionNode::TypeExpression(tr) => {
+                self.scan_type_domains(*tr, true, false);
+            }
+            _ => {}
+        }
+    }
+
+    fn scan_destructure_pattern(
+        &mut self,
+        destructure: &TableDestructurePattern,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        seen_exprs: &mut Vec<(u32, u32)>,
+    ) {
+        let fields = self
+            .program
+            .expression_table
+            .match_fields(destructure.fields);
+        let opens_value = !fields.is_empty()
+            || destructure.head.is_valid()
+            || destructure.guard.is_valid()
+            || destructure.condition.is_valid();
+        if opens_value && destructure.application_type.is_valid() {
+            self.scan_type_domains(destructure.application_type, false, true);
+        }
+        self.scan_expression(destructure.head, locals, params, seen_exprs);
+        self.scan_expression(destructure.guard, locals, params, seen_exprs);
+        self.scan_expression(destructure.condition, locals, params, seen_exprs);
+        for field in fields {
+            if let MatchFieldAction::Equal(expr) = field.action {
+                self.scan_expr_type_domains(expr, locals, params, 0);
+                self.scan_expression(expr, locals, params, seen_exprs);
+            }
+        }
+    }
+
+    fn scan_match_expression(
+        &mut self,
+        match_expr: &TableMatchExpression,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        seen_exprs: &mut Vec<(u32, u32)>,
+    ) {
+        for subject in self
+            .program
+            .expression_table
+            .match_subject_values(*match_expr)
+        {
+            self.scan_expr_type_domains(subject, locals, params, 0);
+            self.scan_expression(subject, locals, params, seen_exprs);
+        }
+        for arm in self.program.expression_table.match_arms(match_expr.arms) {
+            for &pattern in self.program.expression_table.match_patterns(arm.patterns) {
+                match pattern {
+                    MatchPattern::Value(expr) => {
+                        self.scan_expr_type_domains(expr, locals, params, 0);
+                        self.scan_expression(expr, locals, params, seen_exprs);
+                    }
+                    MatchPattern::Destructure(destructure) => {
+                        self.scan_destructure_pattern(&destructure, locals, params, seen_exprs);
+                    }
+                    MatchPattern::Wildcard => {}
+                }
+            }
+            self.scan_expression(arm.guard, locals, params, seen_exprs);
+            self.scan_expression(arm.value, locals, params, seen_exprs);
+        }
+    }
+
+    fn scan_statement(
+        &mut self,
+        stmt: &StatementNode,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        seen_exprs: &mut Vec<(u32, u32)>,
+    ) {
+        match stmt {
+            StatementNode::LocalData(local) => {
+                self.scan_local_data(local, locals, params, seen_exprs);
+            }
+            StatementNode::Assignment(assign) => {
+                self.scan_expr_type_domains(assign.target, locals, params, 0);
+                self.scan_expression(assign.target, locals, params, seen_exprs);
+                self.scan_expression(assign.value, locals, params, seen_exprs);
+            }
+            StatementNode::Call(call) => {
+                if self
+                    .program
+                    .access_borrow_factory(call.target_symbol)
+                    .is_some()
+                    || is_access_vocabulary_call_or_template(self.program, call.target_symbol)
+                {
+                    self.scan_call_static_bindings(
+                        call.target_symbol,
+                        call.authored_machine_application,
+                    );
+                    for &arg in self
+                        .program
+                        .expression_table
+                        .expression_handles(call.arguments)
+                    {
+                        self.scan_expr_type_domains(arg, locals, params, 0);
+                    }
+                }
+                for &arg in self
+                    .program
+                    .expression_table
+                    .expression_handles(call.arguments)
+                {
+                    self.scan_expression(arg, locals, params, seen_exprs);
+                }
+            }
+            StatementNode::Transition(transition) => {
+                if let crate::source_state::statement::TransitionGuardNode::When(guard) =
+                    transition.guard
+                {
+                    self.scan_expression(guard, locals, params, seen_exprs);
+                }
+                for pattern in self
+                    .program
+                    .statement_table
+                    .transition_patterns(transition.patterns)
+                {
+                    self.scan_expr_type_domains(pattern.subject, locals, params, 0);
+                    self.scan_expression(pattern.subject, locals, params, seen_exprs);
+                    self.scan_destructure_pattern(&pattern.pattern, locals, params, seen_exprs);
+                }
+                for target in transition.targets() {
+                    match self.program.statement_table.transition_target(target) {
+                        crate::source_state::statement::TransitionTargetNode::Value(expr) => {
+                            self.scan_expression(*expr, locals, params, seen_exprs);
+                        }
+                        crate::source_state::statement::TransitionTargetNode::Named {
+                            arguments,
+                            ..
+                        } => {
+                            for &arg in self.program.expression_table.expression_handles(*arguments)
+                            {
+                                self.scan_expression(arg, locals, params, seen_exprs);
+                            }
+                        }
+                        crate::source_state::statement::TransitionTargetNode::Terminal => {}
+                    }
+                }
+            }
+            StatementNode::AssemblyFact(fact) => {
+                self.demand_proof_facts(arena::HandleSpan::from_parts(fact.fact, 1));
+            }
+            StatementNode::Expression(expr) => {
+                self.scan_expression(*expr, locals, params, seen_exprs);
+            }
+            StatementNode::Evaluate { expression, .. } => {
+                self.scan_expression(*expression, locals, params, seen_exprs);
+            }
+            _ => {}
+        }
+    }
+
+    fn scan_local_data(
+        &mut self,
+        local: &TableLocalData,
+        locals: &mut Vec<(SymbolHandle, TypeReferenceHandle)>,
+        params: Option<arena::RootRows<'_, StateParameter>>,
+        seen_exprs: &mut Vec<(u32, u32)>,
+    ) {
+        if local.symbol.is_valid() && local.type_reference.is_valid() {
+            locals.push((local.symbol, local.type_reference));
+        }
+        if local.type_reference.is_valid() {
+            if !local.initial_value.is_valid() {
+                self.scan_zeroed_type_domains(local.type_reference);
+            } else {
+                let needs_plan = local.is_mutable || !local.pattern_fields.is_empty();
+                self.scan_type_domains(local.type_reference, !needs_plan, false);
+            }
+        }
+        if local.initial_value.is_valid() {
+            if !local.pattern_fields.is_empty() {
+                self.scan_expr_type_domains(local.initial_value, locals, params, 0);
+            }
+            self.scan_expression(local.initial_value, locals, params, seen_exprs);
+        }
+    }
+
+    fn scan_declaration(&mut self, decl: SymbolHandle) {
+        if let Some(machine) = self
+            .program
+            .machine_by_symbol(decl)
+            .or_else(|| self.program.machine_holding_state(decl))
+        {
+            for contract in self
+                .program
+                .tables
+                .signature_contracts
+                .span_or_empty(machine.contracts)
+            {
+                self.demand_proof_facts(contract.facts);
+            }
+            let mut locals = Vec::new();
+            let mut seen_exprs = Vec::new();
+            for state in self.program.machine_states(machine) {
+                let params = self.program.state_parameters(state);
+                for param in params.iter() {
+                    self.scan_type_domains(param.type_reference, true, false);
+                }
+                self.scan_type_domains(state.return_type, true, false);
+                for contract in self
+                    .program
+                    .tables
+                    .signature_contracts
+                    .span_or_empty(state.contracts)
+                {
+                    self.demand_proof_facts(contract.facts);
+                }
+                for stmt in self
+                    .program
+                    .statement_table
+                    .statements(state.statement_nodes)
+                {
+                    self.scan_statement(stmt, &mut locals, Some(params), &mut seen_exprs);
+                }
+            }
+            return;
+        }
+        if let Some(constant) = self.program.const_declaration_by_symbol(decl) {
+            self.scan_type_domains(constant.declared_type, true, false);
+            let mut locals = Vec::new();
+            let mut seen_exprs = Vec::new();
+            for expr in [
+                constant.authored_initializer,
+                constant.materialized_initializer,
+                constant.evaluation_expression,
+            ] {
+                self.scan_expression(expr, &mut locals, None, &mut seen_exprs);
+            }
+            return;
+        }
+        if let Some(data) = self.program.data_definition_by_symbol(decl) {
+            self.demand_proof_facts(data.requires_facts);
+            for member in self.program.data_members(data).iter() {
+                match member {
+                    crate::source_state::data::DataMember::Field(field) => {
+                        self.scan_type_domains(field.type_reference, true, false);
+                    }
+                    crate::source_state::data::DataMember::Variant(variant) => {
+                        self.demand_proof_facts(variant.requires_facts);
+                        for field in self.program.data_payload_fields(variant).iter() {
+                            self.scan_type_domains(field.type_reference, true, false);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(trait_def) = self.program.trait_definition_by_symbol(decl) {
+            self.demand_proof_facts(trait_def.requires_facts);
+            for signature in self
+                .program
+                .trait_machine_signatures(trait_def)
+                .iter()
+                .chain(
+                    trait_def
+                        .refinement_clauses
+                        .iter()
+                        .map(|clause| &clause.signature),
+                )
+            {
+                self.scan_trait_signature(signature);
+            }
+            for field in self.program.trait_fields(trait_def).iter() {
+                self.scan_type_domains(field.type_reference, true, false);
+            }
+            return;
+        }
+        if let Some((_, signature)) = self.program.trait_machine_signature(decl) {
+            self.scan_trait_signature(signature);
+            return;
+        }
+        if let Some(domain) = self.program.domain_definition(decl) {
+            self.scan_type_domains(domain.target_type, true, false);
+            self.demand_proof_facts(domain.facts);
+            return;
+        }
+        if let Some(measure) = self
+            .program
+            .measures()
+            .iter()
+            .find(|measure| measure.symbol == decl)
+        {
+            if let Some(param) = &measure.parameter {
+                self.scan_type_domains(param.type_reference, true, false);
+            }
+            self.scan_type_domains(measure.return_type, true, false);
+            let mut locals = Vec::new();
+            let mut seen_exprs = Vec::new();
+            for &expr in self
+                .program
+                .expression_table
+                .expression_handles(measure.body)
+            {
+                self.scan_expression(expr, &mut locals, None, &mut seen_exprs);
+            }
+            return;
+        }
+        if let Some(operator) = self.program.operators().iter().find(|op| op.symbol == decl) {
+            for contract in self
+                .program
+                .tables
+                .signature_contracts
+                .span_or_empty(operator.contracts)
+            {
+                self.demand_proof_facts(contract.facts);
+            }
+            for param in self
+                .program
+                .tables
+                .state_parameters
+                .span_or_empty(operator.parameters)
+            {
+                self.scan_type_domains(param.type_reference, true, false);
+            }
+            self.scan_type_domains(operator.return_type, true, false);
+        }
+    }
+
+    fn scan_trait_signature(&mut self, sig: &crate::source_state::signature::StateSignature) {
+        for contract in self
+            .program
+            .tables
+            .signature_contracts
+            .span_or_empty(sig.contracts)
+        {
+            if is_synthesized_parameter_domain_contract(self.program, sig, contract) {
+                continue;
+            }
+            self.demand_proof_facts(contract.facts);
+        }
+        for param in self.program.state_signature_parameters(sig).iter() {
+            self.scan_type_domains(param.type_reference, true, false);
+        }
+        self.scan_type_domains(sig.return_type, true, false);
+    }
+
+    /// Walks parameter types the way `Psi 05`'s `Inputs::prepare` (`projected_arrival`)
+    /// does: every domain constraint on the parameter type, unwrapped references,
+    /// and checked-shape data fields triggers `DomainIssuance::Planned` checks.
+    fn scan_logical_input_type(&mut self, root_ty: TypeReferenceHandle) {
+        let mut visited_types = Vec::new();
+        let mut visited_data = Vec::new();
+        let mut pending = vec![root_ty];
+        while let Some(ty) = pending.pop() {
+            if !ty.is_valid() {
+                continue;
+            }
+            let k = type_key(ty);
+            if visited_types.binary_search(&k).is_ok() {
+                continue;
+            }
+            visited_types.insert(visited_types.partition_point(|x| *x < k), k);
+            self.scan_type_domains(ty, false, true);
+            match self.program.type_reference_table.type_reference(ty) {
+                TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
+                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
+                TypeReferenceNode::Named { symbol, .. }
+                | TypeReferenceNode::Generic {
+                    base_symbol: symbol,
+                    ..
+                } => {
+                    if let Some(data) = self.program.data_definition_by_symbol(*symbol)
+                        && data.supply_mode == language_core::DataSupplyMode::CheckedShape
+                    {
+                        let dk = symbol_key(data.symbol);
+                        if visited_data.binary_search(&dk).is_err() {
+                            visited_data.insert(visited_data.partition_point(|x| *x < dk), dk);
+                            self.demand_proof_facts(data.requires_facts);
+                            for member in self.program.data_members(data).iter() {
+                                if let crate::source_state::data::DataMember::Field(field) = member
+                                {
+                                    pending.push(field.type_reference);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn membership_root_symbol(
+    program: &TypedTrees,
+    mut expr: ExpressionHandle,
+) -> Option<SymbolHandle> {
+    loop {
+        if !program.expression_table.expression_is_valid(expr) {
+            return None;
+        }
+        match program.expression_table.expression(expr) {
+            ExpressionNode::Name(name)
+                if name.symbol.is_valid()
+                    && !name.reserved_result_of.is_valid()
+                    && !name.static_application.is_valid() =>
+            {
+                return Some(name.symbol);
+            }
+            ExpressionNode::Member(member) if member.selection.field_symbol().is_valid() => {
+                expr = member.receiver;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn is_synthesized_parameter_domain_contract(
+    program: &TypedTrees,
+    sig: &crate::source_state::signature::StateSignature,
+    contract: &crate::source_state::signature::SignatureContract,
+) -> bool {
+    if contract.keyword_source_span.is_some()
+        || contract.kind != crate::source_state::signature::SignatureContractKind::Requires
+        || contract.binding.is_some()
+    {
+        return false;
+    }
+    let params = program.state_signature_parameters(sig);
+    let facts = program.proof_facts.span_or_empty(contract.facts);
+    !facts.is_empty()
+        && facts.iter().all(|fact| {
+            let ProofFact::Membership(membership) = fact else {
+                return false;
+            };
+            if !membership.domain_arguments.is_empty() {
+                return false;
+            }
+            let Some(root) = membership_root_symbol(program, membership.value) else {
+                return false;
+            };
+            params.iter().any(|param| param.symbol == root)
+        })
+}
+
+fn signature_requires_all_parameters(
+    program: &TypedTrees,
+    sig: &crate::source_state::signature::StateSignature,
+    _visible_parameters: &[symbols::ParameterOccurrence],
+) -> bool {
+    let params = program.state_signature_parameters(sig);
+    program
+        .state_signature_contracts(sig)
+        .iter()
+        .any(|contract| {
+            if contract.is_crashes() {
+                return false;
+            }
+            if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
+                || contract.binding.is_some()
+            {
+                return true;
+            }
+            let facts = program.proof_facts.span_or_empty(contract.facts);
+            facts.is_empty()
+                || !facts.iter().all(|fact| {
+                    let ProofFact::Membership(membership) = fact else {
+                        return false;
+                    };
+                    if !membership.domain_arguments.is_empty() {
+                        return false;
+                    }
+                    let Some(root) = membership_root_symbol(program, membership.value) else {
+                        return false;
+                    };
+                    params.iter().any(|param| param.symbol == root)
+                })
+        })
+}
+
+/// Returns the handles of policy-governed domains whose `AccessPolicy::plan`
+/// is actually needed by reachable operations under `request` and `scopes`.
+pub(super) fn demanded_policy_domains(
+    program: &TypedTrees,
+    request: lowered_source_publication::Compilation<'_>,
+    scopes: &[FixedLayoutTargetScope],
+    extra_roots: &[SymbolHandle],
+    dependencies: &ComputationDependencyRows,
+) -> Result<Vec<Handle<DomainDefinition>>, String> {
+    let mut collector = DomainDemandCollector::new(program);
+    if collector.candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut initial = Vec::with_capacity(
+        request.entries.len()
+            + request.selected.len()
+            + request.bindings.len() * 3
+            + extra_roots.len(),
+    );
+    initial.extend_from_slice(request.entries);
+    initial.extend_from_slice(request.selected);
+    for binding in request.bindings {
+        initial.push(binding.implementation);
+        let mut scan_binding_trait = !binding.visible_parameters.is_empty();
+        if let Some(machine) = program.machine(binding.implementation)
+            && let Some(entry_state) = program.machine_states(machine).first()
+        {
+            for param in program.state_parameters(entry_state).iter() {
+                collector.scan_logical_input_type(param.type_reference);
+            }
+        }
+        if let Some((_, sig)) = program.trait_machine_signature(binding.requirement_symbol) {
+            let scan_all =
+                signature_requires_all_parameters(program, sig, &binding.visible_parameters);
+            scan_binding_trait |= scan_all;
+            for (ordinal, param) in program.state_signature_parameters(sig).iter().enumerate() {
+                if scan_all
+                    || binding.visible_parameters.iter().any(|occurrence| {
+                        occurrence.ordinal == ordinal && occurrence.symbol == param.symbol
+                    })
+                {
+                    collector.scan_logical_input_type(param.type_reference);
+                }
+            }
+        } else if let Some(owner) =
+            program.trait_definition_by_symbol(binding.semantic_schema_symbol)
+        {
+            for sig in program.trait_machine_signatures(owner).iter() {
+                let scan_all =
+                    signature_requires_all_parameters(program, sig, &binding.visible_parameters);
+                scan_binding_trait |= scan_all;
+                for (ordinal, param) in program.state_signature_parameters(sig).iter().enumerate() {
+                    if scan_all
+                        || binding.visible_parameters.iter().any(|occurrence| {
+                            occurrence.ordinal == ordinal && occurrence.symbol == param.symbol
+                        })
+                    {
+                        collector.scan_logical_input_type(param.type_reference);
+                    }
+                }
+            }
+        }
+        if scan_binding_trait {
+            initial.extend([binding.semantic_schema_symbol, binding.requirement_symbol]);
+        }
+    }
+    if !request.subjects.is_empty() {
+        for symbol in crate::source_state::references::collect_program_declarations(program) {
+            if crate::source_state::source_subjects::contains(
+                program,
+                symbol,
+                request.subjects,
+                request.purpose,
+            )? {
+                initial.push(symbol);
+            }
+        }
+    }
+    for scope in scopes {
+        initial.extend_from_slice(&scope.entry_declarations);
+    }
+    initial.extend_from_slice(extra_roots);
+
+    // Map selected providers and supplies lazily: a selected provider conformance
+    // or supply realization is entered ONLY if its trait or requirement is
+    // actually reached by `initial` or its transitive closure, never upfront for
+    // unreferenced default providers.
+    let mut selected_provider_targets: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+    for scope in scopes {
+        for prov in &scope.provider_declarations {
+            let prov_sym = prov.provider_type.symbol;
+            if !prov_sym.is_valid() || !program.symbols.symbols().nodes().is_valid(prov_sym) {
+                continue;
+            }
+            if let Some(conformance) = program.conformance_by_symbol(prov_sym)
+                && conformance.trait_symbol.is_valid()
+            {
+                selected_provider_targets.push((conformance.trait_symbol, prov_sym));
+            }
+        }
+        for supply in scope.selected_supplies() {
+            if supply.slot.is_valid() && supply.provider.is_valid() {
+                selected_provider_targets.push((supply.slot, supply.provider));
+            }
+        }
+    }
+    selected_provider_targets.sort_unstable_by_key(|(trait_sym, _)| symbol_key(*trait_sym));
+    selected_provider_targets.dedup();
+    let mut direct_supply_targets: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+    let mut generic_supplied_methods: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+    for supply in request
+        .supplies
+        .iter()
+        .copied()
+        .chain(scopes.iter().flat_map(|s| s.selected_supplies()))
+    {
+        if !program.symbols.symbols().nodes().is_valid(supply.slot) {
+            continue;
+        }
+        for requirement in supply.requirements(program) {
+            if let Ok(machine) = supply.realization(program, requirement) {
+                direct_supply_targets.push((requirement, machine.symbol));
+                if !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty() {
+                    generic_supplied_methods.push((requirement, machine.symbol));
+                }
+            }
+        }
+    }
+    direct_supply_targets.sort_unstable_by_key(|(req, _)| symbol_key(*req));
+    direct_supply_targets.dedup();
+
+    let mut specialized_calls: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+    if !generic_supplied_methods.is_empty() {
+        for receipt in program.machine_specializations.iter() {
+            if !generic_supplied_methods
+                .iter()
+                .any(|(_, member)| *member == receipt.template)
+            {
+                continue;
+            }
+            program.specialization_binding_declaration(receipt)?;
+            let application = program
+                .expression_table
+                .static_machine_application(receipt.binding_application);
+            if let Some(requirement) =
+                program.closed_requirement_application(application.registration_operation)
+                && generic_supplied_methods.contains(&(requirement.template, receipt.template))
+            {
+                specialized_calls.push((requirement.signature.symbol, receipt.instance));
+            }
+        }
+        specialized_calls.sort_unstable_by_key(|(req, _)| symbol_key(*req));
+    }
+
+    let rows = dependencies.rows();
+    let mut visited = vec![false; rows.len()];
+    let mut seen_unindexed: Vec<SymbolHandle> = Vec::new();
+    collector.pending_roots = initial;
+
+    while let Some(symbol) = collector.pending_roots.pop() {
+        if !symbol.is_valid() || !program.symbols.symbols().nodes().is_valid(symbol) {
+            continue;
+        }
+        let symbol = program.refusal_declaration(symbol);
+        if !program.symbols.symbols().nodes().is_valid(symbol) {
+            continue;
+        }
+        if let Ok(index) =
+            rows.binary_search_by_key(&symbol_key(symbol), |(sym, _)| symbol_key(*sym))
+        {
+            if std::mem::replace(&mut visited[index], true) {
+                continue;
+            }
+            let only_described = dependencies.described_dependencies(symbol);
+            for &edge in &rows[index].1 {
+                if !edge.is_valid() {
+                    continue;
+                }
+                if only_described
+                    .binary_search_by_key(&symbol_key(edge), |item| symbol_key(*item))
+                    .is_err()
+                {
+                    collector.pending_roots.push(edge);
+                }
+            }
+        } else {
+            let k = symbol_key(symbol);
+            if seen_unindexed
+                .binary_search_by_key(&k, |item| symbol_key(*item))
+                .is_ok()
+            {
+                continue;
+            }
+            let pos = seen_unindexed.partition_point(|item| symbol_key(*item) < k);
+            seen_unindexed.insert(pos, symbol);
+        }
+
+        // Follow lazily activated selected providers when `symbol` is a reached
+        // trait or a requirement owned by that trait (matching `Psi 05`'s
+        // `prepare_provider_selections` lowering of selected providers).
+        let trait_owner = program
+            .trait_machine_signature(symbol)
+            .map(|(owner, _)| owner.symbol);
+        for trigger in std::iter::once(symbol).chain(trait_owner) {
+            let prov_start = selected_provider_targets
+                .partition_point(|(slot, _)| symbol_key(*slot) < symbol_key(trigger));
+            collector.pending_roots.extend(
+                selected_provider_targets[prov_start..]
+                    .iter()
+                    .take_while(|(slot, _)| *slot == trigger)
+                    .map(|(_, prov)| *prov),
+            );
+        }
+
+        // Follow lazily activated supply realizations if `symbol` is a reached requirement.
+        let direct_start =
+            direct_supply_targets.partition_point(|(req, _)| symbol_key(*req) < symbol_key(symbol));
+        collector.pending_roots.extend(
+            direct_supply_targets[direct_start..]
+                .iter()
+                .take_while(|(req, _)| *req == symbol)
+                .map(|(_, target)| *target),
+        );
+        let spec_start =
+            specialized_calls.partition_point(|(req, _)| symbol_key(*req) < symbol_key(symbol));
+        collector.pending_roots.extend(
+            specialized_calls[spec_start..]
+                .iter()
+                .take_while(|(req, _)| *req == symbol)
+                .map(|(_, instance)| *instance),
+        );
+
+        collector.scan_declaration(symbol);
+    }
+
+    Ok(collector
+        .candidates
+        .into_iter()
+        .filter(|c| c.demanded)
+        .map(|c| c.handle)
+        .collect())
+}

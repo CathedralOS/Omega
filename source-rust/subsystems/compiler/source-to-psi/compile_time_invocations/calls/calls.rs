@@ -35,6 +35,10 @@ pub struct PreparedBuildMachineProgram {
     shared_layouts: Option<Arc<round_callers::SharedLayoutPolicies>>,
     /// Demanded declaration closure for scoping Stage 04 on compile-time probes.
     demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
+    /// Precomputed computation dependency rows of `source` (reused across probes),
+    /// along with the machine count of `source` at the time those rows were built.
+    source_dependencies: Option<Arc<crate::source_state::references::ComputationDependencyRows>>,
+    dependencies_machine_count: usize,
 }
 #[derive(Clone)]
 pub struct PreparedBuildMachineEntry {
@@ -168,6 +172,7 @@ impl PreparedBuildMachineProgram {
             .map_err(invocation_error)?
             .to_vec()
             .into_boxed_slice();
+        let dependencies_machine_count = source.machines().len();
         Ok(Self {
             source,
             publication: terminal_codec::TerminalPublication::Invocation,
@@ -178,6 +183,8 @@ impl PreparedBuildMachineProgram {
             round_callers: None,
             shared_layouts: None,
             demanded: None,
+            source_dependencies: None,
+            dependencies_machine_count,
         })
     }
 
@@ -186,6 +193,17 @@ impl PreparedBuildMachineProgram {
         demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
     ) -> Self {
         self.demanded = demanded;
+        self
+    }
+
+    pub(crate) fn with_source_dependencies(
+        mut self,
+        source_dependencies: Option<
+            Arc<crate::source_state::references::ComputationDependencyRows>,
+        >,
+    ) -> Self {
+        self.dependencies_machine_count = self.source.machines().len();
+        self.source_dependencies = source_dependencies;
         self
     }
 
@@ -203,6 +221,16 @@ impl PreparedBuildMachineProgram {
             round_callers: self.round_callers.clone(),
             shared_layouts: self.shared_layouts.clone(),
             demanded: self.demanded.clone(),
+            source_dependencies: self.source_dependencies.clone(),
+            dependencies_machine_count: self.dependencies_machine_count,
+        }
+    }
+
+    fn scope_context(&self) -> round_callers::CallScopeContext<'_> {
+        round_callers::CallScopeContext {
+            base_machine_count: self.dependencies_machine_count,
+            source_dependencies: self.source_dependencies.as_deref(),
+            fallback_demanded: self.demanded.as_deref(),
         }
     }
 
@@ -210,9 +238,10 @@ impl PreparedBuildMachineProgram {
         if plans.is_empty() {
             return;
         }
+        let scope = self.scope_context();
         let shared = round_callers::SharedLayoutPolicies::build(
             &self.source,
-            self.demanded.as_deref(),
+            &scope,
             plans,
             |probe, plan| {
                 let declaration = plan.declaration(&self.source)?;
@@ -281,11 +310,8 @@ impl PreparedBuildMachineProgram {
         if plans.len() <= 1 {
             return;
         }
-        let mut callers = RoundCallers::freeze(
-            &self.source,
-            self.demanded.as_deref(),
-            plans,
-            |probe, plan| {
+        let scope = self.scope_context();
+        let mut callers = RoundCallers::freeze(&self.source, &scope, plans, |probe, plan| {
             let declaration = plan.declaration(&self.source)?;
             self.add_caller(
                 probe,
@@ -354,6 +380,8 @@ impl PreparedBuildMachineProgram {
             round_callers: None,
             shared_layouts: self.shared_layouts.clone(),
             demanded: self.demanded.clone(),
+            source_dependencies: self.source_dependencies.clone(),
+            dependencies_machine_count: self.dependencies_machine_count,
         }
     }
 
@@ -533,6 +561,82 @@ impl PreparedBuildMachineProgram {
         )
     }
 
+    fn tight_scope_for_call(
+        &self,
+        probe: &TypedTrees,
+        caller: SymbolHandle,
+        declaration: crate::source_state::callable_signature_shapes::CallableDeclaration<'_>,
+        selected: Option<(
+            &crate::source_state::expression::StaticMachineArgument,
+            SymbolHandle,
+        )>,
+        supplies: &[crate::source_state::trait_definition::Supply],
+    ) -> Option<crate::source_state::references::DeclarationSelection> {
+        let dependencies = self.source_dependencies.as_deref()?;
+        let extra_machines = (self.dependencies_machine_count..probe.machines().len())
+            .filter_map(|index| probe.machines().get(index));
+        let mut roots = vec![caller];
+        match declaration {
+            crate::source_state::callable_signature_shapes::CallableDeclaration::Machine(
+                symbol,
+            ) => {
+                if symbol.is_valid() {
+                    roots.push(symbol);
+                }
+            }
+            crate::source_state::callable_signature_shapes::CallableDeclaration::Signature(
+                signature,
+            ) => {
+                if signature.symbol.is_valid() {
+                    roots.push(signature.symbol);
+                }
+            }
+        }
+        if let Some((selection, _)) = selected
+            && selection.symbol.is_valid()
+        {
+            roots.push(selection.symbol);
+        }
+        let mut headers = Vec::new();
+        let mut supplied_methods = Vec::new();
+        for supply in supplies {
+            roots.push(supply.slot);
+            if !self.source.symbols.symbols().nodes().is_valid(supply.slot) {
+                continue;
+            }
+            if let Some(provider) = self.source.conformance_by_symbol(supply.provider) {
+                if !headers.contains(&provider.symbol) {
+                    headers.push(provider.symbol);
+                    roots.extend(
+                        crate::source_state::references::conformance_header_dependencies(
+                            &self.source,
+                            provider,
+                        ),
+                    );
+                }
+            } else {
+                roots.push(supply.provider);
+            }
+            for requirement in supply.requirements(&self.source) {
+                roots.push(requirement);
+                if let Ok(machine) = supply.realization(&self.source, requirement) {
+                    roots.push(machine.symbol);
+                    if !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty()
+                    {
+                        supplied_methods.push((requirement, machine.symbol));
+                    }
+                }
+            }
+        }
+        let mut scoped = dependencies
+            .closure_with_extra_machines(probe, extra_machines, roots, &supplied_methods)
+            .ok()?;
+        for header in headers {
+            scoped.include(header);
+        }
+        Some(scoped)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn prepare_call_with_providers(
         &self,
@@ -559,18 +663,20 @@ impl PreparedBuildMachineProgram {
             selected,
             false,
         )?;
+        let tight_demanded =
+            self.tight_scope_for_call(&probe, typed.caller, declaration, selected, supplies);
         let accepted = judge_lowered_source::SettledSource::materialized_call_in_scope(
             probe,
-            self.demanded.as_deref(),
+            tight_demanded.as_ref().or(self.demanded.as_deref()),
             &[typed.caller],
         )
-            .judge(
-                self.caller_compilation(&[typed.caller], supplies),
-                self.publication,
-                providers,
-            )
-            .map_err(|failure| failure.diagnostics)?
-            .accepted;
+        .judge(
+            self.caller_compilation(&[typed.caller], supplies),
+            self.publication,
+            providers,
+        )
+        .map_err(|failure| failure.diagnostics)?
+        .accepted;
         self.accepted_entry(
             requester,
             declaration,

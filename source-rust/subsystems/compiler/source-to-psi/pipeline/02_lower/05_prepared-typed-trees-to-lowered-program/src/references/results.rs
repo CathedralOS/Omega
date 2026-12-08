@@ -104,7 +104,7 @@ pub(crate) fn publish(
     elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let published = (|| {
         publish_results(
             &mut elaboration.module,
@@ -113,7 +113,7 @@ pub(crate) fn publish(
             &elaboration.static_schemas,
         )?;
         let module = &elaboration.module;
-        let upgraded_views = publish_retained_call_loans(
+        let (upgraded_views, carried) = publish_retained_call_loans(
             module,
             &elaboration.nominal_calls,
             &mut elaboration.tables,
@@ -132,7 +132,8 @@ pub(crate) fn publish(
             &upgraded_views,
             &elaboration.static_schemas,
             parallel,
-        )
+        )?;
+        Ok(carried)
     })();
     published.map_err(|mut refusal| {
         if let Some(moved) = moved_use_behind(elaboration, &refusal) {
@@ -300,7 +301,10 @@ fn publish_retained_call_loans(
     tables: &mut terminal_check_tables::CheckTables,
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
     parallel: bool,
-) -> Checked<Vec<UpgradedViewLoan>> {
+) -> Checked<(
+    Vec<UpgradedViewLoan>,
+    Option<terminal_semantics::ReusableModuleAnalyses>,
+)> {
     use terminal_check_tables::ProgramPoint;
     use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
     let contains_borrowed = |ty| {
@@ -350,7 +354,7 @@ fn publish_retained_call_loans(
         .collect();
     callers.sort_unstable();
     if callers.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     // A caller's retained regions come from its callees' actual returns and
     // stored effects, so the one closure covers every body that returns or
@@ -562,7 +566,8 @@ fn publish_retained_call_loans(
             }
         }
     }
-    Ok(upgraded_views)
+    drop(graph);
+    Ok((upgraded_views, Some(analyses.into_reusable())))
 }
 
 /// A real reborrow on a block edge keeps its exact formation occurrence.

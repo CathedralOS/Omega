@@ -16,18 +16,10 @@ reaches none
 ensures result.field_count == 0, result.reader_count == 0,
     result.writer_count == 0, result.reach.service_count == 0
 {
-    let fields: [|layout|::AccessFieldEntry; 32];
-    let readers: [|layout|::AccessCallerRule; 32];
-    let writers: [|layout|::AccessCallerRule; 32];
-    let reach: |layout|::BoundaryReach;
-    |layout|::AccessPlan {
-        schema: |reflect|::TypeSchema { storage: schema.storage },
-        issuance: issuance,
-        fields: fields, field_count: 0,
-        readers: readers, reader_count: 0,
-        writers: writers, writer_count: 0,
-        reach: reach
-    }
+    mutable plan: |layout|::AccessPlan<'text>;
+    plan.schema = |reflect|::TypeSchema { storage: schema.storage };
+    plan.issuance = issuance;
+    plan
 }
 
 // Appends a reader restriction for `region`. An empty `callers` list denies
@@ -58,7 +50,12 @@ reaches none
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
-    allow_readers(plan, |layout|::AccessRegion::Subject { schema: schema }, callers);
+    let index: u64 = plan.reader_count;
+    plan.readers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::Subject { schema: schema },
+        callers: callers,
+    };
+    plan.reader_count = index + 1;
 }
 
 public machine allow_readers<'text>(
@@ -71,7 +68,12 @@ reaches none
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
-    allow_readers(plan, |layout|::AccessRegion::Field { field: field }, callers);
+    let index: u64 = plan.reader_count;
+    plan.readers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::Field { field: field },
+        callers: callers,
+    };
+    plan.reader_count = index + 1;
 }
 
 public machine allow_readers<'text>(
@@ -84,7 +86,12 @@ reaches none
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
-    allow_readers(plan, |layout|::AccessRegion::Fields { fields: fields }, callers);
+    let index: u64 = plan.reader_count;
+    plan.readers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::Fields { fields: fields },
+        callers: callers,
+    };
+    plan.reader_count = index + 1;
 }
 
 public machine allow_readers<'text>(
@@ -97,7 +104,12 @@ reaches none
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
-    allow_readers(plan, |layout|::AccessRegion::FieldList { fields: fields }, callers);
+    let index: u64 = plan.reader_count;
+    plan.readers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::FieldList { fields: fields },
+        callers: callers,
+    };
+    plan.reader_count = index + 1;
 }
 
 public machine allow_writers<'text>(
@@ -125,7 +137,12 @@ reaches none
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
-    allow_writers(plan, |layout|::AccessRegion::Subject { schema: schema }, callers);
+    let index: u64 = plan.writer_count;
+    plan.writers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::Subject { schema: schema },
+        callers: callers,
+    };
+    plan.writer_count = index + 1;
 }
 
 public machine allow_writers<'text>(
@@ -138,7 +155,12 @@ reaches none
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
-    allow_writers(plan, |layout|::AccessRegion::Field { field: field }, callers);
+    let index: u64 = plan.writer_count;
+    plan.writers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::Field { field: field },
+        callers: callers,
+    };
+    plan.writer_count = index + 1;
 }
 
 public machine allow_writers<'text>(
@@ -151,7 +173,12 @@ reaches none
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
-    allow_writers(plan, |layout|::AccessRegion::Fields { fields: fields }, callers);
+    let index: u64 = plan.writer_count;
+    plan.writers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::Fields { fields: fields },
+        callers: callers,
+    };
+    plan.writer_count = index + 1;
 }
 
 public machine allow_writers<'text>(
@@ -164,7 +191,12 @@ reaches none
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
-    allow_writers(plan, |layout|::AccessRegion::FieldList { fields: fields }, callers);
+    let index: u64 = plan.writer_count;
+    plan.writers[index] = |layout|::AccessCallerRule {
+        region: |layout|::AccessRegion::FieldList { fields: fields },
+        callers: callers,
+    };
+    plan.writer_count = index + 1;
 }
 
 // Appends a field access requirement for `field`. Repeated entries for the

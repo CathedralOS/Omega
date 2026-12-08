@@ -441,6 +441,127 @@ impl ComputationDependencyRows {
     pub fn rows(&self) -> &[(SymbolHandle, Vec<SymbolHandle>)] {
         &self.rows
     }
+
+    /// Computes the computation closure from `roots` using these precomputed
+    /// dependency rows for unchanged base declarations and visiting only
+    /// `extra_machines` (generated callers added onto `probe`).
+    pub fn closure_with_extra_machines<'probe>(
+        &self,
+        probe: &'probe TypedTrees,
+        extra_machines: impl IntoIterator<Item = &'probe crate::source_state::machine::Machine>,
+        roots: impl IntoIterator<Item = SymbolHandle>,
+        supplied_methods: &[(SymbolHandle, SymbolHandle)],
+    ) -> Result<DeclarationSelection, &'static str> {
+        let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+        let mut extra = ComputationDependencies::default();
+        let sidecars = MachineSidecarIndex::default();
+        for machine in extra_machines {
+            if extra.declaration(machine.symbol) {
+                visit_machine_with_sidecars(probe, &mut extra, machine, Some(&sidecars));
+            }
+        }
+        extra.finish();
+        extra.rows.sort_unstable_by_key(|(symbol, _)| key(*symbol));
+        extra
+            .descriptions_only
+            .sort_unstable_by_key(|(symbol, _)| key(*symbol));
+
+        let mut calls = Vec::new();
+        if !supplied_methods.is_empty() {
+            for receipt in probe.machine_specializations.iter() {
+                if !supplied_methods
+                    .iter()
+                    .any(|(_, member)| *member == receipt.template)
+                {
+                    continue;
+                }
+                probe.specialization_binding_declaration(receipt)?;
+                let application = probe
+                    .expression_table
+                    .static_machine_application(receipt.binding_application);
+                if let Some(requirement) =
+                    probe.closed_requirement_application(application.registration_operation)
+                    && supplied_methods.contains(&(requirement.template, receipt.template))
+                {
+                    calls.push((requirement.signature.symbol, receipt.instance));
+                }
+            }
+            calls.sort_unstable_by_key(|(requirement, _)| key(*requirement));
+        }
+
+        let mut visited_extra = vec![false; extra.rows.len()];
+        let mut visited_base = vec![false; self.rows.len()];
+        let mut pending = roots.into_iter().collect::<Vec<_>>();
+        let mut declarations = Vec::new();
+        while let Some(symbol) = pending.pop() {
+            if !probe.symbols.symbols().nodes().is_valid(symbol) {
+                return Err("computation demand contains a stale source declaration");
+            }
+            let symbol = probe.refusal_declaration(symbol);
+            if !probe.symbols.symbols().nodes().is_valid(symbol) {
+                return Err("computation demand lost its owning declaration");
+            }
+            if let Ok(index) = extra
+                .rows
+                .binary_search_by_key(&key(symbol), |(row_symbol, _)| key(*row_symbol))
+            {
+                if std::mem::replace(&mut visited_extra[index], true) {
+                    continue;
+                }
+                declarations.push(symbol);
+                let only_described = extra
+                    .descriptions_only
+                    .binary_search_by_key(&key(symbol), |(row_symbol, _)| key(*row_symbol))
+                    .map(|i| extra.descriptions_only[i].1.as_slice())
+                    .unwrap_or(&[]);
+                for &edge in &extra.rows[index].1 {
+                    if !edge.is_valid() {
+                        continue;
+                    }
+                    if only_described
+                        .binary_search_by_key(&key(edge), |item| key(*item))
+                        .is_ok()
+                    {
+                        declarations.push(edge);
+                    } else {
+                        pending.push(edge);
+                    }
+                }
+            } else if let Ok(index) = self
+                .rows
+                .binary_search_by_key(&key(symbol), |(row_symbol, _)| key(*row_symbol))
+            {
+                if std::mem::replace(&mut visited_base[index], true) {
+                    continue;
+                }
+                declarations.push(symbol);
+                let only_described = self.described_dependencies(symbol);
+                for &edge in &self.rows[index].1 {
+                    if !edge.is_valid() {
+                        continue;
+                    }
+                    if only_described
+                        .binary_search_by_key(&key(edge), |item| key(*item))
+                        .is_ok()
+                    {
+                        declarations.push(edge);
+                    } else {
+                        pending.push(edge);
+                    }
+                }
+            } else {
+                declarations.push(symbol);
+            }
+            let start = calls.partition_point(|(requirement, _)| key(*requirement) < key(symbol));
+            pending.extend(
+                calls[start..]
+                    .iter()
+                    .take_while(|(requirement, _)| *requirement == symbol)
+                    .map(|(_, instance)| *instance),
+            );
+        }
+        Ok(DeclarationSelection::from_symbols(declarations))
+    }
 }
 
 /// One place where a visited declaration names a constant. `expression` is

@@ -444,6 +444,7 @@ pub(crate) struct CalleeSummary {
     pub envelope: crate::publication::reach::SourceEnvelope,
     pub crash_routes: Vec<terminal_psi::CrashRouteBucket>,
     pub completes_normally: bool,
+    pub all_result_lifetimes_derived_from_inputs: bool,
     pub fixed_inputs_and_full_write_ceiling: bool,
     pub fixed_root_body: Option<MachineId>,
     pub fixed_root_write_frame: Option<Option<Vec<terminal_psi::PortableWriteEntry>>>,
@@ -465,6 +466,10 @@ impl CalleeSummaries {
                     summary.fixed_inputs_and_full_write_ceiling;
                 summary.fixed_inputs_and_full_write_ceiling =
                     known.fixed_inputs_and_full_write_ceiling;
+                known.all_result_lifetimes_derived_from_inputs &=
+                    summary.all_result_lifetimes_derived_from_inputs;
+                summary.all_result_lifetimes_derived_from_inputs =
+                    known.all_result_lifetimes_derived_from_inputs;
                 if known.fixed_root_body != summary.fixed_root_body
                     || known.fixed_root_write_frame != summary.fixed_root_write_frame
                 {

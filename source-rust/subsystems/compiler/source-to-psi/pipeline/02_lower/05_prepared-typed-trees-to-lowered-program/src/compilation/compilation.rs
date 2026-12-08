@@ -300,6 +300,9 @@ fn collect_callee_summaries(
                 envelope: envelope.clone(),
                 crash_routes: outcome.crash_routes.clone(),
                 completes_normally: outcome.completes_normally,
+                all_result_lifetimes_derived_from_inputs: module
+                    .machine(id)
+                    .is_some_and(|body| body.contract.result_lifetimes.is_some()),
             },
         );
     }

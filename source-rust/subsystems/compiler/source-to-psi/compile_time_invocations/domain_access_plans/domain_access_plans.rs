@@ -31,10 +31,11 @@
 //! application already carries a deferred refusal stays refused where it is
 //! demanded.
 
+mod demanded;
 mod reflection;
 use reflection::{
-    Description, authenticated_route, callable_descriptions, core_reflection_data, subject_schema,
-    symbol_dependency_scope,
+    Description, authenticated_route, callable_descriptions_for_sites, collect_callable_sites_from,
+    core_reflection_data, subject_schema, symbol_dependency_scope,
 };
 
 mod returned_plan;
@@ -45,7 +46,8 @@ use crate::source_state::TypedTrees;
 use crate::source_state::domain::{
     AccessPlanJudgment, CheckedDomainAccessPlan, CheckedIssuance, DomainIssuance,
 };
-use crate::source_state::references::DeclarationSelection;
+use crate::source_state::expression::ExpressionHandle;
+use crate::source_state::references::ComputationDependencyRows;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
 use symbols::SymbolHandle;
@@ -100,44 +102,101 @@ fn policy_roots(
     roots
 }
 
-/// The access plans of the policy-governed domains a request demands.
-pub(super) struct AccessPlans {
-    demands: Vec<Demand>,
-    /// The callable descriptions of one round's program, and that round.
-    /// Every plan of the round authenticates its routes against them.
+#[derive(Default)]
+struct CallableSiteInventory {
+    targets_loaded: bool,
+    callable_targets: Vec<SymbolHandle>,
+    callable_sites: Vec<ExpressionHandle>,
+    next_expression_index: usize,
     descriptions: Vec<Description>,
     described: Option<usize>,
 }
 
+impl CallableSiteInventory {
+    fn descriptions(
+        &mut self,
+        typed: &TypedTrees,
+        round: usize,
+    ) -> Result<&[Description], Vec<Diagnostic>> {
+        if self.described != Some(round) {
+            if !self.targets_loaded {
+                self.callable_targets = super::reflect_callable_targets(typed);
+                self.targets_loaded = true;
+            }
+            let (more_sites, next_idx) = collect_callable_sites_from(
+                typed,
+                &self.callable_targets,
+                self.next_expression_index,
+            );
+            self.callable_sites.extend(more_sites);
+            self.next_expression_index = next_idx;
+            self.descriptions = callable_descriptions_for_sites(typed, &self.callable_sites)
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+                    ]
+                })?;
+            self.described = Some(round);
+        }
+        Ok(&self.descriptions)
+    }
+}
+
+enum DomainEvaluationFailure {
+    Unjudged(String),
+    Fatal(Vec<Diagnostic>),
+}
+
+impl From<String> for DomainEvaluationFailure {
+    fn from(reason: String) -> Self {
+        Self::Unjudged(reason)
+    }
+}
+
+impl From<&str> for DomainEvaluationFailure {
+    fn from(reason: &str) -> Self {
+        Self::Unjudged(reason.to_owned())
+    }
+}
+
+/// The access plans of the policy-governed domains a request demands.
+pub(super) struct AccessPlans {
+    demands: Vec<Demand>,
+    /// Lazy `reflect::callable` site index and descriptions, built only when
+    /// an evaluated domain plan actually names establishment routes.
+    site_inventory: CallableSiteInventory,
+}
+
 impl AccessPlans {
-    pub(super) fn demanded(program: &TypedTrees, demanded: &DeclarationSelection) -> Self {
-        let demands = program
-            .domain_definitions
-            .iter()
-            .filter(|(_, domain)| {
-                domain
-                    .access_policy
-                    .as_ref()
-                    .is_some_and(|policy| policy.plan == AccessPlanJudgment::Unevaluated)
-                    && !program.symbols.is_build_prelude_symbol(domain.symbol)
-                    && program.deferred_refusal(domain.symbol).is_none()
-                    && demanded.contains(domain.symbol)
-            })
-            .map(|(handle, domain)| Demand {
-                call: None,
-                handle,
-                domain: [domain.symbol],
-                roots: domain
-                    .access_policy
-                    .as_ref()
-                    .map_or_else(Vec::new, |policy| policy_roots(program, &policy.selection)),
+    pub(super) fn demanded(
+        program: &TypedTrees,
+        request: lowered_source_publication::Compilation<'_>,
+        scopes: &[super::FixedLayoutTargetScope],
+        extra_roots: &[SymbolHandle],
+        dependencies: &ComputationDependencyRows,
+    ) -> Result<Self, String> {
+        let handles =
+            demanded::demanded_policy_domains(program, request, scopes, extra_roots, dependencies)?;
+        let demands: Vec<Demand> = handles
+            .into_iter()
+            .map(|handle| {
+                let domain = program.domain_definitions.get(handle);
+                Demand {
+                    call: None,
+                    handle,
+                    domain: [domain.symbol],
+                    roots: domain
+                        .access_policy
+                        .as_ref()
+                        .map_or_else(Vec::new, |policy| policy_roots(program, &policy.selection)),
+                }
             })
             .collect();
-        Self {
+        Ok(Self {
             demands,
-            descriptions: Vec::new(),
-            described: None,
-        }
+            site_inventory: CallableSiteInventory::default(),
+        })
     }
 }
 
@@ -206,15 +265,6 @@ impl DemandedValues for AccessPlans {
         program: &mut TypedTrees,
         accounting: &mut SourceCompletionAccounting,
     ) -> Result<(), Vec<Diagnostic>> {
-        if self.described != Some(round.number()) {
-            self.descriptions = callable_descriptions(round.source()).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
-                ]
-            })?;
-            self.described = Some(round.number());
-        }
         let demand = &mut self.demands[value];
         let call = demand
             .call
@@ -222,15 +272,17 @@ impl DemandedValues for AccessPlans {
             .expect("every ready domain planned its call");
         let judgment = match evaluate_domain(
             round.source(),
+            round.number(),
             round.calls(),
             judged,
-            &self.descriptions,
+            &mut self.site_inventory,
             demand.domain[0],
             call,
             accounting,
         ) {
             Ok(plan) => AccessPlanJudgment::Checked(plan),
-            Err(reason) => AccessPlanJudgment::Unjudged(reason),
+            Err(DomainEvaluationFailure::Unjudged(reason)) => AccessPlanJudgment::Unjudged(reason),
+            Err(DomainEvaluationFailure::Fatal(diagnostics)) => return Err(diagnostics),
         };
         let mut domain = program.domain_definitions.get_mut(demand.handle);
         let policy = domain.access_policy.as_mut().ok_or_else(|| {
@@ -305,13 +357,14 @@ fn domain_call(
 
 fn evaluate_domain(
     typed: &TypedTrees,
+    round_number: usize,
     prepared: &PreparedBuildMachineProgram,
     judged: Option<JudgedCall<'_>>,
-    descriptions: &[Description],
+    site_inventory: &mut CallableSiteInventory,
     domain: SymbolHandle,
     call: Result<DomainCall, String>,
     accounting: &mut SourceCompletionAccounting,
-) -> Result<CheckedDomainAccessPlan, String> {
+) -> Result<CheckedDomainAccessPlan, DomainEvaluationFailure> {
     let DomainCall {
         plan,
         implementation,
@@ -322,7 +375,7 @@ fn evaluate_domain(
     } = call?;
     let entry = prepared
         .demand_entry(&plan, judged)
-        .map_err(|errors| diagnostics::join_messages(&errors))?;
+        .map_err(|errors| DomainEvaluationFailure::Unjudged(diagnostics::join_messages(&errors)))?;
     let accepted = entry.accepted_source();
     let (selected, member, _) = accepted
         .named_conformance_call_member(entry.call())?
@@ -360,7 +413,11 @@ fn evaluate_domain(
     let domain_scope = symbol_dependency_scope(accepted, domain);
     let issuance = match &normalized.issuance {
         None => CheckedIssuance::Unrestricted,
+        Some(routes) if routes.is_empty() => CheckedIssuance::Only(Vec::new()),
         Some(routes) => {
+            let descriptions = site_inventory
+                .descriptions(typed, round_number)
+                .map_err(DomainEvaluationFailure::Fatal)?;
             let mut checked = Vec::with_capacity(routes.len());
             for route in routes {
                 let route = authenticated_route(descriptions, domain_scope, route)?;
