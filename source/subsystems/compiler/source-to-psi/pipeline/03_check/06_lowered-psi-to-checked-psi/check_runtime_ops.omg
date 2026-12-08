@@ -5,6 +5,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 
 public machine check_simd_packed_mem_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let pk: u64 = ins.imm & 255;
@@ -107,16 +108,52 @@ public machine check_call_indirect_inst(prog: @|pops|::ProgramArena, ir: @|fir|:
         let eff_did: u64 = match known_tgt > 0 && known_tgt < |arena|::MAX_DECLS { true -> known_tgt, _ -> al };
         let req_reach: u64 = match eff_did > 0 && eff_did < |arena|::MAX_DECLS { true -> prog.effects.decl_reaches[eff_did], _ -> 0 };
         let req_crash: u8 = match eff_did > 0 && eff_did < |arena|::MAX_DECLS { true -> prog.effects.decl_crashes[eff_did], _ -> 0 };
-        let reach_ok: bool = (cs.infer_flags & 1) != 0 || (req_reach & (~cs.ceil_reaches)) == 0;
-        let crash_ok: bool = (cs.infer_flags & 2) != 0 || (req_crash & (~cs.ceil_crashes)) == 0;
-        let w_ok: bool = check_indirect_args(ir, ins.arg1, argc, 0, 0, idx, ins.src_tok, cs);
+        let req_op: u8 = match eff_did > 0 && eff_did < |arena|::MAX_DECLS { true -> prog.effects.decl_op_flags[eff_did], _ -> 0 };
+        let req_must: u8 = match eff_did > 0 && eff_did < |arena|::MAX_DECLS { true -> prog.effects.decl_must_flags[eff_did], _ -> 0 };
+        let req_susp: u8 = req_op & |arena|::EFF_SUSPENDS;
+        let req_blk: u8 = req_op & |arena|::EFF_BLOCKS;
+        let iflags: u8 = match idx < |fir|::MAX_INSTS { true -> ir.inst_flags[idx], _ -> 0 };
+        let inf: u8 = cs.infer_flags;
+        let reach_ok: bool = (inf & 1) != 0 || (req_reach & (~cs.ceil_reaches)) == 0;
+        let crash_ok: bool = (inf & 2) != 0 || (req_crash & (~cs.ceil_crashes)) == 0;
+        let bad_ack_s: bool = (req_susp != 0 && (iflags & |fir|::INST_ACK_SUSPEND) == 0)
+            || ((iflags & |fir|::INST_ACK_SUSPEND_MUST) != 0 && (req_must & |arena|::EFF_MUST_SUSPENDS) == 0);
+        let bad_ack_b: bool = (req_blk != 0 && (iflags & |fir|::INST_ACK_BLOCK) == 0)
+            || ((iflags & |fir|::INST_ACK_BLOCK_MUST) != 0 && (req_must & |arena|::EFF_MUST_BLOCKS) == 0);
+        let bad_cln: bool = (cs.ceil_op_flags & |arena|::EFF_IS_CLEANUP) != 0 && (req_susp != 0 || req_blk != 0);
+        let bad_s: bool = req_susp != 0 && (inf & 4) == 0 && (cs.ceil_op_flags & |arena|::EFF_SUSPENDS) == 0;
+        let bad_b: bool = req_blk != 0 && (inf & 8) == 0 && (cs.ceil_op_flags & |arena|::EFF_BLOCKS) == 0;
+        let c_term: bool = match known_tgt > 0 && known_tgt < |arena|::MAX_DECLS {
+            true -> (prog.term.has_terminates[known_tgt] & |arena|::TERM_OPT_OUT) == 0,
+            _ -> match al > 0 && al < |arena|::MAX_DECLS {
+                true -> (prog.callables.flags[al] & |arena|::CALLF_TERMINATES) != 0 && (prog.term.has_terminates[al] & |arena|::TERM_OPT_OUT) == 0,
+                _ -> true
+            }
+        };
+        let caller_prom: bool = ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS && (prog.term.has_terminates[ir.decl_id] & |arena|::TERM_OPT_OUT) == 0;
+        let bad_term: bool = prog.term.dirty != 0 && !c_term && caller_prom;
+        let f_oid: u64 = |cint|::trace_val_open_some(ir, fvid, cs);
+        let f_bad_oid: bool = f_oid > 0 && (f_oid > (cs.opening_count as u64) || f_oid >= 32);
+        let f_stale: bool = f_oid > 0 && !f_bad_oid && is_opening_stale(f_oid, cs);
         transition {
             !is_call -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
+            f_bad_oid -> |cint|::reject(cs, |cst|::CHK_SOME_WITNESS_MISMATCH, idx, ins.src_tok),
+            f_stale -> |cint|::reject(cs, |cst|::CHK_SOME_STALE_OPENING, idx, ins.src_tok),
             !reach_ok -> |cint|::reject(cs, |cst|::CHK_EFFECT_REACHES, idx, ins.src_tok),
             !crash_ok -> |cint|::reject(cs, |cst|::CHK_EFFECT_CRASHES, idx, ins.src_tok),
-            !w_ok -> false,
-            _ -> finish_ci(prog, ins, req_reach, req_crash, cs)
+            bad_ack_s || bad_ack_b -> |cint|::reject(cs, |cst|::CHK_ACK_MISSING, idx, ins.src_tok),
+            bad_cln -> |cint|::reject(cs, |cst|::CHK_CRASH_LINEAR_LEAK, idx, ins.src_tok),
+            bad_s -> |cint|::reject(cs, |cst|::CHK_EFFECT_SUSPENDS, idx, ins.src_tok),
+            bad_b -> |cint|::reject(cs, |cst|::CHK_EFFECT_BLOCKS, idx, ins.src_tok),
+            bad_term -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, idx, ins.src_tok),
+            !check_indirect_args(ir, ins.arg1, argc, 0, f_oid, idx, ins.src_tok, cs) -> false,
+            _ -> finish_ci(prog, ins, req_reach, req_crash, req_susp, req_blk, req_must, c_term, cs)
         }
+    }
+    machine is_opening_stale(oid: u64, cs: @|cst|::CheckState) -> bool
+    requires oid < 32 terminates? {
+        let subj: u64 = cs.opening_subject[oid] as u64;
+        subj == 0 || subj >= 128 || cs.place_ver[subj] != cs.opening_ver[oid]
     }
     machine check_indirect_args(ir: @|fir|::FlatIR, first_ca: u64, argc: u64, k: u64, seen_oid: u64, idx: u64, pos: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
         transition k < argc && first_ca <= 512 && k < 128 && first_ca + k < 512 {
@@ -128,8 +165,16 @@ public machine check_call_indirect_inst(prog: @|pops|::ProgramArena, ir: @|fir|:
     requires k < 128, slot < 512 terminates? {
         let avid: u64 = ir.call_args[slot];
         |cint|::forget_call_argument_case(avid, cs);
-        transition avid > 0 && avid < 1024 && |fir|::is_witness_type(ir.vals[avid].type_id) {
-            true -> chk_oid(ir, first_ca, argc, k, |fir|::witness_open_id(ir.vals[avid].type_id), seen_oid, idx, pos, cs),
+        let traced_oid: u64 = match avid > 0 && avid < 1024 { true -> |cint|::trace_val_open_some(ir, avid, cs), _ -> 0 };
+        let oid: u64 = match traced_oid > 0 {
+            true -> traced_oid,
+            _ -> match avid > 0 && avid < 1024 && |fir|::is_witness_type(ir.vals[avid].type_id) {
+                true -> |fir|::witness_open_id(ir.vals[avid].type_id),
+                _ -> 0
+            }
+        };
+        transition oid > 0 {
+            true -> chk_oid(ir, first_ca, argc, k, oid, seen_oid, idx, pos, cs),
             _ -> check_indirect_args(ir, first_ca, argc, k + 1, seen_oid, idx, pos, cs)
         }
     }
@@ -151,9 +196,15 @@ public machine check_call_indirect_inst(prog: @|pops|::ProgramArena, ir: @|fir|:
             _ -> check_indirect_args(ir, first_ca, argc, k + 1, oid, idx, pos, cs)
         }
     }
-    machine finish_ci(prog: @|pops|::ProgramArena, ins: |fir|::Inst, req_reach: u64, req_crash: u8, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    machine finish_ci(prog: @|pops|::ProgramArena, ins: |fir|::Inst, req_reach: u64, req_crash: u8, req_susp: u8, req_blk: u8, req_must: u8, c_term: bool, cs: @mutable |cst|::CheckState) -> bool terminates? {
         cs.derived_reaches = cs.derived_reaches | req_reach;
         cs.derived_crashes = cs.derived_crashes | req_crash;
+        cs.derived_op_flags = cs.derived_op_flags | req_susp | req_blk;
+        cs.must_done_flags = cs.must_done_flags | (req_must & (|arena|::EFF_MUST_SUSPENDS | |arena|::EFF_MUST_BLOCKS));
+        match prog.term.dirty != 0 && !c_term {
+            true -> { cs.term_called_nonterm = 1; },
+            _ -> {}
+        };
         transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
             true -> |cint|::set_val_bounds(ins.dst, |cint|::carrier_min(|fir|::strip_domains(prog, ins.type_id)), |cint|::carrier_max_sm(|fir|::strip_domains(prog, ins.type_id)), cs),
             _ -> true
@@ -171,9 +222,10 @@ public machine check_pack_some_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
         let sc: u8 = prog.some_tbl.some_count[pdid];
         let sf: u8 = prog.some_tbl.some_flags[pdid];
         let ok_unif: bool = sc > 0 && (sf & |arena|::SOMEF_UNIFORM_OK) != 0;
+        let ok_lin: bool = (sf & |arena|::SOMEF_OWNING_LINEAR) == 0 || (wty < 65536 && |cown|::type_is_linear(prog, wty as u16));
         let ok_wit: bool = wty > 0;
         transition {
-            !ok_unif -> |cint|::reject(cs, |cst|::CHK_SOME_NON_UNIFORM, idx, ins.src_tok),
+            !ok_unif || !ok_lin -> |cint|::reject(cs, |cst|::CHK_SOME_NON_UNIFORM, idx, ins.src_tok),
             !ok_wit  -> |cint|::reject(cs, |cst|::CHK_SOME_WITNESS_MISMATCH, idx, ins.src_tok),
             ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> |cint|::set_val_bounds(ins.dst, |cint|::SmInt { neg: 0, mag: 0 }, |cint|::SmInt { neg: 0, mag: 0 }, cs),
             _ -> true
@@ -185,9 +237,34 @@ public machine check_open_some_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
     let cur_oc: u64 = cs.opening_count as u64;
     let dst: u64 = ins.dst;
     let subj: u64 = ins.arg0;
-    transition dst > 0 && dst < |fir|::MAX_VALS && subj > 0 && subj <= ir.place_count && subj < 128 && cur_oc < 31 {
-        true -> do_open(dst, subj, ins.arg1 & 511, cur_oc, cs),
+    let idx_v: u64 = ins.arg1 & 511;
+    transition dst > 0 && dst < |fir|::MAX_VALS && subj > 0 && subj <= ir.place_count && subj < 128 && idx_v < |fir|::MAX_VALS {
+        true -> try_open(dst, subj, idx_v, cur_oc, ins, idx, cs),
         _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine try_open(dst: u64, subj: u64, idx_v: u64, cur_oc: u64, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool
+    requires dst < |fir|::MAX_VALS, subj < 128, idx_v < |fir|::MAX_VALS terminates? {
+        let reuse_oid: u64 = find_reuse(subj, cs.place_ver[subj], idx_v, 1, cur_oc, cs);
+        transition {
+            cs.place_state[subj] == |cst|::PSTATE_UNINIT || cs.place_state[subj] == |cst|::PSTATE_MOVED -> |cint|::reject(cs, |cst|::CHK_USE_AFTER_MOVE, idx, ins.src_tok),
+            reuse_oid > 0 -> |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: reuse_oid }, |cint|::SmInt { neg: 0, mag: reuse_oid }, cs),
+            cur_oc < 31 -> do_open(dst, subj, idx_v, cur_oc, cs),
+            _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+    machine find_reuse(subj: u64, ver: u16, idx_v: u64, k: u64, cur_oc: u64, cs: @|cst|::CheckState) -> u64
+    requires subj < 128 terminates? {
+        transition k <= cur_oc && k < 32 {
+            true -> step_reuse(subj, ver, idx_v, k, cur_oc, cs),
+            _ -> 0
+        }
+    }
+    machine step_reuse(subj: u64, ver: u16, idx_v: u64, k: u64, cur_oc: u64, cs: @|cst|::CheckState) -> u64
+    requires subj < 128, k < 32 terminates? {
+        transition (cs.opening_subject[k] as u64) == subj && cs.opening_ver[k] == ver && (cs.opening_idx_val[k] as u64) == idx_v {
+            true -> k,
+            _ -> find_reuse(subj, ver, idx_v, k + 1, cur_oc, cs)
+        }
     }
     machine do_open(dst: u64, subj: u64, idx_v: u64, cur_oc: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, subj < 128, cur_oc < 31, idx_v < |fir|::MAX_VALS terminates? {

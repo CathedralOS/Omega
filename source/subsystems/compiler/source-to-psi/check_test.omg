@@ -2344,6 +2344,63 @@ machine test_check_bitnot_wrap_trap_rel_bounds(
     ok_p1 && ok_n1 && ok_p2 && ok_n2 && ok_p3 && ok_n3 && ok_p4 && ok_n4 && ok_p5 && ok_n5 && ok_p6 && ok_n6
 }
 
+machine test_check_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    // 1. `some S` positive `(s.step)(s.state)` + negative twins (cross-opening mismatch & witness escape).
+    let some_pos: [u8; 306] = "data StepFn<S> = machine(x: @mutable S) -> u64 reaches none; machine step_u64(x: @mutable u64) -> u64 { $x } data Stepper<some S> { state: @mutable S; step: StepFn<S>; } machine main() -> u64 { mutable v: u64 = 42; let s: Stepper<some S> = Stepper { state: @mutable v, step: step_u64 }; (s.step)(s.state) }";
+    let some_neg_mis: [u8; 248] = "data StepFn<S> = machine(x: @mutable S) -> u64 reaches none; machine step_u64(x: @mutable u64) -> u64 { $x } data Stepper<some S> { state: @mutable S; step: StepFn<S>; } machine bad(a: Stepper<some S>, b: Stepper<some S>) -> u64 { a.step(b.state) }";
+    let some_neg_esc: [u8; 79] = "data Reader<some S> { st: @S; } machine bad(r: Reader<some S>) -> @u64 { r.st }";
+    let ok_some: bool = compile_and_check_mono(@some_pos[..], ts, prog, mono, ir, cs) && cs.ok
+        && |index|::scan_file(@some_neg_mis[..], ts, prog) && lower_plain(@some_neg_mis[..], prog, mono, 4, ts, ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SOME_WITNESS_MISMATCH
+        && |index|::scan_file(@some_neg_esc[..], ts, prog) && lower_plain(@some_neg_esc[..], prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_SOME_WITNESS_ESCAPE;
+
+    // 2. `const F` operational dependency refusals (`suspends` / `terminates?`).
+    let cf_susp: [u8; 164] = "data ActFn = machine() -> u64; machine susp_fn() -> u64 suspends { 1 } machine run_cb<const F: ActFn>() -> u64 { F() } machine main() -> u64 { run_cb::<susp_fn>() }";
+    let cf_term: [u8; 167] = "data PureFn = machine() -> u64; machine div_fn() -> u64 terminates? { 1 } machine run_cb<const F: PureFn>() -> u64 { F() } machine main() -> u64 { run_cb::<div_fn>() }";
+    let ok_cf: bool = !compile_and_check_mono(@cf_susp[..], ts, prog, mono, ir, cs)
+        && !compile_and_check_mono(@cf_term[..], ts, prog, mono, ir, cs);
+
+    // 3. `reaches <= Bound` provider satisfaction and caller reachability narrowing.
+    let rb_pos: @[u8] = "boundary trait Net {} boundary trait Log {} boundary trait Clock { machine now() -> u64 reaches <= Net + Log; } Pure satisfies Clock { machine now() -> u64 reaches none { 7 } } machine main() -> u64 reaches none { Clock::now() }";
+    let rb_neg: @[u8] = "boundary trait Net {} boundary trait Log {} boundary trait Clock { machine now() -> u64 reaches <= Net; } Bad satisfies Clock { machine now() -> u64 reaches Net + Log { 7 } } machine main() -> u64 reaches Net + Log { Clock::now() }";
+    let rb_call_neg: @[u8] = "boundary trait Net {} boundary trait Clock { machine now() -> u64 reaches <= Net; } Good satisfies Clock { machine now() -> u64 reaches Net { 7 } } machine main() -> u64 reaches none { Clock::now() }";
+    mutable prov: |ptab|::ProviderTable;
+    |arena|::reset_providers(@mutable prov, 1);
+    let b_pos: bool = |index|::scan_file(rb_pos, ts, prog)
+        && |arena|::bind_provider(@mutable prov, 3, 0, 1, |arena|::PROV_CHECKED, 5)
+        && compile_and_check_indexed_prov(rb_pos, @prov, ts, prog, mono, ir, cs) && cs.ok;
+    let b_sat_neg: bool = !|index|::scan_file(rb_neg, ts, prog) && prog.err_kind == |arena|::CHK_EFFECT_TRAIT_REFINE;
+    |arena|::reset_providers(@mutable prov, 1);
+    let b_neg: bool = |index|::scan_file(rb_call_neg, ts, prog)
+        && |arena|::bind_provider(@mutable prov, 2, 0, 1, |arena|::PROV_CHECKED, 4)
+        && !compile_and_check_indexed_prov(rb_call_neg, @prov, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_EFFECT_REACHES;
+
+    // 4. Ranked field write positive & negative twin, plus array field + `222 == b.arr[1]`.
+    let rank_pos: @[u8] = "data Progress [copy] { inner: u64; } machine countdown(p: Progress) -> u64 terminates by p.inner { transition p.inner == 0 { true -> 0, _ -> { mutable np: Progress = Progress { inner: p.inner }; np.inner = p.inner - 1; countdown(np) } } }";
+    let rank_neg: @[u8] = "data Progress [copy] { inner: u64; } machine countdown(p: Progress) -> u64 terminates by p.inner { transition p.inner == 0 { true -> 0, _ -> { mutable np: Progress = Progress { inner: p.inner }; np.inner = 200; countdown(np) } } }";
+    let box_cmp: [u8; 179] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> bool { mutable b: Box<u64> = Box<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; 222 == b.arr[1] }";
+    let ok_rank: bool = |index|::scan_file(rank_pos, ts, prog) && lower_plain(rank_pos, prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && cs.ok
+        && |index|::scan_file(rank_neg, ts, prog) && lower_plain(rank_neg, prog, mono, 2, ts, ir) && !|chk|::check_machine(prog, ir, cs) && cs.err_kind == |cst|::CHK_TERM_NO_DECREASE
+        && |index|::scan_file(@box_cmp[..], ts, prog) && lower_plain(@box_cmp[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && cs.ok;
+
+    // 5. `const F: Ops::op` resolution (`FastOps::op`, `SAT_ROW_SELECT`, wrong trait `BadOps::op`, unbound machine).
+    let cf_sat_pos: @[u8] = "trait Ops { machine op(x: u64) -> u64; } FastOps satisfies Ops { machine op(x: u64) -> u64 { x } } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<FastOps::op>(42) }";
+    let cf_sel_pos: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine my_op(x: u64) -> u64 { x } FastOps satisfies Ops { op = my_op; } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<FastOps::op>(42) }";
+    let cf_bad_neg: @[u8] = "trait Ops { machine op(x: u64) -> u64; } trait Other { machine op(x: u64) -> u64; } BadOps satisfies Other { machine op(x: u64) -> u64 { x } } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<BadOps::op>(42) }";
+    let cf_unb_neg: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine bare_op(x: u64) -> u64 { x } machine apply<const F: Ops::op>(x: u64) -> u64 { F(x) } machine main() -> u64 { apply::<bare_op>(42) }";
+    let ok_cf_sat: bool = compile_and_check_mono(cf_sat_pos, ts, prog, mono, ir, cs) && cs.ok
+        && compile_and_check_mono(cf_sel_pos, ts, prog, mono, ir, cs) && cs.ok
+        && !compile_and_check_mono(cf_bad_neg, ts, prog, mono, ir, cs)
+        && !compile_and_check_mono(cf_unb_neg, ts, prog, mono, ir, cs);
+
+    // 6. `some S` opened callable `ensures` postcondition (`result <= 100` pass vs `result <= 200` err=14).
+    let some_ens_pos: @[u8] = "data StepFn<S> = machine(state: @mutable S) -> u32 ensures result <= 100 reaches none; data Stepper<some S> { state: @mutable S; step: StepFn<S>; } machine step_u32(x: @mutable u32) -> u32 ensures result <= 100 { 42u32 } machine invoke(s: Stepper<some S>) -> u32 ensures result <= 100 { (s.step)(s.state) } machine main() -> u32 { mutable x: u32 = 1u32; let s: Stepper<some S> = Stepper { state: @mutable x, step: step_u32 }; invoke(s) }";
+    let some_ens_neg: @[u8] = "data StepFn<S> = machine(state: @mutable S) -> u32 ensures result <= 200 reaches none; data Stepper<some S> { state: @mutable S; step: StepFn<S>; } machine step_u32(x: @mutable u32) -> u32 ensures result <= 200 { 42u32 } machine invoke(s: Stepper<some S>) -> u32 ensures result <= 100 { (s.step)(s.state) } machine main() -> u32 { mutable x: u32 = 1u32; let s: Stepper<some S> = Stepper { state: @mutable x, step: step_u32 }; invoke(s) }";
+    let ok_some_ens: bool = compile_and_check_mono(some_ens_pos, ts, prog, mono, ir, cs) && cs.ok
+        && !compile_and_check_mono(some_ens_neg, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_POSTCOND;
+
+    ok_some && ok_cf && b_pos && b_sat_neg && b_neg && ok_rank && ok_cf_sat && ok_some_ens
+}
+
 machine test_check_write_only_standing_invariants(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let direct: [u8; 165] = "data Counter [copy] requires self.value <= 60 && self.peer <= 60 { value: i32; peer: i32; } machine fill(c: @write Counter, r: i32) requires r <= 60 { c.value = r; }";
     let ok_direct: bool = check_decl_id(@direct[..], 2, ts, prog, mono, ir, cs) && cs.ok;
@@ -2574,6 +2631,7 @@ public machine run_shard_0_diag(ts: @mutable |lex|::TokenStream, prog: @mutable 
         !test_check_byte_obs_clauses_mutations(ts, prog, mono, ir, cs) -> 109,
         !test_check_independent_contract_guards_pos(ts, prog, mono, ir, cs) -> 110,
         !test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs) -> 111,
+        !test_check_m3_track_b_and_hooks(ts, prog, mono, ir, cs) -> 112,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

@@ -386,7 +386,7 @@ public machine get_non_lt_gparam(prog: @|pops|::ProgramArena, did: u64, nth: u64
     machine step(prog: @|pops|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64, seen: u64, nth: u64, empty_gp: |ptab|::GenericParam) -> |ptab|::GenericParam
     requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS, k < |arena|::MAX_GPARAMS, slot < |arena|::MAX_GPARAMS terminates? {
         let gp: |ptab|::GenericParam = prog.gparams[slot];
-        let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE;
+        let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME;
         transition {
             is_nl && seen == nth -> gp,
             is_nl && seen < 16 -> walk(prog, fg, gc, k + 1, seen + 1, nth, empty_gp),
@@ -418,7 +418,7 @@ public machine find_non_lt_gparam(src: @[u8], prog: @|pops|::ProgramArena, did: 
     machine step(src: @[u8], prog: @|pops|::ProgramArena, fg: u64, gc: u64, k: u64, slot: u64, seen: u64, want_kind: u8, ns: u64, nl: u64) -> u64
     requires fg <= |arena|::MAX_GPARAMS, gc <= |arena|::MAX_GPARAMS, fg + gc <= |arena|::MAX_GPARAMS, k < |arena|::MAX_GPARAMS, slot < |arena|::MAX_GPARAMS, seen < 16 terminates? {
         let gp: |ptab|::GenericParam = prog.gparams[slot];
-        let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE;
+        let is_nl: bool = gp.kind != |arena|::GPARAM_LIFETIME && gp.kind != |arena|::GPARAM_NONE && gp.kind != |arena|::GPARAM_SOME;
         transition {
             is_nl && gp.kind == want_kind && spans_eq(src, gp.name_start, gp.name_len, ns, nl) -> (seen + 1),
             is_nl -> walk(src, prog, fg, gc, k + 1, seen + 1, want_kind, ns, nl),
@@ -658,8 +658,12 @@ public machine eval_const_u64(src: @[u8], prog: @|pops|::ProgramArena, start: u6
     }
     machine try_decl_const(src: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64) -> ConstEvalRes terminates? {
         let cid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CONST, false, s, l);
-        transition cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS {
-            true -> read_dc(prog, cid),
+        let k_true: [u8; 4] = "true";
+        let k_false: [u8; 5] = "false";
+        transition {
+            cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS -> read_dc(prog, cid),
+            span_eq_lit(src, s, l, @k_true[..]) -> ConstEvalRes { ok: true, val: 1 },
+            span_eq_lit(src, s, l, @k_false[..]) -> ConstEvalRes { ok: true, val: 0 },
             _ -> ConstEvalRes { ok: false, val: 0 }
         }
     }
@@ -967,6 +971,17 @@ public data AllocMonoRes [copy] {
     ok: bool;
 }
 
+data EffAgg [copy] {
+    op: u8;
+    must: u8;
+    reach: u64;
+    alias_reach: u64;
+    crash: u8;
+    inv: u64;
+    term_opt: bool;
+    has_cb: bool;
+}
+
 public machine alloc_mono_decl(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable MonoTable, template_id: u64, subst: @TypeSubst, depth: u64) -> AllocMonoRes
 requires template_id < |arena|::MAX_DECLS terminates? {
     let ok_cap: bool = depth < MAX_MONO_DEPTH && mono.mono_count < MAX_MONOS - 1 && prog.decl_count < |arena|::MAX_DECLS - 1;
@@ -1011,6 +1026,10 @@ requires template_id < |arena|::MAX_DECLS terminates? {
                     },
                     _ -> {}
                 };
+                match td.kind == |arena|::DECL_MACHINE && template_id < |arena|::MAX_DECLS && new_did < |arena|::MAX_DECLS {
+                    true -> specialize_mono_effects(prog, template_id, new_did, subst),
+                    _ -> {}
+                };
             },
             _ -> {}
         };
@@ -1049,6 +1068,86 @@ requires template_id < |arena|::MAX_DECLS terminates? {
         mono.depth[new_mid] = match depth < 255 { true -> depth as u8, _ -> 255 };
         let ins_ok: bool = insert_mono_bucket(mono, new_mid, h);
         AllocMonoRes { new_did: new_did, new_mid: new_mid, ok: ins_ok }
+    }
+    machine specialize_mono_effects(prog: @mutable |pops|::ProgramArena, tpl_did: u64, new_did: u64, subst: @TypeSubst)
+    requires tpl_did < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS terminates? {
+        let cb: EffAgg = agg_callable_args(prog, tpl_did, subst, 0, 0, 0, 0, 0, 0, 0, false, false);
+        transition cb.has_cb {
+            true -> apply_spec(prog, tpl_did, new_did, cb),
+            _ -> {}
+        }
+        machine agg_callable_args(prog: @|pops|::ProgramArena, tpl_did: u64, subst: @TypeSubst, k: u64, op: u8, must: u8, reach: u64, al_reach: u64, crash: u8, inv: u64, topt: bool, has_cb: bool) -> EffAgg
+        requires tpl_did < |arena|::MAX_DECLS terminates? {
+            transition k < (subst.arg_count as u64) && k < 4 {
+                true -> step_cb(prog, tpl_did, subst, k, op, must, reach, al_reach, crash, inv, topt, has_cb),
+                _ -> EffAgg { op: op, must: must, reach: reach, alias_reach: al_reach, crash: crash, inv: inv, term_opt: topt, has_cb: has_cb }
+            }
+        }
+        machine step_cb(prog: @|pops|::ProgramArena, tpl_did: u64, subst: @TypeSubst, k: u64, op: u8, must: u8, reach: u64, al_reach: u64, crash: u8, inv: u64, topt: bool, has_cb: bool) -> EffAgg
+        requires tpl_did < |arena|::MAX_DECLS, k < 4 terminates? {
+            let is_cb: bool = subst.arg_kinds[k] == |arena|::GPARAM_CALLABLE && subst.arg_consts[k] > 0 && subst.arg_consts[k] < |arena|::MAX_DECLS;
+            let fn_did: u64 = match is_cb { true -> subst.arg_consts[k], _ -> 0 };
+            let gp: |ptab|::GenericParam = get_non_lt_gparam(prog, tpl_did, k);
+            let adid: u64 = match is_cb && gp.trait_decl_id > 0 && gp.trait_decl_id < |arena|::MAX_DECLS { true -> gp.trait_decl_id, _ -> 0 };
+            let nop: u8 = match fn_did > 0 && fn_did < |arena|::MAX_DECLS { true -> op | prog.effects.decl_op_flags[fn_did], _ -> op };
+            let nmust: u8 = match fn_did > 0 && fn_did < |arena|::MAX_DECLS { true -> must | prog.effects.decl_must_flags[fn_did], _ -> must };
+            let nreach: u64 = match fn_did > 0 && fn_did < |arena|::MAX_DECLS { true -> reach | prog.effects.decl_reaches[fn_did], _ -> reach };
+            let nar: u64 = match adid > 0 && adid < |arena|::MAX_DECLS { true -> al_reach | prog.effects.decl_reaches[adid], _ -> al_reach };
+            let ncr: u8 = match fn_did > 0 && fn_did < |arena|::MAX_DECLS { true -> crash | prog.effects.decl_crashes[fn_did], _ -> crash };
+            let ninv: u64 = match fn_did > 0 && fn_did < |arena|::MAX_DECLS { true -> inv | prog.effects.decl_invokes[fn_did], _ -> inv };
+            let ntopt: bool = topt || (fn_did > 0 && fn_did < |arena|::MAX_DECLS && (prog.term.has_terminates[fn_did] & |arena|::TERM_OPT_OUT) != 0);
+            agg_callable_args(prog, tpl_did, subst, k + 1, nop, nmust, nreach, nar, ncr, ninv, ntopt, has_cb || is_cb)
+        }
+        machine agg_fixed_edges(prog: @|pops|::ProgramArena, tpl_did: u64, e_idx: u64, op: u8, must: u8, reach: u64, crash: u8, inv: u64, topt: bool, self_rec: bool, steps: u64) -> EffAgg
+        requires tpl_did < |arena|::MAX_DECLS terminates? {
+            transition e_idx > 0 && e_idx <= (prog.term.edge_count as u64) && e_idx < |arena|::MAX_CALL_EDGES && steps < 256 {
+                true -> step_e(prog, tpl_did, e_idx, op, must, reach, crash, inv, topt, self_rec, steps),
+                _ -> EffAgg { op: op, must: must, reach: reach, alias_reach: 0, crash: crash, inv: inv, term_opt: topt, has_cb: self_rec }
+            }
+        }
+        machine step_e(prog: @|pops|::ProgramArena, tpl_did: u64, e_idx: u64, op: u8, must: u8, reach: u64, crash: u8, inv: u64, topt: bool, self_rec: bool, steps: u64) -> EffAgg
+        requires tpl_did < |arena|::MAX_DECLS, e_idx < |arena|::MAX_CALL_EDGES, steps < 256 terminates? {
+            let to_d: u64 = prog.term.edge_to[e_idx] as u64;
+            let next_e: u64 = prog.term.edge_next[e_idx] as u64;
+            let is_self: bool = to_d == tpl_did;
+            let add_f: bool = !is_self && to_d > 0 && to_d < |arena|::MAX_DECLS;
+            let nop: u8 = match add_f { true -> op | prog.effects.decl_op_flags[to_d], _ -> op };
+            let nmust: u8 = match add_f { true -> must | prog.effects.decl_must_flags[to_d], _ -> must };
+            let nreach: u64 = match add_f { true -> reach | prog.effects.decl_reaches[to_d], _ -> reach };
+            let ncr: u8 = match add_f { true -> crash | prog.effects.decl_crashes[to_d], _ -> crash };
+            let ninv: u64 = match add_f { true -> inv | prog.effects.decl_invokes[to_d], _ -> inv };
+            let ntopt: bool = topt || (add_f && (prog.term.has_terminates[to_d] & |arena|::TERM_OPT_OUT) != 0);
+            agg_fixed_edges(prog, tpl_did, next_e, nop, nmust, nreach, ncr, ninv, ntopt, self_rec || is_self, steps + 1)
+        }
+        machine apply_spec(prog: @mutable |pops|::ProgramArena, tpl_did: u64, new_did: u64, cb: EffAgg)
+        requires tpl_did < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS terminates? {
+            let head_e: u64 = prog.term.cg_head[tpl_did] as u64;
+            let fx: EffAgg = agg_fixed_edges(prog, tpl_did, head_e, 0, 0, 0, 0, 0, false, false, 0);
+            let comb_op: u8 = cb.op | fx.op;
+            let comb_must: u8 = cb.must | fx.must;
+            let comb_reach: u64 = cb.reach | fx.reach;
+            let td_op: u8 = prog.effects.decl_op_flags[tpl_did];
+            let td_must: u8 = prog.effects.decl_must_flags[tpl_did];
+            let td_reach: u64 = prog.effects.decl_reaches[tpl_did];
+            let s_keep: bool = (td_must & |arena|::EFF_MUST_SUSPENDS) != 0 || (comb_op & |arena|::EFF_SUSPENDS) != 0;
+            let b_keep: bool = (td_must & |arena|::EFF_MUST_BLOCKS) != 0 || (comb_op & |arena|::EFF_BLOCKS) != 0;
+            let op0: u8 = match (td_op & |arena|::EFF_SUSPENDS) != 0 && !s_keep { true -> td_op & (~|arena|::EFF_SUSPENDS), _ -> td_op };
+            let op1: u8 = match (op0 & |arena|::EFF_BLOCKS) != 0 && !b_keep { true -> op0 & (~|arena|::EFF_BLOCKS), _ -> op0 };
+            let m0: u8 = match s_keep && (comb_must & |arena|::EFF_MUST_SUSPENDS) != 0 { true -> td_must | |arena|::EFF_MUST_SUSPENDS, _ -> td_must };
+            let m1: u8 = match b_keep && (comb_must & |arena|::EFF_MUST_BLOCKS) != 0 { true -> m0 | |arena|::EFF_MUST_BLOCKS, _ -> m0 };
+            prog.effects.decl_op_flags[new_did] = op1;
+            prog.effects.decl_must_flags[new_did] = m1;
+            match cb.alias_reach != 0 && (td_op & |arena|::EFF_HAS_REACHES) != 0 {
+                true -> { prog.effects.decl_reaches[new_did] = (td_reach & (~cb.alias_reach)) | comb_reach; },
+                _ -> {}
+            };
+            let clear_topt: bool = (prog.term.has_terminates[tpl_did] & |arena|::TERM_OPT_OUT) != 0
+                && !cb.term_opt && !fx.term_opt && !fx.has_cb;
+            match clear_topt {
+                true -> { prog.term.has_terminates[new_did] = (prog.term.has_terminates[tpl_did] & (~|arena|::TERM_OPT_OUT)) | |arena|::TERM_PROMISED; },
+                _ -> {}
+            };
+        }
     }
 }
 
@@ -1621,7 +1720,34 @@ public machine check_callable_contract_compat(src: @[u8], prog: @|pops|::Program
         let id: |ptab|::Decl = prog.decls[idid];
         let pc_ok: bool = ad.param_count == id.param_count;
         let req_ok: bool = pc_ok && all_kind_matched(src, prog, id.first_contract, id.contract_count, ad.first_contract, ad.contract_count, |arena|::CONTRACT_REQUIRES);
-        req_ok && all_kind_matched(src, prog, ad.first_contract, ad.contract_count, id.first_contract, id.contract_count, |arena|::CONTRACT_ENSURES)
+        let ens_ok: bool = req_ok && all_kind_matched(src, prog, ad.first_contract, ad.contract_count, id.first_contract, id.contract_count, |arena|::CONTRACT_ENSURES);
+        ens_ok && eff_compat_ok(prog, adid, idid)
+    }
+    machine eff_compat_ok(prog: @|pops|::ProgramArena, adid: u64, idid: u64) -> bool
+    requires adid < |arena|::MAX_DECLS, idid < |arena|::MAX_DECLS terminates? {
+        let af: u8 = prog.effects.decl_op_flags[adid];
+        let inf: u8 = prog.effects.decl_op_flags[idid];
+        let am: u8 = prog.effects.decl_must_flags[adid];
+        let im: u8 = prog.effects.decl_must_flags[idid];
+        let ar: u64 = prog.effects.decl_reaches[adid];
+        let ir: u64 = prog.effects.decl_reaches[idid];
+        let ac: u8 = prog.effects.decl_crashes[adid];
+        let ic: u8 = prog.effects.decl_crashes[idid];
+        let ai: u64 = prog.effects.decl_invokes[adid];
+        let ii: u64 = prog.effects.decl_invokes[idid];
+        let r_ok: bool = (af & |arena|::EFF_HAS_REACHES) == 0 || ((ir & (~ar)) == 0);
+        let ac_m: u8 = match ac == 0 { true -> 0, _ -> match (am & |arena|::EFF_MUST_CRASH) != 0 { true -> 2, _ -> 1 } };
+        let ic_m: u8 = match ic == 0 { true -> 0, _ -> match (im & |arena|::EFF_MUST_CRASH) != 0 { true -> 2, _ -> 1 } };
+        let c_ok: bool = (ic & (~ac)) == 0 && (ac_m == 1 || ic_m == ac_m);
+        let as_m: u8 = match (af & |arena|::EFF_SUSPENDS) == 0 { true -> 0, _ -> match (am & |arena|::EFF_MUST_SUSPENDS) != 0 { true -> 2, _ -> 1 } };
+        let is_m: u8 = match (inf & |arena|::EFF_SUSPENDS) == 0 { true -> 0, _ -> match (im & |arena|::EFF_MUST_SUSPENDS) != 0 { true -> 2, _ -> 1 } };
+        let ab_m: u8 = match (af & |arena|::EFF_BLOCKS) == 0 { true -> 0, _ -> match (am & |arena|::EFF_MUST_BLOCKS) != 0 { true -> 2, _ -> 1 } };
+        let ib_m: u8 = match (inf & |arena|::EFF_BLOCKS) == 0 { true -> 0, _ -> match (im & |arena|::EFF_MUST_BLOCKS) != 0 { true -> 2, _ -> 1 } };
+        let o_ok: bool = (as_m == 1 || is_m == as_m) && (ab_m == 1 || ib_m == ab_m);
+        let i_ok: bool = (ii & (~ai)) == 0;
+        let t_ok: bool = (prog.term.has_terminates[adid] & |arena|::TERM_OPT_OUT) != 0
+            || (prog.term.has_terminates[idid] & |arena|::TERM_OPT_OUT) == 0;
+        r_ok && c_ok && o_ok && i_ok && t_ok
     }
     machine all_kind_matched(src: @[u8], prog: @|pops|::ProgramArena, sf: u64, sc: u64, df: u64, dc: u64, want_k: u8) -> bool terminates? {
         transition sf <= |arena|::MAX_CONTRACTS && sc <= |arena|::MAX_CONTRACTS && sf + sc <= |arena|::MAX_CONTRACTS && df <= |arena|::MAX_CONTRACTS && dc <= |arena|::MAX_CONTRACTS && df + dc <= |arena|::MAX_CONTRACTS {

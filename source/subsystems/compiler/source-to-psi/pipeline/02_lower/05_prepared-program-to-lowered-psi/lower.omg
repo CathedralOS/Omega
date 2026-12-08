@@ -9,7 +9,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/plan_eval.omg as peval;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
-use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_path_calls.omg as lpth;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_stmts.omg as lstm;
 
@@ -440,7 +440,7 @@ machine lower_machine_core(
                 -> do_void_qual_call(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_IDENT && i < 4088 && k1 == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_LT && is_tf_stmt_call(ts, i + 2, base)
                 -> do_void_tf_call(src, prog, mono, prov, ts, i, base, ir),
-            k == |lex|::TOK_IDENT && i < 4091 && k1 == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, i + 2)
+            k == |lex|::TOK_IDENT && i < 4091 && k1 == |lex|::TOK_COLON2 && (|lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_WRITE) && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, i + 2)
                 -> do_void_call(src, prog, mono, prov, ts, i, base, ir),
             (k == |lex|::TOK_IDENT || k == |lex|::TOK_WRITE || k == |lex|::TOK_BLOCK || k == |lex|::TOK_BLOCKS) && i < 4094 && k1 == |lex|::TOK_LPAREN && |llfp|::is_stmt_call_tok(ts, i)
                 -> do_void_call(src, prog, mono, prov, ts, i, base, ir),
@@ -620,7 +620,7 @@ machine lower_machine_core(
         let is_path: bool = i < 4091 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_COLON2;
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let res: |lcor|::ExprResult = match is_path {
-            true -> |lcal|::lower_path_call(src, prog, mono, prov, ts, pos, |lcor|::tok_len(ts, i), |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2), i + 4, 0, pos, base, |fir|::TY_NONE, ir),
+            true -> |lpth|::lower_path_call(src, prog, mono, prov, ts, pos, |lcor|::tok_len(ts, i), |lcor|::tok_abs_start(ts, i + 2, base), |lcor|::tok_len(ts, i + 2), i + 4, 0, pos, base, |fir|::TY_NONE, ir),
             _ -> |lprt|::lower_call(src, prog, mono, prov, ts, i, base, |fir|::TY_NONE, ir)
         };
         transition res.val_id > 0 && res.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, res.next_tok) == |lex|::TOK_SEMI {

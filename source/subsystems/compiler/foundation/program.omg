@@ -300,6 +300,7 @@ machine reset_program_ex(prog: @mutable |pops|::ProgramArena, keep_deps: bool) t
     |pops|::reset_work(@mutable prog.work, prev_decls);
     |pops|::reset_layout_plans(@mutable prog.layout_plans, prev_decls, prev_members);
     |pops|::reset_callables(@mutable prog.callables, prev_decls);
+    |pops|::reset_some_members(@mutable prog.some_tbl, prev_members);
     |pops|::reset_some_table(@mutable prog.some_tbl, prev_decls);
     |pops|::reset_const_eval(@mutable prog.const_eval, prev_decls);
     |pops|::reset_write_frames(@mutable prog.write_frames, prev_decls);
@@ -2392,9 +2393,18 @@ public machine set_wcsu_limit(prov: @mutable |ptab|::ProviderTable, limit_bytes:
     |pops|::set_wcsu_limit(prov, limit_bytes)
 }
 
+public const SOME_FW_BORROW: u8 = |ptab|::SOME_FW_BORROW;
+public const SOME_FW_BORROW_MUT: u8 = |ptab|::SOME_FW_BORROW_MUT;
+public const SOME_FW_BORROW_WRITE: u8 = |ptab|::SOME_FW_BORROW_WRITE;
+public const SOME_FW_CALLABLE: u8 = |ptab|::SOME_FW_CALLABLE;
+public const SOME_FW_NONE: u8 = |ptab|::SOME_FW_NONE;
+public const SOME_FW_OWNER: u8 = |ptab|::SOME_FW_OWNER;
 public const SOMEF_NON_UNIFORM: u8 = |ptab|::SOMEF_NON_UNIFORM;
 public const SOMEF_OWNING_LINEAR: u8 = |ptab|::SOMEF_OWNING_LINEAR;
 public const SOMEF_UNIFORM_OK: u8 = |ptab|::SOMEF_UNIFORM_OK;
+public machine reset_some_members(st: @mutable |ptab|::SomeTable, prev_members: u64) terminates? {
+    |pops|::reset_some_members(st, prev_members)
+}
 public machine split_file_qual_span(src: @[u8], start: u64, len: u64) -> |ptab|::QualNameSpan terminates? {
     |pops|::split_file_qual_span(src, start, len)
 }

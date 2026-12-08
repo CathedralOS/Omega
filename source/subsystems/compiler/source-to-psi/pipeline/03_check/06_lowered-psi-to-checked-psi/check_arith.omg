@@ -195,7 +195,7 @@ public machine check_add_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
             // If `lhs <= lim - sub_b` (or `<`), then:
             //   - `a0 <= sub_b && a1 <= lhs` => `a0 + a1 <= lim` (strict if any `<`),
             //   - `a1 <= sub_b && a0 <= lhs` => `a0 + a1 <= lim` (strict if any `<`).
-            let a0_eq: bool = |crel|::same_val_source(ir, sub_b, a0);
+            let a0_eq: bool = |crel|::same_val_source(ir, cs, sub_b, a0);
             let a0_lt: bool = !a0_eq && |crel|::has_rel_lt(ir, cs, a0, sub_b);
             let a0_const_le: bool = !a0_eq && !a0_lt && a0 > 0 && a0 < |fir|::MAX_VALS && sub_b > 0 && sub_b < 1024
                 && cs.val_known[a0] == 1 && cs.val_known[sub_b] == 1
@@ -207,13 +207,13 @@ public machine check_add_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
                 && cs.val_hi_neg[a0] == 0 && cs.val_lo_neg[sub_b] == 0
                 && cs.val_lo[sub_b] < |cint|::U64_MAX && cs.val_hi[a0] <= cs.val_lo[sub_b] + 1;
             let a0_le: bool = a0_eq || a0_lt || a0_const_le || a0_const_le_p1 || |crel|::has_rel_le(ir, cs, a0, sub_b);
-            let a1_eq: bool = |crel|::same_val_source(ir, lhs, a1);
+            let a1_eq: bool = |crel|::same_val_source(ir, cs, lhs, a1);
             let a1_lt: bool = !a1_eq && |crel|::has_rel_lt(ir, cs, a1, lhs);
             let a1_le: bool = a1_eq || a1_lt || |crel|::has_rel_le(ir, cs, a1, lhs);
             let hit1: bool = a0_le && a1_le;
             let strict1: bool = hit1 && !a0_const_le_p1 && (rel_is_lt || a0_lt || a1_lt);
 
-            let b1_eq: bool = |crel|::same_val_source(ir, sub_b, a1);
+            let b1_eq: bool = |crel|::same_val_source(ir, cs, sub_b, a1);
             let b1_lt: bool = !b1_eq && |crel|::has_rel_lt(ir, cs, a1, sub_b);
             let b1_const_le: bool = !b1_eq && !b1_lt && a1 > 0 && a1 < |fir|::MAX_VALS && sub_b > 0 && sub_b < 1024
                 && cs.val_known[a1] == 1 && cs.val_known[sub_b] == 1
@@ -225,7 +225,7 @@ public machine check_add_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
                 && cs.val_hi_neg[a1] == 0 && cs.val_lo_neg[sub_b] == 0
                 && cs.val_lo[sub_b] < |cint|::U64_MAX && cs.val_hi[a1] <= cs.val_lo[sub_b] + 1;
             let b1_le: bool = b1_eq || b1_lt || b1_const_le || b1_const_le_p1 || |crel|::has_rel_le(ir, cs, a1, sub_b);
-            let b0_eq: bool = |crel|::same_val_source(ir, lhs, a0);
+            let b0_eq: bool = |crel|::same_val_source(ir, cs, lhs, a0);
             let b0_lt: bool = !b0_eq && |crel|::has_rel_lt(ir, cs, a0, lhs);
             let b0_le: bool = b0_eq || b0_lt || |crel|::has_rel_le(ir, cs, a0, lhs);
             let hit2: bool = b1_le && b0_le;
@@ -277,7 +277,7 @@ public machine check_add_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
             let m1: |cint|::SmOpt = |cint|::sm_sub_checked(total_off, |cint|::SmInt { neg: 0, mag: 1 });
             let off_ok: bool = m1.ok && |cint|::sm_le(m1.val, la.off);
             let hit: bool = lhs > 0 && rhs > 0 && off_ok
-                && (|crel|::same_leaf_source(ir, la.base, base) || (cs.rel_le_count > 0 && |crel|::has_rel_le(ir, cs, base, la.base)));
+                && (|crel|::same_leaf_source(ir, cs, la.base, base) || (cs.rel_le_count > 0 && |crel|::has_rel_le(ir, cs, base, la.base)));
             transition hit {
                 true -> rhs,
                 _ -> scan_lt(ir, cs, base, total_off, k + 1)
@@ -294,7 +294,7 @@ public machine check_add_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
             let lhs: u64 = cs.rel_le_lhs[k];
             let rhs: u64 = cs.rel_le_rhs[k];
             let la: |crel|::DecomposedOff = |crel|::decompose_add_const(ir, cs, lhs);
-            let hit: bool = lhs > 0 && rhs > 0 && |cint|::sm_le(total_off, la.off) && |crel|::same_leaf_source(ir, la.base, base);
+            let hit: bool = lhs > 0 && rhs > 0 && |cint|::sm_le(total_off, la.off) && |crel|::same_leaf_source(ir, cs, la.base, base);
             transition hit {
                 true -> rhs,
                 _ -> scan_le(ir, cs, base, total_off, k + 1)
@@ -358,7 +358,7 @@ public machine check_add_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
     requires k < 32 terminates? {
         let lhs: u64 = cs.rel_lhs[k];
         let rhs: u64 = cs.rel_rhs[k];
-        match lhs > 0 && rhs > 0 && |crel|::same_val_source(ir, lhs, a0) {
+        match lhs > 0 && rhs > 0 && |crel|::same_val_source(ir, cs, lhs, a0) {
             true -> |crel|::record_rel_le(dst, rhs, cs),
             _ -> {}
         };
@@ -451,7 +451,7 @@ public machine check_sub_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, i
         requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS, d1 < 1024 terminates? {
             let i1: |fir|::Inst = ir.insts[d1];
             let is_exact_sub: bool = i1.op == |fir|::OP_SUB_TRAP && i1.imm != |fir|::ARITH_WRAP && i1.imm != |fir|::ARITH_SAT;
-            match is_exact_sub && i1.arg0 > 0 && i1.arg0 < 1024 && i1.arg1 > 0 && i1.arg1 < 1024 && |crel|::same_val_source(ir, a0, i1.arg0) {
+            match is_exact_sub && i1.arg0 > 0 && i1.arg0 < 1024 && i1.arg1 > 0 && i1.arg1 < 1024 && |crel|::same_val_source(ir, cs, a0, i1.arg0) {
                 true -> |crel|::record_val_alias(dst, i1.arg1, cs),
                 _ -> {}
             };
@@ -821,7 +821,7 @@ machine eval_standing_val(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: @
 machine prove_standing_cmp(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, op: u8, l: StandingVal, r: StandingVal) -> bool terminates? {
     let same_unt: bool = l.untouched > 0 && l.untouched == r.untouched;
     let both_v: bool = l.vid > 0 && r.vid > 0;
-    let same_v: bool = both_v && (l.vid == r.vid || |crel|::same_val_source(ir, l.vid, r.vid));
+    let same_v: bool = both_v && (l.vid == r.vid || |crel|::same_val_source(ir, cs, l.vid, r.vid));
     let eq_const: bool = |cint|::sm_eq(l.lo, l.hi) && |cint|::sm_eq(r.lo, r.hi) && |cint|::sm_eq(l.lo, r.lo);
     transition l.ok && r.ok {
         true -> match op {
@@ -1084,7 +1084,8 @@ machine check_return_obligations(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
 }
 
 public machine check_return_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
-    let escapes_witness: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && |fir|::is_witness_type(ir.vals[ins.arg0].type_id);
+    let escapes_witness: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS
+        && (|fir|::is_witness_type(ir.vals[ins.arg0].type_id) || |cint|::trace_val_open_some(ir, ins.arg0, cs) > 0);
     let dm: u8 = match ir.decl_id > 0 && ir.decl_id < |arena|::MAX_DECLS { true -> prog.effects.decl_must_flags[ir.decl_id], _ -> 0 };
     let miss_mc: bool = (dm & |arena|::EFF_MUST_CRASH) != 0;
     let miss_ms: bool = (dm & |arena|::EFF_MUST_SUSPENDS) != 0 && (cs.must_done_flags & |arena|::EFF_MUST_SUSPENDS) == 0;
@@ -1458,7 +1459,7 @@ public machine check_cmp_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs
         let hi1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let is_sl: bool = ir.vals[a0].type_id == |fir|::TY_SLICE || ir.vals[a1].type_id == |fir|::TY_SLICE;
         let is_flt: bool = |fir|::is_float_type(ir.vals[a0].type_id) || |fir|::is_float_type(ir.vals[a1].type_id);
-        let same: bool = !is_sl && !is_flt && |crel|::same_val_source(ir, a0, a1);
+        let same: bool = !is_sl && !is_flt && |crel|::same_val_source(ir, cs, a0, a1);
         let has_rel: bool = cs.rel_count > 0 || cs.rel_le_count > 0;
         let op: u8 = ins.op;
         let always_t: bool = match is_sl || is_flt {

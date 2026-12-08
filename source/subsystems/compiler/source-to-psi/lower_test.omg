@@ -222,6 +222,22 @@ machine test_lower_shadowed_imported_data_rec_lit(ts: @mutable |lex|::TokenStrea
     ok3 && lower_plain(@src[..], prog, mono, d, ts, ir) && ir.ok
 }
 
+machine test_lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+    let box_src: [u8; 171] = "data Box<T> { pad: u64; arr: [u64; 3]; } machine f(xs: [u64; 3]) -> u64 { mutable b: Box<u64> = Box<u64> { pad: 1, arr: [1, 2, 3] }; b.arr[1] = 222; b.arr = xs; b.arr[1] }";
+    let ok_box: bool = |index|::scan_file(@box_src[..], ts, prog)
+        && lower_plain(@box_src[..], prog, mono, 2, ts, ir) && ir.ok;
+
+    let cmp_src: [u8; 36] = "machine f(x: u64) -> bool { 5 == x }";
+    let ok_cmp: bool = |index|::scan_file(@cmp_src[..], ts, prog)
+        && lower_plain(@cmp_src[..], prog, mono, 1, ts, ir) && ir.ok;
+
+    let neg_some: [u8; 82] = "data Reader<some S> { st: @S; } machine bad() -> u64 { let r: Reader<u64> = 0; 0 }";
+    let ok_neg: bool = |index|::scan_file(@neg_some[..], ts, prog)
+        && !lower_plain(@neg_some[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_SOME_EXPLICIT_ARG;
+
+    ok_box && ok_cmp && ok_neg
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |lower|::lifecycle_example()
         && test_lower_add_consts(ts, prog, mono, ir)
@@ -235,4 +251,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::P
         && test_lower_track_a_r3_remediation(ts, prog, mono, ir)
         && test_lower_blocks_param(ts, prog, mono, ir)
         && test_lower_shadowed_imported_data_rec_lit(ts, prog, mono, ir)
+        && test_lower_m3_track_b_and_hooks(ts, prog, mono, ir)
 }

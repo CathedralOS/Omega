@@ -255,6 +255,7 @@ public machine reset_effects(eff: @mutable |ptab|::EffectTable, prev_decls: u64)
         eff.boundary_bit[i] = 0;
         eff.boundary_parent_mask[i] = 0;
         eff.decl_reaches[i] = 0;
+        eff.decl_reach_is_bound[i] = 0;
         eff.decl_crashes[i] = 0;
         eff.decl_invokes[i] = 0;
         eff.decl_op_flags[i] = 0;
@@ -279,6 +280,7 @@ public machine copy_decl_effects(prog: @mutable ProgramArena, src_did: u64, dst_
         prog.effects.invokes_start[dst_did] = prog.effects.invokes_start[src_did];
         prog.effects.invokes_len[dst_did] = prog.effects.invokes_len[src_did];
         prog.effects.decl_reaches[dst_did] = prog.effects.decl_reaches[src_did];
+        prog.effects.decl_reach_is_bound[dst_did] = prog.effects.decl_reach_is_bound[src_did];
         prog.effects.decl_crashes[dst_did] = prog.effects.decl_crashes[src_did];
         prog.effects.decl_invokes[dst_did] = prog.effects.decl_invokes[src_did];
         prog.effects.decl_op_flags[dst_did] = prog.effects.decl_op_flags[src_did];
@@ -605,6 +607,25 @@ public machine reset_callables(ct: @mutable |ptab|::CallableTable, prev_decls: u
         ct.ret_ty[i] = 0;
         ct.family_count[i] = 0;
         transition { _ -> clear_c(ct, i + 1, lim) }
+    }
+}
+
+public machine reset_some_members(st: @mutable |ptab|::SomeTable, prev_members: u64) terminates? {
+    match st.dirty != 0 {
+        true -> clear_sm(st, 1, prev_members),
+        _ -> {}
+    };
+    machine clear_sm(st: @mutable |ptab|::SomeTable, i: u64, lim: u64) terminates? {
+        transition i <= lim && i < |ptab|::MAX_MEMBERS {
+            true -> step_sm(st, i, lim),
+            _ -> {}
+        }
+    }
+    machine step_sm(st: @mutable |ptab|::SomeTable, i: u64, lim: u64)
+    requires i < |ptab|::MAX_MEMBERS terminates? {
+        st.field_witness_kind[i] = 0;
+        st.field_witness_ref[i] = 0;
+        transition { _ -> clear_sm(st, i + 1, lim) }
     }
 }
 

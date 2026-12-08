@@ -931,7 +931,9 @@ public machine resolve_field_size_at(prog: @|pops|::ProgramArena, owner_did: u64
         let slot_m: u64 = fr_fm + fr_k;
         let mem: |ptab|::Member = prog.members[slot_m];
         let m_tid: u64 = mem.type_id as u64;
-        let use_pt: bool = !fr_is_mono && m_tid > 0 && m_tid < |arena|::MAX_TYPES;
+        let use_pt: bool = (!fr_is_mono && m_tid > 0 && m_tid < |arena|::MAX_TYPES)
+            || (fr_is_mono && m_tid > 31 && m_tid < |arena|::MAX_TYPES
+                && (prog.types[m_tid].kind == |arena|::TYK_ARRAY || prog.types[m_tid].kind == |arena|::TYK_SLICE));
         let m_flat_ty: u16 = strip_ir_domains(prog, mem.type_id);
         let moff: u64 = mem.byte_offset;
         let next_off: u64 = match fr_k < |arena|::MAX_MEMBERS - 1 && slot_m + 1 < |arena|::MAX_MEMBERS && fr_k + 1 < fr_mc {

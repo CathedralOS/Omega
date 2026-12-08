@@ -890,12 +890,15 @@ requires i < |arena|::MAX_GPARAMS terminates? {
             true -> lookup_owner_gp(src, prog, s, cc_p - s),
             _ -> 0
         };
+        let is_qual_imp: bool = sp.name_l > 3 && sp.name_s < src.length && src[sp.name_s] == 124;
+        let end_p: u64 = match s <= src.length && l <= src.length - s { true -> s + l, _ -> 0 };
         transition {
             tdid > 0 -> write_gp(prog, i, tdid, sp.args_s, sp.args_l),
             is_proof_ty -> write_proof_const_gp(prog, i),
             d_is_copy -> write_const_data_gp(prog, i, ddid),
-            cdid > 0 -> write_gp(prog, i, cdid, 0, 0),
-            owner_did > 0 -> write_gp(prog, i, owner_did, 0, 0),
+            cdid > 0 -> write_callable_gp(prog, i, cdid, sp.args_s, sp.args_l),
+            owner_did > 0 && cc_p >= s && end_p >= 2 && cc_p <= end_p - 2 -> bind_owner_member_gp(src, prog, i, owner_did, cc_p + 2, end_p, stream_mode, s),
+            is_qual_imp -> bind_qual_gp(src, prog, i, s, l, stream_mode),
             stream_mode -> true,
             _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, s)
         }
@@ -908,6 +911,85 @@ requires i < |arena|::MAX_GPARAMS terminates? {
         prog.gparams[i].trait_args_start = 0;
         prog.gparams[i].trait_args_len = 0;
         true
+    }
+    machine write_callable_gp(prog: @mutable |pops|::ProgramArena, i: u64, did: u64, a_s: u64, a_l: u64) -> bool
+    requires i < |arena|::MAX_GPARAMS terminates? {
+        prog.gparams[i].kind = |arena|::GPARAM_CALLABLE;
+        prog.gparams[i].trait_decl_id = did;
+        prog.gparams[i].trait_args_start = a_s;
+        prog.gparams[i].trait_args_len = a_l;
+        true
+    }
+    machine bind_owner_member_gp(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64, owner_did: u64, mem_s: u64, end_pos: u64, stream_mode: bool, err_pos: u64) -> bool
+    requires i < |arena|::MAX_GPARAMS terminates? {
+        let is_tb: bool = owner_did > 0 && owner_did < |arena|::MAX_DECLS && (prog.decls[owner_did].kind == |arena|::DECL_TRAIT || prog.decls[owner_did].kind == |arena|::DECL_BOUNDARY);
+        let mem_l: u64 = match end_pos >= mem_s { true -> end_pos - mem_s, _ -> 0 };
+        let msp: |icor|::NameArgsSpan = match mem_l > 0 { true -> |icor|::split_name_and_args(src, mem_s, mem_l), _ -> |icor|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 } };
+        let req_did: u64 = match is_tb && msp.name_l > 0 {
+            true -> |arena|::lookup_decl_scoped(src, prog, owner_did, 0, |arena|::DECL_MACHINE, false, msp.name_s, msp.name_l),
+            _ -> 0
+        };
+        transition {
+            req_did > 0 -> write_callable_gp(prog, i, req_did, msp.args_s, msp.args_l),
+            !is_tb && mem_l > 0 -> write_gp(prog, i, owner_did, 0, 0),
+            stream_mode -> true,
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, err_pos)
+        }
+    }
+    machine find_gp_owner_fid(prog: @|pops|::ProgramArena, gp_idx: u64) -> u64 terminates? {
+        walk_o(prog, gp_idx, 1)
+        machine walk_o(prog: @|pops|::ProgramArena, gp_idx: u64, did: u64) -> u64 terminates? {
+            transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                true -> step_o(prog, gp_idx, did),
+                _ -> 0
+            }
+        }
+        machine step_o(prog: @|pops|::ProgramArena, gp_idx: u64, did: u64) -> u64
+        requires did < |arena|::MAX_DECLS terminates? {
+            let d: |ptab|::Decl = prog.decls[did];
+            let hit: bool = d.gparam_count > 0 && gp_idx >= d.first_gparam && d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && gp_idx < d.first_gparam + d.gparam_count;
+            transition hit {
+                true -> d.file_id,
+                _ -> walk_o(prog, gp_idx, did + 1)
+            }
+        }
+    }
+    machine bind_qual_gp(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64, s: u64, l: u64, stream_mode: bool) -> bool
+    requires i < |arena|::MAX_GPARAMS terminates? {
+        let end: u64 = match s <= src.length && l <= src.length - s { true -> s + l, _ -> 0 };
+        let p2: u64 = match end <= src.length && end >= 2 && s < end - 2 && s < src.length && src[s] == 124 { true -> |icor|::find_byte_in_span(src, s + 1, end, 124), _ -> end };
+        let has_cc: bool = end <= src.length && p2 < end && end >= 3 && p2 < end - 3 && p2 + 2 < src.length && src[p2 + 1] == 58 && src[p2 + 2] == 58;
+        let al_s: u64 = match has_cc && s < end { true -> s + 1, _ -> 0 };
+        let al_l: u64 = match has_cc && p2 >= al_s { true -> p2 - al_s, _ -> 0 };
+        let rest_s: u64 = match has_cc && p2 <= end - 3 { true -> p2 + 3, _ -> s };
+        let rest_l: u64 = match has_cc && end >= rest_s { true -> end - rest_s, _ -> 0 };
+        let fid: u64 = find_gp_owner_fid(prog, i);
+        transition {
+            has_cc && al_l > 0 && rest_l > 0 && fid > 0 -> resolve_q(src, prog, i, fid, al_s, al_l, rest_s, rest_l, stream_mode, s),
+            stream_mode -> true,
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, s)
+        }
+        machine resolve_q(src: @[u8], prog: @mutable |pops|::ProgramArena, i: u64, fid: u64, al_s: u64, al_l: u64, rs: u64, rl: u64, stream_mode: bool, err_pos: u64) -> bool
+        requires i < |arena|::MAX_GPARAMS terminates? {
+            let rsp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, rs, rl);
+            let q_cd: u64 = |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_CALLABLE_ALIAS);
+            let q_tr: u64 = match q_cd == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_TRAIT), _ -> 0 };
+            let q_bn: u64 = match q_cd == 0 && q_tr == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rsp.name_s, rsp.name_l, |arena|::DECL_BOUNDARY), _ -> 0 };
+            let cc_q: u64 = match q_cd == 0 && q_tr == 0 && q_bn == 0 { true -> find_colon2_gp(src, rs, rl), _ -> rs };
+            let o_l: u64 = match cc_q > rs { true -> cc_q - rs, _ -> 0 };
+            let qo_t: u64 = match o_l > 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rs, o_l, |arena|::DECL_TRAIT), _ -> 0 };
+            let qo_b: u64 = match o_l > 0 && qo_t == 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, al_s, al_l, rs, o_l, |arena|::DECL_BOUNDARY), _ -> 0 };
+            let qo: u64 = match qo_t > 0 { true -> qo_t, _ -> qo_b };
+            let tb: u64 = match q_tr > 0 { true -> q_tr, _ -> q_bn };
+            let rend: u64 = match rs <= src.length && rl <= src.length - rs { true -> rs + rl, _ -> 0 };
+            transition {
+                q_cd > 0 -> write_callable_gp(prog, i, q_cd, rsp.args_s, rsp.args_l),
+                tb > 0 -> write_gp(prog, i, tb, rsp.args_s, rsp.args_l),
+                qo > 0 && cc_q >= rs && rend >= 2 && cc_q <= rend - 2 -> bind_owner_member_gp(src, prog, i, qo, cc_q + 2, rend, stream_mode, err_pos),
+                stream_mode -> true,
+                _ -> |arena|::fail_program_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, err_pos)
+            }
+        }
     }
     machine find_colon2_gp(src: @[u8], s: u64, l: u64) -> u64 terminates? {
         transition l >= 3 && s < 1000000000 && l < 1000000000 && s <= src.length && l <= src.length - s {
@@ -1214,7 +1296,17 @@ public machine resolve_effects(src: @[u8], prog: @mutable |pops|::ProgramArena) 
         let il0: u64 = prog.effects.invokes_len[i];
         let ok_r: bool = (fl & |arena|::EFF_HAS_REACHES) == 0
             || |ityp|::parse_effect_name_list(src, prog, i, rs, rl, 0);
-        let ok_i: bool = ok_r && ((fl & |arena|::EFF_HAS_INVOKES) == 0
+        let d: |ptab|::Decl = prog.decls[i];
+        let par: u64 = d.parent_decl;
+        let is_bnd_req: bool = d.kind == |arena|::DECL_MACHINE
+            && (d.flags & |arena|::FLAG_HAS_BODY) == 0
+            && par > 0 && par < |arena|::MAX_DECLS && prog.decls[par].kind == |arena|::DECL_BOUNDARY;
+        let bnd_place_ok: bool = !ok_r || prog.effects.decl_reach_is_bound[i] == 0 || is_bnd_req;
+        let ok_p: bool = match bnd_place_ok {
+            true -> ok_r,
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_BOUNDARY_OPEN_CONTRACT, rs)
+        };
+        let ok_i: bool = ok_p && ((fl & |arena|::EFF_HAS_INVOKES) == 0
             || |ityp|::parse_effect_name_list(src, prog, i, is0, il0, 1));
         transition ok_i {
             true -> walk_d(src, prog, i + 1),
@@ -1520,7 +1612,74 @@ requires i < 4094 terminates? {
         k == |lex|::TOK_MACHINE -> do_skip_nested(bts, i, prog),
         k == |lex|::TOK_IDENT && k1 == |lex|::TOK_LPAREN -> do_unqual(src, bts, i, i + 2, base, caller, prog),
         k == |lex|::TOK_IDENT && k1 == |lex|::TOK_COLON2 && i < 4091 -> do_colon2(src, bts, i, base, caller, prog),
+        k == |lex|::TOK_PIPE && i < 4088 -> do_mod_qual(src, bts, i, base, caller, prog),
         _ -> (i + 1)
+    }
+    machine do_mod_qual(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, prog: @mutable |pops|::ProgramArena) -> u64
+    requires i < 4088 terminates? {
+        let is_mod: bool = bts.tokens[i + 1].kind == |lex|::TOK_IDENT
+            && bts.tokens[i + 2].kind == |lex|::TOK_PIPE
+            && bts.tokens[i + 3].kind == |lex|::TOK_COLON2
+            && bts.tokens[i + 4].kind == |lex|::TOK_IDENT;
+        let cur_fid: u64 = match caller > 0 && caller < |arena|::MAX_DECLS { true -> prog.decls[caller].file_id, _ -> 0 };
+        transition is_mod && cur_fid > 0 && cur_fid < |arena|::MAX_FILES {
+            true -> dispatch_mod(src, bts, i, base, caller, cur_fid, prog),
+            _ -> (i + 1)
+        }
+        machine dispatch_mod(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, cur_fid: u64, prog: @mutable |pops|::ProgramArena) -> u64
+        requires i < 4088, cur_fid < |arena|::MAX_FILES terminates? {
+            let k5: u16 = bts.tokens[i + 5].kind;
+            let al_r: u64 = bts.tokens[i + 1].start;
+            let al_l: u64 = bts.tokens[i + 1].len;
+            let al_s: u64 = match base <= src.length && al_r <= src.length - base { true -> base + al_r, _ -> 0 };
+            let n_r: u64 = bts.tokens[i + 4].start;
+            let n_l: u64 = bts.tokens[i + 4].len;
+            let n_s: u64 = match base <= src.length && n_r <= src.length - base { true -> base + n_r, _ -> 0 };
+            transition {
+                k5 == |lex|::TOK_LPAREN -> emit_mod_edge(src, prog, cur_fid, al_s, al_l, n_s, n_l, i + 6, i + 1, caller),
+                k5 == |lex|::TOK_LT -> mod_tf(src, bts, i, base, caller, cur_fid, al_s, al_l, n_s, n_l, prog),
+                k5 == |lex|::TOK_COLON2 && i < 4086 && bts.tokens[i + 6].kind == |lex|::TOK_IDENT -> mod_trait(src, bts, i, base, caller, cur_fid, al_s, al_l, n_s, n_l, prog),
+                _ -> (i + 1)
+            }
+        }
+        machine emit_mod_edge(src: @[u8], prog: @mutable |pops|::ProgramArena, cur_fid: u64, al_s: u64, al_l: u64, n_s: u64, n_l: u64, next_i: u64, fallback_i: u64, caller: u64) -> u64 terminates? {
+            let callee: u64 = match al_l > 0 && n_l > 0 {
+                true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, al_s, al_l, n_s, n_l, |arena|::DECL_MACHINE),
+                _ -> 0
+            };
+            let ok: bool = callee == 0 || |arena|::push_call_edge(prog, caller, callee, n_s) > 0;
+            match ok { true -> next_i, _ -> 0 }
+        }
+        machine mod_tf(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, cur_fid: u64, al_s: u64, al_l: u64, n_s: u64, n_l: u64, prog: @mutable |pops|::ProgramArena) -> u64
+        requires i < 4088 terminates? {
+            let after_gt: u64 = |icor|::skip_turbofish_to_lparen(bts, i + 5);
+            transition after_gt > 0 && after_gt < |lex|::TOK_CAP && |icor|::tok_kind(bts, after_gt) == |lex|::TOK_LPAREN {
+                true -> emit_mod_edge(src, prog, cur_fid, al_s, al_l, n_s, n_l, after_gt + 1, i + 1, caller),
+                _ -> (i + 1)
+            }
+        }
+        machine mod_trait(src: @[u8], bts: @|lex|::TokenStream, i: u64, base: u64, caller: u64, cur_fid: u64, al_s: u64, al_l: u64, t_s: u64, t_l: u64, prog: @mutable |pops|::ProgramArena) -> u64
+        requires i < 4086 terminates? {
+            let k7: u16 = bts.tokens[i + 7].kind;
+            let after_tf: u64 = match k7 == |lex|::TOK_LT { true -> |icor|::skip_turbofish_to_lparen(bts, i + 7), _ -> 0 };
+            let next_i: u64 = match k7 == |lex|::TOK_LPAREN {
+                true -> i + 8,
+                _ -> match after_tf > 0 && after_tf < |lex|::TOK_CAP && |icor|::tok_kind(bts, after_tf) == |lex|::TOK_LPAREN { true -> after_tf + 1, _ -> 0 }
+            };
+            let p1: u64 = match next_i > 0 && al_l > 0 && t_l > 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, al_s, al_l, t_s, t_l, |arena|::DECL_TRAIT), _ -> 0 };
+            let p2: u64 = match next_i > 0 && p1 == 0 && al_l > 0 && t_l > 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, al_s, al_l, t_s, t_l, |arena|::DECL_BOUNDARY), _ -> 0 };
+            let p3: u64 = match next_i > 0 && p1 == 0 && p2 == 0 && al_l > 0 && t_l > 0 { true -> |arena|::lookup_qualified_decl_in_file(src, prog, cur_fid, al_s, al_l, t_s, t_l, |arena|::DECL_SATISFIES), _ -> 0 };
+            let pid: u64 = match p1 > 0 { true -> p1, _ -> match p2 > 0 { true -> p2, _ -> p3 } };
+            let o_r: u64 = bts.tokens[i + 6].start;
+            let ol: u64 = bts.tokens[i + 6].len;
+            let os: u64 = match base <= src.length && o_r <= src.length - base { true -> base + o_r, _ -> 0 };
+            let callee: u64 = match pid > 0 && ol > 0 { true -> |arena|::lookup_decl_scoped(src, prog, pid, 0, |arena|::DECL_MACHINE, false, os, ol), _ -> 0 };
+            let ok: bool = callee == 0 || |arena|::push_call_edge(prog, caller, callee, os) > 0;
+            transition next_i > 0 {
+                true -> match ok { true -> next_i, _ -> 0 },
+                _ -> (i + 1)
+            }
+        }
     }
     machine do_skip_nested(bts: @|lex|::TokenStream, i: u64, prog: @mutable |pops|::ProgramArena) -> u64
     requires i < 4094 terminates? {
@@ -1828,66 +1987,161 @@ public machine resolve_m16_decls(src: @[u8], prog: @mutable |pops|::ProgramArena
         prog.some_tbl.some_count[did] = scnt;
         prog.some_tbl.some_gparam_idx[did] = first_s;
         let d: |ptab|::Decl = prog.decls[did];
-        let fs_off: u64 = match first_s > 0 { true -> ((first_s - 1) as u64), _ -> 0 };
-        let gp_slot: u64 = match d.first_gparam <= |arena|::MAX_GPARAMS { true -> d.first_gparam + fs_off, _ -> |arena|::MAX_GPARAMS };
-        transition first_s > 0 && gp_slot < |arena|::MAX_GPARAMS && d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
-            true -> start_sf(src, prog, did, d.first_member, d.member_count, gp_slot),
+        transition first_s > 0 && d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS && d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && d.first_member + d.member_count <= |arena|::MAX_MEMBERS {
+            true -> walk_sf(src, prog, did, d.first_gparam, d.gparam_count, d.first_member, d.member_count, 0, 0, 0, 0),
             _ -> true
         }
     }
-    machine start_sf(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fm: u64, mc: u64, gp_slot: u64) -> bool
-    requires did < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, gp_slot < |arena|::MAX_GPARAMS terminates? {
-        let ws: u64 = prog.gparams[gp_slot].name_start;
-        let wl: u64 = prog.gparams[gp_slot].name_len;
-        walk_sf(src, prog, did, fm, mc, 0, ws, wl, 0, 0)
-    }
-    machine walk_sf(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, ws: u64, wl: u64, wmask: u64, is_own: u8) -> bool
-    requires did < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS terminates? {
-        transition k < mc && fm + k < |arena|::MAX_MEMBERS {
-            true -> step_sf(src, prog, did, fm, mc, k, fm + k, ws, wl, wmask, is_own),
-            _ -> commit_some(prog, did, mc, wmask, is_own)
+    machine find_some_gp(src: @[u8], prog: @|pops|::ProgramArena, fgp: u64, gpc: u64, ts: u64, tl: u64) -> u64
+    requires fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS terminates? {
+        walk_g(src, prog, fgp, gpc, 0, ts, tl)
+        machine walk_g(src: @[u8], prog: @|pops|::ProgramArena, fgp: u64, gpc: u64, k: u64, ts: u64, tl: u64) -> u64
+        requires fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS terminates? {
+            transition k < gpc && fgp + k < |arena|::MAX_GPARAMS {
+                true -> step_g(src, prog, fgp, gpc, k, fgp + k, ts, tl),
+                _ -> 0
+            }
+        }
+        machine step_g(src: @[u8], prog: @|pops|::ProgramArena, fgp: u64, gpc: u64, k: u64, slot: u64, ts: u64, tl: u64) -> u64
+        requires fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, k < gpc, slot < |arena|::MAX_GPARAMS terminates? {
+            let gp: |ptab|::GenericParam = prog.gparams[slot];
+            let hit: bool = gp.kind == |arena|::GPARAM_SOME && gp.name_len > 0 && span_contains_span(src, ts, tl, gp.name_start, gp.name_len);
+            transition hit {
+                true -> slot,
+                _ -> walk_g(src, prog, fgp, gpc, k + 1, ts, tl)
+            }
         }
     }
-    machine step_sf(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, slot: u64, ws: u64, wl: u64, wmask: u64, is_own: u8) -> bool
-    requires did < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS terminates? {
+    machine walk_sf(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS terminates? {
+        transition k < mc && fm + k < |arena|::MAX_MEMBERS {
+            true -> step_sf(src, prog, did, fgp, gpc, fm, mc, k, fm + k, off_acc, wmask, is_own),
+            _ -> commit_some(prog, did, mc, off_acc, wmask, is_own)
+        }
+    }
+    machine step_sf(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, slot: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS terminates? {
         let m: |ptab|::Member = prog.members[slot];
         let ts: u64 = m.type_start;
         let tl: u64 = m.type_len;
-        let is_bare_w: bool = |icor|::spans_eq(src, ts, tl, ws, wl);
-        let is_arr_w: bool = tl > 2 && ts < src.length && src[ts] == 91 && wl > 0 && ws < src.length && wl <= src.length - ws && span_contains_span(src, ts, tl, ws, wl);
-        let is_at: bool = tl > 0 && ts < src.length && src[ts] == 64;
-        let k_ext: [u8; 6] = "Extent";
-        let k_own: [u8; 5] = "Owner";
-        let field_own: u8 = match |ityp|::span_contains_lit(src, ts, tl, @k_ext[..]) || |ityp|::span_contains_lit(src, ts, tl, @k_own[..]) { true -> 1, _ -> is_own };
-        let nwmask: u64 = match k < 63 && (is_at || span_contains_span(src, ts, tl, ws, wl)) { true -> wmask | (1u64 << k), _ -> wmask };
-        transition is_bare_w || is_arr_w {
-            true -> |arena|::fail_program_kind(prog, |arena|::CHK_SOME_NON_UNIFORM, ts),
-            _ -> set_sf_off(src, prog, did, fm, mc, k, slot, ws, wl, nwmask, field_own)
+        let mgp: u64 = find_some_gp(src, prog, fgp, gpc, ts, tl);
+        transition mgp > 0 && mgp < |arena|::MAX_GPARAMS {
+            true -> step_witness_field(src, prog, did, fgp, gpc, fm, mc, k, slot, ts, tl, mgp, off_acc, wmask, is_own),
+            _ -> step_concrete_field(src, prog, did, fgp, gpc, fm, mc, k, slot, ts, tl, off_acc, wmask, is_own)
         }
     }
-    machine set_sf_off(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fm: u64, mc: u64, k: u64, slot: u64, ws: u64, wl: u64, wmask: u64, is_own: u8) -> bool
-    requires did < |arena|::MAX_DECLS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS terminates? {
-        match prog.members[slot].type_id == 0 {
-            true -> { prog.members[slot].type_id = 8; prog.members[slot].byte_offset = k * 8; },
-            _ -> {}
-        };
-        transition { _ -> walk_sf(src, prog, did, fm, mc, k + 1, ws, wl, wmask, is_own) }
+    machine step_concrete_field(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, slot: u64, ts: u64, tl: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS terminates? {
+        let cur_tid: u16 = prog.members[slot].type_id;
+        let rtid: u16 = match cur_tid == 0 && tl > 0 { true -> resolve_field_tid(src, prog, ts, tl, did), _ -> cur_tid };
+        let use_tid: u16 = match rtid > 0 { true -> rtid, _ -> 8 };
+        let ft_sz: u64 = match (use_tid as u64) < |arena|::MAX_TYPES && prog.types[use_tid as u64].byte_size > 0 { true -> prog.types[use_tid as u64].byte_size, _ -> 8 };
+        let ft_al: u64 = match (use_tid as u64) < |arena|::MAX_TYPES && prog.types[use_tid as u64].align > 0 { true -> prog.types[use_tid as u64].align, _ -> 8 };
+        let al_off: u64 = |arena|::align_up(off_acc, ft_al);
+        prog.members[slot].type_id = use_tid;
+        prog.members[slot].byte_offset = al_off;
+        prog.some_tbl.field_witness_kind[slot] = |arena|::SOME_FW_NONE;
+        prog.some_tbl.field_witness_ref[slot] = 0;
+        let next_off: u64 = match al_off <= 10000000 && ft_sz <= 10000000 { true -> al_off + ft_sz, _ -> al_off };
+        walk_sf(src, prog, did, fgp, gpc, fm, mc, k + 1, next_off, wmask, is_own)
     }
-    machine commit_some(prog: @mutable |pops|::ProgramArena, did: u64, mc: u64, wmask: u64, is_own: u8) -> bool
+    machine step_witness_field(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, slot: u64, ts: u64, tl: u64, mgp: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, mgp < |arena|::MAX_GPARAMS terminates? {
+        let ws: u64 = prog.gparams[mgp].name_start;
+        let wl: u64 = prog.gparams[mgp].name_len;
+        let is_bare_w: bool = |icor|::spans_eq(src, ts, tl, ws, wl);
+        let is_arr_w: bool = tl > 2 && ts < src.length && src[ts] == 91 && wl > 0 && ws < src.length && wl <= src.length - ws && span_contains_span(src, ts, tl, ws, wl);
+        let nwmask: u64 = match k < 63 { true -> wmask | (1u64 << k), _ -> wmask };
+        transition is_bare_w || is_arr_w {
+            true -> |arena|::fail_program_kind(prog, |arena|::CHK_SOME_NON_UNIFORM, ts),
+            _ -> classify_witness(src, prog, did, fgp, gpc, fm, mc, k, slot, ts, tl, ws, wl, mgp, off_acc, nwmask, is_own)
+        }
+    }
+    machine classify_witness(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, slot: u64, ts: u64, tl: u64, ws: u64, wl: u64, mgp: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, mgp < |arena|::MAX_GPARAMS terminates? {
+        let is_at: bool = tl > 0 && ts < src.length && src[ts] == 64;
+        transition is_at {
+            true -> handle_at_witness(src, prog, did, fgp, gpc, fm, mc, k, slot, ts, tl, ws, wl, mgp, off_acc, wmask, is_own),
+            _ -> handle_named_witness(src, prog, did, fgp, gpc, fm, mc, k, slot, ts, tl, mgp, off_acc, wmask, is_own)
+        }
+    }
+    machine handle_at_witness(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, slot: u64, ts: u64, tl: u64, ws: u64, wl: u64, mgp: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, mgp < |arena|::MAX_GPARAMS terminates? {
+        let end: u64 = match ts <= src.length && tl <= src.length - ts { true -> ts + tl, _ -> 0 };
+        let inner_s: u64 = match ts <= end && end <= src.length { true -> |ityp|::strip_ref_prefix(src, ts, end), _ -> ts };
+        let inner_l: u64 = match end >= inner_s { true -> end - inner_s, _ -> 0 };
+        let k_mut: [u8; 8] = "mutable ";
+        let k_wr: [u8; 6] = "write ";
+        let p_len: u64 = match inner_s >= ts { true -> inner_s - ts, _ -> 0 };
+        let is_mut: bool = |ityp|::span_contains_lit(src, ts, p_len, @k_mut[..]);
+        let is_wr: bool = !is_mut && |ityp|::span_contains_lit(src, ts, p_len, @k_wr[..]);
+        let is_direct_s: bool = |icor|::spans_eq(src, inner_s, inner_l, ws, wl);
+        let fw_k: u8 = match is_direct_s {
+            true -> match is_mut { true -> |arena|::SOME_FW_BORROW_MUT, _ -> match is_wr { true -> |arena|::SOME_FW_BORROW_WRITE, _ -> |arena|::SOME_FW_BORROW } },
+            _ -> |arena|::SOME_FW_BORROW
+        };
+        let is_slice: bool = inner_l >= 2 && inner_s < src.length && src[inner_s] == 91;
+        let sz: u64 = match is_slice { true -> 16, _ -> 8 };
+        let al_off: u64 = |arena|::align_up(off_acc, 8);
+        prog.members[slot].type_id = 8;
+        prog.members[slot].byte_offset = al_off;
+        prog.some_tbl.field_witness_kind[slot] = fw_k;
+        prog.some_tbl.field_witness_ref[slot] = mgp as u16;
+        let next_off: u64 = match al_off <= 10000000 { true -> al_off + sz, _ -> al_off };
+        walk_sf(src, prog, did, fgp, gpc, fm, mc, k + 1, next_off, wmask, is_own)
+    }
+    machine handle_named_witness(src: @[u8], prog: @mutable |pops|::ProgramArena, did: u64, fgp: u64, gpc: u64, fm: u64, mc: u64, k: u64, slot: u64, ts: u64, tl: u64, mgp: u64, off_acc: u64, wmask: u64, is_own: u8) -> bool
+    requires did < |arena|::MAX_DECLS, fgp <= |arena|::MAX_GPARAMS, gpc <= |arena|::MAX_GPARAMS, fgp + gpc <= |arena|::MAX_GPARAMS, fm <= |arena|::MAX_MEMBERS, mc <= |arena|::MAX_MEMBERS, fm + mc <= |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, mgp < |arena|::MAX_GPARAMS terminates? {
+        let sp: |icor|::NameArgsSpan = |icor|::split_name_and_args(src, ts, tl);
+        let cdid: u64 = match sp.name_l > 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CALLABLE_ALIAS, false, sp.name_s, sp.name_l), _ -> 0 };
+        let cdid_ok: bool = cdid > 0 && cdid < |arena|::MAX_DECLS;
+        let k_ext: [u8; 6] = "Extent";
+        let k_own: [u8; 5] = "Owner";
+        let is_ext_or_own: bool = |ityp|::span_contains_lit(src, ts, tl, @k_ext[..]) || |ityp|::span_contains_lit(src, ts, tl, @k_own[..]);
+        let odid: u64 = match !cdid_ok && !is_ext_or_own && sp.name_l > 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, sp.name_s, sp.name_l), _ -> 0 };
+        let odid_some: bool = odid > 0 && odid < |arena|::MAX_DECLS && prog.some_tbl.some_count[odid] > 0;
+        let fw_k: u8 = match cdid_ok {
+            true -> |arena|::SOME_FW_CALLABLE,
+            _ -> match is_ext_or_own || odid_some { true -> |arena|::SOME_FW_OWNER, _ -> |arena|::SOME_FW_NONE }
+        };
+        let fw_r: u16 = match cdid_ok && cdid < |arena|::MAX_DECLS { true -> cdid as u16, _ -> match odid_some && odid < |arena|::MAX_DECLS { true -> odid as u16, _ -> 0 } };
+        let n_own: u8 = match is_ext_or_own || (odid_some && odid < |arena|::MAX_DECLS && (prog.decls[odid].flags & |arena|::FLAG_LINEAR) != 0) { true -> 1, _ -> is_own };
+        let sz: u64 = match odid_some && odid < |arena|::MAX_DECLS && prog.decls[odid].byte_size > 0 { true -> prog.decls[odid].byte_size, _ -> 8 };
+        let al_off: u64 = |arena|::align_up(off_acc, 8);
+        transition fw_k != |arena|::SOME_FW_NONE {
+            true -> {
+                prog.members[slot].type_id = 8;
+                prog.members[slot].byte_offset = al_off;
+                prog.some_tbl.field_witness_kind[slot] = fw_k;
+                prog.some_tbl.field_witness_ref[slot] = fw_r;
+                let next_off: u64 = match al_off <= 10000000 && sz <= 10000000 { true -> al_off + sz, _ -> al_off };
+                walk_sf(src, prog, did, fgp, gpc, fm, mc, k + 1, next_off, wmask, n_own)
+            },
+            _ -> |arena|::fail_program_kind(prog, |arena|::CHK_SOME_NON_UNIFORM, ts)
+        }
+    }
+    machine commit_some(prog: @mutable |pops|::ProgramArena, did: u64, mc: u64, total_sz: u64, wmask: u64, is_own: u8) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
+        let is_copy_decl: bool = (prog.decls[did].flags & |arena|::FLAG_COPY) != 0;
+        let bad_copy: bool = is_copy_decl && (is_own != 0 || wmask != 0);
         let lin_fl: bool = (prog.decls[did].flags & |arena|::FLAG_LINEAR) != 0 || is_own != 0;
         let sf: u8 = match lin_fl { true -> |arena|::SOMEF_UNIFORM_OK | |arena|::SOMEF_OWNING_LINEAR, _ -> |arena|::SOMEF_UNIFORM_OK };
         prog.some_tbl.some_flags[did] = sf;
         prog.some_tbl.witness_field_mask[did] = wmask;
+        let al_sz: u64 = |arena|::align_up(total_sz, 8);
         match prog.decls[did].byte_size == 0 && mc > 0 && mc <= 64 {
-            true -> { prog.decls[did].byte_size = mc * 8; prog.decls[did].align = 8; },
+            true -> { prog.decls[did].byte_size = match al_sz > 0 { true -> al_sz, _ -> mc * 8 }; prog.decls[did].align = 8; },
             _ -> {}
         };
-        match lin_fl {
+        match lin_fl && !is_copy_decl {
             true -> { prog.decls[did].copy_kind = |arena|::COPY_LINEAR; prog.decls[did].flags = prog.decls[did].flags | |arena|::FLAG_LINEAR; },
             _ -> {}
         };
-        true
+        let err_pos: u64 = prog.decls[did].name_start;
+        transition bad_copy {
+            true -> |arena|::fail_program_kind(prog, 24, err_pos),
+            _ -> true
+        }
     }
     machine span_contains_span(src: @[u8], hs: u64, hl: u64, ns: u64, nl: u64) -> bool terminates? {
         transition nl > 0 && hl >= nl && hs <= 1000000000 && hl <= 1000000000 && hs <= src.length && hl <= src.length - hs && ns <= src.length && nl <= src.length - ns {

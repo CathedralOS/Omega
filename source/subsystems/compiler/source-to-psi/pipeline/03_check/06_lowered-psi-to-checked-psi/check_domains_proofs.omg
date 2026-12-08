@@ -330,7 +330,7 @@ public machine check_make_subslice_inst(prog: @|pops|::ProgramArena, ir: @|fir|:
         let diff: |cint|::SmOpt = |cint|::sm_sub_checked(qb.off, qa.off);
         transition {
             c_eq -> (cs.val_lo[hi_v] - cs.val_lo[lo_v]),
-            |crel|::same_leaf_source(ir, qa.base, qb.base) && diff.ok && diff.val.neg == 0 -> diff.val.mag,
+            |crel|::same_leaf_source(ir, cs, qa.base, qb.base) && diff.ok && diff.val.neg == 0 -> diff.val.mag,
             _ -> 0
         }
     }
@@ -425,6 +425,7 @@ public machine check_slice_len_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
     }
     machine record(ir: @|fir|::FlatIR, dst: u64, pid: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+        cs.val_key[dst] = |cown|::place_val_key(ir, cs, pid);
         let prev: u64 = cs.slice_len_val[pid];
         let has_prev: bool = prev > 0 && prev < 1024 && cs.val_known[prev] == 1;
         match !has_prev {
@@ -460,7 +461,7 @@ public machine check_slice_len_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
         let n_hi: |cint|::SmInt = |cint|::sm_min(base_hi, p_hi);
         let eff_lo: |cint|::SmInt = match |cint|::sm_le(n_lo, n_hi) { true -> n_lo, _ -> base_lo };
         let eff_hi: |cint|::SmInt = match |cint|::sm_le(n_lo, n_hi) { true -> n_hi, _ -> base_hi };
-        match !|crel|::same_val_source(ir, dst, prev) {
+        match !|crel|::same_val_source(ir, cs, dst, prev) {
             true -> |crel|::record_val_alias(dst, prev, cs),
             _ -> {}
         };
@@ -1194,6 +1195,11 @@ public machine check_process_exit_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx
 // --- M10 Termination & Ranking: Acyclic Prover Helpers & Erased Rank Handlers ---
 
 // Standalone acyclic prover: true iff `a < b` is provable from intervals, rel_lt, or defining ops.
+machine val_le_alias(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, x: u64, y: u64) -> bool terminates? {
+    |crel|::same_val_source(ir, cs, x, y)
+        || (cs.rel_le_count > 0 && x > 0 && x < |fir|::MAX_VALS && y > 0 && y < |fir|::MAX_VALS && |crel|::has_rel_le(ir, cs, x, y))
+}
+
 machine prove_val_lt(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool terminates? {
     transition a > 0 && a < |fir|::MAX_VALS && b > 0 && b < |fir|::MAX_VALS {
         true -> do_lt(cs, ir, a, b),
@@ -1206,7 +1212,26 @@ machine prove_val_lt(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64)
         let rel_ok: bool = !int_lt && cs.rel_count > 0 && |crel|::has_rel_lt(ir, cs, a, b);
         transition {
             int_lt || rel_ok -> true,
-            _ -> check_def(cs, ir, a, b)
+            check_def(cs, ir, a, b) -> true,
+            cs.rel_le_count > 0 -> check_rel_le_peers(cs, ir, a, b, 0),
+            _ -> false
+        }
+    }
+    machine check_rel_le_peers(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64, k: u64) -> bool
+    requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
+        transition k < cs.rel_le_count && k < 32 {
+            true -> step_peer(cs, ir, a, b, k),
+            _ -> false
+        }
+    }
+    machine step_peer(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64, k: u64) -> bool
+    requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS, k < 32 terminates? {
+        let lhs: u64 = cs.rel_le_lhs[k];
+        let rhs: u64 = cs.rel_le_rhs[k];
+        let hit: bool = rhs != a && rhs > 0 && rhs < |fir|::MAX_VALS && |crel|::same_val_source(ir, cs, lhs, a) && check_def(cs, ir, rhs, b);
+        transition hit {
+            true -> true,
+            _ -> check_rel_le_peers(cs, ir, a, b, k + 1)
         }
     }
     machine check_def(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool
@@ -1221,12 +1246,14 @@ machine prove_val_lt(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64)
     machine check_inst(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64, da: u64, db: u64) -> bool
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS, da < 1024 terminates? {
         let ia: |fir|::Inst = ir.insts[da];
-        let sub_dec: bool = (ia.op == |fir|::OP_SUB_TRAP || (ia.op == |fir|::OP_MATH_BINOP && ia.imm == |fir|::MATH_OP_SUB)) && |crel|::same_val_source(ir, ia.arg0, b) && |cint|::val_lo_ge(cs, ia.arg1, 1);
-        let div_dec: bool = ia.op == |fir|::OP_DIV_TRAP && |crel|::same_val_source(ir, ia.arg0, b) && |cint|::val_lo_ge(cs, ia.arg0, 1) && |cint|::val_lo_ge(cs, ia.arg1, 2);
-        let shr_dec: bool = ia.op == |fir|::OP_SHR && |crel|::same_val_source(ir, ia.arg0, b) && |cint|::val_lo_ge(cs, ia.arg0, 1) && |cint|::val_lo_ge(cs, ia.arg1, 1);
+        let nonwrap_sub: bool = (ia.op == |fir|::OP_SUB_TRAP && ia.imm != |fir|::ARITH_WRAP && ia.imm != |fir|::ARITH_SAT)
+            || (ia.op == |fir|::OP_MATH_BINOP && ia.imm == |fir|::MATH_OP_SUB);
+        let sub_dec: bool = nonwrap_sub && val_le_alias(cs, ir, ia.arg0, b) && |cint|::val_lo_ge(cs, ia.arg1, 1);
+        let div_dec: bool = ia.op == |fir|::OP_DIV_TRAP && val_le_alias(cs, ir, ia.arg0, b) && |cint|::val_lo_ge(cs, ia.arg0, 1) && |cint|::val_lo_ge(cs, ia.arg1, 2);
+        let shr_dec: bool = ia.op == |fir|::OP_SHR && val_le_alias(cs, ir, ia.arg0, b) && |cint|::val_lo_ge(cs, ia.arg0, 1) && |cint|::val_lo_ge(cs, ia.arg1, 1);
         transition {
             sub_dec || div_dec || shr_dec -> true,
-            ia.op == |fir|::OP_SUB_TRAP && db > 0 && db < 1024 -> check_sub_pair(cs, ir, ia.arg0, ia.arg1, db),
+            ia.op == |fir|::OP_SUB_TRAP && ia.imm != |fir|::ARITH_WRAP && db > 0 && db < 1024 -> check_sub_pair(cs, ir, ia.imm, ia.arg0, ia.arg1, db),
             db > 0 && db < 1024 -> check_b_inc(cs, ir, a, db),
             _ -> false
         }
@@ -1237,14 +1264,21 @@ machine prove_val_lt(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64)
         let ib: |fir|::Inst = ir.insts[db];
         let is_add: bool = (ib.op == |fir|::OP_ADD_TRAP && ib.imm == 0)
             || (ib.op == |fir|::OP_MATH_BINOP && ib.imm == |fir|::MATH_OP_ADD);
-        is_add && ((|crel|::same_val_source(ir, ib.arg0, a) && |cint|::val_lo_ge(cs, ib.arg1, 1))
-            || (|crel|::same_val_source(ir, ib.arg1, a) && |cint|::val_lo_ge(cs, ib.arg0, 1)))
+        is_add && ((val_le_alias(cs, ir, a, ib.arg0) && |cint|::val_lo_ge(cs, ib.arg1, 1))
+            || (val_le_alias(cs, ir, a, ib.arg1) && |cint|::val_lo_ge(cs, ib.arg0, 1)))
     }
     // For IncreasingTo / BoundedDistance: `lim_a - cur_a < lim_b - cur_b` when `lim_a == lim_b` and `cur_b < cur_a`.
-    machine check_sub_pair(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, lim_a: u64, cur_a: u64, db: u64) -> bool
+    machine check_sub_pair(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, imm_a: u64, lim_a: u64, cur_a: u64, db: u64) -> bool
     requires db < 1024 terminates? {
         let ib: |fir|::Inst = ir.insts[db];
-        let same_lim: bool = ib.op == |fir|::OP_SUB_TRAP && |crel|::same_val_source(ir, lim_a, ib.arg0);
+        let same_mode: bool = (imm_a == |fir|::ARITH_SAT && ib.imm == |fir|::ARITH_SAT)
+            || (imm_a != |fir|::ARITH_SAT && ib.imm != |fir|::ARITH_SAT);
+        let sat_pos: bool = imm_a != |fir|::ARITH_SAT
+            || |crel|::has_rel_lt(ir, cs, ib.arg1, ib.arg0)
+            || (ib.arg0 > 0 && ib.arg0 < |fir|::MAX_VALS && ib.arg1 > 0 && ib.arg1 < |fir|::MAX_VALS
+                && cs.val_known[ib.arg0] == 1 && cs.val_known[ib.arg1] == 1
+                && |cint|::sm_lt(|cint|::SmInt { neg: cs.val_hi_neg[ib.arg1], mag: cs.val_hi[ib.arg1] }, |cint|::SmInt { neg: cs.val_lo_neg[ib.arg0], mag: cs.val_lo[ib.arg0] }));
+        let same_lim: bool = ib.op == |fir|::OP_SUB_TRAP && ib.imm != |fir|::ARITH_WRAP && same_mode && sat_pos && val_le_alias(cs, ir, lim_a, ib.arg0);
         transition same_lim {
             true -> check_cur_inc(cs, ir, cur_a, ib.arg1),
             _ -> false
@@ -1272,15 +1306,15 @@ machine prove_val_lt(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64)
     requires dca < 1024 terminates? {
         let ins: |fir|::Inst = ir.insts[dca];
         ins.op == |fir|::OP_ADD_TRAP
-            && ((|crel|::same_val_source(ir, ins.arg0, cur_b) && |cint|::val_lo_ge(cs, ins.arg1, 1))
-                || (|crel|::same_val_source(ir, ins.arg1, cur_b) && |cint|::val_lo_ge(cs, ins.arg0, 1)))
+            && ((|crel|::same_val_source(ir, cs, ins.arg0, cur_b) && |cint|::val_lo_ge(cs, ins.arg1, 1))
+                || (|crel|::same_val_source(ir, cs, ins.arg1, cur_b) && |cint|::val_lo_ge(cs, ins.arg0, 1)))
     }
 }
 
 // Standalone acyclic prover: true iff `a <= b` is provable.
 machine prove_val_le(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64) -> bool terminates? {
     transition {
-        |crel|::same_val_source(ir, a, b) -> true,
+        |crel|::same_val_source(ir, cs, a, b) -> true,
         a > 0 && a < |fir|::MAX_VALS && b > 0 && b < |fir|::MAX_VALS -> do_le(cs, ir, a, b),
         _ -> false
     }
@@ -1292,25 +1326,25 @@ machine prove_val_le(cs: @|cst|::CheckState, ir: @|fir|::FlatIR, a: u64, b: u64)
         transition {
             int_le || rel_ok -> true,
             prove_val_lt(cs, ir, a, b) -> true,
-            _ -> check_sub_eq(ir, a, b)
+            _ -> check_sub_eq(ir, cs, a, b)
         }
     }
-    machine check_sub_eq(ir: @|fir|::FlatIR, a: u64, b: u64) -> bool
+    machine check_sub_eq(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64, b: u64) -> bool
     requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS terminates? {
         let da: u64 = ir.vals[a].def_inst;
         let db: u64 = ir.vals[b].def_inst;
         transition da > 0 && da < 1024 && db > 0 && db < 1024 {
-            true -> cmp_sub(ir, da, db),
+            true -> cmp_sub(ir, cs, da, db),
             _ -> false
         }
     }
-    machine cmp_sub(ir: @|fir|::FlatIR, da: u64, db: u64) -> bool
+    machine cmp_sub(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, da: u64, db: u64) -> bool
     requires da < 1024, db < 1024 terminates? {
         let ia: |fir|::Inst = ir.insts[da];
         let ib: |fir|::Inst = ir.insts[db];
         ia.op == |fir|::OP_SUB_TRAP && ib.op == |fir|::OP_SUB_TRAP
-            && |crel|::same_val_source(ir, ia.arg0, ib.arg0)
-            && |crel|::same_val_source(ir, ia.arg1, ib.arg1)
+            && |crel|::same_val_source(ir, cs, ia.arg0, ib.arg0)
+            && |crel|::same_val_source(ir, cs, ia.arg1, ib.arg1)
     }
 }
 
@@ -1524,7 +1558,7 @@ machine difference_rank_step(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, next: u
             && n.imm == |fir|::ARITH_EXACT && e.imm == |fir|::ARITH_EXACT
             && n.type_id == e.type_id && n.arg0 > 0 && n.arg0 < |fir|::MAX_VALS && e.arg0 > 0 && e.arg0 < |fir|::MAX_VALS
             && (n.arg0 == e.arg0 || (ir.vals[n.arg0].kind == |fir|::VAL_CONST_INT && ir.vals[e.arg0].kind == |fir|::VAL_CONST_INT
-                && |crel|::same_leaf_source(ir, n.arg0, e.arg0)));
+                && |crel|::same_leaf_source(ir, cs, n.arg0, e.arg0)));
         let new_subject: u64 = |crel|::unwrap_math_val(ir, n.arg1, 0);
         let old_subject: u64 = |crel|::unwrap_math_val(ir, e.arg1, 0);
         transition {

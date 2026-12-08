@@ -587,12 +587,21 @@ public const SOMEF_UNIFORM_OK: u8     = 1;
 public const SOMEF_OWNING_LINEAR: u8  = 2;
 public const SOMEF_NON_UNIFORM: u8    = 4;
 
+public const SOME_FW_NONE: u8         = 0;
+public const SOME_FW_BORROW: u8       = 1;
+public const SOME_FW_BORROW_MUT: u8   = 2;
+public const SOME_FW_BORROW_WRITE: u8 = 3;
+public const SOME_FW_CALLABLE: u8     = 4;
+public const SOME_FW_OWNER: u8        = 5;
+
 public data SomeTable {
     dirty: u8;                      // 1 if any `some` package declaration was recorded
     some_count: [u8; 4096];         // Number of `some` binders on DECL_DATA
     some_flags: [u8; 4096];         // SOMEF_* bitmask
     some_gparam_idx: [u8; 4096];    // 1-based index of first GPARAM_SOME on Decl
     witness_field_mask: [u64; 4096];// Bitmask of fields depending on a `some` witness
+    field_witness_kind: [u8; 4096]; // SOME_FW_* per Member slot (0..MAX_MEMBERS-1)
+    field_witness_ref: [u16; 4096]; // Per-Member witness/callable/owner ref (GParam idx or DeclId)
 }
 
 public const CONSTF_EVALUATED: u8      = 1;
@@ -1060,6 +1069,7 @@ public data EffectTable {
 
     // Declared ceilings (read-only after Pass 1):
     decl_reaches: [u64; 4096];
+    decl_reach_is_bound: [u8; 4096]; // 1 when boundary requirement declares `reaches <= Bound`
     decl_crashes: [u8; 4096];
     decl_invokes: [u64; 4096];
     decl_op_flags: [u8; 4096];

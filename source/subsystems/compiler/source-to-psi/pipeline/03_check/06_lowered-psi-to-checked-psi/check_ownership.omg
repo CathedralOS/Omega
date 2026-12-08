@@ -567,13 +567,7 @@ public machine record_math_app_fact(ir: @|fir|::FlatIR, decl_id: u64, first_arg:
 // Canonical value identity key for a place matching check_read_inst.
 public machine place_val_key(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, pid: u64) -> u16
 requires pid < |fir|::MAX_PLACES terminates? {
-    let off: u64 = ir.places[pid].check_slot;
-    let slot: u64 = match off == 0 { true -> pid, _ -> off };
-    let is_multi: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |fir|::TY_ARRAY;
-    match is_multi {
-        true -> cs.place_agg_key[pid],
-        _ -> match slot < 128 { true -> cs.place_key[slot], _ -> 0 }
-    }
+    |cint|::place_val_key(ir, cs, pid)
 }
 
 public machine ensure_root_key(root: u64, cs: @mutable |cst|::CheckState) -> u16 terminates? {
