@@ -3,6 +3,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/mono.omg as mono;
+use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
@@ -1796,7 +1797,7 @@ public machine emit_call_val_inst(
     }
 }
 
-public machine lower_layout_acc_tf(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, args_s: u64, args_e: u64, n_s: u64, n_l: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+public machine lower_layout_acc_tf(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, args_s: u64, args_e: u64, n_s: u64, n_l: u64, pos: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
     let k_rd: [u8; 4] = "read";
     let k_wr: [u8; 5] = "write";
     let k_tk: [u8; 4] = "take";
@@ -1808,12 +1809,12 @@ public machine lower_layout_acc_tf(src: @[u8], prog: @mutable |arena|::ProgramAr
         |lcor|::span_eq(src, n_s, n_l, @k_sw[..]) -> |fir|::ACC_OP_SWAP,
         _ -> 0
     };
-    let cur_s: |mono|::TypeSubst = mono.cur_subst;
+    let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let cur_d: u64 = mono.cur_depth;
     let vs: u64 = match args_s <= args_e && args_e <= src.length { true -> find_last_garg(src, args_s, args_e), _ -> args_s };
-    let rt: |mono|::ResolvedType = match vs < args_e && args_e <= src.length {
+    let rt: |mcor|::ResolvedType = match vs < args_e && args_e <= src.length {
         true -> |mono|::resolve_type_mono(src, prog, mono, vs, args_e - vs, @cur_s, cur_d),
-        _ -> |mono|::ResolvedType { type_id: expected_ty, elem_type: 0, array_len: 0, copy_kind: 0, ok: expected_ty != |fir|::TY_NONE }
+        _ -> |mcor|::ResolvedType { type_id: expected_ty, elem_type: 0, array_len: 0, copy_kind: 0, ok: expected_ty != |fir|::TY_NONE }
     };
     let vty: u16 = match rt.ok && rt.type_id != |fir|::TY_NONE { true -> rt.type_id, _ -> expected_ty };
     let need_mut: bool = acc_op != |fir|::ACC_OP_READ;
@@ -1898,7 +1899,7 @@ public machine lower_layout_acc_tf(src: @[u8], prog: @mutable |arena|::ProgramAr
             _ -> |lcor|::err_expr_d(ir, 165, pos)
         }
     }
-    machine do_acc_wr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, apid: u64, vty: u16, fidx: u64, aop: u8, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+    machine do_acc_wr(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, rhs_i: u64, apid: u64, vty: u16, fidx: u64, aop: u8, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
         let rhs: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, rhs_i, base, vty, ir);
         let out_ty: u16 = match vty != |fir|::TY_NONE { true -> vty, _ -> rhs.type_id };
         let old_v: u64 = match aop == |fir|::ACC_OP_SWAP && rhs.val_id > 0 {

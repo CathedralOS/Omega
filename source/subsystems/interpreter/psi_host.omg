@@ -16,6 +16,7 @@ This file implements M27's authority-gated Psi host services (`PsiHostEnv`,
 */
 
 use psi_wire.omg as psi;
+use psi_wire_codec.omg as pw_cod;
 use psi_memory.omg as pmem;
 
 // --- Capability Token Bits ---
@@ -775,8 +776,8 @@ public machine psi_host_default_run_config(budget: u64) -> PsiHostRunConfig term
 }
 
 machine dispatch_host_svc_call(
-    m: @|psi|::PsiModule,
-    st: @mutable |psi|::PsiExecState,
+    m: @|pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState,
     mem: @mutable |pmem|::PsiMemArena,
     env: @mutable PsiHostEnv,
     f: u64,
@@ -817,7 +818,7 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_write_console(
-        st: @|psi|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, len: u64, is_err: bool, out_rval: @mutable u64
+        st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, len: u64, is_err: bool, out_rval: @mutable u64
     ) -> u8 terminates? {
         mutable tmp: [u8; 256];
         let eff_len: u64 = match len <= 256 { true -> len, _ -> 256 };
@@ -837,7 +838,7 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_read_stdin(
-        st: @mutable |psi|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, max_n: u64, out_rval: @mutable u64
+        st: @mutable |pw_cod|::PsiExecState, env: @mutable PsiHostEnv, addr: u64, max_n: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
         mutable tmp: [u8; 256];
         let cap: u64 = match max_n <= 256 { true -> max_n, _ -> 256 };
@@ -854,7 +855,7 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_env_get(
-        st: @mutable |psi|::PsiExecState, env: @PsiHostEnv,
+        st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
         ka: u64, kl: u64, da: u64, dl: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
         mutable kbuf: [u8; 128];
@@ -864,7 +865,7 @@ machine dispatch_host_svc_call(
             _ -> CHK_HOST_LIMIT
         }
         machine do_get(
-            st: @mutable |psi|::PsiExecState, env: @PsiHostEnv,
+            st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
             ka: u64, kl: u64, da: u64, dl: u64,
             kbuf: @mutable [u8; 128], vbuf: @mutable [u8; 256], out_rval: @mutable u64
         ) -> u8
@@ -882,7 +883,7 @@ machine dispatch_host_svc_call(
                 },
                 _ -> CHK_HOST_LIMIT
             }
-            machine finish_get(st: @mutable |psi|::PsiExecState, da: u64, dl: u64, vbuf: @[u8], vlen: u64, out_rval: @mutable u64) -> u8
+            machine finish_get(st: @mutable |pw_cod|::PsiExecState, da: u64, dl: u64, vbuf: @[u8], vlen: u64, out_rval: @mutable u64) -> u8
             requires dl <= 256, vbuf.length == 256 terminates? {
                 transition vlen <= dl && vlen <= 256 {
                     true -> {
@@ -897,7 +898,7 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_vfs_read(
-        st: @mutable |psi|::PsiExecState, env: @PsiHostEnv,
+        st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
         pa: u64, pl: u64, da: u64, dl: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
         mutable pbuf: [u8; 256];
@@ -907,7 +908,7 @@ machine dispatch_host_svc_call(
             _ -> CHK_HOST_LIMIT
         }
         machine do_rd(
-            st: @mutable |psi|::PsiExecState, env: @PsiHostEnv,
+            st: @mutable |pw_cod|::PsiExecState, env: @PsiHostEnv,
             pa: u64, pl: u64, da: u64, dl: u64,
             pbuf: @mutable [u8; 256], dbuf: @mutable [u8; 256], out_rval: @mutable u64
         ) -> u8
@@ -932,7 +933,7 @@ machine dispatch_host_svc_call(
     }
 
     machine svc_vfs_write(
-        st: @|psi|::PsiExecState, env: @mutable PsiHostEnv,
+        st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
         pa: u64, pl: u64, da: u64, dl: u64, out_rval: @mutable u64
     ) -> u8 terminates? {
         mutable pbuf: [u8; 256];
@@ -942,7 +943,7 @@ machine dispatch_host_svc_call(
             _ -> CHK_HOST_LIMIT
         }
         machine do_wr(
-            st: @|psi|::PsiExecState, env: @mutable PsiHostEnv,
+            st: @|pw_cod|::PsiExecState, env: @mutable PsiHostEnv,
             pa: u64, pl: u64, da: u64, dl: u64,
             pbuf: @mutable [u8; 256], dbuf: @mutable [u8; 256], out_rval: @mutable u64
         ) -> u8
@@ -997,9 +998,9 @@ machine dispatch_host_svc_call(
 // optional embedder-supplied RAM seeding into both `PsiMemArena` and `PsiExecState`, and
 // capability-checked console/clock/env/vfs/alloc/numeric/exit callbacks.
 public machine psi_run_module_with_host(
-    m: @|psi|::PsiModule,
+    m: @|pw_cod|::PsiModule,
     cfg: PsiHostRunConfig,
-    st: @mutable |psi|::PsiExecState,
+    st: @mutable |pw_cod|::PsiExecState,
     mem: @mutable |pmem|::PsiMemArena,
     env: @mutable PsiHostEnv
 ) -> PsiHostRunResult terminates? {
@@ -1022,10 +1023,10 @@ public machine psi_run_module_with_host(
     }
 
     machine boot_and_run(
-        m: @|psi|::PsiModule,
+        m: @|pw_cod|::PsiModule,
         cfg: PsiHostRunConfig,
         ram_slot: u64,
-        st: @mutable |psi|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
     ) -> PsiHostRunResult terminates? {
@@ -1047,14 +1048,14 @@ public machine psi_run_module_with_host(
     }
 
     machine step_loop(
-        m: @|psi|::PsiModule,
+        m: @|pw_cod|::PsiModule,
         ram_slot: u64,
         host_calls: u64,
-        st: @mutable |psi|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
     ) -> PsiHostRunResult terminates? {
-        let s: |psi|::PsiHostStep = |psi|::psi_exec_step_or_host(m, st);
+        let s: |pw_cod|::PsiHostStep = |psi|::psi_exec_step_or_host(m, st);
         transition s.status {
             0 -> step_loop(m, ram_slot, host_calls, st, mem, env),
             10 -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
@@ -1071,13 +1072,13 @@ public machine psi_run_module_with_host(
     }
 
     machine handle_host(
-        m: @|psi|::PsiModule,
+        m: @|pw_cod|::PsiModule,
         ram_slot: u64,
         host_calls: u64,
         f: u64,
         oidx: u64,
         cid: u64,
-        st: @mutable |psi|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv
     ) -> PsiHostRunResult terminates? {
@@ -1181,11 +1182,11 @@ machine htsv_append_u64(dst: @mutable [u8; 2048], len: @mutable u64, val: u64) t
 // `results.tsv` (`case\texit\tsteps\thost_calls\tstdout_len\n`) and
 // `termination.tsv` (`case\tstatus\thost_err\n`). Returns 0 if all cases succeeded, 1 otherwise.
 public machine psi_host_run_batch_inputs(
-    m: @|psi|::PsiModule,
+    m: @|pw_cod|::PsiModule,
     inputs_raw: @[u8],
     cfg: PsiHostRunConfig,
     cap_mask: u64,
-    st: @mutable |psi|::PsiExecState,
+    st: @mutable |pw_cod|::PsiExecState,
     mem: @mutable |pmem|::PsiMemArena,
     env: @mutable PsiHostEnv,
     out_tsv: @mutable PsiBatchTsv
@@ -1219,13 +1220,13 @@ public machine psi_host_run_batch_inputs(
     }
 
     machine walk_lines(
-        m: @|psi|::PsiModule,
+        m: @|pw_cod|::PsiModule,
         inputs_raw: @[u8],
         pos: u64,
         ci: u64,
         cfg: PsiHostRunConfig,
         cap_mask: u64,
-        st: @mutable |psi|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv,
         out_tsv: @mutable PsiBatchTsv
@@ -1237,13 +1238,13 @@ public machine psi_host_run_batch_inputs(
     }
 
     machine do_line(
-        m: @|psi|::PsiModule,
+        m: @|pw_cod|::PsiModule,
         inputs_raw: @[u8],
         pos: u64,
         ci: u64,
         cfg: PsiHostRunConfig,
         cap_mask: u64,
-        st: @mutable |psi|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv,
         out_tsv: @mutable PsiBatchTsv
@@ -1261,12 +1262,12 @@ public machine psi_host_run_batch_inputs(
     }
 
     machine run_one_case(
-        m: @|psi|::PsiModule,
+        m: @|pw_cod|::PsiModule,
         stdin_line: @[u8],
         ci: u64,
         cfg: PsiHostRunConfig,
         cap_mask: u64,
-        st: @mutable |psi|::PsiExecState,
+        st: @mutable |pw_cod|::PsiExecState,
         mem: @mutable |pmem|::PsiMemArena,
         env: @mutable PsiHostEnv,
         out_tsv: @mutable PsiBatchTsv

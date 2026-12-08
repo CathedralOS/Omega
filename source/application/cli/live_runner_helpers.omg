@@ -7,6 +7,7 @@ use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_common.omg as macho_c;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/lockfile.omg as plock;
 use {omega_package_manager}/graph.omg as pgraph;
@@ -767,13 +768,13 @@ public machine eff_disable_opt_mask(plan: @|cli_spec|::SpecCliPlan) -> u64 termi
     }
 }
 
-public machine emit_or_verify_obs_profile(plan: @|cli_spec|::SpecCliPlan, pm: @|psi|::PsiModule) -> i32
+public machine emit_or_verify_obs_profile(plan: @|cli_spec|::SpecCliPlan, pm: @|pw_cod|::PsiModule) -> i32
 reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
     transition plan.emit_obs_profile || plan.verify_obs_profile {
         true -> run_prof(plan, pm),
         _ -> 0
     }
-    machine run_prof(plan: @|cli_spec|::SpecCliPlan, pm: @|psi|::PsiModule) -> i32
+    machine run_prof(plan: @|cli_spec|::SpecCliPlan, pm: @|pw_cod|::PsiModule) -> i32
     reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
         mutable prof: |cli_spec|::TerminalTraceProfile;
         let rc: u8 = |cli_spec|::psi_inspect_emit_profile(pm, @mutable prof);

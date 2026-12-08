@@ -2,12 +2,14 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as driver;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/driver/driver.omg as native;
@@ -1340,7 +1342,7 @@ public machine cli_check_loaded_prog_prov_excl(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     |sa_cor|::reset_excl_facts(ef);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, 0, 0, 0, true, ts, prog, ir, cs);
     let ok: bool = match ok_pp && prov.ok {
@@ -1360,7 +1362,7 @@ public machine cli_check_loaded_prog_prov_excl(
     machine walk(
         src: @[u8], ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena, prov: @|arena|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
@@ -1371,7 +1373,7 @@ public machine cli_check_loaded_prog_prov_excl(
     machine step(
         src: @[u8], ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena, prov: @|arena|::ProviderTable,
-        ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
@@ -1383,13 +1385,13 @@ public machine cli_check_loaded_prog_prov_excl(
         }
     }
     machine check_one(
-        src: @[u8], prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable,
+        src: @[u8], prog: @mutable |arena|::ProgramArena, mt: @mutable |mcor|::MonoTable,
         prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, did: u64,
         ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let mid: u64 = prog.decls[did].mono_id;
-        let sub: |mono|::TypeSubst = match mid > 0 {
+        let sub: |mcor|::TypeSubst = match mid > 0 {
             true -> |mono|::load_subst(mt, mid),
             _ -> |mono|::empty_subst()
         };
@@ -1419,7 +1421,7 @@ public machine cli_check_loaded_prog_prov(
 machine optimize_body_with_mask_prov_excl(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |mcor|::MonoTable,
     prov: @|arena|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     did: u64,
@@ -1430,7 +1432,7 @@ machine optimize_body_with_mask_prov_excl(
 ) -> bool
 requires did < |arena|::MAX_DECLS terminates? {
     let mid: u64 = prog.decls[did].mono_id;
-    let sub: |mono|::TypeSubst = match mid > 0 {
+    let sub: |mcor|::TypeSubst = match mid > 0 {
         true -> |mono|::load_subst(mt, mid),
         _ -> |mono|::empty_subst()
     };
@@ -1530,12 +1532,12 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     ef: @mutable |sa_cor|::ExclFacts,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer
 ) -> bool terminates? {
     |sa_cor|::reset_excl_facts(ef);
     |psi|::reset_psi_module(psi_mod);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs);
     let result: bool = match ok_pp && prov.ok {
@@ -1556,9 +1558,9 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
     ) -> bool terminates? {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, efid, ens, enl, disable_opt_mask, ts, prog, prov, ef, mt, did, main_id, ir, cs, psi_mod, psi_buf),
@@ -1570,9 +1572,9 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     machine step(
         src: @[u8], efid: u64, ens: u64, enl: u64, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         let d: |arena|::Decl = prog.decls[did];
@@ -1591,16 +1593,16 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         src: @[u8], disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
         prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts,
-        mt: @mutable |mono|::MonoTable, did: u64,
+        mt: @mutable |mcor|::MonoTable, did: u64,
         ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        psi_mod: @mutable |psi|::PsiModule
+        psi_mod: @mutable |pw_cod|::PsiModule
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
         optimize_body_with_mask_prov_excl(src, prog, mt, prov, ef, did, ts, ir, cs, disable_opt_mask) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod)
     }
     machine finish_encode(
         prog: @|arena|::ProgramArena, main_id: u64,
-        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer
+        psi_mod: @mutable |pw_cod|::PsiModule, psi_buf: @mutable |pw_cod|::PsiBuffer
     ) -> bool terminates? {
         psi_mod.entry_machine_id = main_id;
         main_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && psi_buf.ok
@@ -1618,8 +1620,8 @@ public machine cli_emit_loaded_prog_psi_mask_prov(
     prov: @|arena|::ProviderTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer
 ) -> bool terminates? {
     mutable ef: |sa_cor|::ExclFacts;
     ef.dirty = 0;
@@ -1639,8 +1641,8 @@ public machine cli_emit_loaded_prog_psi_mask(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer
 ) -> bool terminates? {
     mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, 0);
@@ -1660,8 +1662,8 @@ public machine cli_emit_loaded_prog_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer
 ) -> bool terminates? {
     let dmask: u64 = match disable_opt { true -> |popt|::OPT_ALL_MASK, _ -> 0 };
     cli_emit_loaded_prog_psi_mask(src, entry_fid, entry_name_s, entry_name_l, dmask, ts, prog, ir, cs, psi_mod, psi_buf)
@@ -1685,7 +1687,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
 ) -> u64 terminates? {
     |sa_cor|::reset_excl_facts(ef);
     |emit|::reset_output(out);
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress(src, entry_fid, entry_name_s, entry_name_l, true, ts, prog, ir, cs);
     let result: u64 = match target >= 1 && target <= 6 && ok_pp && prov.ok {
@@ -1706,7 +1708,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     machine walk(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64 terminates? {
@@ -1720,7 +1722,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     machine step(
         src: @[u8], efid: u64, ens: u64, enl: u64, target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer
     ) -> u64
@@ -1740,7 +1742,7 @@ public machine cli_build_loaded_prog_emit_mask_prov_excl(
     machine emit_for_target(
         src: @[u8], target: u8, disable_opt_mask: u64,
         ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
-        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mono|::MonoTable,
+        prov: @|arena|::ProviderTable, ef: @mutable |sa_cor|::ExclFacts, mt: @mutable |mcor|::MonoTable,
         did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer
     ) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
@@ -1976,11 +1978,11 @@ public machine cli_eval_build_source(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer,
-    exec_st: @mutable |psi|::PsiExecState,
-    host: @mutable |psi|::BuildPlanHost
-) -> |psi|::PsiExecResult terminates? {
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    exec_st: @mutable |pw_cod|::PsiExecState,
+    host: @mutable |pw_cod|::BuildPlanHost
+) -> |pw_cod|::PsiExecResult terminates? {
     |sa_bld|::cli_eval_build_source(src, budget, ticket, ts, prog, ir, cs, psi_mod, psi_buf, exec_st, host)
 }
 
@@ -2003,7 +2005,7 @@ public machine cli_inspect_loaded_machine_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule
+    psi_mod: @mutable |pw_cod|::PsiModule
 ) -> bool terminates? {
     |sa_cor|::cli_inspect_loaded_machine_psi(src, did, ts, prog, ir, cs, psi_mod)
 }
@@ -2022,10 +2024,10 @@ public machine cli_run_loaded_prog_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer,
-    exec_st: @mutable |psi|::PsiExecState
-) -> |psi|::PsiExecResult terminates? {
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    exec_st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiExecResult terminates? {
     |sa_cor|::cli_run_loaded_prog_psi(src, entry_fid, entry_name_s, entry_name_l, budget, ts, prog, ir, cs, psi_mod, psi_buf, exec_st)
 }
 
@@ -2036,10 +2038,10 @@ public machine cli_run_source_psi(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
-    psi_mod: @mutable |psi|::PsiModule,
-    psi_buf: @mutable |psi|::PsiBuffer,
-    exec_st: @mutable |psi|::PsiExecState
-) -> |psi|::PsiExecResult terminates? {
+    psi_mod: @mutable |pw_cod|::PsiModule,
+    psi_buf: @mutable |pw_cod|::PsiBuffer,
+    exec_st: @mutable |pw_cod|::PsiExecState
+) -> |pw_cod|::PsiExecResult terminates? {
     |sa_cor|::cli_run_source_psi(src, budget, ts, prog, ir, cs, psi_mod, psi_buf, exec_st)
 }
 

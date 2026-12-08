@@ -7,6 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
 use representations/mono.omg as mono;
+use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/00_source-bytes-to-token-stream/cursor.omg as cur00;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res02;
@@ -94,7 +95,7 @@ public machine analyze_and_lower_body_with_stats(
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes,
     spec: |pir|::SpecId,
-    mt: @|mono|::MonoTable,
+    mt: @|mcor|::MonoTable,
     prep: @mutable |pir|::BodyPrepared,
     ir: @mutable |fir|::FlatIR,
     stats: @mutable |pir|::PipelineStats
@@ -117,7 +118,7 @@ public machine analyze_and_lower_body_with_stats(
         syms: @mutable |pir|::BodySymbols,
         tys: @mutable |pir|::BodyTypes,
         spec: |pir|::SpecId,
-        mt: @|mono|::MonoTable,
+        mt: @|mcor|::MonoTable,
         prep: @mutable |pir|::BodyPrepared,
         ir: @mutable |fir|::FlatIR,
         stats: @mutable |pir|::PipelineStats
@@ -200,7 +201,7 @@ machine check_program_with_stats(
     disable_opt: bool,
     stats: @mutable |pir|::PipelineStats
 ) -> bool terminates? {
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition prog.has_atomic_types {
         true -> {
@@ -214,7 +215,7 @@ machine check_program_with_stats(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -231,7 +232,7 @@ machine check_program_with_stats(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -256,7 +257,7 @@ machine check_program(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition prog.has_atomic_types {
         true -> {
@@ -270,7 +271,7 @@ machine check_program(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
@@ -285,7 +286,7 @@ machine check_program(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
@@ -333,7 +334,7 @@ machine check_program_collecting(
     cs: @mutable |cst|::CheckState,
     log: @mutable |cst|::CheckRefusalLog
 ) -> bool terminates? {
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     transition prog.has_atomic_types {
         true -> {
@@ -358,7 +359,7 @@ machine check_program_collecting(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -374,7 +375,7 @@ machine check_program_collecting(
         project: bool,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |arena|::ProgramArena,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
@@ -547,7 +548,7 @@ public machine run_psi_opt_pipeline(
 public machine check_body(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
@@ -561,7 +562,7 @@ requires did < |arena|::MAX_DECLS terminates? {
 public machine check_body_with_stats(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
@@ -595,7 +596,7 @@ requires did < |arena|::MAX_DECLS terminates? {
 public machine optimize_body(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR,
@@ -611,14 +612,14 @@ requires did < |arena|::MAX_DECLS terminates? {
 machine lower_decl_with_mono(
     src: @[u8],
     prog: @mutable |arena|::ProgramArena,
-    mt: @mutable |mono|::MonoTable,
+    mt: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
     ir: @mutable |fir|::FlatIR
 ) -> bool
 requires did < |arena|::MAX_DECLS terminates? {
     let mid: u64 = prog.decls[did].mono_id;
-    let sub: |mono|::TypeSubst = match mid > 0 {
+    let sub: |mcor|::TypeSubst = match mid > 0 {
         true -> |mono|::load_subst(mt, mid),
         _ -> |mono|::empty_subst()
     };
@@ -704,7 +705,7 @@ machine private_progress(
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable bodies: |progress|::Bodies;
-    mutable mt: |mono|::MonoTable;
+    mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
     walk(src, efid, ens, enl, project, ts, prog, ir, cs, @mutable bodies, @mutable mt, 1, 0)
     machine walk(
@@ -718,7 +719,7 @@ machine private_progress(
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         b: @mutable |progress|::Bodies,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         root: u64
     ) -> bool terminates? {
@@ -738,7 +739,7 @@ machine private_progress(
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState,
         b: @mutable |progress|::Bodies,
-        mt: @mutable |mono|::MonoTable,
+        mt: @mutable |mcor|::MonoTable,
         did: u64,
         root: u64
     ) -> bool

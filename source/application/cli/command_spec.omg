@@ -35,6 +35,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-progra
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/review.omg as rev;
 use {omega_package_manager}/security.omg as psec;
@@ -986,7 +987,7 @@ public machine parse_spec_cli(av: @CliArgv, p: @mutable SpecCliPlan) -> u8 termi
 
 // --- `omega psi inspect`: `TerminalTraceV1` BLAKE3 Observation Profile ---
 
-public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable TerminalTraceProfile) -> u8 terminates? {
+public machine psi_inspect_emit_profile(m: @|pw_cod|::PsiModule, out_prof: @mutable TerminalTraceProfile) -> u8 terminates? {
     mutable ctx: |pkey|::Blake3Ctx;
     |pkey|::blake3_init(@mutable ctx);
     let magic: [u8; 15] = "TerminalTraceV1";
@@ -1004,13 +1005,13 @@ public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable
     out_prof.ok = m.ok;
     transition m.ok { true -> EXIT_COMPLETE, _ -> EXIT_REJECT }
 
-    machine hash_ops(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64) terminates? {
+    machine hash_ops(m: @|pw_cod|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64) terminates? {
         transition oi <= m.op_count && oi < 2048 {
             true -> step_op(m, ctx, oi),
             _ -> {}
         }
     }
-    machine step_op(m: @|psi|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64)
+    machine step_op(m: @|pw_cod|::PsiModule, ctx: @mutable |pkey|::Blake3Ctx, oi: u64)
     requires oi < 2048 terminates? {
         |pkey|::blake3_update_byte(ctx, m.op_tag[oi]);
         |pkey|::blake3_update_u64_be(ctx, m.op_arg0[oi]);
@@ -1020,7 +1021,7 @@ public machine psi_inspect_emit_profile(m: @|psi|::PsiModule, out_prof: @mutable
     }
 }
 
-public machine psi_inspect_verify_profile(m: @|psi|::PsiModule, expected: @TerminalTraceProfile) -> u8 terminates? {
+public machine psi_inspect_verify_profile(m: @|pw_cod|::PsiModule, expected: @TerminalTraceProfile) -> u8 terminates? {
     mutable actual: TerminalTraceProfile;
     let rc: u8 = psi_inspect_emit_profile(m, @mutable actual);
     let same: bool = rc == EXIT_COMPLETE
@@ -1181,10 +1182,10 @@ machine tsv_append_digit(dst: @mutable [u8], len: @mutable u64, d: u64) terminat
 }
 
 public machine cli_run_psi_batch(
-    m: @|psi|::PsiModule,
+    m: @|pw_cod|::PsiModule,
     p: @SpecCliPlan,
     case_count: u64,
-    exec_st: @mutable |psi|::PsiExecState,
+    exec_st: @mutable |pw_cod|::PsiExecState,
     tsv: @mutable BatchTsvOut
 ) -> u8 terminates? {
     tsv.results_len = 0;
@@ -1202,8 +1203,8 @@ public machine cli_run_psi_batch(
         _ -> EXIT_REJECT
     }
     machine run_cases(
-        m: @|psi|::PsiModule, budget: u64, total: u64, ci: u64,
-        exec_st: @mutable |psi|::PsiExecState, tsv: @mutable BatchTsvOut
+        m: @|pw_cod|::PsiModule, budget: u64, total: u64, ci: u64,
+        exec_st: @mutable |pw_cod|::PsiExecState, tsv: @mutable BatchTsvOut
     ) -> u8
     requires total <= 8 terminates? {
         transition ci < total {
@@ -1212,11 +1213,11 @@ public machine cli_run_psi_batch(
         }
     }
     machine step_case(
-        m: @|psi|::PsiModule, budget: u64, total: u64, ci: u64,
-        exec_st: @mutable |psi|::PsiExecState, tsv: @mutable BatchTsvOut
+        m: @|pw_cod|::PsiModule, budget: u64, total: u64, ci: u64,
+        exec_st: @mutable |pw_cod|::PsiExecState, tsv: @mutable BatchTsvOut
     ) -> u8
     requires total <= 8, ci < total terminates? {
-        let res: |psi|::PsiExecResult = |psi|::run_psi_module(m, budget, exec_st);
+        let res: |pw_cod|::PsiExecResult = |psi|::run_psi_module(m, budget, exec_st);
         let ok: bool = res.outcome == |psi|::PSI_OUTCOME_RETURNED;
         tsv.cases_run = match tsv.cases_run < 64 { true -> tsv.cases_run + 1, _ -> tsv.cases_run };
         match ok && tsv.cases_ok < 64 { true -> { tsv.cases_ok = tsv.cases_ok + 1; }, _ -> {} };

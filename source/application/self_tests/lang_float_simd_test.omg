@@ -35,12 +35,14 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_source_to_psi}/driver/driver.omg as s2p_drv;
 use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
@@ -52,13 +54,13 @@ machine compile_and_check(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     did: u64
 ) -> bool terminates? {
     |mono|::reset_mono(mono);
-    let sub: |mono|::TypeSubst = |mono|::empty_subst();
+    let sub: |mcor|::TypeSubst = |mono|::empty_subst();
     |index|::scan_file(src, ts, prog)
         && |lower|::lower_machine_mono(src, prog, mono, did, @sub, 0, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
@@ -68,13 +70,13 @@ machine run_single_psi(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
-) -> |psi|::PsiExecResult terminates? {
-    mutable pm: |psi|::PsiModule;
-    mutable buf: |psi|::PsiBuffer;
-    mutable st: |psi|::PsiExecState;
+) -> |pw_cod|::PsiExecResult terminates? {
+    mutable pm: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
     |psi|::reset_psi_module(@mutable pm);
     let ok: bool = compile_and_check(src, ts, prog, mono, ir, cs, 1)
         && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
@@ -84,7 +86,7 @@ machine run_single_psi(
         && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
     transition rt {
         true -> |psi|::run_psi_module(@pm, 10000, @mutable st),
-        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
     }
 }
 
@@ -148,7 +150,7 @@ machine has_a64_word(out: @|obuf|::OutputBuffer, want: u32) -> bool terminates? 
 machine test_g1_float_lex_parse(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -194,13 +196,13 @@ machine test_g1_float_lex_parse(
 machine test_g2_scalar_arith_fma(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: (1.5 + 2.5) * 3.0 / 2.0 = 6.0 (0x4018_0000_0000_0000)
     let src_ar: [u8; 83] = "machine main() -> u64 { let r: f64 = (1.5 + 2.5) * 3.0 / 2.0; |float|::to_bits(r) }";
-    let r_ar: |psi|::PsiExecResult = run_single_psi(@src_ar[..], ts, prog, mono, ir, cs);
+    let r_ar: |pw_cod|::PsiExecResult = run_single_psi(@src_ar[..], ts, prog, mono, ir, cs);
     let ar_ok: bool = r_ar.outcome == |psi|::PSI_OUTCOME_RETURNED
         && r_ar.exit_code == 4618441417868443648u64; // 6.0f64 = 0x4018_0000_0000_0000
 
@@ -217,7 +219,7 @@ machine test_g2_scalar_arith_fma(
 
     // Positive: `|float|::fma(2.0, 3.0, 4.0)` == 10.0 (0x4024_0000_0000_0000) through full pipeline + .psi
     let src_fma: [u8; 87] = "machine main() -> u64 { let r: f64 = |float|::fma(2.0, 3.0, 4.0); |float|::to_bits(r) }";
-    let r_fma: |psi|::PsiExecResult = run_single_psi(@src_fma[..], ts, prog, mono, ir, cs);
+    let r_fma: |pw_cod|::PsiExecResult = run_single_psi(@src_fma[..], ts, prog, mono, ir, cs);
     let fma_psi_ok: bool = r_fma.outcome == |psi|::PSI_OUTCOME_RETURNED
         && r_fma.exit_code == 4621819117588971520u64; // 10.0f64
 
@@ -234,13 +236,13 @@ machine test_g2_scalar_arith_fma(
 machine test_g3_ieee_cmp_soundness(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: `-0.0 == +0.0` is true (1)
     let src_z: [u8; 38] = "machine main() -> bool { -0.0 == 0.0 }";
-    let rz: |psi|::PsiExecResult = run_single_psi(@src_z[..], ts, prog, mono, ir, cs);
+    let rz: |pw_cod|::PsiExecResult = run_single_psi(@src_z[..], ts, prog, mono, ir, cs);
     let z_ok: bool = rz.outcome == |psi|::PSI_OUTCOME_RETURNED && rz.exit_code == 1;
 
     // Positive: NaN unordered laws (`NaN == NaN` is false, `NaN != NaN` is true, `NaN < 1.0` is false)
@@ -253,7 +255,7 @@ machine test_g3_ieee_cmp_soundness(
 
     // Soundness check: `!(x < y)` does NOT imply `x >= y` (on NaN, `!(NaN < 1.0)` is true, `NaN >= 1.0` is false!)
     let src_nf: [u8; 114] = "machine main() -> bool { let n: f64 = |float|::nan_f64(); transition n < 1.0 { true -> false, _ -> !(n >= 1.0) } }";
-    let rnf: |psi|::PsiExecResult = run_single_psi(@src_nf[..], ts, prog, mono, ir, cs);
+    let rnf: |pw_cod|::PsiExecResult = run_single_psi(@src_nf[..], ts, prog, mono, ir, cs);
     let nf_ok: bool = rnf.outcome == |psi|::PSI_OUTCOME_RETURNED && rnf.exit_code == 1;
 
     z_ok && nan_laws && nf_ok
@@ -264,7 +266,7 @@ machine test_g3_ieee_cmp_soundness(
 machine test_g4_domains_policies(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -309,23 +311,23 @@ machine test_g4_domains_policies(
 machine test_g5_conversions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive A: in-range finite constant `42.75 as u8` == 42
     let src_ok: [u8; 36] = "machine main() -> u8 { 42.75 as u8 }";
-    let r_ok: |psi|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
+    let r_ok: |pw_cod|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
     let pos_a: bool = r_ok.outcome == |psi|::PSI_OUTCOME_RETURNED && r_ok.exit_code == 42;
 
     // Positive B: `int -> f64` + `f64 -> f32` + `to_bits` round-trip (`42u64 as f64 as f32` == 0x4228_0000)
     let src_i2f: [u8; 95] = "machine main() -> u32 { let d: f64 = 42u64 as f64; let f: f32 = d as f32; |float|::to_bits(f) }";
-    let r_i2f: |psi|::PsiExecResult = run_single_psi(@src_i2f[..], ts, prog, mono, ir, cs);
+    let r_i2f: |pw_cod|::PsiExecResult = run_single_psi(@src_i2f[..], ts, prog, mono, ir, cs);
     let pos_b: bool = r_i2f.outcome == |psi|::PSI_OUTCOME_RETURNED && r_i2f.exit_code == 1109917696u64; // 42.0f32 = 0x42280000
 
     // Positive C: `Saturating` float->int clamps NaN to 0 and overflow to MAX
-    let sat_nan: |psi|::F2IRes = |psi|::ieee_f64_to_int(|psi|::F64_QNAN, |fir|::TY_U8, |fir|::ARITH_SAT);
-    let sat_hi: |psi|::F2IRes = |psi|::ieee_f64_to_int(4643985272004935680u64, |fir|::TY_U8, |fir|::ARITH_SAT); // 300.0 -> 255
+    let sat_nan: |pw_cod|::F2IRes = |psi|::ieee_f64_to_int(|psi|::F64_QNAN, |fir|::TY_U8, |fir|::ARITH_SAT);
+    let sat_hi: |pw_cod|::F2IRes = |psi|::ieee_f64_to_int(4643985272004935680u64, |fir|::TY_U8, |fir|::ARITH_SAT); // 300.0 -> 255
     let pos_c: bool = sat_nan.ok && sat_nan.val == 0 && sat_hi.ok && sat_hi.val == 255;
 
     // Negative twin A: unqualified out-of-range `300.0 as u8` refused with CHK_FLOAT_INT_RANGE
@@ -346,13 +348,13 @@ machine test_g5_conversions(
 machine test_g6_simd_int_ops(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: splat + add_wrap + min + shr_arith + extract on `Simd<i16, 8>` -> (20 + 12) >> 2 == 8
     let src_ok: [u8; 197] = "machine main() -> i16 { let a: Simd<i16, 8> = Simd::splat(20i16); let b: i16x8 = Simd::splat(12i16); let c: i16x8 = Simd::add_wrap(a, b); let d: i16x8 = Simd::shr_arith(c, 2); Simd::extract(d, 0) }";
-    let r_ok: |psi|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
+    let r_ok: |pw_cod|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
     let pos_ok: bool = r_ok.outcome == |psi|::PSI_OUTCOME_RETURNED && r_ok.exit_code == 8;
 
     // Negative twin A: oversize `Simd<i32, 8>` (32B > 16B) refused with CHK_SIMD_SHAPE_MISMATCH
@@ -378,13 +380,13 @@ machine test_g6_simd_int_ops(
 machine test_g7_simd_shuffle_float(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     // Positive: packed f32x4 splat + insert + shuffle + packed add + extract -> 1.5f32 + 2.5f32 = 4.0f32 (0x40800000)
     let src_ok: [u8; 221] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = Simd::splat(2.5f32); let s: f32x4 = Simd::shuffle(a, b, 0, 4, 1, 5); let c: f32x4 = a + b; let x: f32 = Simd::extract(c, 2); |float|::to_bits(x) }";
-    let r_ok: |psi|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
+    let r_ok: |pw_cod|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
     let pos_ok: bool = r_ok.outcome == |psi|::PSI_OUTCOME_RETURNED && r_ok.exit_code == 1082130432u64; // 4.0f32
 
     // Negative twin A: OOB lane extract (`extract(a, 4)` on f32x4) refused with CHK_SIMD_LANE_OOB
@@ -405,7 +407,7 @@ machine test_g7_simd_shuffle_float(
 machine test_g8_simd_mem_align(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -440,7 +442,7 @@ machine test_g8_simd_mem_align(
 machine test_g9_x64_sse2_emit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -512,7 +514,7 @@ machine test_g9_x64_sse2_emit(
 machine test_g10_arm64_neon_emit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -556,7 +558,7 @@ machine test_g10_arm64_neon_emit(
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
-    mono: @mutable |mono|::MonoTable,
+    mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
