@@ -2184,8 +2184,9 @@ fn promote_function(
     }
 
     // Fold FrameAddress, AddressOffset, and scaled-index address arithmetic
-    // directly into target Load/Store addressing modes, then DCE the dead
-    // address producers.
+    // directly into target Load/Store addressing modes (and x86-64 scalar
+    // memory ALU operands), then DCE the dead address producers.
+    let mut addr_fold_changed = false;
     let post_addr_multi_def = collect_multi_def_vregs(function);
     if address_mode_fold::fold_load_store_addressing_modes(
         function,
@@ -2194,6 +2195,20 @@ fn promote_function(
         gpr64_class,
         &post_addr_multi_def,
     ) {
+        addr_fold_changed = true;
+    }
+    let mut mem_remap = HashMap::new();
+    let post_mem_multi_def = collect_multi_def_vregs(function);
+    if address_mode_fold::fold_x86_scalar_memory_alu_operands(
+        function,
+        environment,
+        keys,
+        &post_mem_multi_def,
+        &mut mem_remap,
+    ) {
+        addr_fold_changed = true;
+    }
+    if addr_fold_changed {
         let post_fold_multi_def = collect_multi_def_vregs(function);
         let empty_non_escaping = HashSet::new();
         let empty_edge_reads = HashMap::new();
@@ -2205,7 +2220,7 @@ fn promote_function(
             &post_fold_multi_def,
             &folded_ext_load_ids,
         );
-        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        reconcile_memory_accesses(function, &mem_remap, &HashSet::new());
         prune_dead_metadata(function);
         renumber_function(function);
     }
@@ -2234,6 +2249,14 @@ pub(crate) fn normalize_baseline_addressing(
         environment.physical().model().architecture,
         target::Architecture::X86_64 | target::Architecture::Aarch64
     ) {
+        return Ok(());
+    }
+    // When SelectedPackedVectorPromotion is selected, keep canonical
+    // FrameAddress + Load/Store forms intact for SelectedAcyclicCallInlining,
+    // local-slot scalar replacement, vector promotion, and dead local-store
+    // elimination; promote_function folds addressing modes at the end of the
+    // pass after all slot-level rewrites finish.
+    if selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion) {
         return Ok(());
     }
     let keys = environment.selected_keys();
