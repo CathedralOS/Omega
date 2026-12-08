@@ -772,9 +772,21 @@ public machine check_field_read_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
     machine from_val(ins: |fir|::Inst, idx: u64, dst: u64, cur_v: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, cur_v < 1024 terminates? {
         transition cs.val_known[cur_v] == 1 {
-            true -> copy_exact(dst, cur_v, cs),
+            true -> finish_from_val(dst, cur_v, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
+    }
+    machine finish_from_val(dst: u64, cur_v: u64, cs: @mutable |cst|::CheckState) -> bool
+    requires dst < |fir|::MAX_VALS, cur_v < 1024 terminates? {
+        let ok: bool = copy_exact(dst, cur_v, cs);
+        match ok && cs.entry_rank_arity > 0 && cur_v != dst && cur_v > 0 && cs.rel_le_count < 30 {
+            true -> {
+                |crel|::record_rel_le(dst, cur_v, cs);
+                |crel|::record_rel_le(cur_v, dst, cs);
+            },
+            _ -> {}
+        };
+        ok
     }
     machine copy_exact(dst: u64, cur_v: u64, cs: @mutable |cst|::CheckState) -> bool
     requires dst < |fir|::MAX_VALS, cur_v < 1024 terminates? {
@@ -784,6 +796,23 @@ public machine check_field_read_inst(prog: @|pops|::ProgramArena, ir: @|fir|::Fl
         cs.val_hi_neg[dst] = cs.val_hi_neg[cur_v];
         cs.val_known[dst] = 1;
         true
+    }
+}
+
+machine is_witness_loaned_chk(cs: @|cst|::CheckState, pid: u64) -> bool terminates? {
+    walk_wl(cs, pid, 1)
+    machine walk_wl(cs: @|cst|::CheckState, pid: u64, i: u64) -> bool terminates? {
+        transition i <= (cs.witness_loan_count as u64) && i < 32 {
+            true -> step_wl(cs, pid, i),
+            _ -> false
+        }
+    }
+    machine step_wl(cs: @|cst|::CheckState, pid: u64, i: u64) -> bool
+    requires i < 32 terminates? {
+        transition (cs.witness_loan_place[i] as u64) == pid {
+            true -> true,
+            _ -> walk_wl(cs, pid, i + 1)
+        }
     }
 }
 
@@ -821,6 +850,7 @@ public machine check_field_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
             || (((cs.place_init_mask[pid] & mask) == 0 || f_idx >= 63) && collapsed_1 && ir.places[pid].kind != |fir|::PLACE_PARAM);
         let allowed: bool = is_init_write || ir.places[pid].mutable_flag == 1;
         transition {
+            cs.witness_loan_count > 0 && is_witness_loaned_chk(cs, pid) -> |cint|::reject(cs, |cst|::CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
             cs.loan_count > 0 && |cown|::has_loan_conflict(cs, pid, mask, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & mask) != 0 -> |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
             cs.val_known[vid] == 1 && allowed -> apply_fw_large(prog, ir, ins, pid, mask, base, cs),
@@ -865,6 +895,7 @@ public machine check_field_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
             && ir.places[pid].kind != |fir|::PLACE_PARAM;
         let allowed: bool = is_init_write || ir.places[pid].mutable_flag == 1;
         transition {
+            cs.witness_loan_count > 0 && is_witness_loaned_chk(cs, pid) -> |cint|::reject(cs, |cst|::CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
             cs.loan_count > 0 && |cown|::has_loan_conflict(cs, pid, mask, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & mask) != 0 -> |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
             cs.val_known[vid] == 1 && allowed -> apply_fw(prog, ir, ins, idx, pid, mask, slot, vid, cs),
@@ -873,6 +904,18 @@ public machine check_field_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
     }
     machine apply_fw(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, pid: u64, mask: u64, slot: u64, vid: u64, cs: @mutable |cst|::CheckState) -> bool
     requires pid < |fir|::MAX_PLACES, slot < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS terminates? {
+        match cs.tb_undo_active != 0 && slot < 128 {
+            true -> |cint|::tb_log_place(cs, slot),
+            _ -> {}
+        };
+        match cs.rel_count > 0 || cs.rel_le_count > 0 || cs.cg_cnt > 0 {
+            true -> |crel|::invalidate_rel_place_field(ir, pid, ins.arg1, cs),
+            _ -> {}
+        };
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let span: u64 = |cown|::data_leaf_count_chk(prog, ins.type_id);
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let fc: u64 = ir.places[pid].field_count;
@@ -1618,7 +1661,9 @@ public machine check_deref_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
         let tbase: u16 = |fir|::strip_domains(prog, ins.type_id);
         let is_agg: bool = |fir|::is_data_type(tbase) || |fir|::is_layout_storage_type(tbase) || tbase == |fir|::TY_ARRAY;
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (|cint|::sm_le(|cint|::carrier_min_p(prog, ins.type_id), vlo) && |cint|::sm_le(vhi, |cint|::carrier_max_sm_p(prog, ins.type_id))));
+        let root_wl: bool = cs.witness_loan_count > 0 && (is_witness_loaned_chk(cs, pid) || (cs.loan_root[lid] > 0 && is_witness_loaned_chk(cs, cs.loan_root[lid] as u64)));
         transition {
+            root_wl -> |cint|::reject(cs, |cst|::CHK_WITNESS_LOAN_MUTATED, idx, ins.src_tok),
             cs.loan_active[lid] != |cst|::LOAN_ACTIVE -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             cs.loan_kind[lid] == (|fir|::ACCESS_SHARED as u8) -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             cs.place_rest_mask[pid] == 0 && |cown|::type_is_linear(prog, ins.type_id) -> |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
@@ -1630,6 +1675,14 @@ public machine check_deref_write_inst(prog: @|pops|::ProgramArena, ir: @|fir|::F
     requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS, lid < 32 terminates? {
         let root: u64 = cs.loan_root[lid] as u64;
         let rfidx: u64 = cs.loan_root_fidx[lid] as u64;
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
+        match root > 0 && root < 128 && root != pid && cs.place_ver[root] < 65535 {
+            true -> { cs.place_ver[root] = cs.place_ver[root] + 1; },
+            _ -> {}
+        };
         cs.place_rest_mask[pid] = 0;
         cs.place_recast_uninit[pid] = 0;
         cs.place_recast_dirty[pid] = 0;

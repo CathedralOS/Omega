@@ -1503,7 +1503,7 @@ public machine emit_decl_contracts_imm(
             true -> |fir|::OP_PROOF_ASSERT,
             _ -> emit_op
         };
-        let mode: u8 = match d.kind == |arena|::DECL_MACHINE || assert_imm == |fir|::ASSERT_DATA_INV_CONDITIONAL || assert_imm == |fir|::EST_PROBE_CLAUSE || assert_imm == |fir|::ASSERT_IF_EST {
+        let mode: u8 = match d.kind == |arena|::DECL_MACHINE || d.kind == |arena|::DECL_CALLABLE_ALIAS || assert_imm == |fir|::ASSERT_DATA_INV_CONDITIONAL || assert_imm == |fir|::EST_PROBE_CLAUSE || assert_imm == |fir|::ASSERT_IF_EST {
             true -> |fir|::INST_ERASED | |fir|::INST_CONTRACT_OBSERVATION,
             _ -> |fir|::INST_ERASED
         };

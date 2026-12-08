@@ -32,6 +32,39 @@ public machine tok_end(ts: @|lex|::TokenStream, i: u64) -> u64 terminates? {
     }
 }
 
+// Distinguish an illegal inline generic callable type (`machine<T>(...)` where `<...>` balances back to depth 0
+// right before `(`) from a nested operator machine declaration (`machine < Wrapping::lt<T>(...)`).
+public machine is_inline_callable_type(ts: @|lex|::TokenStream, m_i: u64) -> bool terminates? {
+    let k: u16 = tok_kind(ts, m_i);
+    let nk: u16 = match m_i < |lex|::TOK_LAST { true -> tok_kind(ts, m_i + 1), _ -> |lex|::TOK_EOF };
+    transition {
+        k != |lex|::TOK_MACHINE -> false,
+        nk == |lex|::TOK_LPAREN -> true,
+        nk == |lex|::TOK_LT && m_i < 4092 -> scan_ang(ts, m_i + 2, 1, 0),
+        _ -> false
+    }
+    machine scan_ang(ts: @|lex|::TokenStream, cur: u64, ang: u64, steps: u64) -> bool terminates? {
+        transition cur <= ts.count && cur < |lex|::TOK_LAST && steps < 64 && ang > 0 {
+            true -> step_a(ts, cur, ang, steps),
+            _ -> false
+        }
+    }
+    machine step_a(ts: @|lex|::TokenStream, cur: u64, ang: u64, steps: u64) -> bool
+    requires cur < |lex|::TOK_LAST, ang > 0, steps < 64 terminates? {
+        let tk: u16 = ts.tokens[cur].kind;
+        let next_k: u16 = match cur + 1 <= ts.count && cur + 1 < |lex|::TOK_CAP { true -> ts.tokens[cur + 1].kind, _ -> |lex|::TOK_EOF };
+        transition {
+            tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_SEMI || tk == |lex|::TOK_LBRACE || tk == |lex|::TOK_RBRACE || tk == |lex|::TOK_EOF -> false,
+            tk == |lex|::TOK_LT && ang < 16 -> scan_ang(ts, cur + 1, ang + 1, steps + 1),
+            tk == |lex|::TOK_GT && ang == 1 -> (next_k == |lex|::TOK_LPAREN),
+            tk == |lex|::TOK_GT && ang > 1 -> scan_ang(ts, cur + 1, ang - 1, steps + 1),
+            tk == |lex|::TOK_SHR && ang == 2 -> (next_k == |lex|::TOK_LPAREN),
+            tk == |lex|::TOK_SHR && ang > 2 -> scan_ang(ts, cur + 1, ang - 2, steps + 1),
+            _ -> scan_ang(ts, cur + 1, ang, steps + 1)
+        }
+    }
+}
+
 public machine fail_zero(prog: @mutable |pops|::ProgramArena, pos: u64) -> u64 terminates? {
     _ = |arena|::fail_program(prog, pos);
     0

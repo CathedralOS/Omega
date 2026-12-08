@@ -199,24 +199,26 @@ machine canon_read_val(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64) -> u6
     }
     machine chk_op(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, di: u64, ins: |fir|::Inst) -> u64 terminates? {
         transition (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_DEREF_READ) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES {
-            true -> chk_sl(ir, cs, v, di, ins.arg0),
+            true -> chk_sl(ir, cs, v, di, ins.op == |fir|::OP_READ, ins.arg0),
             _ -> v
         }
     }
-    machine chk_sl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, di: u64, pid: u64) -> u64
+    machine chk_sl(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, di: u64, is_read: bool, pid: u64) -> u64
     requires pid < |fir|::MAX_PLACES terminates? {
         let sl: u64 = |cint|::place_slot(ir, pid);
         transition sl > 0 && sl < |fir|::MAX_PLACES {
-            true -> read_pv(ir, cs, v, di, pid, sl),
+            true -> read_pv(ir, cs, v, di, is_read, pid, sl),
             _ -> v
         }
     }
-    machine read_pv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, di: u64, pid: u64, sl: u64) -> u64
+    machine read_pv(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v: u64, di: u64, is_read: bool, pid: u64, sl: u64) -> u64
     requires pid < |fir|::MAX_PLACES, sl < |fir|::MAX_PLACES terminates? {
         let pv: u64 = cs.place_val[sl];
         let imm_p: bool = ir.places[pid].mutable_flag == 0;
+        let cur_k: u16 = match is_read { true -> |cint|::place_val_key(ir, cs, pid), _ -> cs.place_key[sl] };
+        let key_ok: bool = v < |fir|::MAX_VALS && (cs.val_key[v] == 0 || cs.val_key[v] == cur_k);
         transition cs.place_live[sl] == 1 && pv > 0 && pv < 1024 {
-            true -> match imm_p || di > ir.vals[pv].def_inst { true -> pv, _ -> v },
+            true -> match imm_p || (key_ok && di > ir.vals[pv].def_inst) { true -> pv, _ -> v },
             _ -> v
         }
     }
@@ -245,20 +247,20 @@ machine same_cast_cs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u6
     machine cmp_a(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a1: u64, a2: u64) -> bool terminates? {
         let ca1: u64 = canon_read_val(ir, cs, a1);
         let ca2: u64 = canon_read_val(ir, cs, a2);
-        same_val_source(ir, a1, a2)
-            || (ca1 != a1 && same_val_source(ir, ca1, a2))
-            || (ca2 != a2 && same_val_source(ir, a1, ca2))
-            || (ca1 != a1 && ca2 != a2 && same_val_source(ir, ca1, ca2))
+        same_val_source(ir, cs, a1, a2)
+            || (ca1 != a1 && same_val_source(ir, cs, ca1, a2))
+            || (ca2 != a2 && same_val_source(ir, cs, a1, ca2))
+            || (ca1 != a1 && ca2 != a2 && same_val_source(ir, cs, ca1, ca2))
     }
 }
 
 machine same_leaf_cs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool terminates? {
     let c1: u64 = canon_read_val(ir, cs, v1);
     let c2: u64 = canon_read_val(ir, cs, v2);
-    same_leaf_source(ir, v1, v2)
-        || (c1 != v1 && same_leaf_source(ir, c1, v2))
-        || (c2 != v2 && same_leaf_source(ir, v1, c2))
-        || (c1 != v1 && c2 != v2 && same_leaf_source(ir, c1, c2))
+    same_leaf_source(ir, cs, v1, v2)
+        || (c1 != v1 && same_leaf_source(ir, cs, c1, v2))
+        || (c2 != v2 && same_leaf_source(ir, cs, v1, c2))
+        || (c1 != v1 && c2 != v2 && same_leaf_source(ir, cs, c1, c2))
         || same_cast_cs(ir, cs, c1, c2)
 }
 
@@ -304,10 +306,10 @@ public machine same_val_cs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, 
         let c1: u64 = canon_read_val(ir, cs, v1);
         let c2: u64 = canon_read_val(ir, cs, v2);
         c1 == c2
-            || same_val_source(ir, v1, v2)
-            || (c1 != v1 && same_val_source(ir, c1, v2))
-            || (c2 != v2 && same_val_source(ir, v1, c2))
-            || (c1 != v1 && c2 != v2 && same_val_source(ir, c1, c2))
+            || same_val_source(ir, cs, v1, v2)
+            || (c1 != v1 && same_val_source(ir, cs, c1, v2))
+            || (c2 != v2 && same_val_source(ir, cs, v1, c2))
+            || (c1 != v1 && c2 != v2 && same_val_source(ir, cs, c1, c2))
             || same_cast_cs(ir, cs, c1, c2)
             || same_bin_cs(ir, cs, c1, c2)
     }
@@ -800,7 +802,7 @@ public machine lookup_sum_hi(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a: u64,
     requires k < 16 terminates? {
         let sa: u64 = cs.sum_a[k];
         let sb: u64 = cs.sum_b[k];
-        let hit: bool = sa > 0 && sb > 0 && ((same_val_source(ir, sa, a) && same_val_source(ir, sb, b)) || (same_val_source(ir, sa, b) && same_val_source(ir, sb, a)));
+        let hit: bool = sa > 0 && sb > 0 && ((same_val_source(ir, cs, sa, a) && same_val_source(ir, cs, sb, b)) || (same_val_source(ir, cs, sa, b) && same_val_source(ir, cs, sb, a)));
         transition hit {
             true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.sum_hi[k] } },
             _ -> scan(ir, cs, a, b, k + 1)
@@ -860,201 +862,209 @@ public machine record_rel_lt(a: u64, b: u64, cs: @mutable |cst|::CheckState) ter
 }
 
 // Check if two ValIds refer to the same value, same Place read, same slice length, or same integer constant.
-public machine same_leaf_source(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates? {
+public machine same_leaf_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool terminates? {
     transition {
         v1 == v2 -> true,
-        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, v1, v2),
+        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, cs, v1, v2),
         _ -> false
     }
-    machine check_defs(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool
+    machine check_defs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool
     requires v1 < |fir|::MAX_VALS, v2 < 1024 terminates? {
         let d1: u64 = ir.vals[v1].def_inst;
         let d2: u64 = ir.vals[v2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_insts(ir, d1, d2),
+            true -> cmp_insts(ir, cs, v1, v2, d1, d2),
             _ -> false
         }
     }
-    machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
-    requires d1 < 1024, d2 < 1024 terminates? {
+    machine same_read_ver(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, pid: u64, a1: u64, a2: u64) -> bool
+    requires a1 < |fir|::MAX_VALS, a2 < 1024 terminates? {
+        let k1: u16 = cs.val_key[a1];
+        let k2: u16 = cs.val_key[a2];
+        let same_k: bool = k1 != 0 && k1 == k2;
+        let immut: bool = pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].mutable_flag == 0;
+        same_k || (immut && k1 == 0 && k2 == 0)
+    }
+    machine cmp_insts(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a1: u64, a2: u64, d1: u64, d2: u64) -> bool
+    requires a1 < |fir|::MAX_VALS, a2 < 1024, d1 < 1024, d2 < 1024 terminates? {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
-            i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0),
-            i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0),
+            i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
-            (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1),
-            i1.op == |fir|::OP_CAST && i2.op == |fir|::OP_CAST && i1.type_id == i2.type_id -> same_cast_arg(ir, i1.arg0, i2.arg0),
+            (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            i1.op == |fir|::OP_CAST && i2.op == |fir|::OP_CAST && i1.type_id == i2.type_id -> same_cast_arg(ir, cs, i1.arg0, i2.arg0),
             _ -> false
         }
     }
-    machine same_cast_arg(ir: @|fir|::FlatIR, a1: u64, a2: u64) -> bool terminates? {
+    machine same_cast_arg(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a1: u64, a2: u64) -> bool terminates? {
         transition {
             a1 == a2 -> true,
-            a1 > 0 && a1 < |fir|::MAX_VALS && a2 > 0 && a2 < 1024 -> chk_ca(ir, a1, a2),
+            a1 > 0 && a1 < |fir|::MAX_VALS && a2 > 0 && a2 < 1024 -> chk_ca(ir, cs, a1, a2),
             _ -> false
         }
     }
-    machine chk_ca(ir: @|fir|::FlatIR, a1: u64, a2: u64) -> bool
+    machine chk_ca(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a1: u64, a2: u64) -> bool
     requires a1 < |fir|::MAX_VALS, a2 < 1024 terminates? {
         let d1: u64 = ir.vals[a1].def_inst;
         let d2: u64 = ir.vals[a2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_ca(ir, d1, d2),
+            true -> cmp_ca(ir, cs, a1, a2, d1, d2),
             _ -> false
         }
     }
-    machine cmp_ca(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
-    requires d1 < 1024, d2 < 1024 terminates? {
+    machine cmp_ca(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a1: u64, a2: u64, d1: u64, d2: u64) -> bool
+    requires a1 < |fir|::MAX_VALS, a2 < 1024, d1 < 1024, d2 < 1024 terminates? {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
-            i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0),
-            i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0),
+            i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
-            (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1),
+            (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             _ -> false
         }
     }
 }
 
-machine same_val_1(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates? {
+machine same_val_1(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool terminates? {
     transition {
-        same_leaf_source(ir, v1, v2) -> true,
-        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, v1, v2),
+        same_leaf_source(ir, cs, v1, v2) -> true,
+        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, cs, v1, v2),
         _ -> false
     }
-    machine check_defs(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool
+    machine check_defs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool
     requires v1 < |fir|::MAX_VALS, v2 < 1024 terminates? {
         let d1: u64 = ir.vals[v1].def_inst;
         let d2: u64 = ir.vals[v2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_insts(ir, d1, d2),
+            true -> cmp_insts(ir, cs, d1, d2),
             _ -> false
         }
     }
-    machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
+    machine cmp_insts(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, d1: u64, d2: u64) -> bool
     requires d1 < 1024, d2 < 1024 terminates? {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
             i1.op == |fir|::OP_CAST && i2.op == |fir|::OP_CAST && i1.type_id == i2.type_id
-                -> same_leaf_source(ir, i1.arg0, i2.arg0),
+                -> same_leaf_source(ir, cs, i1.arg0, i2.arg0),
             i1.op == |fir|::OP_ADD_TRAP && i2.op == |fir|::OP_ADD_TRAP
-                -> ((same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1))
-                    || (same_leaf_source(ir, i1.arg0, i2.arg1) && same_leaf_source(ir, i1.arg1, i2.arg0))),
+                -> ((same_leaf_source(ir, cs, i1.arg0, i2.arg0) && same_leaf_source(ir, cs, i1.arg1, i2.arg1))
+                    || (same_leaf_source(ir, cs, i1.arg0, i2.arg1) && same_leaf_source(ir, cs, i1.arg1, i2.arg0))),
             i1.op == |fir|::OP_SUB_TRAP && i2.op == |fir|::OP_SUB_TRAP
-                -> (same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1)),
+                -> (same_leaf_source(ir, cs, i1.arg0, i2.arg0) && same_leaf_source(ir, cs, i1.arg1, i2.arg1)),
             i1.op == |fir|::OP_MUL_TRAP && i2.op == |fir|::OP_MUL_TRAP
-                -> ((same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1))
-                    || (same_leaf_source(ir, i1.arg0, i2.arg1) && same_leaf_source(ir, i1.arg1, i2.arg0))),
+                -> ((same_leaf_source(ir, cs, i1.arg0, i2.arg0) && same_leaf_source(ir, cs, i1.arg1, i2.arg1))
+                    || (same_leaf_source(ir, cs, i1.arg0, i2.arg1) && same_leaf_source(ir, cs, i1.arg1, i2.arg0))),
             (i1.op == |fir|::OP_SHR || i1.op == |fir|::OP_SHL || i1.op == |fir|::OP_DIV_TRAP || i1.op == |fir|::OP_MOD_TRAP) && i1.op == i2.op
-                -> (same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1)),
+                -> (same_leaf_source(ir, cs, i1.arg0, i2.arg0) && same_leaf_source(ir, cs, i1.arg1, i2.arg1)),
             (i1.op == |fir|::OP_BIT_AND || i1.op == |fir|::OP_BIT_OR || i1.op == |fir|::OP_BIT_XOR) && i1.op == i2.op
-                -> ((same_leaf_source(ir, i1.arg0, i2.arg0) && same_leaf_source(ir, i1.arg1, i2.arg1))
-                    || (same_leaf_source(ir, i1.arg0, i2.arg1) && same_leaf_source(ir, i1.arg1, i2.arg0))),
+                -> ((same_leaf_source(ir, cs, i1.arg0, i2.arg0) && same_leaf_source(ir, cs, i1.arg1, i2.arg1))
+                    || (same_leaf_source(ir, cs, i1.arg0, i2.arg1) && same_leaf_source(ir, cs, i1.arg1, i2.arg0))),
             _ -> false
         }
     }
 }
 
-machine same_val_2(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates? {
+machine same_val_2(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool terminates? {
     transition {
-        same_val_1(ir, v1, v2) -> true,
-        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, v1, v2),
+        same_val_1(ir, cs, v1, v2) -> true,
+        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, cs, v1, v2),
         _ -> false
     }
-    machine check_defs(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool
+    machine check_defs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool
     requires v1 < |fir|::MAX_VALS, v2 < 1024 terminates? {
         let d1: u64 = ir.vals[v1].def_inst;
         let d2: u64 = ir.vals[v2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_insts(ir, d1, d2),
+            true -> cmp_insts(ir, cs, d1, d2),
             _ -> false
         }
     }
-    machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
+    machine cmp_insts(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, d1: u64, d2: u64) -> bool
     requires d1 < 1024, d2 < 1024 terminates? {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
             i1.op == |fir|::OP_CAST && i2.op == |fir|::OP_CAST && i1.type_id == i2.type_id
-                -> same_val_1(ir, i1.arg0, i2.arg0),
+                -> same_val_1(ir, cs, i1.arg0, i2.arg0),
             i1.op == |fir|::OP_ADD_TRAP && i2.op == |fir|::OP_ADD_TRAP
-                -> ((same_val_1(ir, i1.arg0, i2.arg0) && same_val_1(ir, i1.arg1, i2.arg1))
-                    || (same_val_1(ir, i1.arg0, i2.arg1) && same_val_1(ir, i1.arg1, i2.arg0))),
+                -> ((same_val_1(ir, cs, i1.arg0, i2.arg0) && same_val_1(ir, cs, i1.arg1, i2.arg1))
+                    || (same_val_1(ir, cs, i1.arg0, i2.arg1) && same_val_1(ir, cs, i1.arg1, i2.arg0))),
             i1.op == |fir|::OP_SUB_TRAP && i2.op == |fir|::OP_SUB_TRAP
-                -> (same_val_1(ir, i1.arg0, i2.arg0) && same_val_1(ir, i1.arg1, i2.arg1)),
+                -> (same_val_1(ir, cs, i1.arg0, i2.arg0) && same_val_1(ir, cs, i1.arg1, i2.arg1)),
             _ -> false
         }
     }
 }
 
-machine same_val_3(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates? {
+machine same_val_3(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool terminates? {
     transition {
-        same_val_2(ir, v1, v2) -> true,
-        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, v1, v2),
+        same_val_2(ir, cs, v1, v2) -> true,
+        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, cs, v1, v2),
         _ -> false
     }
-    machine check_defs(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool
+    machine check_defs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool
     requires v1 < |fir|::MAX_VALS, v2 < 1024 terminates? {
         let d1: u64 = ir.vals[v1].def_inst;
         let d2: u64 = ir.vals[v2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_insts(ir, d1, d2),
+            true -> cmp_insts(ir, cs, d1, d2),
             _ -> false
         }
     }
-    machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
+    machine cmp_insts(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, d1: u64, d2: u64) -> bool
     requires d1 < 1024, d2 < 1024 terminates? {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
             i1.op == |fir|::OP_ADD_TRAP && i2.op == |fir|::OP_ADD_TRAP
-                -> ((same_val_2(ir, i1.arg0, i2.arg0) && same_val_2(ir, i1.arg1, i2.arg1))
-                    || (same_val_2(ir, i1.arg0, i2.arg1) && same_val_2(ir, i1.arg1, i2.arg0))),
+                -> ((same_val_2(ir, cs, i1.arg0, i2.arg0) && same_val_2(ir, cs, i1.arg1, i2.arg1))
+                    || (same_val_2(ir, cs, i1.arg0, i2.arg1) && same_val_2(ir, cs, i1.arg1, i2.arg0))),
             i1.op == |fir|::OP_SUB_TRAP && i2.op == |fir|::OP_SUB_TRAP
-                -> (same_val_2(ir, i1.arg0, i2.arg0) && same_val_2(ir, i1.arg1, i2.arg1)),
+                -> (same_val_2(ir, cs, i1.arg0, i2.arg0) && same_val_2(ir, cs, i1.arg1, i2.arg1)),
             _ -> false
         }
     }
 }
 
-public machine same_val_source(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates? {
+public machine same_val_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool terminates? {
     transition {
-        same_val_3(ir, v1, v2) -> true,
-        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, v1, v2),
+        same_val_3(ir, cs, v1, v2) -> true,
+        v1 > 0 && v1 < |fir|::MAX_VALS && v2 > 0 && v2 < 1024 -> check_defs(ir, cs, v1, v2),
         _ -> false
     }
-    machine check_defs(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool
+    machine check_defs(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: u64, v2: u64) -> bool
     requires v1 < |fir|::MAX_VALS, v2 < 1024 terminates? {
         let d1: u64 = ir.vals[v1].def_inst;
         let d2: u64 = ir.vals[v2].def_inst;
         transition d1 > 0 && d1 < 1024 && d2 > 0 && d2 < 1024 {
-            true -> cmp_insts(ir, d1, d2),
+            true -> cmp_insts(ir, cs, d1, d2),
             _ -> false
         }
     }
-    machine cmp_insts(ir: @|fir|::FlatIR, d1: u64, d2: u64) -> bool
+    machine cmp_insts(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, d1: u64, d2: u64) -> bool
     requires d1 < 1024, d2 < 1024 terminates? {
         let i1: |fir|::Inst = ir.insts[d1];
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
             i1.op == |fir|::OP_CAST && i2.op == |fir|::OP_CAST && i1.type_id == i2.type_id
-                -> same_val_3(ir, i1.arg0, i2.arg0),
+                -> same_val_3(ir, cs, i1.arg0, i2.arg0),
             i1.op == |fir|::OP_ADD_TRAP && i2.op == |fir|::OP_ADD_TRAP
-                -> ((same_val_3(ir, i1.arg0, i2.arg0) && same_val_3(ir, i1.arg1, i2.arg1))
-                    || (same_val_3(ir, i1.arg0, i2.arg1) && same_val_3(ir, i1.arg1, i2.arg0))),
+                -> ((same_val_3(ir, cs, i1.arg0, i2.arg0) && same_val_3(ir, cs, i1.arg1, i2.arg1))
+                    || (same_val_3(ir, cs, i1.arg0, i2.arg1) && same_val_3(ir, cs, i1.arg1, i2.arg0))),
             i1.op == |fir|::OP_SUB_TRAP && i2.op == |fir|::OP_SUB_TRAP
-                -> (same_val_3(ir, i1.arg0, i2.arg0) && same_val_3(ir, i1.arg1, i2.arg1)),
+                -> (same_val_3(ir, cs, i1.arg0, i2.arg0) && same_val_3(ir, cs, i1.arg1, i2.arg1)),
             i1.op == |fir|::OP_MUL_TRAP && i2.op == |fir|::OP_MUL_TRAP
-                -> ((same_val_1(ir, i1.arg0, i2.arg0) && same_val_1(ir, i1.arg1, i2.arg1))
-                    || (same_val_1(ir, i1.arg0, i2.arg1) && same_val_1(ir, i1.arg1, i2.arg0))),
+                -> ((same_val_1(ir, cs, i1.arg0, i2.arg0) && same_val_1(ir, cs, i1.arg1, i2.arg1))
+                    || (same_val_1(ir, cs, i1.arg0, i2.arg1) && same_val_1(ir, cs, i1.arg1, i2.arg0))),
             (i1.op == |fir|::OP_SHR || i1.op == |fir|::OP_SHL || i1.op == |fir|::OP_DIV_TRAP || i1.op == |fir|::OP_MOD_TRAP) && i1.op == i2.op
-                -> (same_val_1(ir, i1.arg0, i2.arg0) && same_val_1(ir, i1.arg1, i2.arg1)),
+                -> (same_val_1(ir, cs, i1.arg0, i2.arg0) && same_val_1(ir, cs, i1.arg1, i2.arg1)),
             (i1.op == |fir|::OP_BIT_AND || i1.op == |fir|::OP_BIT_OR || i1.op == |fir|::OP_BIT_XOR) && i1.op == i2.op
-                -> ((same_val_1(ir, i1.arg0, i2.arg0) && same_val_1(ir, i1.arg1, i2.arg1))
-                    || (same_val_1(ir, i1.arg0, i2.arg1) && same_val_1(ir, i1.arg1, i2.arg0))),
+                -> ((same_val_1(ir, cs, i1.arg0, i2.arg0) && same_val_1(ir, cs, i1.arg1, i2.arg1))
+                    || (same_val_1(ir, cs, i1.arg0, i2.arg1) && same_val_1(ir, cs, i1.arg1, i2.arg0))),
             _ -> false
         }
     }

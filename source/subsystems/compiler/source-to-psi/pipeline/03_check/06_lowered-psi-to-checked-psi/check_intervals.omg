@@ -1006,6 +1006,103 @@ requires pid < |fir|::MAX_PLACES terminates? {
     match off == 0 { true -> pid, _ -> off }
 }
 
+// Canonical value identity key for a place matching check_read_inst.
+public machine place_val_key(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, pid: u64) -> u16
+requires pid < |fir|::MAX_PLACES terminates? {
+    let off: u64 = ir.places[pid].check_slot;
+    let slot: u64 = match off == 0 { true -> pid, _ -> off };
+    let is_multi: bool = ir.places[pid].field_count > 1 || ir.places[pid].type_id == |fir|::TY_ARRAY;
+    match is_multi {
+        true -> cs.place_agg_key[pid],
+        _ -> match slot < 128 { true -> cs.place_key[slot], _ -> 0 }
+    }
+}
+
+public machine trace_val_open_some(ir: @|fir|::FlatIR, vid: u64, cs: @|cst|::CheckState) -> u64 terminates? {
+    walk(ir, vid, cs, 0)
+    machine walk(ir: @|fir|::FlatIR, v: u64, cs: @|cst|::CheckState, depth: u64) -> u64 terminates? {
+        transition depth < 8 && v > 0 && v < |fir|::MAX_VALS {
+            true -> step(ir, v, cs, depth),
+            _ -> 0
+        }
+    }
+    machine step(ir: @|fir|::FlatIR, v: u64, cs: @|cst|::CheckState, depth: u64) -> u64
+    requires v < |fir|::MAX_VALS, depth < 16 terminates? {
+        let di: u64 = ir.vals[v].def_inst;
+        let fallback: u64 = match |fir|::is_witness_type(ir.vals[v].type_id) {
+            true -> |fir|::witness_open_id(ir.vals[v].type_id),
+            _ -> 0
+        };
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> inspect(ir, v, di, fallback, cs, depth),
+            _ -> fallback
+        }
+    }
+    machine inspect(ir: @|fir|::FlatIR, v: u64, di: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64) -> u64
+    requires v < |fir|::MAX_VALS, di < |fir|::MAX_INSTS, depth < 16 terminates? {
+        let ins: |fir|::Inst = ir.insts[di];
+        transition {
+            ins.op == |fir|::OP_OPEN_SOME -> read_open_oid(v, cs),
+            ins.op == |fir|::OP_FIELD_READ || ins.op == |fir|::OP_DEREF_FIELD_READ -> check_field_open(ir, di, fallback, cs),
+            ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_REBORROW || ins.op == |fir|::OP_BORROW
+                -> follow_place(ir, v, ins.arg0, di, fallback, cs, depth),
+            ins.op == |fir|::OP_PACK_SOME -> 0,
+            _ -> fallback
+        }
+    }
+    machine read_open_oid(ov: u64, cs: @|cst|::CheckState) -> u64 terminates? {
+        transition ov > 0 && ov < |fir|::MAX_VALS && cs.val_known[ov] == 1 && cs.val_lo[ov] > 0 && cs.val_lo[ov] < 32 {
+            true -> cs.val_lo[ov],
+            _ -> 0
+        }
+    }
+    machine check_field_open(ir: @|fir|::FlatIR, di: u64, fallback: u64, cs: @|cst|::CheckState) -> u64
+    requires di < |fir|::MAX_INSTS terminates? {
+        let prev1: u64 = match di >= 2 && ir.insts[di - 1].op == |fir|::OP_OPEN_SOME {
+            true -> read_open_oid(ir.insts[di - 1].dst, cs),
+            _ -> 0
+        };
+        let prev2: u64 = match prev1 == 0 && di >= 3 && ir.insts[di - 1].op == |fir|::OP_WITNESS_LOAN && ir.insts[di - 2].op == |fir|::OP_OPEN_SOME {
+            true -> read_open_oid(ir.insts[di - 2].dst, cs),
+            _ -> 0
+        };
+        match prev1 > 0 { true -> prev1, _ -> match prev2 > 0 { true -> prev2, _ -> fallback } }
+    }
+    machine follow_place(ir: @|fir|::FlatIR, cur_v: u64, pid: u64, di: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64) -> u64
+    requires di < |fir|::MAX_INSTS, depth < 16 terminates? {
+        let sl: u64 = match pid > 0 && pid <= ir.place_count && pid < |fir|::MAX_PLACES { true -> place_slot(ir, pid), _ -> 0 };
+        let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES { true -> cs.place_val[sl], _ -> 0 };
+        transition pv > 0 && pv < |fir|::MAX_VALS && pv != cur_v && depth < 15 {
+            true -> walk(ir, pv, cs, depth + 1),
+            _ -> scan_store(ir, di, pid, fallback, cs, depth)
+        }
+    }
+    machine scan_store(ir: @|fir|::FlatIR, di: u64, pid: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64) -> u64
+    requires di < |fir|::MAX_INSTS, depth < 16 terminates? {
+        transition di > 1 && pid > 0 {
+            true -> scan_back(ir, di - 1, pid, fallback, cs, depth, 0),
+            _ -> fallback
+        }
+    }
+    machine scan_back(ir: @|fir|::FlatIR, k: u64, pid: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64, steps: u64) -> u64
+    requires depth < 16 terminates? {
+        transition k >= 1 && k < |fir|::MAX_INSTS && steps < 64 {
+            true -> step_back(ir, k, pid, fallback, cs, depth, steps),
+            _ -> fallback
+        }
+    }
+    machine step_back(ir: @|fir|::FlatIR, k: u64, pid: u64, fallback: u64, cs: @|cst|::CheckState, depth: u64, steps: u64) -> u64
+    requires k < |fir|::MAX_INSTS, depth < 16, steps < 64 terminates? {
+        let s_ins: |fir|::Inst = ir.insts[k];
+        transition {
+            s_ins.op == |fir|::OP_STORE && s_ins.dst == pid && s_ins.arg0 > 0 && s_ins.arg0 < |fir|::MAX_VALS && depth < 15
+                -> walk(ir, s_ins.arg0, cs, depth + 1),
+            k > 1 -> scan_back(ir, k - 1, pid, fallback, cs, depth, steps + 1),
+            _ -> fallback
+        }
+    }
+}
+
 // --- M12 Domain `access` policy enforcement helpers (O(1) skip when dirty == 0) ---
 
 // Standalone acyclic helpers for check_call_inst (keeps loops 2-state).

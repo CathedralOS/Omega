@@ -1130,6 +1130,7 @@ public machine match_arm_elem_ok(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR
     let got_elem: u16 = match arm_vid > 0 && arm_vid < |fir|::MAX_VALS { true -> ir.val_elem_types[arm_vid], _ -> |fir|::TY_NONE };
     !|fir|::is_borrow_type(b_res)
         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
+        || (exp_elem != |fir|::TY_NONE && got_elem == |fir|::TY_NONE && |fir|::type_domain_mask(prog, exp_elem) == 0)
         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem))
 }
@@ -1140,6 +1141,7 @@ public machine ret_borrow_domain_ok(prog: @|pops|::ProgramArena, ir: @|fir|::Fla
     let got_elem: u16 = match vid > 0 && vid < |fir|::MAX_VALS { true -> ir.val_elem_types[vid], _ -> |fir|::TY_NONE };
     !|fir|::is_borrow_type(b_rty)
         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
+        || (exp_elem != |fir|::TY_NONE && got_elem == |fir|::TY_NONE && |fir|::type_domain_mask(prog, exp_elem) == 0)
         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem))
 }
@@ -1230,6 +1232,7 @@ public machine arg_domain_matches(prog: @|pops|::ProgramArena, res: ExprResult, 
         && |fir|::type_domain_mask(prog, res.type_id) == |fir|::type_domain_mask(prog, exp_ty);
     let elem_ok: bool = !|fir|::is_borrow_type(b_exp) || br_arr_qual || br_arr_self
         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
+        || (exp_elem != |fir|::TY_NONE && got_elem == |fir|::TY_NONE && |fir|::type_domain_mask(prog, exp_elem) == 0)
         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem));
     val_dom_ok && elem_ok
@@ -2534,7 +2537,8 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: ExprFr
         let l_mask: u64 = |fir|::type_domain_mask(prog, lty);
         let r_mask: u64 = |fir|::type_domain_mask(prog, rty);
         let comb: u64 = l_mask | r_mask;
-        (l_base == r_base || (is_int_type(l_base) && is_int_type(r_base))) && (comb & (~7u64)) == 0 && !|arena|::has_policy_conflict(comb) && (l_mask == 0 || r_mask == 0 || l_mask == r_mask)
+        let same_or_int: bool = l_base == r_base || (is_int_type(l_base) && is_int_type(r_base));
+        same_or_int && !|arena|::has_policy_conflict(comb) && (l_mask == 0 || r_mask == 0 || l_mask == r_mask)
     }
 
     machine red_cmp(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
@@ -2560,9 +2564,15 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: ExprFr
         machine red_icmp(prog: @|pops|::ProgramArena, f: ExprFrame, st: PrattState, ir: @mutable |fir|::FlatIR) -> PrattState terminates? {
             let a0: u64 = match f.extra == 1 { true -> st.val_id, _ -> f.val_id };
             let a1: u64 = match f.extra == 1 { true -> f.val_id, _ -> st.val_id };
-            let ok: bool = match st.type_id == f.ty {
-                true -> true,
-                _ -> cmp_pol_ok(prog, f.ty, st.type_id)
+            let ok: bool = st.type_id == f.ty || cmp_pol_ok(prog, f.ty, st.type_id);
+            let l_untyp: bool = ok && st.type_id != f.ty && f.val_id > 0 && f.val_id < |fir|::MAX_VALS && ir.vals[f.val_id].kind == |fir|::VAL_CONST_INT && |fir|::type_domain_mask(prog, f.ty) == 0;
+            let r_untyp: bool = ok && st.type_id != f.ty && st.val_id > 0 && st.val_id < |fir|::MAX_VALS && ir.vals[st.val_id].kind == |fir|::VAL_CONST_INT && |fir|::type_domain_mask(prog, st.type_id) == 0;
+            match l_untyp && !r_untyp && f.val_id < |fir|::MAX_VALS {
+                true -> retype_cmp_const(ir, f.val_id, st.type_id),
+                _ -> match r_untyp && !l_untyp && st.val_id < |fir|::MAX_VALS {
+                    true -> retype_cmp_const(ir, st.val_id, f.ty),
+                    _ -> {}
+                }
             };
             let vid: u64 = match ok {
                 true -> emit_val_inst(f.op, |fir|::TY_BOOL, a0, a1, 0, f.pos, ir),
@@ -2571,6 +2581,15 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: ExprFr
             transition vid > 0 {
                 true -> PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |fir|::TY_BOOL },
                 _ -> fail_st(ir, f.pos)
+            }
+            machine retype_cmp_const(ir: @mutable |fir|::FlatIR, vid: u64, ty: u16)
+            requires vid < |fir|::MAX_VALS terminates? {
+                ir.vals[vid].type_id = ty;
+                let di: u64 = ir.vals[vid].def_inst;
+                match di > 0 && di < |fir|::MAX_INSTS {
+                    true -> { ir.insts[di].type_id = ty; },
+                    _ -> {}
+                };
             }
         }
     }
@@ -2664,8 +2683,10 @@ public machine arena_tid_to_ir_tid(prog: @|pops|::ProgramArena, tid: u16) -> u16
     requires idx < |arena|::MAX_TYPES terminates? {
         let te: |ptab|::TypeEntry = prog.types[idx];
         let is_d: bool = (te.kind == |arena|::TYK_RECORD || te.kind == |arena|::TYK_SUM) && te.decl_id > 0 && te.decl_id < |arena|::MAX_DECLS;
-        match is_d {
-            true -> ((|fir|::TY_DATA_BASE as u64) + te.decl_id) as u16,
+        transition {
+            is_d -> ((|fir|::TY_DATA_BASE as u64) + te.decl_id) as u16,
+            te.kind == |arena|::TYK_ARRAY -> |fir|::TY_ARRAY,
+            te.kind == |arena|::TYK_SLICE -> |fir|::TY_SLICE,
             _ -> tid
         }
     }

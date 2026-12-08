@@ -360,6 +360,59 @@ public machine test_index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream
     ok_p14_p && ok_p14_n && ok_pad_pos && ok_pad_neg
 }
 
+machine test_index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+    // 1. Nested machine `< Wrapping::lt<T>(...)` allowed while inline `machine<T>(...)` remains refused (err=89).
+    let pos_wrap: [u8; 125] = "machine outer(a: u64, b: u64) -> bool { inner(a, b) machine inner(x: u64, y: u64) -> bool { x < |wrapping|::lt<u64>(x, y) } }";
+    let neg_inline: [u8; 43] = "machine bad() -> machine<T>(T) -> T { bad }";
+    let ok_wrap: bool = |index|::scan_file(@pos_wrap[..], ts, prog) && prog.ok
+        && !|index|::scan_file(@neg_inline[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE;
+
+    // 2. `reaches <= Bound` permitted on bodyless boundary op and refused on `none` or ordinary machine.
+    let pos_bound: [u8; 83] = "boundary trait Net {} boundary trait Clock { machine now() -> u64 reaches <= Net; }";
+    let neg_none: [u8; 62] = "boundary trait Clock { machine now() -> u64 reaches <= none; }";
+    let neg_mach: [u8; 61] = "boundary trait Net {} machine f() -> u64 reaches <= Net { 1 }";
+    let ok_bound: bool = |index|::scan_file(@pos_bound[..], ts, prog) && prog.ok && prog.effects.decl_reach_is_bound[3] != 0
+        && !|index|::scan_file(@neg_none[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_BOUNDARY_OPEN_CONTRACT
+        && !|index|::scan_file(@neg_mach[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_BOUNDARY_OPEN_CONTRACT;
+
+    // 3. `some S` per-field witness schema & `const F: Trait::op` callable binder.
+    let pos_some: [u8; 122] = "data StepFn<S> = machine(st: @mutable S) -> u64 reaches none; data Stepper<some S> { state: @mutable S; step: StepFn<S>; }";
+    let ok_some: bool = |index|::scan_file(@pos_some[..], ts, prog) && prog.ok
+        && prog.some_tbl.some_count[2] > 0
+        && prog.some_tbl.field_witness_kind[1] == |arena|::SOME_FW_BORROW_MUT
+        && prog.some_tbl.field_witness_kind[2] == |arena|::SOME_FW_CALLABLE;
+
+    let pos_cf: [u8; 95] = "trait Ops { machine op(x: u64) -> u64; } machine wrap<const F: Ops::op>(x: u64) -> u64 { F(x) }";
+    let ok_cf: bool = |index|::scan_file(@pos_cf[..], ts, prog) && prog.ok
+        && prog.decls[3].first_gparam < |arena|::MAX_GPARAMS
+        && prog.gparams[prog.decls[3].first_gparam].kind == |arena|::GPARAM_CALLABLE;
+
+    let neg_q1: @[u8] = "machine foo<T: |no_alias|::NoSuchTrait>() -> u64 { 0 }";
+    let neg_q1_sat: @[u8] = "machine foo<T satisfies |no_alias|::NoSuchTrait>() -> u64 { 0 }";
+    let ok_q1: bool = !|index|::scan_file(neg_q1, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH
+        && !|index|::scan_file(neg_q1_sat, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+
+    let neg_q3: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine foo<const F: Ops::NoSuchOp>() -> u64 { 0 }";
+    let ok_q3: bool = !|index|::scan_file(neg_q3, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+
+    let q_ops_pos: @[u8] = "other.omgmain.omgpublic trait Ops { machine op(x: u64) -> u64; }use other.omg as o; machine foo<const F: |o|::Ops::op>(x: u64) -> u64 { F(x) }";
+    |arena|::reset_program(prog);
+    let ok_qop_pos: bool = |index|::scan_file_in_pkg(q_ops_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 47, ts, prog)
+        && |index|::scan_file_in_pkg(q_ops_pos, |arena|::PKG_ROOT, 0, 9, 8, 64, 78, ts, prog)
+        && prog.ok
+        && prog.decls[3].first_gparam < |arena|::MAX_GPARAMS
+        && prog.gparams[prog.decls[3].first_gparam].kind == |arena|::GPARAM_CALLABLE;
+
+    let q_ops_neg: @[u8] = "other.omgmain.omgpublic trait Ops { machine op(x: u64) -> u64; }use other.omg as o; machine foo<const F: |o|::Ops::NoSuchOp>() -> u64 { 0 }";
+    |arena|::reset_program(prog);
+    let ok_qop_neg: bool = |index|::scan_file_in_pkg(q_ops_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 47, ts, prog)
+        && !|index|::scan_file_in_pkg(q_ops_neg, |arena|::PKG_ROOT, 0, 9, 8, 64, 75, ts, prog)
+        && !prog.ok
+        && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+
+    ok_wrap && ok_bound && ok_some && ok_cf && ok_q1 && ok_q3 && ok_qop_pos && ok_qop_neg
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
@@ -373,4 +426,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::P
         && test_index_track_a_policies_and_qual_traits(ts, prog)
         && test_index_track_a_refinements_and_bit_plans(ts, prog)
         && test_index_track_a_r3_remediation(ts, prog)
+        && test_index_m3_track_b_and_hooks(ts, prog)
 }

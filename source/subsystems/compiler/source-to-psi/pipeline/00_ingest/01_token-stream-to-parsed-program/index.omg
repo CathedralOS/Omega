@@ -378,8 +378,7 @@ machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, 
     machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |pops|::ProgramArena) -> bool
     requires i < 4093, sp <= 16 terminates? {
         let k: u16 = ts.tokens[i].kind;
-        let nk: u16 = |icor|::tok_kind(ts, i + 1);
-        let is_inline_call: bool = depth >= 1 && k == |lex|::TOK_MACHINE && (nk == |lex|::TOK_LPAREN || nk == |lex|::TOK_LT);
+        let is_inline_call: bool = depth >= 1 && |icor|::is_inline_callable_type(ts, i);
         transition {
             is_inline_call -> |arena|::fail_program_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, |icor|::tok_start(ts, i)),
             depth == 1 && k == |lex|::TOK_PUBLIC -> |arena|::fail_program(prog, |icor|::tok_start(ts, i)),
@@ -518,7 +517,7 @@ machine resolve_layouts_ex(src: @[u8], prog: @mutable |pops|::ProgramArena, cont
         let d: |ptab|::Decl = prog.decls[did];
         prog.mods.active_fid = d.file_id;
         let is_tpl: bool = (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0;
-        let ok: bool = match is_tpl {
+        let ok: bool = match is_tpl && d.kind != |arena|::DECL_CALLABLE_ALIAS {
             true -> true,
             _ -> match d.kind == |arena|::DECL_DATA {
                 true -> |idcl|::layout_one_data(src, prog, did),
@@ -957,9 +956,9 @@ requires item_s < item_e, item_e <= src.length terminates? {
     requires i < |lex|::TOK_CAP, win_e <= body_e, body_e <= src.length, sp <= 8 terminates? {
         let k: u16 = ts.tokens[i].kind;
         let t_start: u64 = ts.tokens[i].start;
-        let at_win_edge: bool = hit_cap && i == ts.count && k == |lex|::TOK_MACHINE && t_start < body_e;
-        let nk: u16 = match i < |lex|::TOK_LAST { true -> |icor|::tok_kind(ts, i + 1), _ -> |lex|::TOK_EOF };
-        let is_inline_call: bool = k == |lex|::TOK_MACHINE && (nk == |lex|::TOK_LPAREN || nk == |lex|::TOK_LT);
+        let near_edge_call: bool = hit_cap && i + 64 >= ts.count && k == |lex|::TOK_MACHINE && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_LT;
+        let at_win_edge: bool = hit_cap && (i == ts.count || near_edge_call) && k == |lex|::TOK_MACHINE && t_start < body_e;
+        let is_inline_call: bool = depth >= 1 && |icor|::is_inline_callable_type(ts, i);
         transition {
             at_win_edge -> {
                 |lex|::reset_tokens(ts);

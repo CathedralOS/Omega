@@ -1114,9 +1114,9 @@ requires slot < 16 terminates? {
         let d_is_zero: bool = d_hi.neg == 0 && d_hi.mag == 0;
         let ple_m: u16 = match both_live {
             true -> match {
-                d_ple > 0 && i_ple > 0 && (|crel|::same_leaf_source(ir, d_ple, i_ple) || |crel|::same_val_cs(ir, cs, d_ple, i_ple)) -> cs.cfg.place_le_val[idx],
-                d_ple > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, d_ple, i_pv) || |crel|::same_val_cs(ir, cs, d_ple, i_pv)) -> cs.cfg.place_le_val[idx],
-                i_ple > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, i_ple, d_pv) || |crel|::same_val_cs(ir, cs, i_ple, d_pv)) -> cs.place_le_val[i],
+                d_ple > 0 && i_ple > 0 && (|crel|::same_leaf_source(ir, cs, d_ple, i_ple) || |crel|::same_val_cs(ir, cs, d_ple, i_ple)) -> cs.cfg.place_le_val[idx],
+                d_ple > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, cs, d_ple, i_pv) || |crel|::same_val_cs(ir, cs, d_ple, i_pv)) -> cs.cfg.place_le_val[idx],
+                i_ple > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_ple, d_pv) || |crel|::same_val_cs(ir, cs, i_ple, d_pv)) -> cs.place_le_val[i],
                 i_is_zero && is_unsigned_imm_expr(ir, d_pv) -> (d_pv & 65535) as u16,
                 d_is_zero && is_unsigned_imm_expr(ir, i_pv) -> (i_pv & 65535) as u16,
                 d_ple > 0 && d_ple_lo_i.ok && |cint|::sm_le(i_hi, d_ple_lo_i.val) -> cs.cfg.place_le_val[idx],
@@ -1134,9 +1134,9 @@ requires slot < 16 terminates? {
         let i_pge_hi_d: |cint|::SmOpt = match both_live && i_pge > 0 { true -> val_hi_in_cfg(ir, bp, bv, cs, i_pge), _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } } };
         let pge_m: u16 = match both_live {
             true -> match {
-                d_pge > 0 && i_pge > 0 && (|crel|::same_leaf_source(ir, d_pge, i_pge) || |crel|::same_val_cs(ir, cs, d_pge, i_pge)) -> cs.cfg.place_ge_val[idx],
-                d_pge > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, d_pge, i_pv) || |crel|::same_val_cs(ir, cs, d_pge, i_pv)) -> cs.cfg.place_ge_val[idx],
-                i_pge > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, i_pge, d_pv) || |crel|::same_val_cs(ir, cs, i_pge, d_pv)) -> cs.place_ge_val[i],
+                d_pge > 0 && i_pge > 0 && (|crel|::same_leaf_source(ir, cs, d_pge, i_pge) || |crel|::same_val_cs(ir, cs, d_pge, i_pge)) -> cs.cfg.place_ge_val[idx],
+                d_pge > 0 && i_pv > 0 && (|crel|::same_leaf_source(ir, cs, d_pge, i_pv) || |crel|::same_val_cs(ir, cs, d_pge, i_pv)) -> cs.cfg.place_ge_val[idx],
+                i_pge > 0 && d_pv > 0 && (|crel|::same_leaf_source(ir, cs, i_pge, d_pv) || |crel|::same_val_cs(ir, cs, i_pge, d_pv)) -> cs.place_ge_val[i],
                 d_pge > 0 && d_pge_hi_i.ok && |cint|::sm_le(d_pge_hi_i.val, i_lo) -> cs.cfg.place_ge_val[idx],
                 i_pge > 0 && i_pge_hi_d.ok && |cint|::sm_le(i_pge_hi_d.val, d_lo) -> cs.place_ge_val[i],
                 _ -> 0
