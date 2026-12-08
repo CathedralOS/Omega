@@ -10,7 +10,6 @@ autobenches = false
 [dependencies]
 provider-choice-inputs = { path = "../../../representations/provider-choice-inputs" }
 published-source-invocation = { path = "../../../representations/published-source-invocation" }
-source-invocation-issuer = { path = "../../../representations/published-source-invocation/issuer" }
 build-model = { path = "../../../../build/model" }
 application-identity = { path = "../../../../psi/identities/applications" }
 artifacts = { path = "../../../../foundation/measurements" }

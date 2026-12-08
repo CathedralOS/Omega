@@ -16,7 +16,6 @@ path = "src/preparation.rs"
 [dependencies]
 application-identity = { path = "../../../../psi/identities/applications" }
 prepared-source = { path = "../../../representations/prepared-source" }
-prepared-source-issuer = { path = "../../../representations/prepared-source/issuer" }
 source-admission = { path = "../../../representations/source-files/custody" }
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
 typed-trees = { path = "../../../representations/typed-trees" }

@@ -1,8 +1,11 @@
 //! The source call and executable authenticated together by the Psi publisher.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/issuer.rs"]
+pub mod issuer;
+
 use semantic_vocabulary::{InvocationSite, MachineId};
-use source_invocation_issuer::PublicationIssuer;
+use crate::issuer::PublicationIssuer;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use typed_trees::{ProductSourceIdentity, source_state};

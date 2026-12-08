@@ -4,7 +4,7 @@ use published_source_invocation::{
     PublishedInvocationProgram, PublishedSourceInvocation, SourceInvocationSite,
 };
 use semantic_vocabulary::{InvocationSite, MachineId};
-use source_invocation_issuer::PUBLICATION;
+use published_source_invocation::issuer::PUBLICATION;
 use symbols::SymbolHandle;
 use typed_trees::source_state;
 

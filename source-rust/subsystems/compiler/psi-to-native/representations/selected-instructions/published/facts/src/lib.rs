@@ -1,5 +1,8 @@
 //! Issued selected-program facts, independent of body publication metadata.
 #![forbid(unsafe_code)]
+
+#[path = "../../issuer/src/lib.rs"]
+pub mod issuer;
 use optimization_core::{OptimizationSelections, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::{AllocationLegalityPlan, AllocatorAvailabilityPlan};
@@ -61,7 +64,7 @@ pub struct SelectedFacts {
 }
 impl SelectedFacts {
     pub fn new(
-        _issuer: selected_body_issuer::SelectedBodyIssuer,
+        _issuer: crate::issuer::SelectedBodyIssuer,
         parts: SelectedFactsParts,
     ) -> Self {
         Self { parts }

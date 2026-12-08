@@ -5,7 +5,6 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
-selected-body-issuer = { path = "../issuer" }
 selected-instructions = { path = "../.." }
 register-homes = { path = "../../../register-homes" }
 register-environment = { path = "../../../../targets/register-environment" }

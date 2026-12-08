@@ -9,7 +9,7 @@ pub use checked_program::CheckedPublication;
 
 use super::verdict::{CompilationRefusal, RouteVerdict, judge_compilation_with_policy};
 use checked_program::CheckedProgram;
-use checked_program_issuer::CHECKER;
+use checked_program::issuer::CHECKER;
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use std::sync::Arc;
 use terminal_check_tables::UnprovedCause;

@@ -3,6 +3,9 @@
 //! reads the correspondence after the checker has judged the lowered program.
 #![forbid(unsafe_code)]
 
+#[path = "issuer/issuer.rs"]
+pub mod issuer;
+
 mod compilation;
 mod correspondence;
 pub mod provider_selections;
@@ -15,7 +18,7 @@ pub use correspondence::{
     RequirementService, SourceCorrespondence, SourceFormCorrespondence,
 };
 
-use lowered_source_publication_issuer::LoweringIssuer;
+use crate::issuer::LoweringIssuer;
 use prepared_source::PreparedTypedTrees;
 use source_declarations::{declaration_selection, source_selections};
 use terminal_check_tables::compilation::{CompilationForPublication, TerminalCompilation};

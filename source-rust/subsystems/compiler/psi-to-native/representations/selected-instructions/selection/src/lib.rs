@@ -4,6 +4,9 @@
 //! optimization settings and custody core produced by stage 05.
 #![forbid(unsafe_code)]
 
+#[path = "../issuer/src/lib.rs"]
+pub mod issuer;
+
 use optimization_core::{OptimizationSelections, OptimizationWorkBudget};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::{SelectedProgram, StagedOptimizedCustodyCore};
@@ -38,7 +41,7 @@ pub struct SelectedInstructionBody {
 
 impl SelectedInstructionBody {
     pub fn new(
-        _issuer: selected_instruction_body_issuer::SelectionIssuer,
+        _issuer: crate::issuer::SelectionIssuer,
         parts: SelectedInstructionParts,
     ) -> Self {
         Self { parts }

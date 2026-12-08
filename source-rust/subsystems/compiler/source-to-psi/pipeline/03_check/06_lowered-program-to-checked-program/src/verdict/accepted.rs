@@ -12,7 +12,7 @@ use super::AcceptedClosure;
 use crate::{Discharge, ImpossibleArm, describe, refusal};
 
 #[cfg(any(test, feature = "test-support"))]
-use checked_program_issuer::CHECKER;
+use checked_program::issuer::CHECKER;
 
 #[cfg(any(test, feature = "test-support"))]
 impl AcceptedClosure {

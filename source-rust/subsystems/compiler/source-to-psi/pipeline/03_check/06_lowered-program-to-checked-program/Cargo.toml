@@ -13,7 +13,6 @@ test-support = []
 [dependencies]
 bignum = { path = "../../../../../../foundation/bignum" }
 checked-program = { path = "../../../representations/checked-program" }
-checked-program-issuer = { path = "../../../representations/checked-program/issuer" }
 application-identity = { path = "../../../../psi/identities/applications" }
 source-text = { path = "../../../../../../foundation/source-text" }
 arena = { path = "../../../../../../foundation/arena" }

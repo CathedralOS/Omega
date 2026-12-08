@@ -57,7 +57,7 @@ pub fn select_instructions(
         work_schedule: receipt.work_schedule(),
     };
     Ok(SelectedInstructionBody::new(
-        selected_instruction_body_issuer::INSTRUCTION_SELECTION,
+        selected_instruction_body::issuer::INSTRUCTION_SELECTION,
         selected_instruction_body::SelectedInstructionParts {
             body: std::sync::Arc::new(
                 physical_program::NativeBodyFacts::retain_selected_body_facts(
