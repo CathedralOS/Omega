@@ -17,7 +17,7 @@ GitHub Pages dashboard above.
 
 | Host target | Hardware profile | Data | Markdown scorecard | Latest revision |
 | --- | --- | --- | --- | --- |
-| `macos_arm64` | Apple M4 Pro (14c · 48 GiB) | [data/macos_arm64--apple-m4-pro-14c-48g.json](data/macos_arm64--apple-m4-pro-14c-48g.json) | [macos_arm64.md](macos_arm64.md) | `bee18d9261a` |
+| `macos_arm64` | Apple M4 Pro (14c · 48 GiB) | [data/macos_arm64--apple-m4-pro-14c-48g.json](data/macos_arm64--apple-m4-pro-14c-48g.json) | [macos_arm64.md](macos_arm64.md) | `5cf5392acc9` |
 | `linux_x86_64` | Intel Xeon @ 2.30GHz (2c · 8 GiB) | [data/linux_x86_64--intel-xeon-2c-8g.json](data/linux_x86_64--intel-xeon-2c-8g.json) | [linux_x86_64.md](linux_x86_64.md) | `04292d99ee9` |
 | `linux_arm64` | — | pending | — | — |
 | `macos_x86_64` | Intel Core i9-9880H (8c/16t · 16 GiB) | [data/macos_x86_64--intel-i9-9880h-8c-16g.json](data/macos_x86_64--intel-i9-9880h-8c-16g.json) | [macos_x86_64.md](macos_x86_64.md) | `9eff257f844` |
