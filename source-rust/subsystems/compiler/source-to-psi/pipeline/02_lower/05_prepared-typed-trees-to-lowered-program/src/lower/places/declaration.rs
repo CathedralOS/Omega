@@ -1122,9 +1122,17 @@ fn expression_homes<'b>(
             }
         }
         ExpressionKind::Index { base, index, .. }
-        | ExpressionKind::ByteElement { base, index, .. } => {
+        | ExpressionKind::ByteElement { base, index, .. }
+        | ExpressionKind::ByteWordLoad { base, index, .. } => {
             expression_homes(base, slots, homes);
             expression_homes(index, slots, homes);
+        }
+        ExpressionKind::ByteWordStore {
+            base, index, value, ..
+        } => {
+            expression_homes(base, slots, homes);
+            expression_homes(index, slots, homes);
+            expression_homes(value, slots, homes);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
             for (_, operand) in fields {

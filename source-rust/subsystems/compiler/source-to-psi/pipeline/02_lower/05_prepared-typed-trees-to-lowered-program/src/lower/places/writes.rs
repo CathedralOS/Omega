@@ -572,6 +572,70 @@ impl<'a> Lowering<'a> {
         Ok(Reached::Value(()))
     }
 
+    /// Lowers `store_u32_le(bytes, offset, value)` / `store_u64_le(bytes, offset, value)`
+    /// to a preceding `ByteSequenceLength` measurement and a wide `ByteSequenceWrite`
+    /// guarded by `OperationSafety` (`embed(offset) + width <= embed(length)`).
+    pub(in crate::lower) fn write_byte_word(
+        &mut self,
+        base: &Expression,
+        index: &Expression,
+        value: &Expression,
+        _bits: u16,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        let (root, path, exact, actual) = continuing!(self.capture_place(base));
+        self.name_contents(exact, actual)?;
+        let selector = continuing!(self.scalar(index));
+        let replacement = continuing!(self.scalar(value));
+        let count = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64 is valid"),
+        );
+        let measurement = self.operation_identity(source);
+        let measured_path =
+            self.storage_path(&path, ExecutionSite::Operation(measurement), source)?;
+        let Value::Scalar(length) = self.emit(
+            measurement,
+            Some(count),
+            OperationKind::ByteSequenceLength {
+                source: StructuralArgument {
+                    place: root,
+                    path: measured_path,
+                    access: StructuralAccess::SharedBorrow,
+                },
+            },
+        )?
+        else {
+            return Err(self.internal("a byte extent produced no scalar"));
+        };
+        let operation = self.operation_identity(source);
+        let before = self.here()?;
+        let write_path = self.storage_path(&path, ExecutionSite::Operation(operation), source)?;
+        let obligation = self.obligation(
+            ObligationKind::OperationSafety {
+                site: ExecutionSite::Operation(operation),
+            },
+            before,
+            source,
+        );
+        self.emit(
+            operation,
+            None,
+            OperationKind::ByteSequenceWrite {
+                destination: StructuralArgument {
+                    place: root,
+                    path: write_path,
+                    access: StructuralAccess::MutableBorrow,
+                },
+                index: selector,
+                value: replacement,
+                length,
+                obligation,
+            },
+        )?;
+        Ok(Reached::Value(Value::Unit))
+    }
+
     /// A constant zero of a scalar type.
     pub(in crate::lower) fn zero(
         &mut self,

@@ -4550,3 +4550,176 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn unaligned_u32_u64_le_load_store_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public machine read_u64_dyn(buf: @[u8], off: u64) -> u64
+requires embed(off) + 8 <= embed(buf.length)
+reaches none {
+    |bytes|::load_u64_le(buf, off)
+}
+
+public machine read_u32_dyn(buf: @[u8], off: u64) -> u32
+requires buf.length >= 4u64 && off <= buf.length - 4u64
+reaches none {
+    |bytes|::load_u32_le(buf, off)
+}
+
+public machine write_u64_dyn(buf: @mutable [u8], off: u64, val: u64)
+requires embed(off) + 8 <= embed(buf.length)
+reaches none {
+    |bytes|::store_u64_le(buf, off, val);
+}
+
+public machine write_u32_dyn(buf: @mutable [u8], off: u64, val: u32)
+requires buf.length >= 4u64 && off <= buf.length - 4u64
+reaches none {
+    |bytes|::store_u32_le(buf, off, val);
+}
+
+public machine main() crashes? Trap {
+    let src: [u8; 16] = [
+        0x01u8, 0x23u8, 0x45u8, 0x67u8,
+        0x89u8, 0xabu8, 0xcdu8, 0xefu8,
+        0xfeu8, 0xdcu8, 0xbau8, 0x98u8,
+        0x76u8, 0x54u8, 0x32u8, 0x10u8
+    ];
+
+    // Aligned and unaligned u64 loads (offsets 0, 1, 3, 5, 8 = len - 8)
+    let q0: u64 = read_u64_dyn(@src[..], 0u64);
+    let q1: u64 = read_u64_dyn(@src[..], 1u64);
+    let q3: u64 = read_u64_dyn(@src[..], 3u64);
+    let q5: u64 = read_u64_dyn(@src[..], 5u64);
+    let q8: u64 = read_u64_dyn(@src[..], 8u64);
+
+    // Aligned and unaligned u32 loads (offsets 0, 1, 2, 3, 12 = len - 4)
+    let d0: u32 = read_u32_dyn(@src[..], 0u64);
+    let d1: u32 = read_u32_dyn(@src[..], 1u64);
+    let d2: u32 = read_u32_dyn(@src[..], 2u64);
+    let d3: u32 = read_u32_dyn(@src[..], 3u64);
+    let d12: u32 = read_u32_dyn(@src[..], 12u64);
+
+    // Subslice unaligned loads
+    let sub: @[u8] = @src[3u64..15u64];
+    let sub_q: u64 = |bytes|::load_u64_le(sub, 2u64);
+    let sub_d: u32 = |bytes|::load_u32_le(sub, 1u64);
+
+    // Unaligned u64 and u32 stores + byte-level & word-level readback
+    mutable dst: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    write_u64_dyn(@mutable dst[..], 1u64, 0x1122_3344_5566_7788u64);
+    write_u32_dyn(@mutable dst[..], 11u64, 0xdead_beefu32);
+    let rb_q1: u64 = |bytes|::load_u64_le(@dst[..], 1u64);
+    let rb_d11: u32 = |bytes|::load_u32_le(@dst[..], 11u64);
+
+    let ok_loads: bool =
+        q0 == 0xefcd_ab89_6745_2301u64
+        && q1 == 0xfeef_cdab_8967_4523u64
+        && q3 == 0xbadc_feef_cdab_8967u64
+        && q5 == 0x7698_badc_feef_cdabu64
+        && q8 == 0x1032_5476_98ba_dcfeu64
+        && d0 == 0x6745_2301u32
+        && d1 == 0x8967_4523u32
+        && d2 == 0xab89_6745u32
+        && d3 == 0xcdab_8967u32
+        && d12 == 0x1032_5476u32
+        && sub_q == 0x7698_badc_feef_cdabu64
+        && sub_d == 0xefcd_ab89u32;
+
+    let ok_stores: bool =
+        rb_q1 == 0x1122_3344_5566_7788u64
+        && rb_d11 == 0xdead_beefu32
+        && dst[0] == 0u8
+        && dst[1] == 0x88u8
+        && dst[2] == 0x77u8
+        && dst[8] == 0x11u8
+        && dst[9] == 0u8
+        && dst[11] == 0xefu8
+        && dst[14] == 0xdeu8
+        && dst[15] == 0u8;
+
+    transition ok_loads && ok_stores {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unaligned_u32_u64_le_rejects_unproven_bounds() {
+    let cases = [
+        (
+            "load_u64_le with off + 7 <= len",
+            r#"
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+public machine bad(buf: @[u8], off: u64) -> u64
+requires embed(off) + 7 <= embed(buf.length)
+reaches none {
+    |bytes|::load_u64_le(buf, off)
+}
+public machine main() {}
+"#,
+        ),
+        (
+            "store_u32_le with off + 3 <= len",
+            r#"
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+public machine bad(buf: @mutable [u8], off: u64)
+requires embed(off) + 3 <= embed(buf.length)
+reaches none {
+    |bytes|::store_u32_le(buf, off, 0u32);
+}
+public machine main() {}
+"#,
+        ),
+        (
+            "store_u64_le on shared slice",
+            r#"
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+public machine bad(buf: @[u8])
+requires buf.length >= 8u64
+reaches none {
+    |bytes|::store_u64_le(buf, 0u64, 0u64);
+}
+public machine main() {}
+"#,
+        ),
+    ];
+    for (label, source) in cases {
+        let scratch = project_source(source);
+        let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+        assert!(
+            !output.status.success(),
+            "{label} must be refused, but succeeded:\n{report}"
+        );
+    }
+}

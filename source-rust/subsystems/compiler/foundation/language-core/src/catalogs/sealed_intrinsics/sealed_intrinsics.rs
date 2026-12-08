@@ -119,6 +119,17 @@ pub enum CompilerPrimitive {
     ZeroedRun,
     NativeBorrow(NativeBorrow),
     ScalarBit(ScalarBitPrimitive),
+    ByteWordAccess(ByteWordAccessPrimitive),
+}
+
+/// Checked unaligned little-endian scalar word load/store primitives in
+/// `core/collections/byte_observation.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ByteWordAccessPrimitive {
+    LoadU32Le,
+    LoadU64Le,
+    StoreU32Le,
+    StoreU64Le,
 }
 
 /// Hardware scalar bit-count and byte-order primitives in `core/numeric/integer.omg`.
@@ -2107,6 +2118,38 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreByteObservation,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteObservation(
             ByteSequencePredicate::NonEmpty,
+        )),
+    ),
+    row(
+        "collections/byte_observation.omg",
+        "load_u32_le",
+        BundledFile::CoreByteObservation,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
+            ByteWordAccessPrimitive::LoadU32Le,
+        )),
+    ),
+    row(
+        "collections/byte_observation.omg",
+        "load_u64_le",
+        BundledFile::CoreByteObservation,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
+            ByteWordAccessPrimitive::LoadU64Le,
+        )),
+    ),
+    row(
+        "collections/byte_observation.omg",
+        "store_u32_le",
+        BundledFile::CoreByteObservation,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
+            ByteWordAccessPrimitive::StoreU32Le,
+        )),
+    ),
+    row(
+        "collections/byte_observation.omg",
+        "store_u64_le",
+        BundledFile::CoreByteObservation,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(
+            ByteWordAccessPrimitive::StoreU64Le,
         )),
     ),
     row(

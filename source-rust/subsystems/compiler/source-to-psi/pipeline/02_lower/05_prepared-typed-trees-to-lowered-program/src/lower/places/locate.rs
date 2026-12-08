@@ -1013,6 +1013,8 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::MachineValue { .. }
             | ExpressionKind::IsCase { .. }
             | ExpressionKind::ByteElement { .. }
+            | ExpressionKind::ByteWordLoad { .. }
+            | ExpressionKind::ByteWordStore { .. }
             | ExpressionKind::StorageLocation { .. }
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::CollectionMeasure { .. }

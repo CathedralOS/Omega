@@ -80,6 +80,14 @@ impl TypedTrees {
             )
             .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
+        if let CompilerPrimitive::ByteWordAccess(primitive) = operation
+            && !byte_word_access_header(self, machine, primitive)
+        {
+            return Err(Diagnostic::error(
+                "sealed byte word access differs from its byte-slice, integer or effect contract",
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
+        }
         if let CompilerPrimitive::NativeBorrow(borrow) = operation
             && !native_borrow_header(self, machine, borrow)
         {
@@ -775,6 +783,113 @@ fn scalar_bit_header(
             )
     };
     is_expected(formals[0].type_reference) && is_expected(entry.return_type)
+}
+
+fn byte_word_access_header(
+    program: &TypedTrees,
+    machine: &Machine,
+    primitive: language_core::sealed_intrinsics::ByteWordAccessPrimitive,
+) -> bool {
+    use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+    use language_core::ReferenceAccess;
+    use language_core::sealed_intrinsics::ByteWordAccessPrimitive;
+    let Some(entry) = public_runtime_entry(program, machine, None) else {
+        return false;
+    };
+    if !machine.type_parameters.is_empty()
+        || machine.lifetime_parameters.len() != 1
+        || machine.service_reach_row != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
+        || !matches!(
+            &machine.termination_plan.interface,
+            source_declarations::TerminationInterface::Published(
+                source_declarations::TerminationGuarantee::Terminates { premises }
+            ) if premises.is_empty()
+        )
+    {
+        return false;
+    }
+    let Some(formals) = schema_span(|span| program.state_parameters.span(span), entry.parameters)
+    else {
+        return false;
+    };
+    let (is_store, expected_access, word_atom) = match primitive {
+        ByteWordAccessPrimitive::LoadU32Le => (
+            false,
+            ReferenceAccess::Shared,
+            symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(
+                32,
+            )),
+        ),
+        ByteWordAccessPrimitive::LoadU64Le => (
+            false,
+            ReferenceAccess::Shared,
+            symbols::BuiltinTypeAtom::U64,
+        ),
+        ByteWordAccessPrimitive::StoreU32Le => (
+            true,
+            ReferenceAccess::Mutable,
+            symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(
+                32,
+            )),
+        ),
+        ByteWordAccessPrimitive::StoreU64Le => (
+            true,
+            ReferenceAccess::Mutable,
+            symbols::BuiltinTypeAtom::U64,
+        ),
+    };
+    let expected_arity = if is_store { 3 } else { 2 };
+    if formals.len() != expected_arity
+        || formals.iter().enumerate().any(|(position, formal)| {
+            let expected_mutable = position == 0 && expected_access == ReferenceAccess::Mutable;
+            formal.is_const
+                || formal.is_mutable != expected_mutable
+                || formal.relevance != language_core::BindingRelevance::Relevant
+        })
+    {
+        return false;
+    }
+    let table = &program.type_reference_table;
+    let is_builtin = |reference: TypeReferenceHandle, atom| {
+        table.contains_type_reference(reference)
+            && matches!(
+                table.type_reference(reference),
+                TypeReferenceNode::Named { symbol, .. }
+                    if program.symbols.builtin_type_atom(*symbol) == Some(atom)
+            )
+    };
+    let is_unit = |reference: TypeReferenceHandle| {
+        !reference.is_valid()
+            || (table.contains_type_reference(reference)
+                && matches!(table.type_reference(reference), TypeReferenceNode::Unit))
+    };
+    if !table.contains_type_reference(formals[0].type_reference) {
+        return false;
+    }
+    let TypeReferenceNode::Reference {
+        referee,
+        access,
+        lifetime: Some(_),
+    } = table.type_reference(formals[0].type_reference)
+    else {
+        return false;
+    };
+    if *access != expected_access || !table.contains_type_reference(*referee) {
+        return false;
+    }
+    let TypeReferenceNode::Slice { element_type } = table.type_reference(*referee) else {
+        return false;
+    };
+    if !is_builtin(*element_type, symbols::BuiltinTypeAtom::U8)
+        || !is_builtin(formals[1].type_reference, symbols::BuiltinTypeAtom::U64)
+    {
+        return false;
+    }
+    if is_store {
+        is_builtin(formals[2].type_reference, word_atom) && is_unit(entry.return_type)
+    } else {
+        is_builtin(entry.return_type, word_atom)
+    }
 }
 
 fn packed_integer_header(

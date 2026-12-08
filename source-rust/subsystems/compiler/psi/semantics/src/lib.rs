@@ -174,7 +174,7 @@ pub use bytes::byte_sequence_predicates::{
     pure_byte_qualifications, scalar_array_qualifications_hold, scalar_operation_literal,
     scalar_operation_origin, shared_byte_field_copy_predicates,
 };
-pub use bytes::operation_bounds::operation_safety_goal;
+pub use bytes::operation_bounds::{byte_sequence_access_width, operation_safety_goal};
 pub use calls::call_composition::{
     BorrowedReferentPresentation, FixedCollectionWindow, borrowed_referent_matches,
     borrowed_referent_presentation, boundary_buffer_capacity, bounded_byte_owner_capacity,

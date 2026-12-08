@@ -16,3 +16,26 @@ reaches none
 public machine non_empty<'input>(bytes: @'input [u8]) -> bool
 reaches none
 ;
+
+// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over
+// byte slices. Lowered to single native word memory instructions (`ldr`/`str`
+// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.
+public machine load_u32_le<'input>(bytes: @'input [u8], offset: u64) -> u32
+requires embed(offset) + 4 <= embed(bytes.length)
+reaches none
+;
+
+public machine load_u64_le<'input>(bytes: @'input [u8], offset: u64) -> u64
+requires embed(offset) + 8 <= embed(bytes.length)
+reaches none
+;
+
+public machine store_u32_le<'input>(bytes: @'input mutable [u8], offset: u64, value: u32)
+requires embed(offset) + 4 <= embed(bytes.length)
+reaches none
+;
+
+public machine store_u64_le<'input>(bytes: @'input mutable [u8], offset: u64, value: u64)
+requires embed(offset) + 8 <= embed(bytes.length)
+reaches none
+;

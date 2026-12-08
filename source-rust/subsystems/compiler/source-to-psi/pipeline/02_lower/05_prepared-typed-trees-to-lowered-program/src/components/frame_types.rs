@@ -442,6 +442,17 @@ impl FrameTypeMap {
                 self.rebind_expression(index);
                 *element = self.structural_type(*element);
             }
+            ExpressionKind::ByteWordLoad { base, index, .. } => {
+                self.rebind_expression(base);
+                self.rebind_expression(index);
+            }
+            ExpressionKind::ByteWordStore {
+                base, index, value, ..
+            } => {
+                self.rebind_expression(base);
+                self.rebind_expression(index);
+                self.rebind_expression(value);
+            }
             ExpressionKind::CollectionSubslice {
                 base, start, end, ..
             } => {

@@ -49,6 +49,19 @@ pub(crate) fn write(
     else {
         return Err(invalid());
     };
+    let byte_width: u8 = match value_type {
+        semantic_vocabulary::ClosedScalarType::Integer(integer)
+            if integer.sign() == IntegerSign::Unsigned =>
+        {
+            match integer.bits() {
+                8 => 1,
+                32 => 4,
+                64 => 8,
+                _ => return Err(invalid()),
+            }
+        }
+        _ => return Err(invalid()),
+    };
     if !crate::instruction_selection::structural_inputs::runtime_indices_match(
         indices,
         &geometry.elements,
@@ -56,11 +69,6 @@ pub(crate) fn write(
         || index_type
             != semantic_vocabulary::ClosedScalarType::Integer(
                 semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
-                    .map_err(|_| invalid())?,
-            )
-        || value_type
-            != semantic_vocabulary::ClosedScalarType::Integer(
-                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8)
                     .map_err(|_| invalid())?,
             )
     {
@@ -120,15 +128,22 @@ pub(crate) fn write(
                 accepted_fact,
             },
             0,
-            1,
+            u32::from(byte_width),
             write_role,
         )?;
     } else {
-        memory(builder, row, destination.place, 0, 1, write_role)?;
+        memory(
+            builder,
+            row,
+            destination.place,
+            0,
+            u32::from(byte_width),
+            write_role,
+        )?;
     }
     builder.emit_store(
         0,
-        1,
+        byte_width,
         address,
         value_register,
         operation_provenance(row, vec![index, value, length]),
@@ -223,19 +238,27 @@ fn byte_sequence_read(
     else {
         return Err(invalid());
     };
+    let byte_width: u8 = match definition.scalar_type {
+        semantic_vocabulary::ClosedScalarType::Integer(integer)
+            if integer.sign() == IntegerSign::Unsigned =>
+        {
+            match integer.bits() {
+                8 => 1,
+                32 => 4,
+                64 => 8,
+                _ => return Err(invalid()),
+            }
+        }
+        _ => return Err(invalid()),
+    };
     if !crate::instruction_selection::structural_inputs::runtime_indices_match(
         indices,
         &geometry.elements,
-    ) || definition.scalar_type
+    ) || index_type
         != semantic_vocabulary::ClosedScalarType::Integer(
-            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 8)
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
                 .map_err(|_| invalid())?,
         )
-        || index_type
-            != semantic_vocabulary::ClosedScalarType::Integer(
-                semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 64)
-                    .map_err(|_| invalid())?,
-            )
     {
         return Err(invalid());
     }
@@ -285,11 +308,18 @@ fn byte_sequence_read(
                 accepted_fact,
             },
             unsliced_payload_offset(function, source.place),
-            1,
+            u32::from(byte_width),
             read_role,
         )?;
     } else {
-        memory(builder, row, source.place, 0, 1, read_role)?;
+        memory(
+            builder,
+            row,
+            source.place,
+            0,
+            u32::from(byte_width),
+            read_role,
+        )?;
     }
     let read_provenance = if let Some((folded_constant, root_length)) = zero_offset_folded {
         crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::merged_operation_provenance(
@@ -301,16 +331,51 @@ fn byte_sequence_read(
     } else {
         operation_provenance(row, vec![index, length, definition.value])
     };
-    builder.emit(
-        SelectedInstructionKind::Load8Indexed,
-        builder
-            .constraints
-            .keys
-            .load8_indexed
-            .ok_or_else(|| invalid())?,
-        &[pointer, physical_index, output],
-        read_provenance,
-    )?;
+    match byte_width {
+        1 => {
+            builder.emit(
+                SelectedInstructionKind::Load8Indexed,
+                builder
+                    .constraints
+                    .keys
+                    .load8_indexed
+                    .ok_or_else(|| invalid())?,
+                &[pointer, physical_index, output],
+                read_provenance,
+            )?;
+        }
+        4 => {
+            let address = transport_register(builder, source.place, 0)?;
+            builder.emit_byte_view_address(
+                pointer,
+                physical_index,
+                address,
+                obligation_provenance(row, &[index, length], &[obligation]),
+            )?;
+            builder.emit(
+                SelectedInstructionKind::Load32 { byte_offset: 0 },
+                builder.constraints.keys.load32.ok_or_else(|| invalid())?,
+                &[address, output],
+                read_provenance,
+            )?;
+        }
+        8 => {
+            let address = transport_register(builder, source.place, 0)?;
+            builder.emit_byte_view_address(
+                pointer,
+                physical_index,
+                address,
+                obligation_provenance(row, &[index, length], &[obligation]),
+            )?;
+            builder.emit(
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                builder.constraints.keys.load64.ok_or_else(|| invalid())?,
+                &[address, output],
+                read_provenance,
+            )?;
+        }
+        _ => return Err(invalid()),
+    }
     Ok(output)
 }
 

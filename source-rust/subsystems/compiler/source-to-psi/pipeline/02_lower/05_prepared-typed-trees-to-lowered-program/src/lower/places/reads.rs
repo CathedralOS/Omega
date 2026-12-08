@@ -842,4 +842,49 @@ impl<'a> Lowering<'a> {
         );
         self.emit(operation, Some(byte), read).map(Reached::Value)
     }
+
+    /// Lowers `load_u32_le(bytes, offset)` / `load_u64_le(bytes, offset)` to a
+    /// preceding `ByteSequenceLength` measurement and a wide `ByteSequenceRead`
+    /// guarded by `OperationSafety` (`embed(offset) + width <= embed(length)`).
+    pub(in crate::lower) fn read_byte_word(
+        &mut self,
+        base: &Expression,
+        index: &Expression,
+        bits: u16,
+        source: SourceOrigin,
+    ) -> Evaluation<Value> {
+        use terminal_psi::control_flow::ByteSequenceOperand;
+        let at = continuing!(self.located(base));
+        let selector = continuing!(self.scalar(index));
+        let measured = self.measured_byte_view(&at, source)?;
+        let length = measured.length();
+        let operation = self.operation_identity(source);
+        let before = self.here()?;
+        let obligation = self.obligation(
+            ObligationKind::OperationSafety {
+                site: ExecutionSite::Operation(operation),
+            },
+            before,
+            source,
+        );
+        let ByteSequenceOperand::Whole { source: view, .. } = measured else {
+            return Err(self.internal("byte word load requires a whole byte sequence view"));
+        };
+        let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
+        let read = OperationKind::ByteSequenceRead {
+            source: StructuralArgument {
+                place: view.place,
+                path,
+                access: view.access,
+            },
+            index: selector,
+            length,
+            obligation,
+        };
+        let word = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, bits)
+                .expect("u32 or u64 is valid"),
+        );
+        self.emit(operation, Some(word), read).map(Reached::Value)
+    }
 }

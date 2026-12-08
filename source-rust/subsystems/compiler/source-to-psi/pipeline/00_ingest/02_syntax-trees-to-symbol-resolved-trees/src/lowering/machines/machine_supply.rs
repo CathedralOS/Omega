@@ -65,6 +65,9 @@ pub(crate) fn require_catalog_signature(
         Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(operation))) => {
             Some(CatalogFamily::ScalarBit(operation))
         }
+        Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteWordAccess(operation))) => {
+            Some(CatalogFamily::ByteWordAccess(operation))
+        }
         _ => CatalogFamily::naming(namespace, leaf),
     };
     let sealed_source = family.is_some_and(|family| {
@@ -111,6 +114,7 @@ pub(crate) fn require_catalog_signature(
         CatalogFamily::Typed(_)
         | CatalogFamily::PackedInteger(_)
         | CatalogFamily::ScalarBit(_)
+        | CatalogFamily::ByteWordAccess(_)
         | CatalogFamily::NativeBorrow(_) => {}
         CatalogFamily::FloatProjection => {}
         CatalogFamily::ByteObservation(_) => {
@@ -139,6 +143,7 @@ pub(crate) fn require_catalog_signature(
 enum CatalogFamily {
     PackedInteger(language_core::sealed_intrinsics::PackedIntegerPrimitive),
     ScalarBit(language_core::sealed_intrinsics::ScalarBitPrimitive),
+    ByteWordAccess(language_core::sealed_intrinsics::ByteWordAccessPrimitive),
     Typed(CompilerPrimitive),
     NativeBorrow(language_core::sealed_intrinsics::NativeBorrow),
     ByteObservation(ByteSequencePredicate),
@@ -177,6 +182,7 @@ impl CatalogFamily {
         match self {
             Self::PackedInteger(operation) => CompilerPrimitive::PackedInteger(operation),
             Self::ScalarBit(operation) => CompilerPrimitive::ScalarBit(operation),
+            Self::ByteWordAccess(operation) => CompilerPrimitive::ByteWordAccess(operation),
             Self::Typed(operation) => operation,
             Self::NativeBorrow(operation) => CompilerPrimitive::NativeBorrow(operation),
             Self::ByteObservation(predicate) => CompilerPrimitive::ByteObservation(predicate),

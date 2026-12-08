@@ -83,6 +83,18 @@ fn same_under_captures(
             | (ExpressionKind::BitwiseNot(a), ExpressionKind::BitwiseNot(b))
             | (ExpressionKind::Requalify(a), ExpressionKind::Requalify(b)) => both(a, b),
             (
+                ExpressionKind::ByteWordLoad {
+                    base: a,
+                    index: ai,
+                    bits: ab,
+                },
+                ExpressionKind::ByteWordLoad {
+                    base: b,
+                    index: bi,
+                    bits: bb,
+                },
+            ) => ab == bb && both(a, b) && both(ai, bi),
+            (
                 ExpressionKind::IntegerBitOp {
                     operation: a_op,
                     operand: a,
@@ -261,6 +273,8 @@ fn same_under_captures(
             | ExpressionKind::PackedInteger { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
                 | ExpressionKind::ByteElement { .. }
+                | ExpressionKind::ByteWordLoad { .. }
+                | ExpressionKind::ByteWordStore { .. }
             | ExpressionKind::CollectionView { .. }
             | ExpressionKind::CollectionFixedArray { .. }
             | ExpressionKind::CollectionSubslice { .. }

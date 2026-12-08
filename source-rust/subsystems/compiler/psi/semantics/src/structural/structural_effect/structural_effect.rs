@@ -377,7 +377,7 @@ structural_effect_rows! {
     ElementViewWrite => (Unit, ExactMutableElementView, WriteElementView, None, RequiresAndKeepsStructuralPlace),
     ElementViewSubslice => (Structural, ExactImmutableElementView, EstablishElementViewSubslice, None, RequiresViewAndEstablishesBorrowedView),
     ElementViewFixedArray => (Structural, ExactImmutableElementView, EstablishElementViewFixedArray, None, CapturesLoanAndAddsReferenceCarrier),
-    ByteSequenceRead => (Byte, ExactImmutableByteView, ReadByteSequence, None, RequiresAndKeepsStructuralPlace),
+    ByteSequenceRead => (Scalar, ExactImmutableByteView, ReadByteSequence, None, RequiresAndKeepsStructuralPlace),
     ByteSequenceWrite => (Unit, ExactMutableByteView, WriteByteSequence, None, RequiresAndKeepsStructuralPlace),
     ByteSequenceLength => (ByteCount, ExactByteViewMetadata, ReadByteSequenceLength, None, RequiresAndKeepsStructuralPlace),
     WriteOnlyPrimitiveStore => (Unit, ExactWriteOnlyPrimitiveRoot, StorePrimitive, None, RequiresAndKeepsWriteOnlyPrimitivePlace),

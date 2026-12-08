@@ -52,12 +52,22 @@ impl<'a> Storage<'a> {
                 if let Some(access) = self.indexed_view_access(operation)?
                     && let Some(value) = access.stored_value
                 {
-                    if let Some(cell) = self.captured_access_cell(
-                        references,
-                        tables,
-                        &access,
-                        (block.id, position),
-                    )? {
+                    let is_wide_byte_write = matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::ByteSequenceWrite { obligation, .. }
+                            if tables.obligations.get(obligation).is_some_and(|row| matches!(
+                                row.kind,
+                                terminal_check_tables::obligations::ObligationKind::OperationSafety { .. }
+                            ))
+                    );
+                    if !is_wide_byte_write
+                        && let Some(cell) = self.captured_access_cell(
+                            references,
+                            tables,
+                            &access,
+                            (block.id, position),
+                        )?
+                    {
                         writes.push(Logged {
                             destination: access.selected,
                             backing: Backing::direct(cell),

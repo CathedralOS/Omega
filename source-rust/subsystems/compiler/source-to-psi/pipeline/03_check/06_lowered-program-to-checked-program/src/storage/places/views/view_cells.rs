@@ -12,6 +12,7 @@ pub(in crate::storage::places) struct ViewAccess {
     pub(in crate::storage::places) descriptor: Lineage,
     pub(in crate::storage::places) selected: Lineage,
     pub(in crate::storage::places) stored_value: Option<ValueId>,
+    pub(in crate::storage::places) wide_byte_access: bool,
 }
 
 impl<'a> Storage<'a> {
@@ -85,10 +86,23 @@ impl<'a> Storage<'a> {
             obligation: bound,
         });
         source.path.extend_from_slice(element_path);
+        let wide_byte_access = match &operation.kind {
+            OperationKind::ByteSequenceRead { .. } => {
+                operation.result.scalar_ref().is_some_and(|result| {
+                    !matches!(
+                        result.scalar_type,
+                        semantic_vocabulary::ScalarType::Integer(integer)
+                            if integer.bits() == Some(8)
+                    )
+                })
+            }
+            _ => false,
+        };
         Ok(Some(ViewAccess {
             descriptor,
             selected: self.argument(&source, concerns)?,
             stored_value,
+            wide_byte_access,
         }))
     }
 

@@ -774,9 +774,17 @@ fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Bi
             }
         }
         ExpressionKind::Index { base, index, .. }
-        | ExpressionKind::ByteElement { base, index, .. } => {
+        | ExpressionKind::ByteElement { base, index, .. }
+        | ExpressionKind::ByteWordLoad { base, index, .. } => {
             spans(base, binder, out);
             spans(index, binder, out);
+        }
+        ExpressionKind::ByteWordStore {
+            base, index, value, ..
+        } => {
+            spans(base, binder, out);
+            spans(index, binder, out);
+            spans(value, binder, out);
         }
         ExpressionKind::Record { fields, .. } | ExpressionKind::Case { fields, .. } => {
             for (_, field) in fields {
