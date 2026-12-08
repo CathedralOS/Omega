@@ -4921,6 +4921,97 @@ machine emit_fneg_plan(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb
     }
 }
 
+// Register-aware OP_FFMA (94): single-round FMA3 `vfmadd{132,213,231}ss/sd` (canonical VEX.L=0).
+// Never clobbers live allocated XMM registers (uses scratch xmm5, saving xmm0 on stack only when all 3 inputs are spilled).
+machine emit_ffma_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool terminates? {
+    let is_f64: bool = bty == |fir|::TY_F64;
+    let is_f32: bool = bty == |fir|::TY_F32;
+    transition vb <= 16777216 && (is_f64 || is_f32)
+        && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS
+        && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS
+        && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS
+        && ins.imm > 0 && ins.imm <= |fir|::MAX_VALS {
+        true -> do_fma_p(ir, plan, out, vb, ins, is_f64),
+        _ -> false
+    }
+    machine emit_vex3_rr(out: @mutable OutputBuffer, is_f64: bool, op: u8, reg: u8, vvvv: u8, rm: u8) -> bool terminates? {
+        let b1: u8 = (match reg >= 8 { true -> 0, _ -> 128 }) | 64 | (match rm >= 8 { true -> 0, _ -> 32 }) | 2;
+        let b2: u8 = (match is_f64 { true -> 128, _ -> 0 }) | ((15 - (vvvv & 15)) << 3) | 1;
+        push_u8(out, 196) && push_u8(out, b1) && push_u8(out, b2) && push_u8(out, op) && push_u8(out, x64_modrm_rr(reg, rm))
+    }
+    machine emit_vex3_rbp(out: @mutable OutputBuffer, is_f64: bool, op: u8, reg: u8, vvvv: u8, off: u64) -> bool
+    requires off <= 33554432 terminates? {
+        let b1: u8 = (match reg >= 8 { true -> 0, _ -> 128 }) | 64 | 32 | 2;
+        let b2: u8 = (match is_f64 { true -> 128, _ -> 0 }) | ((15 - (vvvv & 15)) << 3) | 1;
+        push_u8(out, 196) && push_u8(out, b1) && push_u8(out, b2) && push_u8(out, op)
+            && push_u8(out, 133 | ((reg & 7) << 3)) && push_u32_le(out, neg_disp32(off as u32))
+    }
+    machine finish_xmm5(out: @mutable OutputBuffer, is_f64: bool, dr: u8, dst_off: u64) -> bool terminates? {
+        let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
+        match dr != |ra|::REG_NONE {
+            true -> x64_mov_xmm_rr(out, is_f64, dr, 5),
+            _ -> x64_sse_rbp_reg(out, pfx, 17, 5, dst_off)
+        }
+    }
+    machine do_fma_p(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, is_f64: bool) -> bool
+    requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.imm <= |fir|::MAX_VALS terminates? {
+        let dr: u8 = |ra|::get_val_reg(plan, ins.dst);
+        let r0: u8 = |ra|::get_val_reg(plan, ins.arg0);
+        let r1: u8 = |ra|::get_val_reg(plan, ins.arg1);
+        let r2: u8 = |ra|::get_val_reg(plan, ins.imm);
+        let hd: bool = dr != |ra|::REG_NONE;
+        let h0: bool = r0 != |ra|::REG_NONE;
+        let h1: bool = r1 != |ra|::REG_NONE;
+        let h2: bool = r2 != |ra|::REG_NONE;
+        let dst_off: u64 = val_off(vb, ins.dst);
+        transition {
+            h0 && h1 && h2 && hd && dr != r1 && dr != r2 -> (
+                match dr == r0 { true -> true, _ -> x64_mov_xmm_rr(out, is_f64, dr, r0) }
+                    && emit_vex3_rr(out, is_f64, 169, dr, r1, r2)
+            ),
+            h0 && h1 && h2 && hd && dr != r0 && dr != r2 -> emit_vex3_rr(out, is_f64, 169, dr, r0, r2),
+            h0 && h1 && h2 && hd && dr != r0 && dr != r1 -> emit_vex3_rr(out, is_f64, 185, dr, r0, r1),
+            h0 && h1 && h2 -> (
+                x64_mov_xmm_rr(out, is_f64, 5, r0)
+                    && emit_vex3_rr(out, is_f64, 169, 5, r1, r2)
+                    && finish_xmm5(out, is_f64, dr, dst_off)
+            ),
+            h1 -> (
+                x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
+                    && match h2 {
+                        true -> emit_vex3_rr(out, is_f64, 169, 5, r1, r2),
+                        _ -> emit_vex3_rbp(out, is_f64, 169, 5, r1, val_off(vb, ins.imm))
+                    }
+                    && finish_xmm5(out, is_f64, dr, dst_off)
+            ),
+            h0 -> (
+                x64_load_val_xmm(ir, plan, out, vb, ins.arg1, 5, is_f64)
+                    && match h2 {
+                        true -> emit_vex3_rr(out, is_f64, 169, 5, r0, r2),
+                        _ -> emit_vex3_rbp(out, is_f64, 169, 5, r0, val_off(vb, ins.imm))
+                    }
+                    && finish_xmm5(out, is_f64, dr, dst_off)
+            ),
+            h2 -> (
+                x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
+                    && emit_vex3_rbp(out, is_f64, 153, 5, r2, val_off(vb, ins.arg1))
+                    && finish_xmm5(out, is_f64, dr, dst_off)
+            ),
+            _ -> (
+                // All 3 operands spilled: preserve xmm0 on stack so live FP regs remain intact.
+                push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 16)       // sub rsp, 16
+                    && push_u8(out, 242) && push_u8(out, 15) && push_u8(out, 17) && push_u8(out, 4) && push_u8(out, 36) // movsd [rsp], xmm0
+                    && x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
+                    && x64_load_val_xmm(ir, plan, out, vb, ins.arg1, 0, is_f64)
+                    && emit_vex3_rbp(out, is_f64, 169, 5, 0, val_off(vb, ins.imm))
+                    && push_u8(out, 242) && push_u8(out, 15) && push_u8(out, 16) && push_u8(out, 4) && push_u8(out, 36) // movsd xmm0, [rsp]
+                    && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 16) // add rsp, 16
+                    && finish_xmm5(out, is_f64, dr, dst_off)
+            )
+        }
+    }
+}
+
 // Register-aware OP_FCMP (95): NaN-safe ucomiss/ucomisd (rcx clobber declared in regalloc_plan).
 machine emit_fcmp_plan(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS {
@@ -6967,7 +7058,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             91 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FMUL
             92 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> emit_float_binop(out, vb, ins, bty) }, // OP_FDIV
             93 -> emit_fneg_plan(plan, out, vb, ins, bty),        // OP_FNEG
-            94 -> emit_ffma(out, vb, ins, bty),                   // OP_FFMA
+            94 -> emit_ffma_plan(ir, plan, out, vb, ins, bty),    // OP_FFMA
             95 -> emit_fcmp_plan(prog, ir, plan, out, vb, ins),   // OP_FCMP
             96 -> emit_fcvt_plan(prog, ir, plan, out, vb, ins, bty), // OP_FCVT
             97 -> emit_fclass_plan(prog, ir, plan, out, vb, ins), // OP_FCLASS

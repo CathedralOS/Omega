@@ -493,6 +493,8 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             47 -> true, // OP_UNREACHABLE
             57 -> true, // OP_CRASH
             58 -> true, // OP_PROCESS_EXIT
+            59 -> is_scalar_gpr_type(ins.type_id), // OP_ADMIT_DOMAIN
+            60 -> is_scalar_gpr_type(ins.type_id), // OP_STRIP_DOMAIN
             88 -> true, // OP_CONST_FLOAT
             89 -> true, // OP_FADD
             90 -> true, // OP_FSUB
@@ -543,14 +545,15 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             47 -> true, // OP_UNREACHABLE
             57 -> true, // OP_CRASH
             58 -> true, // OP_PROCESS_EXIT
-            59 -> true, // OP_ADMIT_DOMAIN
-            60 -> true, // OP_STRIP_DOMAIN
+            59 -> is_scalar_gpr_type(ins.type_id), // OP_ADMIT_DOMAIN
+            60 -> is_scalar_gpr_type(ins.type_id), // OP_STRIP_DOMAIN
             88 -> true, // OP_CONST_FLOAT
             89 -> (ins.imm == 0), // OP_FADD (quiet)
             90 -> (ins.imm == 0), // OP_FSUB (quiet)
             91 -> (ins.imm == 0), // OP_FMUL (quiet)
             92 -> (ins.imm == 0), // OP_FDIV (quiet)
             93 -> true, // OP_FNEG
+            94 -> true, // OP_FFMA
             95 -> true, // OP_FCMP
             96 -> true, // OP_FCVT
             97 -> true, // OP_FCLASS
