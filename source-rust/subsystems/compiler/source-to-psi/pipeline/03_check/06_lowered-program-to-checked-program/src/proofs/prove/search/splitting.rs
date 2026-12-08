@@ -1032,7 +1032,7 @@ impl<'a> Prover<'a> {
         let case_split = std::mem::replace(&mut self.case_split, false);
         self.assumptions.scoped_depth += 1;
         let contradiction = self.refute_assumption(premise, &local, goal);
-        let exited_depth = self.assumptions.scoped_depth;
+        let exited_depth = self.assumptions.scoped_depth as u32;
         self.assumptions.scoped_depth -= 1;
         if self.assumptions.scoped_depth == 0 {
             self.scoped_bounds.clear();

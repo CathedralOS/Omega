@@ -578,8 +578,8 @@ impl CompoundOrder {
 #[derive(Debug, Clone)]
 enum Slot {
     Unknown,
-    InProgress(Option<Bound>),
-    Done(Option<Bound>),
+    InProgress(Option<Arc<Bound>>),
+    Done(Option<Arc<Bound>>),
 }
 
 pub(crate) struct Prover<'a> {
@@ -614,7 +614,7 @@ pub(crate) struct Prover<'a> {
     /// `(value, direction, scoped_depth)` so in-place branch/implication
     /// refutation stays memoized without mixing assumption indices with
     /// `scoped_depth == 0`.
-    scoped_bounds: std::collections::HashMap<(ValueId, usize, usize), Slot, CandidateHash>,
+    scoped_bounds: std::collections::HashMap<(ValueId, u8, u32), Slot, CandidateHash>,
     /// Each branch indexes its own facts, including the assumption added on entry.
     bound_facts: BoundFacts,
     /// All order facts stay fixed within one branch. Repeated failed goals

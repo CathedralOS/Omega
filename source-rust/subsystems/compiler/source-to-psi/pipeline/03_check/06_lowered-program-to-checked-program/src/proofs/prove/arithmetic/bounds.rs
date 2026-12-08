@@ -210,7 +210,11 @@ impl<'a> Prover<'a> {
             self.definitions.get(value)?;
             Some(
                 self.scoped_bounds
-                    .get(&(value, direction.index(), self.assumptions.scoped_depth))
+                    .get(&(
+                        value,
+                        direction.index() as u8,
+                        self.assumptions.scoped_depth as u32,
+                    ))
                     .unwrap_or(&Slot::Unknown),
             )
         }
@@ -231,7 +235,11 @@ impl<'a> Prover<'a> {
         } else {
             self.definitions.get(value)?;
             self.scoped_bounds.insert(
-                (value, direction.index(), self.assumptions.scoped_depth),
+                (
+                    value,
+                    direction.index() as u8,
+                    self.assumptions.scoped_depth as u32,
+                ),
                 slot,
             );
         }
@@ -248,7 +256,7 @@ impl<'a> Prover<'a> {
             self.activity.bound_certificate_copies += 1;
         }
         match self.bound_slot(value, direction)? {
-            Slot::Done(bound) | Slot::InProgress(bound) => bound.clone(),
+            Slot::Done(bound) | Slot::InProgress(bound) => bound.as_deref().cloned(),
             Slot::Unknown => None,
         }
     }
@@ -514,7 +522,7 @@ impl<'a> Prover<'a> {
         &mut self,
         value: ValueId,
         direction: Direction,
-    ) -> Option<Bound> {
+    ) -> Option<Arc<Bound>> {
         let ScalarType::Integer(integer) = self.values.scalar_type(value)? else {
             return None;
         };
@@ -549,7 +557,7 @@ impl<'a> Prover<'a> {
                     self.facts[index].proposition(),
                     Proposition::Equal(..) | Proposition::IntegerMathEqual(..)
                 ) {
-                    return best;
+                    return best.map(Arc::new);
                 }
             }
         }
@@ -576,6 +584,7 @@ impl<'a> Prover<'a> {
                 best = Some(next);
             }
         }
+        let mut best = best.map(Arc::new);
         self.set_bound_slot(value, direction, Slot::InProgress(best.clone()))?;
         let mut candidates = BoundFactCursor::default();
         while let Some(index) = self.bound_facts.next(value, &mut candidates) {
@@ -585,9 +594,9 @@ impl<'a> Prover<'a> {
             }
             let current = best.as_ref().map(|bound| &bound.literal);
             if let Some(next) = self.bound_from_fact(index, &subject, integer, direction, current)
-                && direction.improves(integer, &next, best.as_ref())
+                && direction.improves(integer, &next, best.as_deref())
             {
-                best = Some(next);
+                best = Some(Arc::new(next));
                 self.set_bound_slot(value, direction, Slot::InProgress(best.clone()))?;
             }
         }
