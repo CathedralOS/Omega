@@ -111,14 +111,14 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
                 fields: vec![(
                     "index_expansion_terms".to_owned(),
                     BuildTimeValue::Int(
-                        normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS as i64,
+                        crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS as i64,
                     ),
                 )],
             },
         ));
     }
     BuildTimeValue::Struct {
-        type_name: build_declarations::BUILD_TYPE_NAME.to_owned(),
+        type_name: crate::build_declarations::BUILD_TYPE_NAME.to_owned(),
         fields: build_fields,
     }
 }

@@ -1,7 +1,7 @@
 //! Check the caller-supplied provider against each authored readiness operation before
 //! Build entry, then install its checked component into the waiting interpreter.
 
-use crate::host::bindings::BuildProviderRequest;
+use crate::build_execution::host::bindings::BuildProviderRequest;
 use build_time_evaluation::scalars::{ScalarScopeEvaluation, prepare_scalar_applications};
 use psi_provider_selections::ProviderInstallationSelection;
 use psi_provider_selections::{AdmittedComponentProvider, admit_component_provider};
@@ -25,8 +25,8 @@ pub(super) fn check_backings(
     mut provide: impl FnMut(
         semantic_vocabulary::PackageKeyIdentity,
         &str,
-    ) -> Result<ProducedBuildProvider, crate::CompileFailure>,
-) -> Result<Vec<(BuildProviderRequest, ProducedBuildProvider)>, crate::CompileFailure> {
+    ) -> Result<ProducedBuildProvider, crate::build_execution::CompileFailure>,
+) -> Result<Vec<(BuildProviderRequest, ProducedBuildProvider)>, crate::build_execution::CompileFailure> {
     use source_compiler::representations::declaration_selection::BuildSelectionRequest;
     let receiver = produced.view();
     let calls = produced

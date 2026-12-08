@@ -2,7 +2,7 @@
 use crate::PackageBuildSession;
 use crate::operations::begin_local_project_preparation;
 use crate::resolution::graph::{CanonicalRootSourceRequest, CanonicalSourceClosureSubject};
-use build_declarations::DependencyPurpose;
+use package_compilation::build_declarations::DependencyPurpose;
 use platform_custody::temporary_directory::TemporaryDirectory;
 use std::fs;
 use std::path::Path;
@@ -502,7 +502,7 @@ fn check_root_catalog(directory: &Path, _: &Path) {
 #[test]
 fn shared_library_closure_retains_its_target_and_product_role() {
     use crate::resolution::graph::mutable_local_graph_matches;
-    use build_declarations::BuildDeclarationKind;
+    use package_compilation::build_declarations::BuildDeclarationKind;
 
     let directory = TemporaryDirectory::create("shared-library-closure", false).unwrap();
     write_package(

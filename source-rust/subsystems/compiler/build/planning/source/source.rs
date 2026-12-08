@@ -6,7 +6,7 @@ mod build_recheck;
 mod product_queries;
 mod successor_providers;
 use artifacts::compile_timings::{CompileTimings, counters::BuildExecutionPurpose};
-use build_execution::{
+use crate::build_execution::{
     BuildEvaluationRequest, CompileFailure, EvaluatedBuild, PreparedBuildEvaluation,
     TerminalBuildActivation, prepare_build_evaluation,
 };
@@ -14,6 +14,8 @@ use build_recheck::BuildRecheck;
 pub use build_recheck::{
     OwedBuildRecheck, PendingProduct, rechecks_outlive_caller, with_build_rechecks,
 };
+#[doc(hidden)]
+pub use build_recheck::test_support as build_recheck_test_support;
 use diagnostics::Diagnostic;
 use package_compilation::source_assembly::{
     AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, ProductEntrySources,
@@ -163,7 +165,7 @@ impl PlannedProduct {
             .package_inputs()
             .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
         let source = self.source();
-        if inputs.compilation_purpose() == build_declarations::DependencyPurpose::Build {
+        if inputs.compilation_purpose() == package_compilation::build_declarations::DependencyPurpose::Build {
             package_compilation::derive_package_compilation_subject(
                 source.handoff_source_files(),
                 inputs,
@@ -555,7 +557,7 @@ fn resolve(
     check: source_compiler::BuildSourceCheck<'_>,
 ) -> Result<TypedBuildInterval, CompileFailure> {
     let scope = inputs
-        .map(|inputs| inputs.declaration_scope(build_declarations::DependencyPurpose::Build))
+        .map(|inputs| inputs.declaration_scope(package_compilation::build_declarations::DependencyPurpose::Build))
         .or_else(|| SuppliedBuildLibrary::declaration_scope(libraries, assembled.build_owner()))
         .map(Arc::new);
     let stage = assembled.build_stage_source()?;
@@ -611,7 +613,7 @@ impl PlanningSource {
         owner: semantic_vocabulary::PackageKeyIdentity,
         declaration: &str,
         services: &mut impl PlanningServices,
-    ) -> Result<build_execution::ProducedBuildProvider, CompileFailure> {
+    ) -> Result<crate::build_execution::ProducedBuildProvider, CompileFailure> {
         let mut available = self
             .supplied_libraries
             .iter()
@@ -620,7 +622,7 @@ impl PlanningSource {
                 inputs
                     .dependency_build_handoff_instances()
                     .filter(move |(scope, handoff)| {
-                        *scope == build_declarations::DependencyPurpose::Build
+                        *scope == package_compilation::build_declarations::DependencyPurpose::Build
                             && handoff.package() == owner
                     })
                     .map(|(_, handoff)| handoff)
@@ -660,10 +662,10 @@ impl PlanningSource {
         };
         let declaration = activation.project_declaration().map_err(refusal)?;
         let name = match &declaration {
-            build_declarations::BuildDeclaration::Package(package) => &package.name,
-            build_declarations::BuildDeclaration::Application(application) => &application.name,
-            build_declarations::BuildDeclaration::SharedLibrary(library) => &library.name,
-            build_declarations::BuildDeclaration::Workspace(_) => {
+            package_compilation::build_declarations::BuildDeclaration::Package(package) => &package.name,
+            package_compilation::build_declarations::BuildDeclaration::Application(application) => &application.name,
+            package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library) => &library.name,
+            package_compilation::build_declarations::BuildDeclaration::Workspace(_) => {
                 return Err(refusal("workspace has no named Product root".into()));
             }
         };
@@ -727,7 +729,7 @@ impl PlanningSource {
         Ok(PendingProduct::new(product, owed))
     }
 
-    fn open_unchecked(
+    pub(super) fn open_unchecked(
         mut self,
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
@@ -753,7 +755,7 @@ impl PlanningSource {
                     exclude_product_subject,
                     is_shared_library: matches!(
                         evaluated.configuration.project_declaration,
-                        Some(build_declarations::BuildDeclaration::SharedLibrary(_))
+                        Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(_))
                     ),
                 },
                 &evaluated.configuration.generated_sources,

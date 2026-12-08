@@ -2,12 +2,12 @@
 use super::{PreparedRequest, SettledRegistration, SettledSource, SourceHost};
 use crate::PackageCommandError;
 use crate::resolution::source::{AcquiredBuildSource, AcquiredSourceSelection};
-use build_declarations::{BuildRequest, DependencyPurpose};
-use build_execution::host::bindings::BuildProductQuery;
-use build_execution::host::requests::{
+use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
+use project_build::build_execution::host::bindings::BuildProductQuery;
+use project_build::build_execution::host::requests::{
     BuildDependencyPreparation, BuildValidationRequest, IssuedBuildRequest,
 };
-use build_execution::{CompileFailure, TerminalBuildActivation};
+use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
 use diagnostics::Diagnostic;
 use package_compilation::source_imports::ProductQueryDependency;
 use package_compilation::{PackageBuildHandoff, PackageCompilationInputs};
@@ -235,7 +235,7 @@ impl SourceHost<'_, '_> {
         &mut self,
         child: &AcquiredBuildSource,
         purpose: DependencyPurpose,
-        backing: &build_execution::DependencyBacking,
+        backing: &project_build::build_execution::DependencyBacking,
         alias: Option<&str>,
     ) -> Result<usize, CompileFailure> {
         self.settle_dependency_command(child, purpose, backing, alias)
@@ -246,7 +246,7 @@ impl SourceHost<'_, '_> {
         &mut self,
         child: &AcquiredBuildSource,
         purpose: DependencyPurpose,
-        backing: &build_execution::DependencyBacking,
+        backing: &project_build::build_execution::DependencyBacking,
         alias: Option<&str>,
     ) -> Result<usize, PackageCommandError> {
         self.acquisitions.admit_build_descent(&self.active, child)?;
@@ -315,7 +315,7 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
         &mut self,
         issued: &[IssuedBuildRequest],
         request: &BuildValidationRequest,
-    ) -> Result<build_execution::DependencyValidationSubject, CompileFailure> {
+    ) -> Result<project_build::build_execution::DependencyValidationSubject, CompileFailure> {
         let index = match request {
             BuildValidationRequest::Registered { purpose, ordinal } => {
                 self.dependency(issued, *purpose, *ordinal)?
@@ -325,7 +325,7 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
             }
         };
         let build = &self.host.settled[index].build;
-        Ok(build_execution::DependencyValidationSubject {
+        Ok(project_build::build_execution::DependencyValidationSubject {
             purpose: request.purpose(),
             inputs: build.inputs().clone(),
             configuration: std::sync::Arc::clone(&build.evaluated().configuration),

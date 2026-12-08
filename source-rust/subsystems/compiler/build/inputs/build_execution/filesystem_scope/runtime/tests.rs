@@ -1,6 +1,6 @@
 use super::*;
-use build_output::{CapturedBuildSourceInput, CapturedSourceEntry};
-use filesystem_authority::{
+use build_consent::build_output::{CapturedBuildSourceInput, CapturedSourceEntry};
+use build_consent::filesystem_authority::{
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRow,
     CanonicalFilesystemMetadataRowKind as Kind,
 };
@@ -50,9 +50,9 @@ fn scope_with_input(
 ) -> BuildMachineFilesystemScope {
     let source_root = root.join("source");
     std::fs::create_dir_all(&source_root).unwrap();
-    let sponsor = filesystem_authority::FilesystemSponsor::create_private(
+    let sponsor = build_consent::filesystem_authority::FilesystemSponsor::create_private(
         root.join(name),
-        filesystem_authority::FilesystemSponsorLimits::COMPILER_DEFAULT,
+        build_consent::filesystem_authority::FilesystemSponsorLimits::COMPILER_DEFAULT,
     )
     .unwrap();
     let output = sponsor.session_root().unwrap().join("output");
@@ -66,7 +66,7 @@ fn scope_with_input(
 
 #[test]
 fn source_capture_validates_only_the_selected_snapshot() {
-    use build_output::{SourceSnapshotEntry, SourceSnapshotError};
+    use build_consent::build_output::{SourceSnapshotEntry, SourceSnapshotError};
     let capture = |names: &[&[u8]]| {
         let rows = std::iter::once(b"".as_slice())
             .chain(names.iter().copied())
@@ -237,9 +237,9 @@ fn delegated_staging_retains_the_issuing_sponsors_limits() {
     )
     .unwrap();
     let mut child = scope(temporary.path(), "child");
-    let sponsor = filesystem_authority::FilesystemSponsor::create_private(
+    let sponsor = build_consent::filesystem_authority::FilesystemSponsor::create_private(
         temporary.path().join("parent"),
-        filesystem_authority::FilesystemSponsorLimits {
+        build_consent::filesystem_authority::FilesystemSponsorLimits {
             maximum_entries: 8,
             maximum_total_logical_bytes: 2,
             maximum_object_extent: 2,
@@ -457,7 +457,7 @@ fn captured_read_and_output_receipt_preserve_exact_custody() {
             .sealed_entry(b"public/generated.omg")
             .unwrap()
             .kind(),
-        build_output::BuildStagedOutputEntryKind::File {
+        build_consent::build_output::BuildStagedOutputEntryKind::File {
             bytes: b"hello",
             ..
         }
@@ -466,7 +466,7 @@ fn captured_read_and_output_receipt_preserve_exact_custody() {
     let tree = summary.staged_output_tree().unwrap();
     assert!(matches!(
         tree.sealed_entry(b"generated.omg").unwrap().kind(),
-        build_output::BuildStagedOutputEntryKind::File {
+        build_consent::build_output::BuildStagedOutputEntryKind::File {
             bytes: b"hello",
             ..
         }
@@ -474,7 +474,7 @@ fn captured_read_and_output_receipt_preserve_exact_custody() {
 
     assert!(matches!(
         tree.sealed_entry(b"z-export.omg").unwrap().kind(),
-        build_output::BuildStagedOutputEntryKind::File {
+        build_consent::build_output::BuildStagedOutputEntryKind::File {
             bytes: b"exported",
             ..
         }

@@ -38,7 +38,7 @@ pub fn build_prelude() -> BuildPrelude {
 
 const MODULES: &[(&str, &str)] = &[
     (
-        crate::BUILD_MODULE_NAME,
+        crate::build_declarations::BUILD_MODULE_NAME,
         include_str!("modules/build_operations.omg"),
     ),
     (

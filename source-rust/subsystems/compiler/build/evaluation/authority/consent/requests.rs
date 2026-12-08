@@ -1,5 +1,12 @@
 //! Restricted operations a Build asks its receiving host to authorize.
 #![forbid(unsafe_code)]
+#![cfg_attr(windows, feature(windows_by_handle))]
+
+#[path = "../filesystem/filesystem_authority.rs"]
+pub mod filesystem_authority;
+#[path = "../../../inputs/trees/trees.rs"]
+pub mod build_output;
+
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use build_output::BuildCapturedSourceInventory;
 

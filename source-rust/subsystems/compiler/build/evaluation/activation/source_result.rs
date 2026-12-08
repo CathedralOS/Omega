@@ -2,7 +2,7 @@
 //! retain that activation's declaration and demanded-source authority.
 
 use super::{BuildDependencySelection, ReturnedBuild};
-use build_declarations::{BuildDeclaration, BuildRequest};
+use package_compilation::build_declarations::{BuildDeclaration, BuildRequest};
 use package_compilation::PackageCompilationInputs;
 
 pub struct BuildSourceResult<'result> {
@@ -32,7 +32,7 @@ impl<'result> BuildSourceResult<'result> {
     pub fn dependency_backings(
         &self,
     ) -> std::collections::BTreeMap<
-        (build_declarations::DependencyPurpose, usize),
+        (package_compilation::build_declarations::DependencyPurpose, usize),
         super::source_join::DependencyBacking,
     > {
         self.returned.dependency_backings()

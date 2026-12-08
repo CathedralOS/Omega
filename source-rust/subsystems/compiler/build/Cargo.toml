@@ -9,31 +9,41 @@ path = "project_build.rs"
 
 [dependencies]
 access-vocabulary = { path = "../psi/access/policies" }
+application-identity = { path = "../psi/identities/applications" }
+build-consent = { path = "evaluation/authority/consent" }
+build-model = { path = "model" }
+build-program-launch = { path = "evaluation/authority/program" }
 build-providers = { path = "providers" }
+build-time-evaluation = { path = "build-time" }
 provider-admission = { path = "../psi-to-native/verification/provider-admission" }
 bounded-process = { path = "../../../foundation/bounded-process" }
 psi-authorization = { path = "../psi/artifact/authorization" }
+psi-provider-selections = { path = "../psi/execution-inputs/providers" }
+psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 declaration-scope = { path = "../foundation/declaration-scope" }
+prepared-source = { path = "../source-to-psi/representations/prepared-source" }
+provider-choice-inputs = { path = "../source-to-psi/representations/provider-choice-inputs" }
 retained-product-selections = { path = "../source-to-psi/representations/retained-product-selections" }
 retained-image-runtime = { path = "../../interpreter/host/retained-image" }
 review-evidence = { path = "../../package-manager/review/evidence" }
-optimization-requests = { path = "settings/optimizations" }
+runtime-abi = { path = "../psi-to-native/targets/runtime-abi" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 installation-conditions = { path = "../psi-to-native/verification/installation-admission/conditions" }
+source-completion-accounting = { path = "../source-to-psi/representations/evaluation-receipts" }
 source-declarations = { path = "../source-to-psi/representations/symbol-resolved-trees/declarations" }
-build-declarations = { path = "inputs/declarations" }
 source-compiler = { path = "../source-to-psi" }
 artifacts = { path = "../foundation/measurements" }
-build-execution = { path = "evaluation" }
 package-compilation = { path = "inputs" }
+terminal-codec = { path = "../psi/artifact/codec" }
+terminal-interpreter = { path = "../../interpreter" }
 terminal-runtime = { path = "../../interpreter/host" }
+terminal-work = { path = "../psi/semantics/work" }
 target = { path = "../psi-to-native/targets/target" }
 target-vocabulary = { path = "../psi-to-native/representations/target-operations/target-vocabulary" }
 product-publication = { path = "publication" }
 compiler = { path = ".." }
 diagnostics = { path = "../../../foundation/diagnostics" }
 platform-custody = { path = "../../../foundation/filesystem" }
-build-evaluation-result = { path = "evaluation/result" }
 direct-boundary-bindings = { path = "../psi-to-native/verification/provider-correspondence/direct-boundaries" }
 native-intrinsics = { path = "../psi-to-native/targets/intrinsics" }
 target-provider-admission = { path = "../psi-to-native/verification/target-providers" }
@@ -49,22 +59,19 @@ symbols = { path = "../foundation/declaration-identity" }
 numerics = { path = "../foundation/numerics" }
 language-core = { path = "../foundation/language-core" }
 terminal-semantics = { path = "../psi/semantics" }
+typed-trees = { path = "../source-to-psi/representations/typed-trees" }
 rayon = "1.11"
 worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]
-build-model = { path = "model" }
 native-behavior-exclusions = { path = "../psi-to-native/verification/behavior-exclusions" }
-terminal-work = { path = "../psi/semantics/work" }
 native-artifact = { path = "../psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 component-description = { path = "../psi-to-native/verification/component-description" }
 review-evidence = { path = "../../package-manager/review/evidence", features = ["full-policy-recovery"] }
 psi-entry-memory = { path = "../psi/execution-inputs/entry-memory" }
-psi-provider-selections = { path = "../psi/execution-inputs/providers" }
-psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "../psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations", features = ["test-support"] }
-filesystem-authority = { path = "evaluation/authority/filesystem" }
-terminal-interpreter = { path = "../../interpreter" }
 package-manager = { path = "../../package-manager" }
-terminal-codec = { path = "../psi/artifact/codec" }
 host-provider-inputs = { path = "../psi-to-native/representations/admitted-native-inputs/host-providers" }
+source-compiler = { path = "../source-to-psi", features = ["test-support"] }
+syntax-trees = { path = "../source-to-psi/representations/syntax-trees" }
+tokens = { path = "../source-to-psi/representations/tokens" }

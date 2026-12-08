@@ -18,12 +18,12 @@ pub use activation::{
 };
 pub use admission::checking::settle_rejoined_build_slice;
 use admission::{AdmittedBuildProgram, admit_build_program};
-pub use build_evaluation_result::{
+pub use crate::build_evaluation_result::{
     BuildConfig, BuildConstants, BuildSubjectValidation, CompileFailure, ComputedBuildConfig,
     DependencyValidationSubject, EvaluatedBuild,
 };
 pub use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
-pub use build_output::BuildStagedOutputEntryKind;
+pub use build_consent::build_output::BuildStagedOutputEntryKind;
 pub use package_compilation::build_execution::{
     BUILD_OBSERVATION_SCHEMA_VERSION, BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY,
     BuildActivation, BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory,
@@ -72,7 +72,7 @@ pub struct BuildEvaluationRequest<'request> {
     pub package_inputs: Option<&'request PackageCompilationInputs>,
     pub anonymous_source: Option<&'request package_compilation::AnonymousSourceCapture>,
     pub generated_source_custody:
-        &'request [(source_text::SourceId, build_output::PackageGeneratedSource)],
+        &'request [(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)],
     pub source_acquisition:
         Option<&'request package_compilation::source_assembly::BuildStageAcquisition>,
     pub execution: BuildExecutionInputs,
@@ -83,7 +83,7 @@ pub struct PreparedBuildEvaluation {
     execution: PreparedBuildExecution,
     restricted_build_requests: Vec<RestrictedBuildRequest>,
     base_source_consumption_commitment: Option<PackageSourceConsumptionCommitment>,
-    constants: build_evaluation_result::BuildConstants,
+    constants: crate::build_evaluation_result::BuildConstants,
     interpreter_providers: source_compiler::InterpretedProviderSelections,
     source_completion_accounting:
         source_compiler::compile_time_invocations::SourceCompletionAccounting,
@@ -108,14 +108,14 @@ impl PreparedBuildEvaluation {
     }
 
     /// Retain provider helper work charged to this returned activation with its source work.
-    pub fn record_return(&mut self, returned: &crate::ReturnedBuild) -> Result<(), CompileFailure> {
+    pub fn record_return(&mut self, returned: &crate::build_execution::ReturnedBuild) -> Result<(), CompileFailure> {
         self.validate_return(returned)?;
         self.source_completion_accounting
             .append(returned.helper_accounting.clone());
         Ok(())
     }
 
-    fn validate_return(&self, returned: &crate::ReturnedBuild) -> Result<(), CompileFailure> {
+    fn validate_return(&self, returned: &crate::build_execution::ReturnedBuild) -> Result<(), CompileFailure> {
         self.execution
             .validate_return(returned)
             .map_err(|diagnostics| {
@@ -128,10 +128,10 @@ impl PreparedBuildEvaluation {
 
     pub fn source_result<'result>(
         &self,
-        returned: &'result mut crate::ReturnedBuild,
-    ) -> Result<crate::BuildSourceResult<'result>, CompileFailure> {
+        returned: &'result mut crate::build_execution::ReturnedBuild,
+    ) -> Result<crate::build_execution::BuildSourceResult<'result>, CompileFailure> {
         self.validate_return(returned)?;
-        Ok(crate::BuildSourceResult::executed(returned))
+        Ok(crate::build_execution::BuildSourceResult::executed(returned))
     }
 
     pub fn execution(&mut self) -> &mut PreparedBuildExecution {
@@ -141,7 +141,7 @@ impl PreparedBuildEvaluation {
     /// Settle the returned activation against the source graph supplied for Product.
     pub fn complete_with_sources(
         self,
-        returned: crate::ReturnedBuild,
+        returned: crate::build_execution::ReturnedBuild,
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<EvaluatedBuild, CompileFailure> {
         let initially_unbound = self.base_source_consumption_commitment.is_none();
@@ -150,7 +150,7 @@ impl PreparedBuildEvaluation {
 
     fn settle(
         self,
-        returned: crate::ReturnedBuild,
+        returned: crate::build_execution::ReturnedBuild,
         inputs: Option<&PackageCompilationInputs>,
         initially_unbound: bool,
     ) -> Result<EvaluatedBuild, CompileFailure> {
@@ -172,7 +172,7 @@ impl PreparedBuildEvaluation {
 
     pub fn complete_successor(
         self,
-        returned: crate::ReturnedBuild,
+        returned: crate::build_execution::ReturnedBuild,
         libraries: &[package_compilation::source_imports::SuppliedBuildLibrary],
     ) -> Result<EvaluatedBuild, CompileFailure> {
         self.finish(returned, |execution, returned| {
@@ -182,11 +182,11 @@ impl PreparedBuildEvaluation {
 
     fn finish(
         self,
-        mut returned: crate::ReturnedBuild,
+        mut returned: crate::build_execution::ReturnedBuild,
         settle: impl FnOnce(
             PreparedBuildExecution,
-            crate::ReturnedBuild,
-        ) -> Result<crate::ComputedBuildConfig, Vec<Diagnostic>>,
+            crate::build_execution::ReturnedBuild,
+        ) -> Result<crate::build_execution::ComputedBuildConfig, Vec<Diagnostic>>,
     ) -> Result<EvaluatedBuild, CompileFailure> {
         let Self {
             execution,
@@ -367,7 +367,7 @@ pub fn prepare_build_evaluation(
         entry_constants,
         source_completion_accounting,
         mut declaration_usage,
-    ) = crate::admission::checking::prepare_admitted_build(
+    ) = crate::build_execution::admission::checking::prepare_admitted_build(
         typed,
         selected_machine,
         package_inputs,
@@ -381,7 +381,7 @@ pub fn prepare_build_evaluation(
     let constants = match check_only {
         Some((subject, capture)) => {
             let (checked_constants, checked_usage) =
-                crate::admission::checking::check_subject_before_execution(
+                crate::build_execution::admission::checking::check_subject_before_execution(
                     subject,
                     typed,
                     build_source,
@@ -399,7 +399,7 @@ pub fn prepare_build_evaluation(
         None => entry_constants,
     };
     let result = (|| {
-        let filesystem_scope = crate::prepare_filesystem_scope(
+        let filesystem_scope = crate::build_execution::prepare_filesystem_scope(
             root_path,
             package_inputs,
             anonymous_source,
@@ -409,7 +409,7 @@ pub fn prepare_build_evaluation(
             filesystem_sponsor,
             snapshot,
         )?;
-        let admitted = crate::admit_build_program(
+        let admitted = crate::build_execution::admit_build_program(
             prepared,
             diagnostic_output_bytes,
             providers,
@@ -479,7 +479,7 @@ pub fn prepare_build_evaluation(
                             diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
                         )]
                     })?;
-                Ok::<_, Vec<Diagnostic>>(Arc::new(crate::activation::OriginalBuildSources {
+                Ok::<_, Vec<Diagnostic>>(Arc::new(crate::build_execution::activation::OriginalBuildSources {
                     capture: capture.clone(),
                     libraries,
                     build_entries,

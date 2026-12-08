@@ -1,6 +1,6 @@
 //! Grant roots, logical handles and target metadata layouts for Build operation evidence.
 
-use crate::{CanonicalFilesystemMetadataIndex, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT};
+use crate::filesystem_authority::{CanonicalFilesystemMetadataIndex, FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT};
 
 macro_rules! filesystem_record {
     (

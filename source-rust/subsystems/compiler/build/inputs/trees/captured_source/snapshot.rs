@@ -41,7 +41,7 @@ impl CapturedBuildSourceInput {
     }
 
     fn entry_at(&self, path: &[u8]) -> Result<&CapturedSourceEntry, SourceSnapshotError> {
-        if !filesystem_authority::source_snapshot_path_is_canonical(path, true) {
+        if !crate::filesystem_authority::source_snapshot_path_is_canonical(path, true) {
             return Err(SourceSnapshotError::InvalidPath);
         }
         for (index, byte) in path.iter().enumerate() {

@@ -3,7 +3,7 @@
 use crate::declarations::dependencies::read::{
     DependencyProjectionError, reject_authored_toolchain_vocabulary,
 };
-use build_declarations::BUILD_TYPE_NAME;
+use package_compilation::build_declarations::BUILD_TYPE_NAME;
 use syntax_trees::item::{Item, StateHandle, StateParameterHandle};
 use syntax_trees::types::TypeReferenceNode;
 

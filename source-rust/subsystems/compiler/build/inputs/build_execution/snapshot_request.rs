@@ -90,7 +90,7 @@ impl BuildSnapshotRequest {
         mut self,
         directory: Vec<u8>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        if !filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&directory, true)
+        if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&directory, true)
         {
             return Err(vec![
                 Diagnostic::error(

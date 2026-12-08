@@ -3,7 +3,7 @@
 // (`build_selected \ requested_disabled`) while retaining `requested_disabled`
 // for release audit output.
 
-use crate::{Optimization, OptimizationSelections};
+use crate::optimization_requests::{Optimization, OptimizationSelections};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OptimizationRollbackReceipt {

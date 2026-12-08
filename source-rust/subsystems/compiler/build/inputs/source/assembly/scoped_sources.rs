@@ -12,7 +12,7 @@ use std::sync::Arc;
 struct ReselectedSources {
     storage: SourceStorage,
     imports: ImportQueue,
-    generated: Vec<(source_text::SourceId, build_output::PackageGeneratedSource)>,
+    generated: Vec<(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)>,
     build_source: Option<BuildSourceSelection>,
 }
 

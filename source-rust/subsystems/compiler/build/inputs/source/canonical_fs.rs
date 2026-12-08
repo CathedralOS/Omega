@@ -94,11 +94,11 @@ pub(crate) fn check_metadata_row_ceiling(rows: usize, stack: usize) -> Result<()
     if rows
         .checked_add(stack)
         .and_then(|count| count.checked_add(1))
-        .is_none_or(|count| count > filesystem_authority::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT)
+        .is_none_or(|count| count > build_consent::filesystem_authority::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT)
     {
         return Err(format!(
             "Source metadata exceeds the {}-entry limit",
-            filesystem_authority::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+            build_consent::filesystem_authority::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
         ));
     }
     Ok(())

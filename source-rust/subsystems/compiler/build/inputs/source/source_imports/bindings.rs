@@ -107,8 +107,8 @@ impl PendingPackageImport {
             }
         }
         let purpose = match self.scope {
-            DependencyScope::Product => build_declarations::DependencyPurpose::Product,
-            DependencyScope::Build => build_declarations::DependencyPurpose::Build,
+            DependencyScope::Product => crate::build_declarations::DependencyPurpose::Product,
+            DependencyScope::Build => crate::build_declarations::DependencyPurpose::Build,
         };
         let admitted = packages
             .dependency_build_handoff_instances()

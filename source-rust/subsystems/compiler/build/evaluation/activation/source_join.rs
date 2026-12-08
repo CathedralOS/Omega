@@ -3,7 +3,7 @@
 //! purpose-local ordinal and alias. Product compilation consumes the graph that passed this join.
 
 use super::ReturnedBuild;
-use build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
+use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use package_compilation::PackageCompilationInputs;
 use semantic_vocabulary::PackageKeyIdentity;
 
@@ -18,7 +18,7 @@ pub struct BuildDependencySelection {
 /// Source reuse and delegated execution grants belong to this exact edge.
 #[derive(Clone, Default)]
 pub struct DependencyBacking {
-    pub frozen: Option<crate::host::requests::FrozenBuildBinding>,
+    pub frozen: Option<crate::build_execution::host::requests::FrozenBuildBinding>,
     pub programs: package_compilation::ProgramLaunchTable,
     pub directories: package_compilation::BuildDirectoryMappings,
     pub delegated_filesystem: Option<package_compilation::DelegatedFilesystem>,
@@ -113,7 +113,7 @@ impl ReturnedBuild {
                 backings.insert(
                     (DependencyPurpose::Build, first + index),
                     DependencyBacking {
-                        frozen: Some(crate::host::requests::FrozenBuildBinding::new(
+                        frozen: Some(crate::build_execution::host::requests::FrozenBuildBinding::new(
                             std::sync::Arc::clone(&sources.libraries),
                             index,
                         )),

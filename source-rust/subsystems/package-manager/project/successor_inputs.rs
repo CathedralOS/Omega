@@ -4,8 +4,8 @@ use super::{PreparedRequest, SourceHost};
 use crate::PackageCommandError;
 use crate::declarations::dependencies::read::{DependencyProjections, DependencyUse};
 use crate::resolution::source::AcquiredBuildSource;
-use build_declarations::{BuildRequest, DependencyPurpose};
-use build_execution::ReturnedBuild;
+use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
+use project_build::build_execution::ReturnedBuild;
 use package_compilation::source_imports::SuppliedBuildLibrary;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -105,7 +105,7 @@ fn supplied_product(
     target: target::TargetProfile,
     output: &Path,
 ) -> Result<(std::path::PathBuf, String), String> {
-    use build_declarations::{BuildDependencySource, ProjectName};
+    use package_compilation::build_declarations::{BuildDependencySource, ProjectName};
     use compiler::{Artifact, CompileRequest};
     use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
     use product_publication::CompletedProduct;

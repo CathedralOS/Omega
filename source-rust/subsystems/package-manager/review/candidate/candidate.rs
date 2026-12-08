@@ -421,7 +421,7 @@ public machine exercise(code: i32) -> |never|::Never reaches |process_exit|::Pro
         let mismatched_purpose_inputs = preliminary.occurrences[0]
             .inputs
             .clone()
-            .with_compilation_purpose(build_declarations::DependencyPurpose::Build)
+            .with_compilation_purpose(package_compilation::build_declarations::DependencyPurpose::Build)
             .unwrap();
         let mut probe_product = project
             .builds

@@ -11,7 +11,7 @@ structural protocol rows and independently admitted host grants each retain
 separate authority; an old checked result cannot replace any of them.
 */
 
-use build_declarations::DependencyPurpose;
+use package_compilation::build_declarations::DependencyPurpose;
 use build_model::accounting::BuildEvaluationSponsor;
 use declaration_scope::DeclarationSelectionAuthority;
 use diagnostics::Diagnostic;
@@ -24,7 +24,7 @@ use symbols::SymbolHandle;
 #[must_use = "an admitted build program must prepare its execution"]
 pub(crate) struct AdmittedBuildProgram {
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
-    pub(crate) programs: std::sync::Arc<crate::host::programs::ProgramInstallation>,
+    pub(crate) programs: std::sync::Arc<crate::build_execution::host::programs::ProgramInstallation>,
     pub(crate) prepared: std::sync::Arc<source_compiler::publication::AcceptedTerminalSource>,
     pub(crate) produced: std::sync::Arc<source_compiler::publication::ProducedTerminalProgram>,
     pub(crate) providers: provider_execution::BuildProviderInstallation,
@@ -149,7 +149,7 @@ pub(crate) fn admit_build_program(
             errors
         })?;
 
-    let programs = crate::host::programs::ProgramInstallation::admit(
+    let programs = crate::build_execution::host::programs::ProgramInstallation::admit(
         &produced,
         programs,
         &machine.name,

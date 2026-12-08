@@ -22,7 +22,7 @@ use crate::build_execution::observations::{
     BuildFilesystemAuthorizedPath, BuildFilesystemOperationAttempt, BuildFilesystemRoot,
 };
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
-use filesystem_authority::{
+use build_consent::filesystem_authority::{
     BuildOutputObligation, BuildOutputObligationState, BuildOutputReceipt, FilesystemGrantAccess,
     FilesystemGrantRootIdentity, FilesystemHostOperation, FilesystemLogicalHandleIdentity,
     FilesystemLogicalHandleInput, FilesystemLogicalHandleInputResolution,
@@ -129,7 +129,7 @@ impl BuildFilesystemRuntime {
             filesystem_root_relative_path_is_canonical(relative, false)
         } else {
             self.snapshot(root)?;
-            filesystem_authority::source_snapshot_path_is_canonical(relative, false)
+            build_consent::filesystem_authority::source_snapshot_path_is_canonical(relative, false)
         };
         if !canonical {
             return Err("Build path must be a normalized relative path".into());
@@ -244,7 +244,7 @@ impl BuildFilesystemRuntime {
     fn snapshot(
         &self,
         root: FilesystemGrantRootIdentity,
-    ) -> Result<&build_output::CapturedBuildSourceInput, String> {
+    ) -> Result<&build_consent::build_output::CapturedBuildSourceInput, String> {
         if root == BUILD_SOURCE_ROOT_IDENTITY {
             return self
                 .effects
@@ -382,10 +382,10 @@ impl BuildFilesystemRuntime {
         attempt.authorized_paths.clear();
         attempt
             .grant_refusals
-            .push(filesystem_authority::FilesystemGrantRefusal::new(
+            .push(build_consent::filesystem_authority::FilesystemGrantRefusal::new(
                 0,
                 access,
-                filesystem_authority::FilesystemGrantRefusalReason::OutsideGrantedRoots,
+                build_consent::filesystem_authority::FilesystemGrantRefusalReason::OutsideGrantedRoots,
             ));
         self.complete_attempt(ordinal, -1, 13)
     }

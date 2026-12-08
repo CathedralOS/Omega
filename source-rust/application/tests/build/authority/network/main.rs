@@ -621,7 +621,7 @@ fn a_build_reply_belongs_to_the_sending_child_and_its_admitted_peer() {
 
 #[test]
 fn checked_recordings_serve_send_and_receive_without_live_network_backing() {
-    use build_declarations::{BuildDeclaration, BuildDependencySource, ProjectName};
+    use package_compilation::build_declarations::{BuildDeclaration, BuildDependencySource, ProjectName};
     use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
 
     package_compilation::toolchain_library::configure(

@@ -285,7 +285,7 @@ impl TerminalBuildBindingHost {
         if call.action.declaration_operation().is_some() {
             return description_contents(call, result.structural_type, description);
         }
-        let identity = crate::host::descending_host_marker_identity(
+        let identity = crate::build_execution::host::descending_host_marker_identity(
             u64::try_from(state.descriptions.len())
                 .map_err(|_| refuse("Product description identity overflow"))?,
         )

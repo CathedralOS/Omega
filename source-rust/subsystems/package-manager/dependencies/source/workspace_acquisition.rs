@@ -13,8 +13,8 @@ use super::{
 };
 use crate::declarations::dependencies::read::{DependencyPurpose, DependencyUse, PackageSelection};
 use crate::resolution::graph::PackageRootSourceRequest;
-use build_declarations::{BuildDeclaration, WorkspaceMemberPath};
-use build_execution::SourceBuildDeclaration;
+use package_compilation::build_declarations::{BuildDeclaration, WorkspaceMemberPath};
+use project_build::build_execution::SourceBuildDeclaration;
 use package_compilation::CapturedLocalSource;
 use source_acquisition::git::resolution::{GitWorkspaceCatalog, GitWorkspaceSession};
 use source_acquisition::{ImmutableSourceResolution, LocalSourceLimits};
@@ -26,7 +26,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CatalogPreparation {
     pub ordinal: usize,
-    pub successor: build_declarations::BuildEntryPath,
+    pub successor: package_compilation::build_declarations::BuildEntryPath,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +49,7 @@ impl WorkspaceMemberObservation {
     pub(crate) fn new(
         acquired: &AcquiredBuildSource,
         declaration: SourceBuildDeclaration,
-        result: &build_execution::BuildSourceResult<'_>,
+        result: &project_build::build_execution::BuildSourceResult<'_>,
         inputs: Vec<CatalogInput>,
     ) -> Result<Self, String> {
         if Some(declaration.declaration()) != result.declaration() {
@@ -394,7 +394,7 @@ impl ExecutedWorkspace {
         request: GitPackageSourceRequest,
         selected: &crate::declarations::PackageName,
     ) -> Result<AcquiredBuildSource, String> {
-        let selected = build_declarations::ProjectName::parse(selected.as_str())
+        let selected = package_compilation::build_declarations::ProjectName::parse(selected.as_str())
             .map_err(|error| error.to_string())?;
         let evidence = super::GitWorkspaceSelectionEvidence::from_executed(
             &selected,

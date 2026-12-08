@@ -1,5 +1,5 @@
 //! Interpret the product in the plan lent to the currently executing Build.
-use build_declarations::{
+use package_compilation::build_declarations::{
     ApplicationDeclaration, BuildDeclaration, BuildEntryPath, BuildRequest, PackageDeclaration,
     ProjectName, SharedLibraryDeclaration, WorkspaceDeclaration,
 };
@@ -7,7 +7,7 @@ use build_model::values::BuildTimeValue;
 use package_compilation::build_execution::SelectedBuildMachine;
 use terminal_interpreter::{TerminalInstance, TerminalObservationRoot};
 
-use crate::host::requests::IssuedBuildRequest;
+use crate::build_execution::host::requests::IssuedBuildRequest;
 
 pub(super) enum Destination {
     Project(BuildDeclaration),
@@ -28,7 +28,7 @@ pub(super) fn destination(
     machine: &SelectedBuildMachine,
     root: TerminalObservationRoot,
     requests: &[IssuedBuildRequest],
-    host: &crate::host::requests::TerminalBuildRequestHost,
+    host: &crate::build_execution::host::requests::TerminalBuildRequestHost,
 ) -> Result<Option<Destination>, String> {
     let program = instance.program();
     let receiver = machine.receiver_for(program.module())?;
@@ -135,7 +135,7 @@ fn returned_case_handle(
 pub(super) fn successor_directory(
     instance: &TerminalInstance<'_, '_>,
     machine: &SelectedBuildMachine,
-    host: &crate::host::filesystem::TerminalBuildFilesystemHost,
+    host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<Option<package_compilation::build_execution::SuccessorDirectory>, String> {
     let program = instance.program();
     let receiver = machine.receiver_for(program.module())?;
@@ -168,7 +168,7 @@ pub(super) fn successor_directory(
 pub(super) fn successor_directories(
     instance: &TerminalInstance<'_, '_>,
     machine: &SelectedBuildMachine,
-    host: &crate::host::filesystem::TerminalBuildFilesystemHost,
+    host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<package_compilation::build_execution::BuildDirectoryMappings, String> {
     let program = instance.program();
     let receiver = machine.receiver_for(program.module())?;
@@ -211,7 +211,7 @@ fn text(value: BuildTimeValue) -> Result<String, String> {
 
 pub(super) fn named_identity(
     declaration: &BuildDeclaration,
-) -> Option<(build_declarations::BuildDeclarationKind, ProjectName)> {
+) -> Option<(package_compilation::build_declarations::BuildDeclarationKind, ProjectName)> {
     let name = match declaration {
         BuildDeclaration::Application(application) => &application.name,
         BuildDeclaration::Package(package) => &package.name,

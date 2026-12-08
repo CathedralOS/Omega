@@ -17,8 +17,8 @@ use std::sync::Arc;
 pub struct DeclaredBuildSource {
     pub(super) custody: PackageSourceCustody,
     pub(super) backings: std::collections::BTreeMap<
-        (build_declarations::DependencyPurpose, usize),
-        build_execution::DependencyBacking,
+        (package_compilation::build_declarations::DependencyPurpose, usize),
+        project_build::build_execution::DependencyBacking,
     >,
     pub(super) root_request: PackageRootSourceRequest,
 }
@@ -97,7 +97,7 @@ impl PendingBuildSource {
         self.request.requester().key().identity()
     }
 
-    pub(crate) fn purpose(&self) -> build_declarations::DependencyPurpose {
+    pub(crate) fn purpose(&self) -> package_compilation::build_declarations::DependencyPurpose {
         self.request.purpose()
     }
 
@@ -111,7 +111,7 @@ impl PendingBuildSource {
     pub(crate) fn backing<'a>(
         &self,
         from: &'a DeclaredBuildSource,
-    ) -> Option<&'a build_execution::DependencyBacking> {
+    ) -> Option<&'a project_build::build_execution::DependencyBacking> {
         from.backings
             .get(&(self.request.purpose(), self.request.dependency_index()))
     }
@@ -258,7 +258,7 @@ impl ResolvedBuildSources {
     pub fn join_source_result(
         &self,
         root: PackageKeyIdentity,
-        result: &mut build_execution::BuildSourceResult<'_>,
+        result: &mut project_build::build_execution::BuildSourceResult<'_>,
     ) -> Result<PackageCompilationInputs, String> {
         let custody = self
             .closure
@@ -281,7 +281,7 @@ impl ResolvedBuildSources {
         let selections = node
             .dependencies()
             .iter()
-            .map(|dependency| build_execution::BuildDependencySelection {
+            .map(|dependency| project_build::build_execution::BuildDependencySelection {
                 purpose: dependency.purpose(),
                 request_ordinal: dependency.dependency_index(),
                 package: dependency.target().identity(),

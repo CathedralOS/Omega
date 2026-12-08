@@ -9,7 +9,7 @@
 
 use super::runtime_directory::{BuildDirectory, FileReader};
 use build_model::accounting::EvaluationInvocationAccount;
-use filesystem_authority::{
+use build_consent::filesystem_authority::{
     FilesystemObservationProvider, filesystem_root_relative_path_is_canonical,
 };
 use platform_custody::directory_mappings::DirectoryAccess;

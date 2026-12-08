@@ -7,6 +7,13 @@
 
 #![forbid(unsafe_code)]
 
+#[path = "declarations/declarations.rs"]
+pub mod build_declarations;
+#[path = "../settings/normalized/settings.rs"]
+pub mod normalized_build_settings;
+#[path = "../settings/optimizations/requests.rs"]
+pub mod optimization_requests;
+
 pub use source::anonymous_owner::{AnonymousSourceCapture, CompletedAnonymousSource};
 pub use source_acquisition::local::resolution_observations::CapturedLocalSource;
 #[path = "build_execution/build_execution.rs"]
@@ -24,7 +31,7 @@ pub use source_compiler::InterpretedProviderSelections;
 #[path = "package/package.rs"]
 mod package;
 
-pub use build_declarations::BuildDeclarationKind;
+pub use crate::build_declarations::BuildDeclarationKind;
 pub use build_providers::acceptance::{AcceptedSemanticBinding, AcceptedSemanticBindingRole};
 pub use package::{
     IndependentComponentDescription, PackageBuildEntries, PackageBuildHandoff,

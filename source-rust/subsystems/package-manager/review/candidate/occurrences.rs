@@ -254,7 +254,7 @@ impl PackageReviewOccurrence<'_> {
     fn compilation_error(
         &self,
         execution_profile: Option<target::TargetProfile>,
-        failure: build_evaluation_result::CompileFailure,
+        failure: project_build::build_evaluation_result::CompileFailure,
     ) -> CompileResolvedPackageReviewsError {
         CompileResolvedPackageReviewsError::from_compilation(
             self.key.clone(),

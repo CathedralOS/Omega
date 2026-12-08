@@ -9,7 +9,7 @@ pub(super) struct PolicySource<'a> {
     pub(super) accepted: &'a AcceptedTerminalSource,
     pub(super) sources: &'a package_compilation::CheckedSourceCustody,
     pub(super) restricted_build_requests: Vec<package_compilation::RestrictedBuildRequest>,
-    pub(super) evaluation: &'a build_execution::EvaluatedBuild,
+    pub(super) evaluation: &'a crate::build_execution::EvaluatedBuild,
 }
 
 impl<'a> PolicySource<'a> {
@@ -48,7 +48,7 @@ impl<'a> PolicySource<'a> {
     pub(super) fn accepted(&self) -> &'a AcceptedTerminalSource {
         self.accepted
     }
-    pub(super) fn build(&self) -> &build_evaluation_result::ComputedBuildConfig {
+    pub(super) fn build(&self) -> &crate::build_evaluation_result::ComputedBuildConfig {
         &self.evaluation.configuration
     }
 

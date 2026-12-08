@@ -3,7 +3,7 @@
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 
-use build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::BuildExecutionInputs;
 use package_manager::{
     operations::begin_local_project_preparation, resolution::source::ExecutedSourceResolution,
@@ -22,21 +22,21 @@ struct ProductQueries<'a> {
 impl project_build::PlanningServices for ProductQueries<'_> {
     fn query_dependencies(
         &mut self,
-        _activation: &build_execution::TerminalBuildActivation,
-        _query: &build_execution::host::bindings::BuildProductQuery,
+        _activation: &project_build::build_execution::TerminalBuildActivation,
+        _query: &project_build::build_execution::host::bindings::BuildProductQuery,
     ) -> Result<
         Vec<package_compilation::source_imports::ProductQueryDependency>,
-        build_execution::CompileFailure,
+        project_build::build_execution::CompileFailure,
     > {
         Ok(Vec::new())
     }
 
     fn declared_source(
         &mut self,
-        activation: &build_execution::TerminalBuildActivation,
+        activation: &project_build::build_execution::TerminalBuildActivation,
     ) -> Result<
         Option<package_compilation::PackageCompilationInputs>,
-        build_execution::CompileFailure,
+        project_build::build_execution::CompileFailure,
     > {
         self.root
             .declared_source_inputs(activation)
@@ -275,7 +275,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
                         .acquire_issued(
                             &acquired,
                             stage.returned().requests(),
-                            build_declarations::DependencyPurpose::Product,
+                            package_compilation::build_declarations::DependencyPurpose::Product,
                             dependency_ordinal,
                         )
                         .unwrap()
@@ -365,7 +365,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
     };
     assert_eq!(
         product.evaluated().subject_validation,
-        build_execution::BuildSubjectValidation::Checked
+        project_build::build_execution::BuildSubjectValidation::Checked
     );
     let checked = checked_build.view();
     assert_eq!(checked.closed_module().identity(), checked.identity());
@@ -570,7 +570,7 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
 
 #[test]
 fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
-    use build_execution::RestrictedBuildGrants;
+    use project_build::build_execution::RestrictedBuildGrants;
     use package_compilation::build_execution::{RestrictedBuildOperation, RestrictedBuildRequest};
     use std::sync::{Arc, Mutex};
 
@@ -613,7 +613,7 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
         false,
     )
     .unwrap();
-    let sponsor = filesystem_authority::FilesystemSponsor::new(staging.path()).unwrap();
+    let sponsor = build_consent::filesystem_authority::FilesystemSponsor::new(staging.path()).unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let _prepared = prepare(
         PlanningRequest {
@@ -645,7 +645,7 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
 
 #[test]
 fn the_invoker_supplies_a_library_before_the_build_runs() {
-    use build_declarations::{BuildDependencySource, DependencyPurpose, ProjectName};
+    use package_compilation::build_declarations::{BuildDependencySource, DependencyPurpose, ProjectName};
     use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
 
     configure_library();
@@ -788,8 +788,8 @@ fn a_build_cannot_call_a_dependency_it_registers_itself() {
 
 #[test]
 fn authored_queries_describe_the_deferred_product_before_build_returns() {
-    use build_execution::host::bindings::BuildProductQuery;
-    use build_execution::{CompileFailure, TerminalBuildActivation};
+    use project_build::build_execution::host::bindings::BuildProductQuery;
+    use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
     use package_compilation::source_imports::ProductQueryDependency;
     use project_build::PlanningServices;
     use source_compiler::publication::TerminalBuildQueryOperation;

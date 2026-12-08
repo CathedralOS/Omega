@@ -7,7 +7,7 @@ use review_evidence::record::{
 
 fn review_domains(
     source: &str,
-) -> Result<Vec<PackagePolicyDomainShape>, build_evaluation_result::CompileFailure> {
+) -> Result<Vec<PackagePolicyDomainShape>, project_build::build_evaluation_result::CompileFailure> {
     let project = platform_custody::temporary_directory::TemporaryDirectory::create(
         "public-domain-alias-review",
         false,

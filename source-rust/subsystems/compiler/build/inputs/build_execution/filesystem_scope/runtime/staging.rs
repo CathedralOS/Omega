@@ -4,9 +4,9 @@ use super::*;
 use std::io::Write;
 
 fn staging_create_error(
-    reason: filesystem_authority::FilesystemSponsorError,
+    reason: build_consent::filesystem_authority::FilesystemSponsorError,
 ) -> Result<(i32, std::io::ErrorKind), String> {
-    use filesystem_authority::FilesystemSponsorError;
+    use build_consent::filesystem_authority::FilesystemSponsorError;
     use std::io::ErrorKind;
     match reason {
         FilesystemSponsorError::EntryAlreadyExists(_) => Ok((17, ErrorKind::AlreadyExists)),
@@ -63,7 +63,7 @@ impl BuildFilesystemRuntime {
         path: &[u8],
         operation: FilesystemHostOperation,
     ) -> Result<Result<(), std::io::ErrorKind>, String> {
-        use build_output::SourceSnapshotError;
+        use build_consent::build_output::SourceSnapshotError;
         use std::io::ErrorKind;
 
         if !filesystem_root_relative_path_is_canonical(path, false) {
@@ -141,7 +141,7 @@ impl BuildFilesystemRuntime {
         let (sponsor, bound) = self.staging_entry(path)?;
         let prepared = match sponsor.prepare_create_directory(&bound) {
             Ok(prepared) => prepared,
-            Err(filesystem_authority::FilesystemSponsorError::EntryAlreadyExists(_))
+            Err(build_consent::filesystem_authority::FilesystemSponsorError::EntryAlreadyExists(_))
                 if self
                     .staging
                     .is_directory(path)
@@ -213,8 +213,8 @@ impl BuildFilesystemRuntime {
         path: &[u8],
     ) -> Result<
         (
-            &filesystem_authority::FilesystemSponsor,
-            filesystem_authority::FilesystemSponsorPath,
+            &build_consent::filesystem_authority::FilesystemSponsor,
+            build_consent::filesystem_authority::FilesystemSponsorPath,
         ),
         String,
     > {

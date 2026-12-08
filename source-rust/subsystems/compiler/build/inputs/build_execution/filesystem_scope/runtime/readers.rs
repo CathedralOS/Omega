@@ -55,14 +55,14 @@ impl BuildFilesystemRuntime {
                 )
                 .map(|fd| Ok(fd as u64));
         }
-        if !filesystem_authority::source_snapshot_path_is_canonical(path, false) {
+        if !build_consent::filesystem_authority::source_snapshot_path_is_canonical(path, false) {
             return Ok(Err(ErrorKind::InvalidInput));
         }
         // The package remains read-only even if an explicitly granted Output
         // operation used the same spelling in the independent staging tree.
         let absent = matches!(
             self.snapshot(BUILD_SOURCE_ROOT_IDENTITY)?.lookup(path),
-            Err(build_output::SourceSnapshotError::NotFound)
+            Err(build_consent::build_output::SourceSnapshotError::NotFound)
         );
         let has_writer = |file: &OpenFile| {
             matches!(file.storage, FileStorage::Output { .. }) && file.path == path

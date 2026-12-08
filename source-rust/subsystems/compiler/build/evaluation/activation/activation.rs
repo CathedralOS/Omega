@@ -23,7 +23,7 @@ than a callback loop:
    permanently poisons the activation rather than letting later steps conceal an
    incomplete provider installation or failed query.
 4. On normal return (`complete`), we extract the plain settings from borrowed
-   entry `0` (`build_settings::extract`), close the interpreter instance before
+   entry `0` (`crate::build_settings::extract`), close the interpreter instance before
    draining host selections and logs, validate the authored project role
    (`project::destination`), and return `ReturnedBuild` with its complete
    request and demanded-source ledgers attached for coordinator source-join
@@ -40,7 +40,7 @@ pub use source_result::BuildSourceResult;
 
 use build_model::accounting::EvaluationInvocationAccount;
 use build_model::work::EvaluationWorkMeter;
-use normalized_build_settings::EvaluatedBuildSettings;
+use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use source_compiler::publication::ProducedTerminalProgram;
 use source_compiler::representations::declaration_selection::ExecutedBuildSelection;
 use source_compiler::representations::declaration_selection::ExecutedEnumExclusion;
@@ -57,8 +57,8 @@ use terminal_interpreter::{
     TerminalProgram, TerminalStructuralInputs, TerminalStructuralValue,
 };
 
-use crate::host::bindings::TerminalBuildBindingHost;
-use crate::host::requests::{BuildValidationRequest, IssuedBuildRequest, TerminalBuildRequestHost};
+use crate::build_execution::host::bindings::TerminalBuildBindingHost;
+use crate::build_execution::host::requests::{BuildValidationRequest, IssuedBuildRequest, TerminalBuildRequestHost};
 
 pub(crate) fn measurement() -> build_model::contracts::EvaluationMeasurementIdentity {
     build_model::contracts::EvaluationMeasurementIdentity::TerminalPsi {
@@ -116,7 +116,7 @@ fn default_proof_policy_override(
             value: terminal_interpreter::TerminalScalarValue::Integer {
                 scalar_type,
                 value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
-                    normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                    package_compilation::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
                 )),
             },
         },
@@ -155,10 +155,10 @@ pub struct ReturnedBuild {
     pub(crate) source_join: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
     pub(crate) requests: Vec<IssuedBuildRequest>,
     pub(crate) validation_requests: Vec<BuildValidationRequest>,
-    pub(crate) validation_subjects: Vec<crate::DependencyValidationSubject>,
+    pub(crate) validation_subjects: Vec<crate::build_execution::DependencyValidationSubject>,
     pub(crate) demanded_sources: Vec<BuildDependencySelection>,
     pub(crate) settings: EvaluatedBuildSettings,
-    pub(crate) optimization_report: optimization_requests::OptimizationReportRequest,
+    pub(crate) optimization_report: package_compilation::optimization_requests::OptimizationReportRequest,
     pub(crate) enabled_unsafe_atoms:
         std::collections::BTreeSet<language_core::core_vocabulary::UnsafeAtom>,
     pub(crate) root_bindings: Vec<ProductEntryBinding>,
@@ -168,7 +168,7 @@ pub struct ReturnedBuild {
     pub(crate) native_exports: Vec<ExecutedNativeExport>,
     pub(crate) exclusions: Vec<ExecutedEnumExclusion>,
     pub(crate) declared_product_selections: Vec<Arc<ProductDeclarationRequest>>,
-    pub(crate) output: crate::host::requests::BuildRequestOutput,
+    pub(crate) output: crate::build_execution::host::requests::BuildRequestOutput,
     pub(crate) filesystem: Option<package_compilation::build_execution::BuildFilesystemEffects>,
 }
 
@@ -185,8 +185,8 @@ impl ReturnedBuild {
             &[IssuedBuildRequest],
             &BuildValidationRequest,
         )
-            -> Result<crate::DependencyValidationSubject, crate::CompileFailure>,
-    ) -> Result<(), crate::CompileFailure> {
+            -> Result<crate::build_execution::DependencyValidationSubject, crate::build_execution::CompileFailure>,
+    ) -> Result<(), crate::build_execution::CompileFailure> {
         let prepares_build = self.successor_entry().is_some();
         for request in &self.validation_requests {
             let mut subject = resolve(&self.requests, request)?;
@@ -201,7 +201,7 @@ impl ReturnedBuild {
             }
             // A preparation's immediate consumer is the interpreter for the successor.
             if prepares_build {
-                subject.purpose = build_declarations::DependencyPurpose::Build;
+                subject.purpose = package_compilation::build_declarations::DependencyPurpose::Build;
             }
             if !self.validation_subjects.contains(&subject) {
                 self.validation_subjects.push(subject);
@@ -233,13 +233,13 @@ impl ReturnedBuild {
         BuildSourceResult::executed(self)
     }
 
-    pub fn declaration(&self) -> Option<&build_declarations::BuildDeclaration> {
+    pub fn declaration(&self) -> Option<&package_compilation::build_declarations::BuildDeclaration> {
         self.destination
             .as_ref()
             .and_then(project::Destination::project)
     }
 
-    pub fn successor_entry(&self) -> Option<&build_declarations::BuildEntryPath> {
+    pub fn successor_entry(&self) -> Option<&package_compilation::build_declarations::BuildEntryPath> {
         match self.destination.as_ref()? {
             project::Destination::Successor(path) => Some(path),
             project::Destination::Project(_) => None,
@@ -258,7 +258,7 @@ impl ReturnedBuild {
         &self,
     ) -> Result<
         (
-            &build_declarations::BuildEntryPath,
+            &package_compilation::build_declarations::BuildEntryPath,
             &package_compilation::CapturedLocalSource,
         ),
         String,
@@ -286,12 +286,12 @@ pub struct TerminalBuildHost {
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<ProducedTerminalProgram>,
     accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-    providers: Arc<crate::admission::provider_execution::BuildProviderInstallation>,
+    providers: Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
     original: TerminalStructuralValue,
     requests: Arc<TerminalBuildRequestHost>,
     bindings: Arc<TerminalBuildBindingHost>,
-    filesystem: Arc<crate::host::filesystem::TerminalBuildFilesystemHost>,
+    filesystem: Arc<crate::build_execution::host::filesystem::TerminalBuildFilesystemHost>,
     started: std::sync::atomic::AtomicBool,
     execution_profile: Option<target::TargetProfile>,
     default_source: bool,
@@ -304,11 +304,11 @@ impl TerminalBuildHost {
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         produced: Arc<ProducedTerminalProgram>,
         accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-        providers: Arc<crate::admission::provider_execution::BuildProviderInstallation>,
+        providers: Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
         account: &EvaluationInvocationAccount,
         machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        programs: Arc<crate::host::programs::ProgramInstallation>,
+        programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
         network: package_compilation::build_execution::BuildNetworkInvocation,
         execution_profile: Option<target::TargetProfile>,
         default_source: bool,
@@ -348,7 +348,7 @@ impl TerminalBuildHost {
             parameter.qualifications.clone(),
         );
         original.projected_qualifications = parameter.projected_qualifications.clone();
-        let filesystem = crate::host::filesystem::TerminalBuildFilesystemHost::new(
+        let filesystem = crate::build_execution::host::filesystem::TerminalBuildFilesystemHost::new(
             &produced,
             &original,
             &providers.imports,
@@ -362,7 +362,7 @@ impl TerminalBuildHost {
             produced.build_requests(),
             programs,
             network,
-            crate::host::network::Datagrams::install(
+            crate::build_execution::host::network::Datagrams::install(
                 artifact.module(),
                 providers
                     .network
@@ -412,9 +412,9 @@ impl TerminalBuildHost {
             &str,
         ) -> Result<
             source_compiler::publication::ProducedBuildProvider,
-            crate::CompileFailure,
+            crate::build_execution::CompileFailure,
         >,
-    ) -> Result<TerminalBuildActivation, crate::CompileFailure> {
+    ) -> Result<TerminalBuildActivation, crate::build_execution::CompileFailure> {
         let refuse = |reason: String| {
             let mut error = diagnostics::Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
@@ -478,13 +478,13 @@ impl TerminalBuildHost {
                 .find(|declaration| declaration.id == boundary)
                 .ok_or("Build import has no Terminal declaration")?;
             match binding {
-                crate::admission::provider_execution::BuildHostBinding::Request => {
+                crate::build_execution::admission::provider_execution::BuildHostBinding::Request => {
                     instance.bind_import(boundary, self.requests.adapter(declaration.into()))
                 }
-                crate::admission::provider_execution::BuildHostBinding::Binding => {
+                crate::build_execution::admission::provider_execution::BuildHostBinding::Binding => {
                     instance.bind_import(boundary, self.bindings.adapter(declaration.into()))
                 }
-                crate::admission::provider_execution::BuildHostBinding::Filesystem => {
+                crate::build_execution::admission::provider_execution::BuildHostBinding::Filesystem => {
                     instance.bind_import(boundary, self.filesystem.adapter(declaration.into()))
                 }
             }
@@ -522,14 +522,14 @@ pub struct TerminalBuildActivation {
     instance: TerminalInstance<'static, 'static>,
     host: Arc<TerminalBuildHost>,
     ready_providers: Vec<(
-        crate::host::bindings::BuildProviderRequest,
+        crate::build_execution::host::bindings::BuildProviderRequest,
         source_compiler::publication::ProducedBuildProvider,
     )>,
     work: EvaluationWorkMeter,
     state: ActivationState,
     described_product: Option<(
-        build_declarations::BuildDeclarationKind,
-        build_declarations::ProjectName,
+        package_compilation::build_declarations::BuildDeclarationKind,
+        package_compilation::build_declarations::ProjectName,
     )>,
     requests: Vec<IssuedBuildRequest>,
     demanded_sources: Vec<BuildDependencySelection>,
@@ -541,8 +541,8 @@ pub enum TerminalBuildStep {
     Returned,
     NeedsWork,
     Provide,
-    Prepare(crate::host::requests::BuildDependencyPreparation),
-    Query(Arc<crate::host::bindings::BuildProductQuery>),
+    Prepare(crate::build_execution::host::requests::BuildDependencyPreparation),
+    Query(Arc<crate::build_execution::host::bindings::BuildProductQuery>),
 }
 
 impl TerminalBuildActivation {
@@ -562,8 +562,8 @@ impl TerminalBuildActivation {
 
     pub fn answer_query(
         &mut self,
-        request: &crate::host::bindings::BuildProductQuery,
-        answer: crate::host::bindings::BuildProductDescription,
+        request: &crate::build_execution::host::bindings::BuildProductQuery,
+        answer: crate::build_execution::host::bindings::BuildProductDescription,
         dependencies: &[BuildDependencySelection],
     ) -> Result<(), String> {
         if !matches!(self.state, ActivationState::Running) {
@@ -571,15 +571,15 @@ impl TerminalBuildActivation {
         }
         self.state = ActivationState::Refused;
         for selected in dependencies {
-            if selected.purpose != build_declarations::DependencyPurpose::Product
+            if selected.purpose != package_compilation::build_declarations::DependencyPurpose::Product
                 || self
                     .requests
                     .iter()
                     .filter(|issued| {
                         matches!(
                             issued.request(),
-                            build_declarations::BuildRequest::Dependency {
-                                purpose: build_declarations::DependencyPurpose::Product,
+                            package_compilation::build_declarations::BuildRequest::Dependency {
+                                purpose: package_compilation::build_declarations::DependencyPurpose::Product,
                                 ..
                             }
                         )
@@ -613,7 +613,7 @@ impl TerminalBuildActivation {
     }
 
     /// A paused declaration query reads the product currently stored in this activation's plan.
-    pub fn project_declaration(&self) -> Result<build_declarations::BuildDeclaration, String> {
+    pub fn project_declaration(&self) -> Result<package_compilation::build_declarations::BuildDeclaration, String> {
         let current = project::destination(
             &self.instance,
             &self.host.machine,
@@ -705,10 +705,10 @@ impl TerminalBuildActivation {
         self.host.requests.dependency_prepared()?;
         self.preparations.prepared(
             match selected.purpose {
-                build_declarations::DependencyPurpose::Product => {
+                package_compilation::build_declarations::DependencyPurpose::Product => {
                     source_provenance::DependencyScope::Product
                 }
-                build_declarations::DependencyPurpose::Build => {
+                package_compilation::build_declarations::DependencyPurpose::Build => {
                     source_provenance::DependencyScope::Build
                 }
             },
@@ -862,7 +862,7 @@ impl TerminalBuildActivation {
             return Err("Build completion requires its normal interpreter return".into());
         }
         let (settings, optimization_report) =
-            build_settings::extract(&self.instance, &self.host.machine)?;
+            crate::build_settings::extract(&self.instance, &self.host.machine)?;
         let destination = project::destination(
             &self.instance,
             &self.host.machine,

@@ -3,7 +3,7 @@
 
 use super::{PlannedProduct, locate_failure, refusal};
 use artifacts::compile_timings::CompileTimings;
-use build_execution::{BuildConstants, BuildSubjectValidation, CompileFailure};
+use crate::build_execution::{BuildConstants, BuildSubjectValidation, CompileFailure};
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
 use source_compiler::SourcePreparation;
@@ -123,7 +123,7 @@ impl BuildRecheck {
             .filter(|inputs| build_owner.is_none_or(|owner| owner == inputs.root()));
         let subject = build_owner.or_else(|| inputs.map(|inputs| inputs.root()));
         let authority = inputs
-            .map(|inputs| inputs.declaration_scope(build_declarations::DependencyPurpose::Build))
+            .map(|inputs| inputs.declaration_scope(package_compilation::build_declarations::DependencyPurpose::Build))
             .or_else(|| {
                 package_compilation::source_imports::SuppliedBuildLibrary::declaration_scope(
                     &self.libraries,
@@ -146,7 +146,7 @@ impl BuildRecheck {
                 },
                 timings,
             )?;
-            build_execution::settle_rejoined_build_slice(
+            crate::build_execution::settle_rejoined_build_slice(
                 &self.constants,
                 &self.interpreter_providers,
                 &typed,
@@ -481,251 +481,99 @@ mod tests {
         let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pending.join()));
         assert!(unwound.is_err());
     }
+}
 
-    fn configure_library() {
-        static CONFIGURED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-        CONFIGURED.get_or_init(|| {
-            package_compilation::toolchain_library::configure(
-                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../../source/library"),
-            )
-            .unwrap()
-        });
+#[doc(hidden)]
+pub mod test_support {
+    use super::{BuildRecheck, CheckedBuildRecheck, PlannedProduct};
+    use crate::ReturnedPlanningStage;
+    use crate::build_execution::{BuildSubjectValidation, CompileFailure};
+    use package_compilation::PackageCompilationInputs;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    pub struct RecheckHandle(BuildRecheck);
+    pub struct CheckedHandle(CheckedBuildRecheck);
+
+    impl RecheckHandle {
+        pub fn has_product_scope_files(&self) -> bool {
+            self.0.files.selected_files().any(|file| {
+                file.dependency_scope == source_provenance::DependencyScope::Product
+            })
+        }
+
+        pub fn contains_path(&self, path: &std::path::Path) -> bool {
+            let expected = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            self.0
+                .files
+                .selected_files()
+                .any(|file| file.path == expected)
+        }
+
+        pub fn run(self) -> CheckedHandle {
+            CheckedHandle(self.0.run())
+        }
     }
 
-    fn open_unchecked_project(
-        entry: &std::path::Path,
-        dependency_activation: bool,
-    ) -> super::super::PlannedProduct {
-        use package_compilation::BuildExecutionInputs;
-        use package_manager::operations::begin_local_project_preparation;
-        use package_manager::resolution::source::ExecutedSourceResolution;
-        use target::TargetProfile;
+    impl CheckedHandle {
+        pub fn into_result(self) -> Result<(), CompileFailure> {
+            self.0.result.map(|_| ())
+        }
+    }
 
-        configure_library();
-        let target = TargetProfile::LinuxX64;
-        let project = begin_local_project_preparation(entry, &[target], true).unwrap();
-        let acquired = project.acquire_root().unwrap();
-        let stage = super::super::prepare(
-            super::super::PlanningRequest {
-                root: &acquired.entry_path(),
-                sources: super::super::PlanningSources::Captured(acquired.source_capture()),
-                execution: BuildExecutionInputs {
-                    dependency_activation,
-                    ..Default::default()
-                },
-                artifact_only: false,
-            },
-            Default::default(),
-            Default::default(),
-        )
-        .unwrap();
-        let mut returned = crate::interpret(stage, &mut ()).unwrap();
-        let declared = acquired.declare_build(returned.returned()).unwrap();
-        let subject = declared.identity();
-        let ExecutedSourceResolution::Complete(graph) = declared.resolve().unwrap() else {
-            panic!("fixture declares no dependencies");
-        };
-        let inputs = graph
-            .join_source_result(subject, &mut returned.source_result().unwrap())
-            .unwrap();
-        let (source, evaluated) = returned.complete_activation(Some(&inputs)).unwrap();
+    pub fn complete_unchecked(
+        returned: ReturnedPlanningStage,
+        inputs: &PackageCompilationInputs,
+    ) -> PlannedProduct {
+        let (source, evaluated) = returned.complete_activation(Some(inputs)).unwrap();
         source
-            .open_unchecked(evaluated, Some(&inputs), false)
+            .open_unchecked(evaluated, Some(inputs), false)
             .unwrap()
     }
 
-    #[test]
-    fn entry_only_build_reading_only_toolchain_constants_owes_no_recheck() {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "recheck-entry-only-toolchain-consts",
-            false,
-        )
-        .unwrap();
-        let root = temp.path();
-        std::fs::write(root.join("main.omg"), "public machine ping() {}").unwrap();
-        let entry = root.join("build.omg");
-        std::fs::write(
-            &entry,
-            r#"use {omega}/language/core/float/float_format.omg as formats;
-use {omega}/language/core/math/units.omg;
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Package { name: "dep_pkg" };
-    let _f: |formats|::FloatFormat = |formats|::FloatFormat::BINARY32;
-    let _u: |units|::Unit = |units|::Units::METER;
-    let _t: BuildTarget = linux_x86_64;
-}
-"#,
-        )
-        .unwrap();
-        let product = open_unchecked_project(&entry, true);
-        assert_eq!(
-            product.evaluated.subject_validation,
-            build_execution::BuildSubjectValidation::EntryOnly
-        );
-        assert!(
-            product.evaluated.constants.read.is_empty(),
-            "immutable toolchain literals should not force recheck: {:?}",
-            product.evaluated.constants.read
-        );
-        assert!(super::BuildRecheck::owed_by(&product).is_none());
+    pub fn subject_validation(product: &PlannedProduct) -> BuildSubjectValidation {
+        product.evaluated.subject_validation
     }
 
-    #[test]
-    fn build_scope_recheck_excludes_product_and_rejects_invalid_subject() {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "recheck-build-scope-subject",
-            false,
-        )
-        .unwrap();
-        let root = temp.path();
-        let main = root.join("main.omg");
-        let helper = root.join("helper.omg");
-        let entry = root.join("build.omg");
-        std::fs::write(&main, "public machine main() {}").unwrap();
-        std::fs::write(
-            &helper,
-            "public machine configure(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Application { name: \"scoped_app\" };\n}\n",
-        )
-        .unwrap();
-        std::fs::write(
-            &entry,
-            r#"use helper.omg as helper;
-use main.omg as app;
-machine build(builder: @mutable BuildPlan) {
-    |helper|::configure(builder);
-    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
-}
-"#,
-        )
-        .unwrap();
-
-        let product = open_unchecked_project(&entry, false);
-        assert_eq!(
-            product.evaluated.subject_validation,
-            build_execution::BuildSubjectValidation::NeedsOwnerCheck
-        );
-        assert!(
-            product
-                .source
-                .parsed
-                .files
-                .selected_files()
-                .any(|file| file.dependency_scope == source_provenance::DependencyScope::Product),
-            "Product assembly includes Product sources"
-        );
-        let (recheck, token) =
-            super::BuildRecheck::owed_by(&product).expect("provisional owner owes recheck");
-        assert!(
-            !recheck.files.selected_files().any(|file| {
-                file.dependency_scope == source_provenance::DependencyScope::Product
-            }),
-            "BuildRecheck must exclude all Product-scope sources"
-        );
-        assert!(
-            recheck
-                .files
-                .selected_files()
-                .any(|file| file.path == entry.canonicalize().unwrap_or_else(|_| entry.clone()))
-        );
-        let checked = recheck.run();
-        let settled = product.settle_recheck(Some(token), Some(checked)).unwrap();
-        assert_eq!(
-            settled.evaluated.subject_validation,
-            build_execution::BuildSubjectValidation::Checked
-        );
-
-        // A package Build checks every declaration in its entry file, even if
-        // dependency activation only typed the entry.
-        let mut with_invalid = std::fs::read_to_string(&entry).unwrap();
-        with_invalid.push_str("machine unused_invalid() { let bad: u8 = true; }\n");
-        std::fs::write(&entry, with_invalid).unwrap();
-        let mut invalid_product = open_unchecked_project(&entry, true);
-        invalid_product.evaluated.subject_validation =
-            build_execution::BuildSubjectValidation::NeedsOwnerCheck;
-        let (recheck, _) =
-            super::BuildRecheck::owed_by(&invalid_product).expect("provisional owner owes recheck");
-        let failure = recheck
-            .run()
-            .result
-            .expect_err("Build-scope-only BuildRecheck must reject invalid Build subject");
-        let messages = diagnostics::join_messages(&failure.into_diagnostics());
-        assert!(
-            messages.contains("unused_invalid")
-                && messages.contains("`bool`")
-                && messages.contains("`u8`"),
-            "{messages}"
-        );
+    pub fn set_subject_validation(product: &mut PlannedProduct, state: BuildSubjectValidation) {
+        product.evaluated.subject_validation = state;
     }
 
-    #[test]
-    fn build_scope_recheck_catches_rejoined_constant_mismatch() {
-        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
-            "recheck-constant-mismatch",
-            false,
-        )
-        .unwrap();
-        let root = temp.path();
-        std::fs::write(root.join("main.omg"), "public machine main() {}").unwrap();
-        let entry = root.join("build.omg");
-        std::fs::write(
-            &entry,
-            r#"use main.omg as app;
-const BUILD_LIMIT: u64 = limit();
-const OTHER_VALUE: u64 = 9u64;
-machine limit() -> u64 { 4u64 }
-machine build(builder: @mutable BuildPlan) {
-    let total: u64 = BUILD_LIMIT + OTHER_VALUE;
-    let matches: bool = total == 13u64;
-    transition matches {
-        true -> named(builder),
-        false -> wrong(builder),
+    pub fn constants_read_len(product: &PlannedProduct) -> usize {
+        product.evaluated.constants.read.len()
     }
-    machine named(builder: @mutable BuildPlan) {
-        builder.product = BuildProduct::Application { name: "const_app" };
-        Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+
+    pub fn constants_read_debug(product: &PlannedProduct) -> String {
+        format!("{:?}", product.evaluated.constants.read)
     }
-    machine wrong(builder: @mutable BuildPlan) {
-        builder.product = BuildProduct::Application { name: "other_app" };
+
+    pub fn swap_first_constant_value_with_second(product: &mut PlannedProduct) {
+        let mismatched_value = product.evaluated.constants.read[1].value.clone();
+        product.evaluated.constants.read[0].value = mismatched_value;
     }
-}
-"#,
-        )
-        .unwrap();
 
-        let product = open_unchecked_project(&entry, true);
-        assert_eq!(
-            product.evaluated.subject_validation,
-            build_execution::BuildSubjectValidation::EntryOnly
-        );
-        assert_eq!(product.evaluated.constants.read.len(), 2);
+    pub fn has_product_scope_files(product: &PlannedProduct) -> bool {
+        product
+            .source
+            .parsed
+            .files
+            .selected_files()
+            .any(|file| file.dependency_scope == source_provenance::DependencyScope::Product)
+    }
 
-        let (recheck, _) =
-            super::BuildRecheck::owed_by(&product).expect("user Build constants owe recheck");
-        assert!(
-            !recheck.files.selected_files().any(|file| {
-                file.dependency_scope == source_provenance::DependencyScope::Product
-            }),
-            "BuildRecheck must exclude Product-scope sources"
-        );
-        recheck
-            .run()
-            .result
-            .expect("matching Build constants settle cleanly");
+    pub fn owed_recheck(product: &PlannedProduct) -> Option<(RecheckHandle, Arc<()>)> {
+        BuildRecheck::owed_by(product).map(|(recheck, token)| (RecheckHandle(recheck), token))
+    }
 
-        let mut mismatched = open_unchecked_project(&entry, true);
-        let mismatched_value = mismatched.evaluated.constants.read[1].value.clone();
-        mismatched.evaluated.constants.read[0].value = mismatched_value;
-        let (recheck, _) = super::BuildRecheck::owed_by(&mismatched)
-            .expect("mismatched Build constant owes recheck");
-        let failure = recheck
-            .run()
-            .result
-            .expect_err("Build-scope-only BuildRecheck must catch rejoined constant mismatch");
-        let messages = diagnostics::join_messages(&failure.into_diagnostics());
-        assert!(
-            messages.contains("retyped Build constant demand or value differs"),
-            "{messages}"
-        );
+    pub fn settle_recheck(
+        product: PlannedProduct,
+        token: Arc<()>,
+        checked: CheckedHandle,
+    ) -> Result<PlannedProduct, CompileFailure> {
+        product.settle_recheck(Some(token), Some(checked.0))
+    }
+
+    pub fn canonical_path(path: &std::path::Path) -> PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
     }
 }

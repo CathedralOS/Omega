@@ -14,7 +14,7 @@ carries its own storage lease, and `BuildLog` retains its line leases until
 normal-return settlement charges result custody and publishes the log bytes.
 */
 
-use build_declarations::{BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName};
+use package_compilation::build_declarations::{BuildDependencySource, BuildRequest, DependencyPurpose, ProjectName};
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 mod dependency_options;
 mod input_bindings;
@@ -113,7 +113,7 @@ impl ActivationHandles {
 
 pub struct IssuedBuildRequest {
     request: BuildRequest,
-    backing: crate::DependencyBacking,
+    backing: crate::build_execution::DependencyBacking,
     _storage: Option<EvaluationStorageLease>,
 }
 
@@ -122,7 +122,7 @@ impl IssuedBuildRequest {
         self.backing.frozen.as_ref()
     }
 
-    pub fn dependency_backing(&self) -> &crate::DependencyBacking {
+    pub fn dependency_backing(&self) -> &crate::build_execution::DependencyBacking {
         &self.backing
     }
 
@@ -266,7 +266,7 @@ impl TerminalBuildRequestHost {
     pub(crate) fn workspace_members(
         &self,
         marker: &TerminalStructuralValue,
-    ) -> Result<Vec<build_declarations::WorkspaceMemberPath>, String> {
+    ) -> Result<Vec<package_compilation::build_declarations::WorkspaceMemberPath>, String> {
         self.workspace.paths(marker)
     }
 
@@ -507,13 +507,13 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<bool, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         let refuse = TerminalEffectRejection::new;
         let call = self
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .ok_or_else(|| refuse("Build request has no source-issued protocol call"))?;
         if call.action != Operation::PrepareDependency {
             return Ok(true);
@@ -573,12 +573,12 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         bytes: &mut [terminal_interpreter::TerminalBoundaryByteBuffer],
         storage: &mut [terminal_interpreter::TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         let action = self
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .map(|call| call.action);
         if action == Some(Operation::LaunchProgram) {
             if !bytes.is_empty() {
@@ -632,7 +632,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     "Build program delegation requires its opaque result",
                 ));
             };
-            let paths = crate::host::programs::read_borrowed_byte_views(
+            let paths = crate::build_execution::host::programs::read_borrowed_byte_views(
                 storage,
                 2,
                 256,
@@ -682,7 +682,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         let refuse = TerminalEffectRejection::new;
         let TerminalEffect::BoundaryCall {
             arguments,
@@ -698,7 +698,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .ok_or_else(|| refuse("Build request has no source-issued protocol call"))?;
         if call.action == Operation::SendDatagram {
             let ([], [_], [Some(bytes)], terminal_psi::BoundaryMachineResult::Scalar(result)) = (
@@ -1192,7 +1192,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         };
         requests.push(IssuedBuildRequest {
             request,
-            backing: crate::DependencyBacking {
+            backing: crate::build_execution::DependencyBacking {
                 frozen: forwarded,
                 programs,
                 directories,
@@ -1249,7 +1249,7 @@ mod tests {
     use super::{
         ACTIVATION_HANDLE_TAG, ActivationHandleKind, ActivationHandles, Registration, Registrations,
     };
-    use build_declarations::DependencyPurpose;
+    use package_compilation::build_declarations::DependencyPurpose;
     use semantic_vocabulary::StructuralTypeId;
     use terminal_interpreter::TerminalStructuralValue;
 

@@ -13,7 +13,7 @@ pub(super) struct SettledRegistration {
 }
 
 impl SettledRegistration {
-    pub(super) fn matches(&self, backing: &build_execution::DependencyBacking) -> bool {
+    pub(super) fn matches(&self, backing: &project_build::build_execution::DependencyBacking) -> bool {
         let same_network = match (&self.network, &backing.network) {
             (Some(prior), Some(current)) => Arc::ptr_eq(prior, current),
             (None, None) => true,
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn repeated_access_to_one_live_registration_keeps_its_execution() {
         let network = Arc::new(package_compilation::BuildNetworkInvocation::Granted { peer: None });
-        let issued = build_execution::DependencyBacking {
+        let issued = project_build::build_execution::DependencyBacking {
             network: Some(Arc::clone(&network)),
             ..Default::default()
         };
@@ -94,7 +94,7 @@ mod tests {
             delegated_filesystem: None,
             required_programs: Default::default(),
         };
-        let second = build_execution::DependencyBacking {
+        let second = project_build::build_execution::DependencyBacking {
             network: Some(Arc::new(*network)),
             ..Default::default()
         };

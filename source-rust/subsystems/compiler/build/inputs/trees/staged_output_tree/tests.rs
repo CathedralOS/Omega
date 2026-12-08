@@ -3,7 +3,7 @@
 mod file_selection;
 
 use super::BuildStagedOutputTree;
-use crate::tree_from_entries::{OutputTreeEntry, from_entries};
+use crate::build_output::tree_from_entries::{OutputTreeEntry, from_entries};
 
 fn baseline_tree() -> BuildStagedOutputTree {
     from_entries(&[

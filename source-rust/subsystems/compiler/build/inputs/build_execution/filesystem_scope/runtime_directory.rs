@@ -2,8 +2,8 @@
 //! of the package bytes admitted to the parent Build.
 use super::BuildMachineFilesystemScope;
 use build_model::accounting::EvaluationInvocationAccount;
-use build_output::{CapturedBuildSourceInput, SourceSnapshotEntry, SourceSnapshotError};
-use filesystem_authority::FilesystemObservationProvider;
+use build_consent::build_output::{CapturedBuildSourceInput, SourceSnapshotEntry, SourceSnapshotError};
+use build_consent::filesystem_authority::FilesystemObservationProvider;
 use platform_custody::{bound_directory::BoundDirectory, directory_mappings::DirectoryMappings};
 use std::io::{self, Read, Write};
 use std::sync::Arc;

@@ -6,7 +6,7 @@ use super::{
 use artifacts::compile_timings::CompileTimings;
 use compiler::stage_validators::NativeValidationError;
 use diagnostics::Diagnostic;
-use optimization_requests::OptimizationRollbackReceipt;
+use package_compilation::optimization_requests::OptimizationRollbackReceipt;
 use project_build::{
     PlannedProduct, ProductStage, PublishedDeployment, RegisteredTestPlan, TestExecution,
 };
@@ -150,7 +150,7 @@ impl<'a> PreparedProduct<'a> {
         } else if matches!(request.mode, ProjectBuildMode::Check { .. })
             || matches!(
                 planned.evaluated().configuration.project_declaration,
-                Some(build_declarations::BuildDeclaration::Package(_))
+                Some(package_compilation::build_declarations::BuildDeclaration::Package(_))
             )
         {
             let shared = Rc::new(SharedProductCheck {
