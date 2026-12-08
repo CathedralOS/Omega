@@ -165,7 +165,8 @@ requires i < 4090 terminates? {
         let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, op2_i, base), |lcor|::tok_len(ts, op2_i));
         let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW || pk == |fir|::SIMD_PK_VPSLLDQ || pk == |fir|::SIMD_PK_VPSRLDQ;
         let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
-        let ok_b: bool = pi.ok && ((is_w16 && pi.val < 16) || (is_q64 && pi.val < 64) || (!is_w16 && !is_q64 && pi.val < 32));
+        let is_u8: bool = pk == |fir|::SIMD_PK_VPSHUFD;
+        let ok_b: bool = pi.ok && ((is_w16 && pi.val < 16) || (is_q64 && pi.val < 64) || (is_u8 && pi.val < 256) || (!is_w16 && !is_q64 && !is_u8 && pi.val < 32));
         transition ok_b && emit_packed_and_store(dst_pid, pk, v0, 0, pi.val, pos, ir) {
             true -> after_one_asm(src, prog, mono, prov, ts, op2_i + 1, pos, base, ir),
             _ -> 0
@@ -223,7 +224,8 @@ requires i < 4090 terminates? {
             let cnt: u64 = ir.insts[di].imm;
             let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW || pk == |fir|::SIMD_PK_VPSLLDQ || pk == |fir|::SIMD_PK_VPSRLDQ;
             let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
-            let ok_b: bool = is_c && ((is_w16 && cnt < 16) || (is_q64 && cnt < 64) || (!is_w16 && !is_q64 && cnt < 32));
+            let is_u8: bool = pk == |fir|::SIMD_PK_VPSHUFD;
+            let ok_b: bool = is_c && ((is_w16 && cnt < 16) || (is_q64 && cnt < 64) || (is_u8 && cnt < 256) || (!is_w16 && !is_q64 && !is_u8 && cnt < 32));
             transition ok_b && emit_packed_and_store(dst_pid, pk, v0, 0, cnt, pos, ir) {
                 true -> after_one_asm(src, prog, mono, prov, ts, e1.next_tok, pos, base, ir),
                 _ -> 0

@@ -81,7 +81,10 @@ impl<'t> Program<'t> {
             let index = u8::try_from(*value)
                 .ok()
                 .filter(|&index| {
-                    let max_imm = if matches!(
+                    let max_imm: u16 = if matches!(primitive, PackedIntegerPrimitive::ShuffleU32x4)
+                    {
+                        256
+                    } else if matches!(
                         primitive,
                         PackedIntegerPrimitive::ShiftLeftU64x2
                             | PackedIntegerPrimitive::ShiftRightLogicalU64x2
@@ -98,7 +101,7 @@ impl<'t> Program<'t> {
                     } else {
                         16
                     };
-                    index < max_imm
+                    u16::from(index) < max_imm
                 })
                 .ok_or_else(|| {
                     crate::reject(id, source, "packed operation immediate out of range")
@@ -510,6 +513,11 @@ impl<'t> Program<'t> {
                     },
                 )
             }
+            PackedIntegerPrimitive::ShuffleU32x4 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShuffleU32x4 {
+                    control: shift_count("vpshufd")?,
+                },
+            ),
             PackedIntegerPrimitive::MulHighI16x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MulHighI16x8,
             ),

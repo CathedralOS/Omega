@@ -127,6 +127,17 @@ impl Instruction {
                         tail,
                     )
                 }
+                (1, 1, false, 0x70) if vvvv == 0 => {
+                    let (&control, tail) = after_modrm.split_first()?;
+                    (
+                        Self::Vpshufd {
+                            destination_xmm: reg,
+                            source_xmm: rm,
+                            control,
+                        },
+                        tail,
+                    )
+                }
                 (3, 1, false, 0x44) => {
                     let (&halves, tail) = after_modrm.split_first()?;
                     let high = match halves {

@@ -1779,6 +1779,48 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q0"],
             &[0x6f00_e41f, 0x6e1f_7820],
         ),
+        (
+            Kind::PackedShuffleU32x4 { control: 0x00 },
+            Fam::PackedShuffleU32x4,
+            &["x0", "x1"],
+            &[0x3dc0_0000, 0x4e04_0401, 0x3d80_0021],
+        ),
+        (
+            Kind::PackedShuffleU32x4Reg { control: 0x55 },
+            Fam::PackedShuffleU32x4Reg,
+            &["q1", "q0"],
+            &[0x4e0c_0420],
+        ),
+        (
+            Kind::PackedShuffleU32x4Reg { control: 0xe4 },
+            Fam::PackedShuffleU32x4Reg,
+            &["q1", "q0"],
+            &[0x4ea1_1c20],
+        ),
+        (
+            Kind::PackedShuffleU32x4Reg { control: 0xb1 },
+            Fam::PackedShuffleU32x4Reg,
+            &["q1", "q0"],
+            &[0x4ea0_0820],
+        ),
+        (
+            Kind::PackedShuffleU32x4Reg { control: 0x4e },
+            Fam::PackedShuffleU32x4Reg,
+            &["q1", "q0"],
+            &[0x6e01_4020],
+        ),
+        (
+            Kind::PackedShuffleU32x4Reg { control: 0x1b },
+            Fam::PackedShuffleU32x4Reg,
+            &["q1", "q0"],
+            &[0x4ea0_0820, 0x6e00_4000],
+        ),
+        (
+            Kind::PackedShuffleU32x4Reg { control: 0x72 },
+            Fam::PackedShuffleU32x4Reg,
+            &["q1", "q0"],
+            &[0x6e04_4420, 0x6e0c_0420, 0x6e14_6420, 0x6e1c_2420],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);
@@ -1790,6 +1832,15 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             encoded
         );
     }
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedShuffleU32x4Reg { control: 0x72 },
+            key(Fam::PackedShuffleU32x4Reg),
+            &vs(p, &["q0", "q0"]),
+        )
+        .is_err()
+    );
 }
 
 #[test]

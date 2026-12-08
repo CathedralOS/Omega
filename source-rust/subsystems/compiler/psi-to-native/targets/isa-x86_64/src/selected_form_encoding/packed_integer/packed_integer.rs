@@ -1714,6 +1714,35 @@ fn spec(
                 UNARY_16_16,
             ))
         }
+        Kind::PackedShuffleU32x4 { control } => {
+            let [src, dst] = loop_regs::<2>(
+                physical,
+                alternative,
+                Family::PackedShuffleU32x4,
+                operands,
+                2,
+            )?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: src,
+                    },
+                    Insn::Vpshufd {
+                        destination_xmm: 0,
+                        source_xmm: 0,
+                        control,
+                    },
+                    Insn::StoreUnaligned {
+                        base: dst,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                XMM0,
+                UNARY_16_16,
+            ))
+        }
         Kind::PackedAbsI16x8
         | Kind::PackedAbsI8x16
         | Kind::PackedAbsI32x4
@@ -2705,154 +2734,10 @@ fn spec(
         | Kind::PackedShiftRightLogicalU64x2Reg { .. }
         | Kind::PackedShiftLeftBytesU8x16Reg { .. }
         | Kind::PackedShiftRightBytesU8x16Reg { .. }
+        | Kind::PackedShuffleU32x4Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg => {
-            if let Kind::PackedShiftRightArithmeticI16x8Reg { count }
-            | Kind::PackedShiftLeftI16x8Reg { count }
-            | Kind::PackedShiftRightLogicalI16x8Reg { count }
-            | Kind::PackedShiftLeftBytesU8x16Reg { count }
-            | Kind::PackedShiftRightBytesU8x16Reg { count } = kind
-                && count >= 16
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            if let Kind::PackedShiftLeftU32x4Reg { count }
-            | Kind::PackedShiftRightArithmeticI32x4Reg { count }
-            | Kind::PackedShiftRightLogicalU32x4Reg { count } = kind
-                && count >= 32
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            if let Kind::PackedShiftLeftU64x2Reg { count }
-            | Kind::PackedShiftRightLogicalU64x2Reg { count } = kind
-                && count >= 64
-            {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let family = match kind {
-                Kind::PackedAbsI16x8Reg => Family::PackedAbsI16x8Reg,
-                Kind::PackedAbsI8x16Reg => Family::PackedAbsI8x16Reg,
-                Kind::PackedAbsI32x4Reg => Family::PackedAbsI32x4Reg,
-                Kind::PackedSqrtF32x4Reg => Family::PackedSqrtF32x4Reg,
-                Kind::PackedSqrtF64x2Reg => Family::PackedSqrtF64x2Reg,
-                Kind::PackedConvertI32x4ToF32x4Reg => Family::PackedConvertI32x4ToF32x4Reg,
-                Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
-                    Family::PackedShiftRightArithmeticI16x8Reg
-                }
-                Kind::PackedShiftLeftU32x4Reg { .. } => Family::PackedShiftLeftU32x4Reg,
-                Kind::PackedShiftRightArithmeticI32x4Reg { .. } => {
-                    Family::PackedShiftRightArithmeticI32x4Reg
-                }
-                Kind::PackedShiftRightLogicalU32x4Reg { .. } => {
-                    Family::PackedShiftRightLogicalU32x4Reg
-                }
-                Kind::PackedShiftLeftI16x8Reg { .. } => Family::PackedShiftLeftI16x8Reg,
-                Kind::PackedShiftRightLogicalI16x8Reg { .. } => {
-                    Family::PackedShiftRightLogicalI16x8Reg
-                }
-                Kind::PackedShiftLeftU64x2Reg { .. } => Family::PackedShiftLeftU64x2Reg,
-                Kind::PackedShiftRightLogicalU64x2Reg { .. } => {
-                    Family::PackedShiftRightLogicalU64x2Reg
-                }
-                Kind::PackedShiftLeftBytesU8x16Reg { .. } => Family::PackedShiftLeftBytesU8x16Reg,
-                Kind::PackedShiftRightBytesU8x16Reg { .. } => Family::PackedShiftRightBytesU8x16Reg,
-                Kind::PackedWidenU8x8ToI16x8Reg => Family::PackedWidenU8x8ToI16x8Reg,
-                _ => Family::PackedNarrowI16x8ToU8x8SaturatingReg,
-            };
-            check_alt(physical, alternative, family)?;
-            let &[src_id, dst_id] = operands else {
-                return Err(Error::OperandCountMismatch);
-            };
-            let (s, d) = (
-                resolve_xmm(physical, src_id)?,
-                resolve_xmm(physical, dst_id)?,
-            );
-            let insn = match kind {
-                Kind::PackedAbsI16x8Reg => Insn::Vpabsw {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                Kind::PackedAbsI8x16Reg => Insn::Vpabsb {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                Kind::PackedAbsI32x4Reg => Insn::Vpabsd {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                Kind::PackedSqrtF32x4Reg => Insn::Vsqrtps {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                Kind::PackedSqrtF64x2Reg => Insn::Vsqrtpd {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                Kind::PackedConvertI32x4ToF32x4Reg => Insn::Vcvtdq2ps {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                Kind::PackedShiftRightArithmeticI16x8Reg { count } => Insn::VpsrawImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftLeftU32x4Reg { count } => Insn::VpslldImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftRightArithmeticI32x4Reg { count } => Insn::VpsradImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftRightLogicalU32x4Reg { count } => Insn::VpsrldImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftLeftI16x8Reg { count } => Insn::VpsllwImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftRightLogicalI16x8Reg { count } => Insn::VpsrlwImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftLeftU64x2Reg { count } => Insn::VpsllqImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftRightLogicalU64x2Reg { count } => Insn::VpsrlqImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftLeftBytesU8x16Reg { count } => Insn::VpslldqImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedShiftRightBytesU8x16Reg { count } => Insn::VpsrldqImm {
-                    destination_xmm: d,
-                    source_xmm: s,
-                    count,
-                },
-                Kind::PackedWidenU8x8ToI16x8Reg => Insn::Vpmovzxbw {
-                    destination_xmm: d,
-                    source_xmm: s,
-                },
-                _ => Insn::Vpackuswb {
-                    destination_xmm: d,
-                    left_xmm: s,
-                    right_xmm: s,
-                },
-            };
-            Ok(pure_spec(vec![insn], operands, 1))
+            width_changes::unary_reg_spec(physical, kind, alternative, operands)
         }
         Kind::PackedConvertF32x4ToI32x4SaturatingReg => {
             check_alt(

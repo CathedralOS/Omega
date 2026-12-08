@@ -1995,7 +1995,8 @@ impl TerminalExecution<'_> {
         if let OperationKind::PackedIntegerUnary {
             operation:
                 op @ (PackedIntegerUnaryOperation::ShiftLeftU32x4 { .. }
-                | PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { .. }),
+                | PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { .. }
+                | PackedIntegerUnaryOperation::ShuffleU32x4 { .. }),
             source,
         } = &operation.kind
         {
@@ -2012,6 +2013,9 @@ impl TerminalExecution<'_> {
                 }
                 PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count: c @ 0..=31 } => {
                     std::array::from_fn(|i| u64::from((in_arr[i] as u32) >> c))
+                }
+                PackedIntegerUnaryOperation::ShuffleU32x4 { control } => {
+                    std::array::from_fn(|i| in_arr[usize::from((control >> (i * 2)) & 3)])
                 }
                 PackedIntegerUnaryOperation::ShiftLeftU32x4 { .. }
                 | PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { .. } => {
@@ -2513,6 +2517,7 @@ fn packed_unary_lanes(
         | AbsI32x4
         | ShiftLeftBytesU8x16 { .. }
         | ShiftRightBytesU8x16 { .. }
+        | ShuffleU32x4 { .. }
         | LoadLeU32x4 => return Err(malformed()),
     })
 }

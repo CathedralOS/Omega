@@ -121,6 +121,7 @@ pub const fn packed_primitive_features(
         | P::ShiftRightLogicalU64x2
         | P::ShiftLeftBytesU8x16
         | P::ShiftRightBytesU8x16
+        | P::ShuffleU32x4
         | P::BitAndU32x4
         | P::BitAndNotU32x4
         | P::BitXorU32x4

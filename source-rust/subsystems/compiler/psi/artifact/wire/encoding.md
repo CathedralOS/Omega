@@ -1374,8 +1374,9 @@ followed by a count byte from 0 through 15), logical right shift of `i16x8`
 `u64x2` (26, followed by a count byte from 0 through 63), 16-byte wrapping
 signed absolute value (27), 4-dword wrapping signed absolute value (28),
 logical left byte shift of `u8x16` (29, followed by a count byte from 0
-through 15), or logical right byte shift of `u8x16` (30, followed by a count
-byte from 0 through 15).
+through 15), logical right byte shift of `u8x16` (30, followed by a count
+byte from 0 through 15), or 4-lane 32-bit immediate shuffle of `u32x4` (31,
+followed by an 8-bit control mask byte from 0 through 255).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

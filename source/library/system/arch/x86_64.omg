@@ -1072,3 +1072,35 @@ requires Count < 16u64 {
     asm { vpalignr out, a.bytes, b.bytes, Count }
     M128i { bytes: out }
 }
+
+// Shuffle four 32-bit integer lanes in `a` according to 8-bit `Control` (`Control < 256`;
+// SSE2 `PSHUFD` / AVX `VPSHUFD`).
+public machine mm_shuffle_epi32<const Control: u64>(a: @M128i) -> M128i
+requires Control < 256u64 {
+    let ua: [u32; 4] = m128i_to_u32x4(a);
+    mutable out: [u32; 4];
+    asm { vpshufd out, ua, Control }
+    u32x4_to_m128i(@out)
+}
+
+// Permute four single-precision float lanes in `a` according to 8-bit `Control` (`Control < 256`;
+// AVX `VPERMILPS` / SSE2 `VPSHUFD` on raw 32-bit lane bits).
+public machine mm_permute_ps<const Control: u64>(a: @M128) -> M128
+requires Control < 256u64 {
+    let raw: [u32; 4] = [
+        |flt|::to_bits(a.lanes[0]),
+        |flt|::to_bits(a.lanes[1]),
+        |flt|::to_bits(a.lanes[2]),
+        |flt|::to_bits(a.lanes[3])
+    ];
+    mutable out: [u32; 4];
+    asm { vpshufd out, raw, Control }
+    M128 {
+        lanes: [
+            |flt|::from_bits(out[0]),
+            |flt|::from_bits(out[1]),
+            |flt|::from_bits(out[2]),
+            |flt|::from_bits(out[3])
+        ]
+    }
+}

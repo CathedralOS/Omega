@@ -777,6 +777,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. } => {
             MachineSemanticKind::PackedShiftRightBytesU8x16
         }
+        SelectedInstructionKind::PackedShuffleU32x4 { .. } => {
+            MachineSemanticKind::PackedShuffleU32x4
+        }
         SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. } => {
             MachineSemanticKind::PackedAlignRightBytesU8x16
         }
@@ -1003,6 +1006,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { .. } => {
             MachineSemanticKind::PackedShiftRightBytesU8x16Reg
+        }
+        SelectedInstructionKind::PackedShuffleU32x4Reg { .. } => {
+            MachineSemanticKind::PackedShuffleU32x4Reg
         }
         SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. } => {
             MachineSemanticKind::PackedAlignRightBytesU8x16Reg

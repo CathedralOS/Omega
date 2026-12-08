@@ -142,6 +142,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedShiftRightLogicalU64x2Reg { .. }
         | PackedShiftLeftBytesU8x16Reg { .. }
         | PackedShiftRightBytesU8x16Reg { .. }
+        | PackedShuffleU32x4Reg { .. }
         | PackedBitAndU32x4Reg
         | PackedBitAndNotU32x4Reg
         | PackedBitXorU32x4Reg
@@ -249,6 +250,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedShiftRightLogicalU64x2 { .. }
         | PackedShiftLeftBytesU8x16 { .. }
         | PackedShiftRightBytesU8x16 { .. }
+        | PackedShuffleU32x4 { .. }
         | PackedBitAndU32x4
         | PackedBitAndNotU32x4
         | PackedBitXorU32x4
