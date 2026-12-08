@@ -87,11 +87,19 @@ pub(crate) fn materialize_authored_equations(
     syntax: &mut SyntaxTrees,
     selection: &ConstantSelection,
 ) -> Result<(), Vec<Diagnostic>> {
+    let templates = equation_templates(syntax);
+    if templates.is_empty() {
+        return Ok(());
+    }
     let positions = const_evaluation::collect_selected_type_reference_positions(
         syntax,
         syntax.root_item_handles(),
     );
-    materialize_equation_applications(syntax, selection, positions)
+    let type_roots = equation_applications_with_templates(syntax, selection, positions, &templates);
+    if type_roots.is_empty() {
+        return Ok(());
+    }
+    materialize_type_roots(syntax, selection, &type_roots)
 }
 
 /// Materialize the closed applications among `positions` whose data template
@@ -104,7 +112,30 @@ pub(crate) fn materialize_equation_applications(
     positions: Vec<TypeReferenceHandle>,
 ) -> Result<(), Vec<Diagnostic>> {
     let type_roots = equation_applications(syntax, selection, positions);
+    if type_roots.is_empty() {
+        return Ok(());
+    }
     materialize_type_roots(syntax, selection, &type_roots)
+}
+
+fn equation_templates(syntax: &SyntaxTrees) -> arena::HandleSet<Item> {
+    let mut templates = arena::HandleSet::new();
+    for &handle in syntax.root_item_handles() {
+        let Some(data) = syntax.root_item(handle).as_data() else {
+            continue;
+        };
+        if !data.type_parameters.is_empty()
+            && !equations::classify_type_equations(
+                syntax,
+                syntax.items.type_parameters(data.type_parameters),
+                syntax.items.proof_facts(data.requires_facts),
+            )
+            .is_empty()
+        {
+            templates.insert(handle);
+        }
+    }
+    templates
 }
 
 /// The positions among `positions` that apply a data template with type equations.
@@ -113,26 +144,19 @@ pub(crate) fn equation_applications(
     selection: &ConstantSelection,
     positions: Vec<TypeReferenceHandle>,
 ) -> Vec<TypeReferenceHandle> {
-    let templates = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter(|&handle| {
-            let Some(data) = syntax.root_item(handle).as_data() else {
-                return false;
-            };
-            !data.type_parameters.is_empty()
-                && !equations::classify_type_equations(
-                    syntax,
-                    syntax.items.type_parameters(data.type_parameters),
-                    syntax.items.proof_facts(data.requires_facts),
-                )
-                .is_empty()
-        })
-        .collect::<HashSet<_>>();
+    let templates = equation_templates(syntax);
     if templates.is_empty() {
         return Vec::new();
     }
+    equation_applications_with_templates(syntax, selection, positions, &templates)
+}
+
+fn equation_applications_with_templates(
+    syntax: &SyntaxTrees,
+    selection: &ConstantSelection,
+    positions: Vec<TypeReferenceHandle>,
+    templates: &arena::HandleSet<Item>,
+) -> Vec<TypeReferenceHandle> {
     let declarations = declaration_selection::RootDeclarations::of(syntax);
     positions
         .into_iter()

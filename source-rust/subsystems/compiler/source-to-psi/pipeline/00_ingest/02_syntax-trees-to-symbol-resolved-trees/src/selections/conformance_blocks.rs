@@ -24,30 +24,86 @@ use crate::source_symbols::SymbolLookup;
 use diagnostics::Diagnostic;
 use symbols::{SymbolHandle, SymbolKind};
 
-#[derive(Clone)]
-struct TraitCatalogEntry {
+struct TraitCatalog<'program> {
+    entries: Vec<TraitCatalogEntry<'program>>,
+    by_symbol: arena::HandleKeyMap<SymbolHandle, usize>,
+    requirement_parameters: arena::HandleKeyMap<SymbolHandle, usize>,
+}
+
+impl<'program> TraitCatalog<'program> {
+    fn build(program: &'program SymbolResolvedTrees) -> Self {
+        let mut entries = Vec::with_capacity(program.traits.len());
+        let mut by_symbol =
+            arena::HandleKeyMap::with_capacity_and_hasher(program.traits.len(), Default::default());
+        let mut requirement_parameters = arena::HandleKeyMap::default();
+        for trait_definition in program.traits.iter() {
+            let entry_index = entries.len();
+            by_symbol
+                .entry(trait_definition.symbol)
+                .or_insert(entry_index);
+            let parents = program
+                .trait_requirements(trait_definition.requires)
+                .iter()
+                .map(|parent| parent.symbol)
+                .collect();
+            let signatures = program.trait_machine_signatures(trait_definition.machines);
+            let mut requirements = Vec::with_capacity(signatures.len());
+            for (ordinal, requirement) in signatures.iter().enumerate() {
+                requirement_parameters
+                    .entry(requirement.symbol)
+                    .or_insert(requirement.parameters.len());
+                requirements.push(RequirementCatalogEntry {
+                    ordinal,
+                    declaring_trait: trait_definition.symbol,
+                    declaring_trait_name: &trait_definition.name,
+                    requirement: requirement.symbol,
+                    requirement_name: &requirement.name,
+                    is_default: requirement.is_default,
+                    signature: requirement,
+                });
+            }
+            entries.push(TraitCatalogEntry {
+                symbol: trait_definition.symbol,
+                parents,
+                requirements,
+            });
+        }
+        Self {
+            entries,
+            by_symbol,
+            requirement_parameters,
+        }
+    }
+
+    fn get(&self, symbol: SymbolHandle) -> Option<&TraitCatalogEntry<'program>> {
+        self.by_symbol
+            .get(&symbol)
+            .map(|&index| &self.entries[index])
+    }
+
+    fn parameter_count(&self, requirement: SymbolHandle) -> usize {
+        self.requirement_parameters
+            .get(&requirement)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+struct TraitCatalogEntry<'program> {
     symbol: SymbolHandle,
     parents: Vec<SymbolHandle>,
-    requirements: Vec<RequirementCatalogEntry>,
+    requirements: Vec<RequirementCatalogEntry<'program>>,
 }
 
-#[derive(Clone)]
-struct RequirementCatalogEntry {
+#[derive(Clone, Copy)]
+struct RequirementCatalogEntry<'program> {
     ordinal: usize,
     declaring_trait: SymbolHandle,
-    declaring_trait_name: DiagnosticName,
+    declaring_trait_name: &'program DiagnosticName,
     requirement: SymbolHandle,
-    requirement_name: DiagnosticName,
+    requirement_name: &'program DiagnosticName,
     is_default: bool,
-    signature: StateSignature,
-}
-
-#[derive(Clone)]
-struct MachineCatalogEntry {
-    ordinal: usize,
-    symbol: SymbolHandle,
-    name: DiagnosticName,
-    states: Vec<State>,
+    signature: &'program StateSignature,
 }
 
 /*
@@ -58,8 +114,29 @@ struct MachineCatalogEntry {
 pub(crate) fn normalize_closed_conformance_blocks(
     program: &mut SymbolResolvedTrees,
 ) -> Result<Vec<Option<usize>>, Diagnostic> {
-    let trait_catalog = build_trait_catalog(program);
-    let machine_catalog = build_machine_catalog(program);
+    if program.conformances.is_empty() {
+        return Ok((0..program.machines.len()).map(Some).collect());
+    }
+    let normalized = {
+        let trait_catalog = TraitCatalog::build(program);
+        program
+            .conformances
+            .iter()
+            .map(|conformance| {
+                normalize_one(
+                    program,
+                    conformance
+                        .alias
+                        .as_ref()
+                        .map_or("<unnamed implementation>", DiagnosticName::as_str),
+                    conformance.trait_name.as_str(),
+                    conformance.trait_symbol,
+                    &conformance.rows,
+                    &trait_catalog,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
     let synthesized_default_candidates = program
         .conformances
         .iter()
@@ -70,31 +147,10 @@ pub(crate) fn normalize_closed_conformance_blocks(
                 .filter(|row| row.source == ConformanceRowSource::TraitDefault)
                 .filter_map(|row| {
                     let ordinal = row.provisional_realization_ordinal?;
-                    machine_catalog
-                        .iter()
-                        .find(|machine| machine.ordinal == ordinal)
-                        .map(|machine| machine.symbol)
+                    (ordinal < program.machines.len()).then(|| program.machines[ordinal].symbol)
                 })
         })
         .collect::<Vec<_>>();
-    let normalized = program
-        .conformances
-        .iter()
-        .map(|conformance| {
-            normalize_one(
-                program,
-                conformance
-                    .alias
-                    .as_ref()
-                    .map_or("<unnamed implementation>", DiagnosticName::as_str),
-                conformance.trait_name.as_str(),
-                conformance.trait_symbol,
-                &conformance.rows,
-                &trait_catalog,
-                &machine_catalog,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
 
     let mut normalized = normalized.into_iter();
     program.conformances.for_each_mut(|conformance| {
@@ -102,7 +158,7 @@ pub(crate) fn normalize_closed_conformance_blocks(
             .next()
             .expect("one normalized row map per conformance");
     });
-    let selected_realizations = program
+    let selected_realizations: std::collections::HashSet<_, arena::BuildIndexHasher> = program
         .conformances
         .iter()
         .flat_map(|conformance| {
@@ -112,27 +168,39 @@ pub(crate) fn normalize_closed_conformance_blocks(
                 .map(|row| row.realization_machine)
                 .filter(|symbol| symbol.is_valid())
         })
-        .collect::<Vec<_>>();
-    let discarded_roots: std::collections::HashSet<_> = synthesized_default_candidates
-        .into_iter()
-        .filter(|symbol| !selected_realizations.contains(symbol))
         .collect();
-    let discarded: std::collections::HashSet<_> = program
-        .machines
-        .iter()
-        .filter(|machine| discarded_roots.contains(&machine.lexical_root(&program.machines).symbol))
-        .map(|machine| machine.symbol)
-        .collect();
+    let discarded_roots: std::collections::HashSet<_, arena::BuildIndexHasher> =
+        synthesized_default_candidates
+            .into_iter()
+            .filter(|symbol| !selected_realizations.contains(symbol))
+            .collect();
+    let discarded: std::collections::HashSet<_, arena::BuildIndexHasher> =
+        if discarded_roots.is_empty() {
+            Default::default()
+        } else {
+            program
+                .machines
+                .iter()
+                .filter(|machine| {
+                    discarded_roots.contains(&machine.lexical_root(&program.machines).symbol)
+                })
+                .map(|machine| machine.symbol)
+                .collect()
+        };
     let mut ordinals = Vec::with_capacity(program.machines.len());
-    let mut retained_count = 0;
-    program.machines.retain(|machine| {
-        let retain = !discarded.contains(&machine.symbol);
-        ordinals.push(retain.then_some(retained_count));
-        retained_count += usize::from(retain);
-        retain
-    });
-    for declaration in discarded {
-        program.symbols.clear_declaration_owner(declaration);
+    if discarded.is_empty() {
+        ordinals.extend((0..program.machines.len()).map(Some));
+    } else {
+        let mut retained_count = 0;
+        program.machines.retain(|machine| {
+            let retain = !discarded.contains(&machine.symbol);
+            ordinals.push(retain.then_some(retained_count));
+            retained_count += usize::from(retain);
+            retain
+        });
+        for declaration in discarded {
+            program.symbols.clear_declaration_owner(declaration);
+        }
     }
     for machine in program.machines.iter() {
         if machine.lexical_parent.is_valid() && !program.machines.contains(machine.lexical_parent) {
@@ -181,7 +249,7 @@ impl DefaultBodyScope {
     fn new(
         declaring_trait: SymbolHandle,
         implementation: String,
-        trait_catalog: &[TraitCatalogEntry],
+        trait_catalog: &TraitCatalog<'_>,
         conformance_names: impl IntoIterator<Item = DiagnosticName>,
     ) -> Self {
         let mut surface = Vec::new();
@@ -506,7 +574,7 @@ pub(crate) fn route_conformance_requirement_calls(
             .iter()
             .filter(|machine| work.contains(machine.symbol))
             .map(|machine| machine.lexical_root(&program.machines).symbol)
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<std::collections::HashSet<_, arena::BuildIndexHasher>>()
     });
     if let Some(owners) = &relevant_owners
         && !program.conformances.iter().any(|conformance| {
@@ -517,22 +585,24 @@ pub(crate) fn route_conformance_requirement_calls(
     {
         return Ok(());
     }
-    let trait_catalog = build_trait_catalog(program);
-    let plans = program
-        .conformances
-        .iter()
-        .filter(|conformance| {
-            relevant_owners.as_ref().is_none_or(|owners| {
-                conformance.rows.iter().any(|row| {
-                    row.source.owns_realization() && owners.contains(&row.realization_machine)
+    let plans = {
+        let trait_catalog = TraitCatalog::build(program);
+        program
+            .conformances
+            .iter()
+            .filter(|conformance| {
+                relevant_owners.as_ref().is_none_or(|owners| {
+                    conformance.rows.iter().any(|row| {
+                        row.source.owns_realization() && owners.contains(&row.realization_machine)
+                    })
                 })
             })
-        })
-        .flat_map(|conformance| {
-            conformance_routing_plans(program, conformance, &conformance.rows, &trait_catalog)
-        })
-        .map(|plan| (plan.machine, plan))
-        .collect::<arena::HandleKeyMap<_, _>>();
+            .flat_map(|conformance| {
+                conformance_routing_plans(program, conformance, &conformance.rows, &trait_catalog)
+            })
+            .map(|plan| (plan.machine, plan))
+            .collect::<arena::HandleKeyMap<_, _>>()
+    };
     let bodies = program
         .machines
         .iter()
@@ -629,22 +699,15 @@ fn conformance_routing_plans(
     program: &SymbolResolvedTrees,
     conformance: &Conformance,
     rows: &[ConformanceRow],
-    trait_catalog: &[TraitCatalogEntry],
+    trait_catalog: &TraitCatalog<'_>,
 ) -> Vec<ConformanceRoutingPlan> {
-    let parameter_count = |requirement: SymbolHandle| {
-        trait_catalog
-            .iter()
-            .flat_map(|entry| &entry.requirements)
-            .find(|entry| entry.requirement == requirement)
-            .map_or(0, |entry| entry.signature.parameters.len())
-    };
     let routes = rows
         .iter()
         .filter(|row| row.realization_state.is_valid())
         .map(|row| RequirementRoute {
             requirement: row.requirement,
             realization_state: row.realization_state,
-            parameter_count: parameter_count(row.requirement),
+            parameter_count: trait_catalog.parameter_count(row.requirement),
         })
         .collect::<Vec<_>>();
     rows.iter()
@@ -682,13 +745,12 @@ fn conformance_routing_plans(
 */
 pub(crate) struct ProvisionalBodyCallRouting<'program> {
     program: &'program SymbolResolvedTrees,
-    catalogs: Option<(Vec<TraitCatalogEntry>, Vec<MachineCatalogEntry>)>,
-    owner_namespaces: Vec<(SymbolHandle, SymbolHandle)>,
-    conformances: Vec<PreparedConformanceRouting>,
+    trait_catalog: Option<TraitCatalog<'program>>,
+    owner_namespaces: arena::HandleKeyMap<SymbolHandle, SymbolHandle>,
+    conformances: arena::HandleKeyMap<SymbolHandle, PreparedConformanceRouting>,
 }
 
 struct PreparedConformanceRouting {
-    namespace: SymbolHandle,
     rows: Vec<ConformanceRow>,
     plans: Vec<ConformanceRoutingPlan>,
 }
@@ -697,9 +759,9 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
     pub(crate) fn new(program: &'program SymbolResolvedTrees) -> Self {
         Self {
             program,
-            catalogs: None,
-            owner_namespaces: Vec::new(),
-            conformances: Vec::new(),
+            trait_catalog: None,
+            owner_namespaces: Default::default(),
+            conformances: Default::default(),
         }
     }
 
@@ -711,15 +773,11 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
         let machine = self.program.machine(machine).map_or(machine, |body| {
             body.lexical_root(&self.program.machines).symbol
         });
-        let namespace = if let Some((_, namespace)) = self
-            .owner_namespaces
-            .iter()
-            .find(|(owner, _)| *owner == machine)
-        {
-            *namespace
+        let namespace = if let Some(&namespace) = self.owner_namespaces.get(&machine) {
+            namespace
         } else {
             let namespace = crate::names::owned_conformance_namespace(self.program, machine)?;
-            self.owner_namespaces.push((machine, namespace));
+            self.owner_namespaces.insert(machine, namespace);
             namespace
         };
         if !namespace.is_valid() {
@@ -813,16 +871,11 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
         &mut self,
         namespace: SymbolHandle,
     ) -> Result<&PreparedConformanceRouting, String> {
-        if !self
-            .conformances
-            .iter()
-            .any(|entry| entry.namespace == namespace)
-        {
+        if !self.conformances.contains_key(&namespace) {
             self.prepare_namespace(namespace)?;
         }
         self.conformances
-            .iter()
-            .find(|entry| entry.namespace == namespace)
+            .get(&namespace)
             .ok_or_else(|| "source call has no prepared implementation declaration".into())
     }
 
@@ -839,9 +892,9 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
             return Err("source call has ambiguous owning implementation declarations".into());
         }
         let program = self.program;
-        let (trait_catalog, machine_catalog) = self
-            .catalogs
-            .get_or_insert_with(|| (build_trait_catalog(program), build_machine_catalog(program)));
+        let trait_catalog = self
+            .trait_catalog
+            .get_or_insert_with(|| TraitCatalog::build(program));
         let rows = normalize_one(
             self.program,
             conformance
@@ -852,64 +905,13 @@ impl<'program> ProvisionalBodyCallRouting<'program> {
             conformance.trait_symbol,
             &conformance.rows,
             trait_catalog,
-            machine_catalog,
         )
         .map_err(|diagnostic| diagnostic.message)?;
         let plans = conformance_routing_plans(self.program, conformance, &rows, trait_catalog);
-        self.conformances.push(PreparedConformanceRouting {
-            namespace,
-            rows,
-            plans,
-        });
+        self.conformances
+            .insert(namespace, PreparedConformanceRouting { rows, plans });
         Ok(())
     }
-}
-
-fn build_trait_catalog(program: &SymbolResolvedTrees) -> Vec<TraitCatalogEntry> {
-    program
-        .traits
-        .iter()
-        .map(|trait_definition| TraitCatalogEntry {
-            symbol: trait_definition.symbol,
-            parents: program
-                .trait_requirements(trait_definition.requires)
-                .iter()
-                .map(|parent| parent.symbol)
-                .collect(),
-            requirements: program
-                .trait_machine_signatures(trait_definition.machines)
-                .iter()
-                .enumerate()
-                .map(|(ordinal, requirement)| RequirementCatalogEntry {
-                    ordinal,
-                    declaring_trait: trait_definition.symbol,
-                    declaring_trait_name: trait_definition.name.clone(),
-                    requirement: requirement.symbol,
-                    requirement_name: requirement.name.clone(),
-                    is_default: requirement.is_default,
-                    signature: requirement.clone(),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-fn build_machine_catalog(program: &SymbolResolvedTrees) -> Vec<MachineCatalogEntry> {
-    program
-        .machines
-        .iter()
-        .enumerate()
-        .map(|(ordinal, machine)| MachineCatalogEntry {
-            ordinal,
-            symbol: machine.symbol,
-            name: machine.name.clone(),
-            states: program
-                .machine_state_handles(machine.states)
-                .iter()
-                .map(|handle| program.machine_state(*handle).clone())
-                .collect(),
-        })
-        .collect()
 }
 
 fn normalize_one(
@@ -918,13 +920,9 @@ fn normalize_one(
     trait_name: &str,
     trait_symbol: SymbolHandle,
     authored_rows: &[ConformanceRow],
-    trait_catalog: &[TraitCatalogEntry],
-    machine_catalog: &[MachineCatalogEntry],
+    trait_catalog: &TraitCatalog<'_>,
 ) -> Result<Vec<ConformanceRow>, Diagnostic> {
-    let root = trait_catalog
-    .iter()
-    .find(|entry| entry.symbol == trait_symbol)
-    .ok_or_else(|| {
+    let root = trait_catalog.get(trait_symbol).ok_or_else(|| {
         Diagnostic::error(format!(
             "closed conformance `{subject_name} satisfies {trait_name}` names unknown trait `{trait_name}`"
         ))
@@ -953,12 +951,7 @@ fn normalize_one(
                 .provisional_realization_ordinal
                 .filter(|ordinal| *ordinal < program.machines.len())
                 .map(|ordinal| &program.machines[ordinal])
-                .or_else(|| {
-                    program
-                        .machines
-                        .iter()
-                        .find(|machine| machine.symbol == authored.realization_machine)
-                });
+                .or_else(|| program.machines.by_symbol(authored.realization_machine));
             let qualifiers = member
                 .into_iter()
                 .flat_map(|machine| program.machine_trait_conformances(machine.satisfies))
@@ -971,7 +964,7 @@ fn normalize_one(
                 .filter(|qualifier| {
                     requirements.iter().any(|requirement| {
                         requirement.declaring_trait == *qualifier
-                            && requirement.requirement_name == authored.requirement_name
+                            && *requirement.requirement_name == authored.requirement_name
                     })
                 })
                 .collect::<Vec<_>>();
@@ -991,14 +984,15 @@ fn normalize_one(
             .iter()
             .filter(|instance| {
                 let requirement = *instance;
-                requirement.requirement_name == authored.requirement_name
+                *requirement.requirement_name == authored.requirement_name
                     && inherited_qualifiers.as_ref().map_or_else(
                         || {
                             if authored.source == ConformanceRowSource::Reference {
                                 return requirement.declaring_trait == authored.declaring_trait;
                             }
                             authored.declaring_trait_name.as_str().is_empty()
-                                || requirement.declaring_trait_name == authored.declaring_trait_name
+                                || *requirement.declaring_trait_name
+                                    == authored.declaring_trait_name
                                 || program
                                     .symbols
                                     .display_path(requirement.declaring_trait, "::")
@@ -1013,16 +1007,19 @@ fn normalize_one(
                         .provisional_requirement_ordinal
                         .is_none_or(|ordinal| requirement.ordinal == ordinal)
             })
+            .copied()
             .collect::<Vec<_>>();
-        let realizations = resolve_realizations(program, authored, machine_catalog, None);
+        let realizations = resolve_realizations(program, authored, None);
         let mut matching = Vec::new();
-        for candidate in &candidates {
-            let requirement_shape =
-                result_dispatch_shape(program, candidate.signature.return_type.as_ref());
-            for (machine, state) in
-                resolve_realizations(program, authored, machine_catalog, Some(&requirement_shape))
-            {
-                matching.push((*candidate, machine, state));
+        if !candidates.is_empty() && !(candidates.len() == 1 && realizations.len() == 1) {
+            for &candidate in &candidates {
+                let requirement_shape =
+                    result_dispatch_shape(program, candidate.signature.return_type.as_ref());
+                for (machine, state) in
+                    resolve_realizations(program, authored, Some(&requirement_shape))
+                {
+                    matching.push((candidate, machine, state));
+                }
             }
         }
         // Two overloads can share result domains while accepting different
@@ -1064,7 +1061,7 @@ fn normalize_one(
                     expected,
                     supplied,
                     program.data_type_parameters(requirement.signature.type_parameters),
-                    program.data_type_parameters(program.machines[machine.ordinal].type_parameters),
+                    program.data_type_parameters(machine.type_parameters),
                     authored.requirement_name.source_span(),
                 )? {
                     complete.push((requirement, machine, state));
@@ -1187,25 +1184,25 @@ fn normalize_one(
     Ok(normalized)
 }
 
-fn collect_requirement_closure(
+fn collect_requirement_closure<'program>(
     trait_symbol: SymbolHandle,
-    catalog: &[TraitCatalogEntry],
+    catalog: &TraitCatalog<'program>,
     visited: &mut Vec<SymbolHandle>,
-    output: &mut Vec<RequirementCatalogEntry>,
+    output: &mut Vec<RequirementCatalogEntry<'program>>,
 ) {
     if !trait_symbol.is_valid() || visited.contains(&trait_symbol) {
         return;
     }
     visited.push(trait_symbol);
-    let Some(entry) = catalog.iter().find(|entry| entry.symbol == trait_symbol) else {
+    let Some(entry) = catalog.get(trait_symbol) else {
         return;
     };
-    for requirement in &entry.requirements {
+    for &requirement in &entry.requirements {
         if !output.iter().any(|existing| {
             existing.declaring_trait == requirement.declaring_trait
                 && existing.requirement == requirement.requirement
         }) {
-            output.push(requirement.clone());
+            output.push(requirement);
         }
     }
     for parent in &entry.parents {
@@ -1341,12 +1338,14 @@ fn collect_declared_result_dispatch(
     terms.push(format!("declared:{}", definition.name));
 }
 
-fn resolve_realizations<'catalog>(
-    program: &SymbolResolvedTrees,
+fn resolve_realizations<'program>(
+    program: &'program SymbolResolvedTrees,
     row: &ConformanceRow,
-    catalog: &'catalog [MachineCatalogEntry],
     requirement_shape: Option<&str>,
-) -> Vec<(&'catalog MachineCatalogEntry, &'catalog State)> {
+) -> Vec<(
+    &'program crate::source_resolved::machine::Machine,
+    &'program State,
+)> {
     /*
         A machine realizes the row when it has the row's identity, an entry
         state, and the requirement's result shape. The shape renders strings,
@@ -1355,20 +1354,15 @@ fn resolve_realizations<'catalog>(
         filter is a pure test of one machine, so the candidates and their
         catalog order are the same as testing every machine first.
     */
-    let realize = |machine: &'catalog MachineCatalogEntry| {
+    let realize = |machine: &'program crate::source_resolved::machine::Machine| {
         if row.realization_machine.is_valid() && machine.symbol != row.realization_machine {
             return None;
         }
-        if row
-            .provisional_realization_ordinal
-            .is_some_and(|ordinal| machine.ordinal != ordinal)
-        {
-            return None;
-        }
+        let state_handles = program.machine_state_handles(machine.states);
         let state = if row.realization_state.is_valid() {
-            machine
-                .states
+            state_handles
                 .iter()
+                .map(|handle| program.machine_state(*handle))
                 .find(|state| state.symbol == row.realization_state)
         } else {
             let leaf = machine
@@ -1377,9 +1371,9 @@ fn resolve_realizations<'catalog>(
                 .rsplit_once("::")
                 .map_or(machine.name.as_str(), |(_, leaf)| leaf);
             crate::names::select_machine_entry(leaf, |name| {
-                machine
-                    .states
+                state_handles
                     .iter()
+                    .map(|handle| program.machine_state(*handle))
                     .find(|state| state.name.as_str() == name)
             })
         }?;
@@ -1387,11 +1381,41 @@ fn resolve_realizations<'catalog>(
             .is_none_or(|shape| result_dispatch_shape(program, state.return_type.as_ref()) == shape)
             .then_some((machine, state))
     };
-    if row.realization_machine.is_valid() || row.provisional_realization_ordinal.is_some() {
-        return catalog.iter().filter_map(realize).collect();
+    let realizes_symbol = |symbol: SymbolHandle| -> bool {
+        if let Some(machine) = program.machines.unique_by_symbol(symbol) {
+            return realize(machine).is_some();
+        }
+        if program.machines.by_symbol(symbol).is_none() {
+            return false;
+        }
+        program
+            .machines
+            .iter()
+            .any(|machine| machine.symbol == symbol && realize(machine).is_some())
+    };
+    if let Some(ordinal) = row.provisional_realization_ordinal {
+        return (ordinal < program.machines.len())
+            .then(|| &program.machines[ordinal])
+            .and_then(realize)
+            .into_iter()
+            .collect();
+    }
+    if row.realization_machine.is_valid() {
+        if let Some(machine) = program.machines.unique_by_symbol(row.realization_machine) {
+            return realize(machine).into_iter().collect();
+        }
+        if program
+            .machines
+            .by_symbol(row.realization_machine)
+            .is_none()
+        {
+            return Vec::new();
+        }
+        return program.machines.iter().filter_map(realize).collect();
     }
     let Some(reference) = row.authored_realization_source_span else {
-        return catalog
+        return program
+            .machines
             .iter()
             .filter(|machine| machine.name == row.realization_name)
             .filter_map(realize)
@@ -1403,20 +1427,39 @@ fn resolve_realizations<'catalog>(
             row.realization_name.as_str(),
             &[SymbolKind::Machine],
             reference,
-            |symbol| {
-                catalog
-                    .iter()
-                    .any(|machine| machine.symbol == symbol && realize(machine).is_some())
-            },
+            realizes_symbol,
         );
-    let is_selected = |symbol: SymbolHandle| match selected {
-        SymbolLookup::Unique(selected) => symbol == selected,
-        SymbolLookup::Ambiguous { first, second } => symbol == first || symbol == second,
-        SymbolLookup::NotFound => false,
-    };
-    catalog
-        .iter()
-        .filter(|machine| is_selected(machine.symbol))
-        .filter_map(realize)
-        .collect()
+    match selected {
+        SymbolLookup::Unique(symbol) => {
+            if let Some(machine) = program.machines.unique_by_symbol(symbol) {
+                return realize(machine).into_iter().collect();
+            }
+            program
+                .machines
+                .iter()
+                .filter(|machine| machine.symbol == symbol)
+                .filter_map(realize)
+                .collect()
+        }
+        SymbolLookup::Ambiguous { first, second } => {
+            if let (Some(a), Some(b)) = (
+                program.machines.unique_by_symbol(first),
+                program.machines.unique_by_symbol(second),
+            ) {
+                return program
+                    .machines
+                    .iter()
+                    .filter(|machine| machine.symbol == a.symbol || machine.symbol == b.symbol)
+                    .filter_map(realize)
+                    .collect();
+            }
+            program
+                .machines
+                .iter()
+                .filter(|machine| machine.symbol == first || machine.symbol == second)
+                .filter_map(realize)
+                .collect()
+        }
+        SymbolLookup::NotFound => Vec::new(),
+    }
 }

@@ -546,6 +546,7 @@ fn collect_requirement_instances(
         let required_arguments = if substitution.is_empty() || requirement.arguments.is_empty() {
             requirement.arguments.clone()
         } else {
+            syntax.share_pages();
             let snapshot = syntax.clone();
             let arguments =
                 supplied_arguments(syntax, &snapshot, substitution, ItemHandle::invalid());
@@ -772,6 +773,7 @@ fn instantiate_default_signature(
     if substitution.is_empty() && lifetimes.is_empty() && signature.default_body.is_none() {
         return signature.clone();
     }
+    syntax.share_pages();
     let snapshot = syntax.clone();
     let arguments = supplied_arguments(syntax, &snapshot, substitution, supplying_declaration);
     syntax.copy_state_signature_with_arguments(&snapshot, signature, arguments, lifetimes)

@@ -44,6 +44,31 @@ impl Expansion<'_, '_> {
             if !reference.is_valid() || self.supplied.contains(&reference) {
                 return Ok(());
             }
+            if !self.nested_data {
+                match syntax.type_references.type_reference(reference) {
+                    TypeReferenceNode::Reference { referee, .. } => {
+                        reference = *referee;
+                        continue;
+                    }
+                    TypeReferenceNode::FixedArray { element_type, .. }
+                    | TypeReferenceNode::Slice { element_type } => {
+                        reference = *element_type;
+                        continue;
+                    }
+                    TypeReferenceNode::Named(name) => {
+                        if bound.iter().any(|b| b == name.as_str(syntax)) {
+                            return Ok(());
+                        }
+                        let (declaration, parameters) =
+                            self.selection
+                                .type_reference_head_info(syntax, &self.headers, name);
+                        if declaration.is_none() && parameters.is_none() {
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let node = syntax.type_references.type_reference(reference).clone();
             if let TypeReferenceNode::ConstructorCarrier(path) = node {
                 let carrier = super::static_type_arguments::constructor_carrier(
@@ -386,7 +411,17 @@ pub(super) fn normalize(
     if !nested_data && !needs_normalization(syntax, selection) {
         return Ok(());
     }
-    let templates = syntax.clone();
+    let has_unexpanded_alias = syntax.root_items().any(|item| {
+        matches!(
+            item,
+            Item::TypeAlias(alias) if alias.expansion == alias.authored_expansion
+        )
+    });
+    let templates = has_unexpanded_alias.then(|| {
+        syntax.share_pages();
+        syntax.clone()
+    });
+    let root_handles = syntax.root_item_handles().to_vec();
     let mut expansion = Expansion {
         selection,
         headers: RootHeaders::of(syntax),
@@ -394,12 +429,19 @@ pub(super) fn normalize(
         active: Vec::new(),
         supplied: Vec::new(),
     };
-    for handle in templates.root_item_handles() {
-        let mut item = templates.root_item(*handle).clone();
+    for handle in root_handles {
+        let mut item = templates
+            .as_ref()
+            .unwrap_or(syntax)
+            .root_item(handle)
+            .clone();
         if let Item::TypeAlias(alias) = &mut item {
             if alias.expansion == alias.authored_expansion {
+                let templates = templates
+                    .as_ref()
+                    .expect("unexpanded type alias captured template snapshot");
                 let (working, _) = syntax.instantiate_type_reference_from(
-                    &templates,
+                    templates,
                     alias.authored_expansion,
                     &[],
                     &[],
@@ -407,13 +449,13 @@ pub(super) fn normalize(
                     &[],
                 );
                 alias.expansion = working;
-                syntax.items.replace_item(*handle, item.clone());
+                syntax.items.replace_item(handle, item.clone());
             }
             if let Item::TypeAlias(alias) = &item {
                 mark_header_references(syntax, alias.authored_expansion);
             }
         }
-        if let Err(error) = expansion.item(syntax, *handle, &item, &[]) {
+        if let Err(error) = expansion.item(syntax, handle, &item, &[]) {
             return Err(vec![error]);
         }
         if let Item::TypeAlias(alias) = item {
