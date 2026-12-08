@@ -938,7 +938,7 @@ fn exclude_location_in_zeroed(
             if !z_sub.write_is_noop(rel) {
                 updates.push((z_loc.clone(), z_sub.exclude_write(rel)));
             }
-        } else if values::overlaps(written, z_loc) {
+        } else if written.overlaps(z_loc) {
             updates.push((z_loc.clone(), None));
         }
     }
@@ -970,7 +970,7 @@ fn zeroed_needs_location_retire(
         }
     }
     for (z_loc, z_sub) in zeroed.projected_rows(written.root) {
-        if written.contains(z_loc) || values::overlaps(written, z_loc) {
+        if written.contains(z_loc) || written.overlaps(z_loc) {
             if z_loc.contains(written) && z_loc != written {
                 let rel = &written.path[z_loc.path.len()..];
                 if !z_sub.write_is_noop(rel) {
@@ -1005,7 +1005,7 @@ fn retire_zeroed_location(zeroed: &mut LocationMap<ZeroedSubtree>, written: &Des
             if !z_sub.write_is_noop(rel) {
                 updates.push((z_loc.clone(), z_sub.exclude_write(rel)));
             }
-        } else if values::overlaps(written, z_loc) {
+        } else if written.overlaps(z_loc) {
             updates.push((z_loc.clone(), None));
         }
     }
@@ -1049,7 +1049,7 @@ fn survive_zeroed_entry(
                             None => return Some(None),
                         }
                     }
-                } else if values::overlaps(write, z_loc) {
+                } else if write.overlaps(z_loc) {
                     return Some(None);
                 }
             }
@@ -1232,7 +1232,7 @@ impl DestinationOverlapIndex {
             let (a_source, a_dest) = derivations[a_idx];
             for &b_idx in &group[a_pos + 1..] {
                 let (b_source, b_dest) = derivations[b_idx];
-                if (a_source != b_source || a_dest != b_dest) && values::overlaps(a_dest, b_dest) {
+                if (a_source != b_source || a_dest != b_dest) && a_dest.overlaps(b_dest) {
                     has_overlap[a_idx] = true;
                     has_overlap[b_idx] = true;
                 }
@@ -1275,7 +1275,9 @@ pub(crate) fn transport<'locations>(
     }
     let survival = Survival::new(storage, writes.as_deref());
     let keep_copy =
-        |subject: &DescriptorLocation| survival.keeps(storage, subject, values::overlaps);
+        |subject: &DescriptorLocation| {
+            survival.keeps(storage, subject, DescriptorLocation::overlaps)
+        };
     let mut cases = if base.cases.is_empty() {
         None
     } else {
@@ -1323,7 +1325,7 @@ pub(crate) fn transport<'locations>(
                                 .copies
                                 .members_for_root(write.root)
                                 .iter()
-                                .any(|(subject, _)| values::overlaps(write, subject))
+                                .any(|(subject, _)| write.overlaps(subject))
                         });
                     if facts_drop || zeroed_changes || copies_drop {
                         let mut next = (*base.cases).clone();
@@ -1350,7 +1352,7 @@ pub(crate) fn transport<'locations>(
                             next.copies.retain(|subject| {
                                 disjoint_writes
                                     .iter()
-                                    .all(|write| !values::overlaps(write, subject))
+                                    .all(|write| !write.overlaps(subject))
                             });
                         }
                         Some(next)
@@ -1718,7 +1720,7 @@ pub(crate) fn retire_query(
                         .copies
                         .members_for_root(write.root)
                         .iter()
-                        .any(|(subject, _)| values::overlaps(write, subject))
+                        .any(|(subject, _)| write.overlaps(subject))
                 });
             if !facts_drop && !zeroed_changes && !copies_drop {
                 return;
@@ -1747,7 +1749,7 @@ pub(crate) fn retire_query(
                 cases.copies.retain(|subject| {
                     disjoint_writes
                         .iter()
-                        .all(|write| !values::overlaps(write, subject))
+                        .all(|write| !write.overlaps(subject))
                 });
             }
         }
@@ -1863,7 +1865,7 @@ mod overlap_index_tests {
             .map(|(source, destination)| {
                 derivations.iter().all(|(other_source, other_destination)| {
                     (*other_source == *source && *other_destination == *destination)
-                        || !values::overlaps(other_destination, destination)
+                        || !other_destination.overlaps(destination)
                 })
             })
             .collect()

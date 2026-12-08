@@ -5,12 +5,22 @@ use semantic_vocabulary::{BlockId, CanonicalStructuralPathSegment, PlaceId};
 pub type DescriptorPosition = (BlockId, u32);
 
 #[derive(Clone, Debug, Eq)]
-pub struct DescriptorLocation {
-    pub root: PlaceId,
-    pub path: Vec<DescriptorPathSegment>,
+pub struct DescriptorLocation<Root = PlaceId, Segment = DescriptorPathSegment> {
+    pub root: Root,
+    pub path: Vec<Segment>,
 }
 
-impl PartialEq for DescriptorLocation {
+impl<Root: std::hash::Hash, Segment: std::hash::Hash> std::hash::Hash
+    for DescriptorLocation<Root, Segment>
+{
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.root.hash(state);
+        self.path.hash(state);
+    }
+}
+
+impl<Root: PartialEq, Segment: PartialEq> PartialEq for DescriptorLocation<Root, Segment> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.root == other.root
@@ -18,14 +28,14 @@ impl PartialEq for DescriptorLocation {
     }
 }
 
-impl PartialOrd for DescriptorLocation {
+impl<Root: Ord, Segment: Ord> PartialOrd for DescriptorLocation<Root, Segment> {
     #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for DescriptorLocation {
+impl<Root: Ord, Segment: Ord> Ord for DescriptorLocation<Root, Segment> {
     #[inline]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.root.cmp(&other.root).then_with(|| {
@@ -86,16 +96,22 @@ impl DescriptorLocation {
     }
 
     #[inline]
-    pub fn whole(root: PlaceId) -> Self {
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.root == other.root && may_overlap(&Default::default(), &self.path, &other.path)
+    }
+}
+
+impl<Root, Segment> DescriptorLocation<Root, Segment> {
+    #[inline]
+    pub fn whole(root: Root) -> Self {
         Self {
             root,
             path: Vec::new(),
         }
     }
-    #[inline]
-    pub fn overlaps(&self, other: &Self) -> bool {
-        self.root == other.root && may_overlap(&Default::default(), &self.path, &other.path)
-    }
+}
+
+impl<Root: PartialEq, Segment: PartialEq> DescriptorLocation<Root, Segment> {
     #[inline]
     pub fn contains(&self, other: &Self) -> bool {
         self.root == other.root
@@ -103,6 +119,9 @@ impl DescriptorLocation {
                 || (other.path.len() >= self.path.len()
                     && other.path[..self.path.len()] == self.path[..]))
     }
+}
+
+impl<Root: Clone + PartialEq, Segment: Clone + PartialEq> DescriptorLocation<Root, Segment> {
     #[inline]
     pub fn transported(&self, source: &Self, destination: &Self) -> Option<Self> {
         if !source.contains(self) {
@@ -111,7 +130,7 @@ impl DescriptorLocation {
         let mut path = destination.path.clone();
         path.extend_from_slice(&self.path[source.path.len()..]);
         Some(Self {
-            root: destination.root,
+            root: destination.root.clone(),
             path,
         })
     }

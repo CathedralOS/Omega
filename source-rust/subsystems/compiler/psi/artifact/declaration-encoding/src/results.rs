@@ -5,18 +5,10 @@ use crate::wire::{Reader, Writer};
 use semantic_vocabulary::QualifiedScalarType;
 use terminal_psi::{
     BoundaryMachineResult, BoundaryStructuralResultDeclaration, StructuralMultiplicity,
-    StructuralPathQualification, StructuralPathSegment,
+    StructuralPathQualification,
 };
 
-pub struct QualificationPath;
-impl Field<Vec<StructuralPathSegment>> for QualificationPath {
-    fn write(writer: &mut Writer, value: &Vec<StructuralPathSegment>) -> Result<(), CodecError> {
-        crate::places::encode_qualification_path(writer, value)
-    }
-    fn read(reader: &mut Reader<'_>) -> Result<Vec<StructuralPathSegment>, CodecError> {
-        crate::places::decode_qualification_path(reader)
-    }
-}
+pub type QualificationPath = crate::fields::Path<{ crate::fields::QUALIFICATION_PATH }>;
 
 pub struct QualificationSet;
 impl Field<semantic_vocabulary::ScalarQualificationSetId> for QualificationSet {

@@ -17,7 +17,7 @@ wire_enum! {
 }
 
 wire_record! {
-    ClaimPath: TerminalDynamicClaimPath { argument_index: U32, path: Path }
+    ClaimPath: TerminalDynamicClaimPath { root: U32, path: Path }
     Region: TerminalDynamicReferenceRegion {
         path: Path,
         origin: Origin,

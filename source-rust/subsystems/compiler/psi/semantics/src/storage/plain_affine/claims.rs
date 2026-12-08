@@ -507,7 +507,7 @@ pub fn publish_callable_claims(
                 })?;
                 for path in cache.paths(parameter.structural_type)? {
                     entries.push(terminal_psi::TerminalDynamicClaimPath {
-                        argument_index,
+                        root: argument_index,
                         path: path.clone(),
                     });
                 }

@@ -8,11 +8,7 @@ use terminal_psi::{
     StructuralTypeShape, TerminalMachine, TerminalModule, Terminator,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Place {
-    root: PlaceId,
-    path: Vec<P>,
-}
+type Place = terminal_psi::types::descriptor_locations::DescriptorLocation<PlaceId, P>;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Live {
     site: OperationId,
@@ -37,7 +33,13 @@ struct State {
     loans: Vec<Loan>,
 }
 
-impl Place {
+trait PlaceExt {
+    fn argument(argument: &StructuralArgument) -> Self;
+    fn under(&self, parent: &Self) -> bool;
+    fn relocated(&self, source: &Self, destination: &Self) -> Self;
+}
+
+impl PlaceExt for Place {
     fn argument(argument: &StructuralArgument) -> Self {
         Self {
             root: argument.place,
@@ -45,15 +47,11 @@ impl Place {
         }
     }
     fn under(&self, parent: &Self) -> bool {
-        self.root == parent.root && self.path.starts_with(&parent.path)
+        parent.contains(self)
     }
     fn relocated(&self, source: &Self, destination: &Self) -> Self {
-        let mut path = destination.path.clone();
-        path.extend_from_slice(&self.path[source.path.len()..]);
-        Self {
-            root: destination.root,
-            path,
-        }
+        self.transported(source, destination)
+            .expect("relocated place must lie under source")
     }
 }
 

@@ -91,7 +91,7 @@ pub(crate) fn encode_atomic_access(
         writer.id(obligation);
     }
     writer.id(place);
-    Path::<false>::write(writer, path)?;
+    <Path as Field<_>>::write(writer, path)?;
     Event::write(writer, &event)
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn decode_atomic_access(
     Ok(OperationKind::AtomicAccess {
         resident_obligation: restricted.then(|| reader.id("ObligationId")).transpose()?,
         place: reader.id("PlaceId")?,
-        path: Path::<false>::read(reader)?,
+        path: <Path as Field<_>>::read(reader)?,
         event: Event::read(reader)?,
     })
 }

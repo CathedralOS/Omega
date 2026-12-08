@@ -32,7 +32,7 @@ wire_enum! {
 }
 
 wire_record! {
-    Place: TerminalBorrowPlace { root_identity: Index, segments: List<PlaceSegment> }
+    Place: TerminalBorrowPlace { root: Index, path: List<PlaceSegment> }
     CohortMember: TerminalReborrowSharedCohortMember {
         child_owner_identity: Index,
         child_owner_path: List<OwnerSegment>,

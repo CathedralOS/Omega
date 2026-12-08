@@ -12,7 +12,7 @@ pub fn structural_claim_paths_may_overlap<'types>(
 ) -> Option<bool> {
     crate::canonical_static_projection(declarations.clone(), root, left)?;
     crate::canonical_static_projection(declarations, root, right)?;
-    Some(owned_paths_overlap(left, right))
+    Some(left.starts_with(right) || right.starts_with(left))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,9 +41,9 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
             .ok_or(ResultClaimCatalogError::NonStaticOwnedPath)?;
     }
     if catalogue.iter().enumerate().any(|(index, binding)| {
-        catalogue[index + 1..]
-            .iter()
-            .any(|other| owned_paths_overlap(&binding.path, &other.path))
+        catalogue[index + 1..].iter().any(|other| {
+            binding.path.starts_with(&other.path) || other.path.starts_with(&binding.path)
+        })
     }) {
         return Err(ResultClaimCatalogError::OverlappingPaths);
     }
@@ -66,10 +66,6 @@ pub fn validate_result_claim_catalog<'types, 'returns>(
     )
     .then_some(())
     .ok_or(ResultClaimCatalogError::ReturnPathMismatch)
-}
-
-fn owned_paths_overlap(left: &[StructuralPathSegment], right: &[StructuralPathSegment]) -> bool {
-    left.starts_with(right) || right.starts_with(left)
 }
 
 pub fn result_claim_paths_match_returns<'returns>(
