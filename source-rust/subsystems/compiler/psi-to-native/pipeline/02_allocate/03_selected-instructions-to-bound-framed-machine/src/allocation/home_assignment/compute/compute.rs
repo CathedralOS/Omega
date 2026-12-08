@@ -3,6 +3,7 @@ pub(crate) mod domain;
 pub(crate) mod placement;
 pub(crate) mod prepared_affinities;
 pub(crate) mod prepared_conflicts;
+pub(crate) mod two_address;
 
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use crate::allocation::{RegisterHomeError, RegisterHomePlan};
 use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
-use selected_instructions::FunctionLiveRanges;
+use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
 pub(crate) use placement::compute_function;
 
@@ -128,6 +129,7 @@ impl FunctionHomeReuse {
         index: usize,
         legality: &Arc<FunctionAllocationLegality>,
         ranges: &Arc<FunctionLiveRanges>,
+        selected: Option<&SelectedFunction>,
         physical: &ValidatedPhysicalRegisterModel,
     ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
         if self.register_environment != Some(register_environment) {
@@ -150,25 +152,31 @@ impl FunctionHomeReuse {
             return Err(prior.error.clone());
         }
         let mut local_pressure = Vec::new();
-        let homes =
-            match compute_function(index, legality, ranges, physical, Some(&mut local_pressure)) {
-                Ok(homes) => homes,
-                Err(error) => {
-                    if error.admits_runtime_recovery() {
-                        if self.failures.len() <= index {
-                            self.failures.resize_with(index + 1, || None);
-                        }
-                        self.failures[index] = Some(ReusableFunctionFailure {
-                            legality: Arc::clone(legality),
-                            ranges: Arc::clone(ranges),
-                            error: error.clone(),
-                            pressure: local_pressure.clone(),
-                        });
+        let homes = match compute_function(
+            index,
+            legality,
+            ranges,
+            selected,
+            physical,
+            Some(&mut local_pressure),
+        ) {
+            Ok(homes) => homes,
+            Err(error) => {
+                if error.admits_runtime_recovery() {
+                    if self.failures.len() <= index {
+                        self.failures.resize_with(index + 1, || None);
                     }
-                    self.pressure.extend(local_pressure);
-                    return Err(error);
+                    self.failures[index] = Some(ReusableFunctionFailure {
+                        legality: Arc::clone(legality),
+                        ranges: Arc::clone(ranges),
+                        error: error.clone(),
+                        pressure: local_pressure.clone(),
+                    });
                 }
-            };
+                self.pressure.extend(local_pressure);
+                return Err(error);
+            }
+        };
         if self.functions.len() <= index {
             self.functions.resize_with(index + 1, || None);
         }
@@ -186,6 +194,7 @@ impl FunctionHomeReuse {
     pub(crate) fn probe_all(
         &mut self,
         register_environment: TargetRegisterEnvironmentIdentity,
+        selected_plan: &SelectedInstructionPlan,
         legality_functions: &[Arc<FunctionAllocationLegality>],
         range_functions: &[Arc<FunctionLiveRanges>],
         physical: &ValidatedPhysicalRegisterModel,
@@ -217,7 +226,15 @@ impl FunctionHomeReuse {
             {
                 continue;
             }
-            self.compute(register_environment, index, legality, ranges, physical)?;
+            let selected = selected_plan.functions.get(index);
+            self.compute(
+                register_environment,
+                index,
+                legality,
+                ranges,
+                selected,
+                physical,
+            )?;
         }
         Ok(())
     }
@@ -248,6 +265,7 @@ pub(crate) fn compute_terminal_register_homes(
     if let Some(reuse) = reuse.as_deref_mut() {
         reuse.pressure.clear();
     }
+    let selected_plan = &ranges.plan().selected;
     let functions = legality
         .plan()
         .functions
@@ -258,15 +276,24 @@ pub(crate) fn compute_terminal_register_homes(
             if legality.machine != ranges.machine {
                 return Err(RegisterHomeError::FunctionMismatch { function: index });
             }
+            let selected = selected_plan.functions.get(index);
             match reuse.as_deref_mut() {
                 Some(reuse) => reuse.compute(
                     register_environment,
                     index,
                     legality,
                     ranges,
+                    selected,
                     environment.physical(),
                 ),
-                None => compute_function(index, legality, ranges, environment.physical(), None),
+                None => compute_function(
+                    index,
+                    legality,
+                    ranges,
+                    selected,
+                    environment.physical(),
+                    None,
+                ),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -359,7 +386,7 @@ mod tests {
 
         let mut reuse = FunctionHomeReuse::default();
         let err = reuse
-            .compute(env.identity(), 1, &legality, &ranges, env.physical())
+            .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
             .expect_err("conflicting single-candidate pair must fail placement");
         assert!(matches!(
             err,
@@ -385,7 +412,7 @@ mod tests {
         );
 
         let err_again = reuse
-            .compute(env.identity(), 1, &legality, &ranges, env.physical())
+            .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
             .unwrap_err();
         assert_eq!(err_again, err);
         reuse.insert_cached(

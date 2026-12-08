@@ -7,14 +7,16 @@ use selected_instructions::{ConsecutiveRegisterTuple, LiveRangePoint, VirtualReg
 use super::domain::{AllocationDomain, build_domains};
 use super::prepared_affinities::PreparedAffinities;
 use super::prepared_conflicts::PreparedConflicts;
+use super::two_address::PreparedTwoAddressPreferences;
 use crate::allocation::{FunctionRegisterHomes, RegisterHomeError, VirtualRegisterHome};
 use register_homes::FunctionAllocationLegality;
-use selected_instructions::FunctionLiveRanges;
+use selected_instructions::{FunctionLiveRanges, SelectedFunction};
 
 pub(crate) fn compute_function(
     function: usize,
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
+    selected: Option<&SelectedFunction>,
     physical: &ValidatedPhysicalRegisterModel,
     mut pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
@@ -46,6 +48,11 @@ pub(crate) fn compute_function(
         physical,
         &affinities,
     )?;
+    let two_address = if physical.model().architecture == target::Architecture::X86_64 {
+        PreparedTwoAddressPreferences::new(domains.len(), &domain_of, selected, &conflicts)
+    } else {
+        PreparedTwoAddressPreferences::empty()
+    };
     if conflicts.uses_bitmasks() {
         return compute_function_bitmask(
             function,
@@ -53,6 +60,7 @@ pub(crate) fn compute_function(
             &domains,
             max_reg_id,
             &affinities,
+            &two_address,
             &consecutive,
             &conflicts,
             physical,
@@ -81,6 +89,7 @@ pub(crate) fn compute_function(
             &active,
             &homes,
             &affinities,
+            &two_address,
             &consecutive,
             &conflicts,
             physical,
@@ -165,6 +174,7 @@ fn preferred_view(
     active: &[bool],
     homes: &[Option<RegisterViewId>],
     affinities: &PreparedAffinities,
+    two_address: &PreparedTwoAddressPreferences,
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
@@ -207,7 +217,16 @@ fn preferred_view(
             }
         }
     }
-    let mut leading = None::<(usize, usize, Reverse<usize>, usize, usize, RegisterViewId)>;
+    let mut leading = None::<(
+        usize,
+        usize,
+        Reverse<usize>,
+        i32,
+        u32,
+        usize,
+        usize,
+        RegisterViewId,
+    )>;
     for (pool_idx, &view) in pool.iter().enumerate() {
         let mut guaranteed = 0usize;
         for affinity in domain_affinities {
@@ -223,24 +242,47 @@ fn preferred_view(
             }
         }
         let stolen = stolen_by_pool[pool_idx];
+        let (two_addr_score, two_addr_compat) =
+            two_address.score_view_slice(domain_index, view, viable, active, homes, affinities);
         let (consec_matched, consec_feasible) =
             consecutive.score_view_slice(domain_index, view, viable, homes, domains, physical);
         let rank = (
             guaranteed,
             votes,
             Reverse(stolen),
+            two_addr_score,
+            two_addr_compat,
             consec_matched,
             consec_feasible,
         );
         if leading.is_none_or(
-            |(best_guaranteed, best_votes, best_stolen, best_cm, best_cf, _)| {
-                rank > (best_guaranteed, best_votes, best_stolen, best_cm, best_cf)
+            |(
+                best_guaranteed,
+                best_votes,
+                best_stolen,
+                best_ta_score,
+                best_ta_compat,
+                best_cm,
+                best_cf,
+                _,
+            )| {
+                rank > (
+                    best_guaranteed,
+                    best_votes,
+                    best_stolen,
+                    best_ta_score,
+                    best_ta_compat,
+                    best_cm,
+                    best_cf,
+                )
             },
         ) {
             leading = Some((
                 guaranteed,
                 votes,
                 Reverse(stolen),
+                two_addr_score,
+                two_addr_compat,
                 consec_matched,
                 consec_feasible,
                 view,
@@ -248,7 +290,7 @@ fn preferred_view(
         }
     }
     leading
-        .map(|(_, _, _, _, _, view)| view)
+        .map(|(_, _, _, _, _, _, _, view)| view)
         .or_else(|| pool.first().copied())
 }
 
@@ -500,6 +542,7 @@ fn compute_function_bitmask(
     domains: &[AllocationDomain<'_>],
     max_reg_id: usize,
     affinities: &PreparedAffinities,
+    two_address: &PreparedTwoAddressPreferences,
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
@@ -530,6 +573,7 @@ fn compute_function_bitmask(
             domains,
             max_reg_id,
             affinities,
+            two_address,
             consecutive,
             conflicts,
             physical,
@@ -554,6 +598,7 @@ fn compute_function_bitmask(
             domains,
             max_reg_id,
             affinities,
+            two_address,
             consecutive,
             conflicts,
             physical,
@@ -572,6 +617,7 @@ fn place_packed<K: PackedSelectionKey>(
     domains: &[AllocationDomain<'_>],
     max_reg_id: usize,
     affinities: &PreparedAffinities,
+    two_address: &PreparedTwoAddressPreferences,
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
@@ -612,6 +658,7 @@ fn place_packed<K: PackedSelectionKey>(
             &homes,
             &assigned_partner_mask,
             affinities,
+            two_address,
             consecutive,
             conflicts,
             physical,
@@ -695,6 +742,7 @@ fn preferred_view_mask(
     homes: &[Option<RegisterViewId>],
     assigned_partner_mask: &[u128],
     affinities: &PreparedAffinities,
+    two_address: &PreparedTwoAddressPreferences,
     consecutive: &PreparedConsecutiveTuples,
     conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
@@ -749,7 +797,9 @@ fn preferred_view_mask(
     } else {
         keeping_mask
     };
-    if (affinities.is_empty() && consecutive.is_empty()) || pool_mask.is_power_of_two() {
+    if (affinities.is_empty() && two_address.is_empty() && consecutive.is_empty())
+        || pool_mask.is_power_of_two()
+    {
         return Some(RegisterViewId(pool_mask.trailing_zeros() as u16));
     }
     let domain_affinities = affinities.get_domain_affinities(domain_index);
@@ -808,9 +858,17 @@ fn preferred_view_mask(
         }
     }
     if !conflicts.has_affinity_neighbor(domain_index) {
-        return Some(consecutive.pick_best_from_mask(
+        let narrowed = two_address.narrow_mask(
             domain_index,
             search_mask,
+            viable_masks,
+            active,
+            homes,
+            assigned_partner_mask,
+        );
+        return Some(consecutive.pick_best_from_mask(
+            domain_index,
+            narrowed,
             viable_masks,
             homes,
             domains,
@@ -848,9 +906,17 @@ fn preferred_view_mask(
     }
     let unstolen = search_mask & !stolen_mask;
     if unstolen != 0 {
-        return Some(consecutive.pick_best_from_mask(
+        let narrowed = two_address.narrow_mask(
             domain_index,
             unstolen,
+            viable_masks,
+            active,
+            homes,
+            assigned_partner_mask,
+        );
+        return Some(consecutive.pick_best_from_mask(
+            domain_index,
+            narrowed,
             viable_masks,
             homes,
             domains,
@@ -871,9 +937,17 @@ fn preferred_view_mask(
             best_stolen_mask |= 1u128 << bit;
         }
     }
-    Some(consecutive.pick_best_from_mask(
+    let narrowed = two_address.narrow_mask(
         domain_index,
         best_stolen_mask,
+        viable_masks,
+        active,
+        homes,
+        assigned_partner_mask,
+    );
+    Some(consecutive.pick_best_from_mask(
+        domain_index,
+        narrowed,
         viable_masks,
         homes,
         domains,
@@ -1374,6 +1448,7 @@ mod tests {
             .map(AllocationDomain::materialize_candidates)
             .collect();
 
+        let empty_two_addr = PreparedTwoAddressPreferences::empty();
         assert_ne!(low, high);
         let mask_choice = preferred_view_mask(
             1,
@@ -1383,6 +1458,7 @@ mod tests {
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
@@ -1394,6 +1470,7 @@ mod tests {
             &active,
             &homes,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
@@ -1466,6 +1543,7 @@ mod tests {
             .map(AllocationDomain::materialize_candidates)
             .collect();
 
+        let empty_two_addr = PreparedTwoAddressPreferences::empty();
         let mask_choice = preferred_view_mask(
             1,
             &domains,
@@ -1474,6 +1552,7 @@ mod tests {
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
@@ -1485,6 +1564,7 @@ mod tests {
             &active,
             &homes,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
@@ -1567,6 +1647,7 @@ mod tests {
         let active = [false, false, true, true, false];
         let homes = [Some(high), None, None, None, Some(low)];
         let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0, 1u128 << low.0, 0u128];
+        let empty_two_addr = PreparedTwoAddressPreferences::empty();
         assert!(conflicts.uses_bitmasks());
         let mask_choice = preferred_view_mask(
             1,
@@ -1576,6 +1657,7 @@ mod tests {
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
@@ -1651,6 +1733,7 @@ mod tests {
         let mut homes = [None, None, None, None];
         let assigned_partner_mask = [0u128; 4];
 
+        let empty_two_addr = PreparedTwoAddressPreferences::empty();
         // Placing slot 3 (e.g. loop-invariant alpha) first must prefer vec_views[3]
         // so slots 0..2 can take vec_views[0..3] with zero st4 register moves.
         let slot3 = preferred_view_mask(
@@ -1661,6 +1744,7 @@ mod tests {
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
@@ -1677,10 +1761,504 @@ mod tests {
             &homes,
             &assigned_partner_mask,
             &affinities,
+            &empty_two_addr,
             &consecutive,
             &conflicts,
             env.physical(),
         );
         assert_eq!(slot0, Some(vec_views[0]));
+    }
+
+    fn synthetic_selected_function(
+        instructions: Vec<selected_instructions::SelectedInstruction>,
+    ) -> SelectedFunction {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockOrigin, SelectedFunctionContracts, SelectedInstruction,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator,
+        };
+        let block = SelectedBlockId(0);
+        SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                virtual_registers: vec![],
+                boundary_settlements: vec![],
+            }),
+            entry_block: block,
+            blocks: vec![SelectedBlock {
+                id: block,
+                origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(999),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: register_model::RegisterConstraintKey::instruction(0),
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                },
+            }]
+            .into(),
+        }
+    }
+
+    fn synthetic_inst(
+        id: u32,
+        kind: selected_instructions::SelectedInstructionKind,
+        class: register_model::RegisterClassId,
+        uses: &[u32],
+        def: u32,
+    ) -> selected_instructions::SelectedInstruction {
+        use register_model::RegisterOperandAccess;
+        use selected_instructions::{
+            SelectedInstruction, SelectedInstructionProvenance, SelectedOperand,
+        };
+        let mut operands = Vec::with_capacity(uses.len() + 1);
+        for (idx, &v) in uses.iter().enumerate() {
+            operands.push(SelectedOperand {
+                operand: idx as u16,
+                virtual_register: VirtualRegisterId(v),
+                access: RegisterOperandAccess::Use,
+                class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            });
+        }
+        operands.push(SelectedOperand {
+            operand: uses.len() as u16,
+            virtual_register: VirtualRegisterId(def),
+            access: RegisterOperandAccess::Def,
+            class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        });
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn x86_two_address_scalar_float_prefers_lhs_and_avoids_rhs_through_copy_affinity() {
+        use selected_instructions::{
+            IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation, SelectedInstructionKind,
+        };
+        use semantic_vocabulary::IeeeFloatFormat;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let fp_class = env
+            .constraint(env.selected_keys().scalar_float_binary_reg.unwrap())
+            .unwrap()
+            .operands[0]
+            .class;
+        let fp_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .class(fp_class)
+            .unwrap()
+            .views
+            .iter()
+            .take(4)
+            .copied()
+            .collect();
+        let (xmm0, xmm1) = (fp_views[0], fp_views[1]);
+        let all_mask = fp_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+
+        // v0 = c (lhs of mul), v1 = v (rhs of mul), v2 = t1 = c * v,
+        // v3 = x_old (lhs of add), v4 = t2 = x_old + t1, v5 = call_arg (fixed xmm0).
+        // CopyFloat64(v4 -> v5) binds v4's copy-affinity target to xmm0.
+        let leg: Vec<_> = (0..6)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: fp_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [
+            all_mask,
+            all_mask,
+            all_mask,
+            all_mask,
+            all_mask,
+            1u128 << xmm0.0,
+        ];
+        let domains = setup_domains(&leg, &masks);
+        let domain_of = [0u32, 1, 2, 3, 4, 5];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![
+                VirtualInterference {
+                    lower: VirtualRegisterId(0),
+                    higher: VirtualRegisterId(1),
+                },
+                VirtualInterference {
+                    lower: VirtualRegisterId(2),
+                    higher: VirtualRegisterId(3),
+                },
+            ]
+            .into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: vec![copy(2, 4, 5)],
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let mul_form = IeeeFloatArithmeticForm {
+            format: IeeeFloatFormat::Binary64,
+            operation: IeeeFloatArithmeticOperation::Multiply,
+        };
+        let add_form = IeeeFloatArithmeticForm {
+            format: IeeeFloatFormat::Binary64,
+            operation: IeeeFloatArithmeticOperation::Add,
+        };
+        let selected = synthetic_selected_function(vec![
+            synthetic_inst(
+                0,
+                SelectedInstructionKind::ScalarFloatBinaryReg { form: mul_form },
+                fp_class,
+                &[0, 1],
+                2,
+            ),
+            synthetic_inst(
+                1,
+                SelectedInstructionKind::ScalarFloatBinaryReg { form: add_form },
+                fp_class,
+                &[3, 2],
+                4,
+            ),
+        ]);
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let two_address = PreparedTwoAddressPreferences::new(
+            domains.len(),
+            &domain_of,
+            Some(&selected),
+            &conflicts,
+        );
+        let viable: Vec<Vec<RegisterViewId>> = domains
+            .iter()
+            .map(AllocationDomain::materialize_candidates)
+            .collect();
+
+        // v5 (call_arg) is already assigned xmm0; v4 has CopyAffinity to v5.
+        let mut homes = [None, None, None, None, None, Some(xmm0)];
+        let assigned_partner_mask = [0u128, 0, 0, 0, 1u128 << xmm0.0, 0];
+
+        // Placing v0 (c) first: v2 avoids v4's target xmm0, so v0 steers to xmm1.
+        let active_v0 = [false, true, true, true, true, false];
+        let v0_mask = preferred_view_mask(
+            0,
+            &domains,
+            &masks,
+            &active_v0,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        let v0_slice = preferred_view(
+            0,
+            &domains,
+            &viable,
+            &active_v0,
+            &homes,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(v0_mask, Some(xmm1));
+        assert_eq!(v0_slice, Some(xmm1));
+        homes[0] = v0_mask;
+
+        // Placing v2 (t1): prefers v0 (xmm1) and avoids v4's copy target (xmm0) -> xmm1.
+        let active_v2 = [false, true, false, true, true, false];
+        let v2_mask = preferred_view_mask(
+            2,
+            &domains,
+            &masks,
+            &active_v2,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        let v2_slice = preferred_view(
+            2,
+            &domains,
+            &viable,
+            &active_v2,
+            &homes,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(v2_mask, Some(xmm1));
+        assert_eq!(v2_slice, Some(xmm1));
+        homes[2] = v2_mask;
+
+        // Placing v3 (x_old): prefers v4's copy target (xmm0) -> xmm0 (0 movapds on addsd).
+        let active_v3 = [false, true, false, false, true, false];
+        let v3_mask = preferred_view_mask(
+            3,
+            &domains,
+            &masks,
+            &active_v3,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        let v3_slice = preferred_view(
+            3,
+            &domains,
+            &viable,
+            &active_v3,
+            &homes,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(v3_mask, Some(xmm0));
+        assert_eq!(v3_slice, Some(xmm0));
+    }
+
+    #[test]
+    fn x86_two_address_integer_ops_match_commutative_avoid_sub_rhs_and_skip_interfering() {
+        use selected_instructions::SelectedInstructionKind;
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let gpr_class = env.physical().model().views[0].class;
+        let gpr_views: Vec<RegisterViewId> = env
+            .physical()
+            .model()
+            .class(gpr_class)
+            .unwrap()
+            .views
+            .iter()
+            .take(4)
+            .copied()
+            .collect();
+        let (r0, r1, r2) = (gpr_views[0], gpr_views[1], gpr_views[2]);
+        let all_mask = gpr_views.iter().fold(0u128, |m, v| m | (1u128 << v.0));
+
+        // v0, v1 -> BitwiseOrI64 -> v2 (commutative: v1 assigned r2 => v2 picks r2)
+        // v3, v4 -> WrappingSubtractI64 -> v5 (non-commutative: v4 assigned r0 => v5 avoids r0, picks r1)
+        // v6, v7 -> WrappingSubtractI64 -> v8 (v6 interferes with v8 => prefer(v6, v8) dropped)
+        let leg: Vec<_> = (0..9)
+            .map(|id| VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: gpr_class,
+                spans: Vec::new(),
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            })
+            .collect();
+        let masks = [all_mask; 9];
+        let domains = setup_domains(&leg, &masks);
+        let domain_of = [0u32, 1, 2, 3, 4, 5, 6, 7, 8];
+        let ranges = FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains: Vec::new(),
+            virtual_registers: Vec::new(),
+            architectural_units: Vec::new(),
+            interference: vec![VirtualInterference {
+                lower: VirtualRegisterId(6),
+                higher: VirtualRegisterId(8),
+            }]
+            .into(),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+        };
+        let selected = synthetic_selected_function(vec![
+            synthetic_inst(
+                0,
+                SelectedInstructionKind::BitwiseOrI64,
+                gpr_class,
+                &[0, 1],
+                2,
+            ),
+            synthetic_inst(
+                1,
+                SelectedInstructionKind::WrappingSubtractI64,
+                gpr_class,
+                &[3, 4],
+                5,
+            ),
+            synthetic_inst(
+                2,
+                SelectedInstructionKind::WrappingSubtractI64,
+                gpr_class,
+                &[6, 7],
+                8,
+            ),
+        ]);
+        let affinities =
+            PreparedAffinities::new(domains.len(), &domain_of, &ranges.copy_affinities);
+        let consecutive =
+            PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
+        let conflicts = PreparedConflicts::new(
+            0,
+            &domains,
+            &domain_of,
+            &ranges,
+            env.physical(),
+            &affinities,
+        )
+        .unwrap();
+        let two_address = PreparedTwoAddressPreferences::new(
+            domains.len(),
+            &domain_of,
+            Some(&selected),
+            &conflicts,
+        );
+        let viable: Vec<Vec<RegisterViewId>> = domains
+            .iter()
+            .map(AllocationDomain::materialize_candidates)
+            .collect();
+        let assigned_partner_mask = [0u128; 9];
+
+        // Commutative BitwiseOrI64: v1 = r2 -> v2 picks r2.
+        let homes = [
+            None,
+            Some(r2),
+            None,
+            None,
+            Some(r0),
+            None,
+            Some(r2),
+            None,
+            None,
+        ];
+        let active = [true, false, false, true, false, false, false, true, false];
+        let or_mask = preferred_view_mask(
+            2,
+            &domains,
+            &masks,
+            &active,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        let or_slice = preferred_view(
+            2,
+            &domains,
+            &viable,
+            &active,
+            &homes,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(or_mask, Some(r2));
+        assert_eq!(or_slice, Some(r2));
+
+        // Non-commutative WrappingSubtractI64: v4 (rhs) = r0 -> v5 avoids r0, picks r1.
+        let sub_mask = preferred_view_mask(
+            5,
+            &domains,
+            &masks,
+            &active,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        let sub_slice = preferred_view(
+            5,
+            &domains,
+            &viable,
+            &active,
+            &homes,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(sub_mask, Some(r1));
+        assert_eq!(sub_slice, Some(r1));
+
+        // Interfering lhs (v6 = r2, interferes with v8): prefer edge is filtered out,
+        // so v8 defaults to r0 rather than scoring r2.
+        let mut masks_no_r2 = masks;
+        masks_no_r2[8] = all_mask;
+        let intf_mask = preferred_view_mask(
+            8,
+            &domains,
+            &masks_no_r2,
+            &active,
+            &homes,
+            &assigned_partner_mask,
+            &affinities,
+            &two_address,
+            &consecutive,
+            &conflicts,
+            env.physical(),
+        );
+        assert_eq!(intf_mask, Some(r0));
     }
 }
