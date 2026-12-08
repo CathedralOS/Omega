@@ -402,6 +402,112 @@ public machine combine(a: @First, b: @mutable Second) -> u64 {
         bf_res = subprocess.run([str(gen2_exe)], input=bad_field_pkt, capture_output=True)
         assert bf_res.returncode == 248 and bf_res.stdout == b""
 
+        # Exercise nested machines (with colliding names across outer machines),
+        # mutual tail-call jumps (200k iterations without call-stack growth),
+        # integer-literal transition arms, and ByteRead::Eof via real
+        # wire/codec.omg + input.omg + input_reader.omg units.
+        nested_src = b"""
+machine classify(x: u64) -> u64 {
+    transition x {
+        0 -> step(10),
+        7 -> step(20),
+        _ -> step(3)
+    }
+
+    machine step(v: u64) -> u64 {
+        v + 1
+    }
+}
+
+machine bounce(n: u64, acc: u64) -> u64 terminates? {
+    transition n == 0 {
+        true -> acc,
+        _ -> step(n - 1, acc + 1)
+    }
+
+    machine step(n: u64, acc: u64) -> u64 terminates? {
+        transition { _ -> bounce(n, acc) }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = classify(0) + classify(7) + classify(9);
+    let b: u64 = bounce(200000, 0) - 199990;
+    (a + b) as u8
+}
+"""
+        nested_pkt = encode_packet(
+            packages=[("nested", 0)],
+            edges=[],
+            units=[(0, "main.omg", nested_src)],
+            entry_unit=0,
+            entry_name="main",
+        )
+        n_nat = subprocess.run([str(binary)], input=nested_pkt, capture_output=True)
+        n_gen2 = subprocess.run([str(gen2_exe)], input=nested_pkt, capture_output=True)
+        assert n_nat.returncode == 0 and n_gen2.returncode == 0 and n_nat.stdout == n_gen2.stdout
+        nat_code, nat_out = run_alpha_native(n_gen2.stdout, b"")
+        assert nat_code == 46 and nat_out == b""
+
+        # Negative twin: calling a nested machine from outside its enclosing machine
+        # must fail resolution (exit 248) with zero stdout bytes.
+        bad_scope_pkt = encode_packet(
+            packages=[("nested", 0)],
+            edges=[],
+            units=[(0, "main.omg", nested_src.replace(b"classify(0)", b"step(0)"))],
+            entry_unit=0,
+            entry_name="main",
+        )
+        bs_res = subprocess.run([str(gen2_exe)], input=bad_scope_pkt, capture_output=True)
+        assert bs_res.returncode == 248 and bs_res.stdout == b""
+
+        # Compile and run the real wire/codec.omg + input.omg + input_reader.omg
+        # units together on Alpha, feeding both a valid packet and a truncated one.
+        constr_dir = Path(__file__).resolve().parents[1]
+        wire_codec = (constr_dir.parents[2] / "source/foundation/wire/codec.omg").read_bytes()
+        input_omg = (constr_dir / "input.omg").read_bytes()
+        input_reader_omg = (constr_dir / "input_reader.omg").read_bytes()
+        reader_driver = b"""
+use input.omg as input_packet;
+use input_reader.omg as reader;
+public machine main() -> u8 {
+    mutable packet: |input_packet|::ConstructionInput;
+    blocks? |reader|::read_input(@mutable packet);
+    (packet.package_count + packet.unit_count + packet.buffer_length) as u8
+}
+"""
+        reader_pkt = encode_packet(
+            packages=[("app", 0), ("wire", 0)],
+            edges=[(0, 1, "wire")],
+            units=[
+                (0, "main.omg", reader_driver),
+                (0, "input.omg", input_omg),
+                (0, "input_reader.omg", input_reader_omg),
+                (1, "codec.omg", wire_codec),
+            ],
+            entry_unit=0,
+            entry_name="main",
+        )
+        r_nat = subprocess.run([str(binary)], input=reader_pkt, capture_output=True)
+        r_gen2 = subprocess.run([str(gen2_exe)], input=reader_pkt, capture_output=True)
+        assert r_nat.returncode == 0 and r_gen2.returncode == 0 and r_nat.stdout == r_gen2.stdout
+        sample_in = encode_packet(
+            packages=[("demo", 0)],
+            edges=[],
+            units=[(0, "m.omg", b"public machine main() -> u8 { 0 }")],
+            entry_unit=0,
+            entry_name="main",
+        )
+        # package_count=1, unit_count=1, buffer_length=len("demo"+"m.omg"+"main"+src)=4+5+4+33=46 -> 48
+        expected_sum = (1 + 1 + 4 + 5 + 4 + len(b"public machine main() -> u8 { 0 }")) & 0xFF
+        ref_code, ref_out = alpha_observe(r_gen2.stdout, sample_in)
+        assert (ref_code & 0xFF) == expected_sum and ref_out == b""
+        nat_code, nat_out = run_alpha_native(r_gen2.stdout, sample_in)
+        assert nat_code == expected_sum and nat_out == b""
+        # Trailing byte on stdin must trigger ByteRead::Eof negative arm -> exit 253.
+        bad_code, bad_out = run_alpha_native(r_gen2.stdout, sample_in + b"\x00")
+        assert bad_code == 253 and bad_out == b""
+
     print(
         f"PASS: Gen1 == Gen2 == Gen3 self-rebuild fixed point verified "
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)}) with bit-for-bit repeat identity"
