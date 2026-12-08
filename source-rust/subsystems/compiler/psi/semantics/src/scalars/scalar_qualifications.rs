@@ -195,7 +195,10 @@ impl<'a> ScalarValues<'a> {
     }
 }
 
-fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualificationError> {
+fn validate_transfers(
+    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+) -> Result<(), ScalarQualificationError> {
     let catalog = &module.types.scalar_qualifications;
     validate_field_types(module)?;
     for contract in module
@@ -220,22 +223,17 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
         }
     }
     for primitive in &catalog.primitives {
-        if module
-            .types
-            .structural_types
-            .iter()
-            .find(|ty| ty.id == primitive.structural_type)
-            .is_none_or(|ty| match ty.shape {
-                terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) => {
-                    carrier != primitive.value_type.scalar_type
-                }
-                // A standalone atomic cell is the home of one resident.
-                terminal_psi::StructuralTypeShape::AtomicCell(cell) => {
-                    cell.scalar_type() != primitive.value_type.scalar_type
-                }
-                _ => true,
-            })
-            || primitive.value_type.qualifications.is_empty()
+        let declaration = types.find(primitive.structural_type);
+        if declaration.is_none_or(|ty| match ty.shape {
+            terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) => {
+                carrier != primitive.value_type.scalar_type
+            }
+            // A standalone atomic cell is the home of one resident.
+            terminal_psi::StructuralTypeShape::AtomicCell(cell) => {
+                cell.scalar_type() != primitive.value_type.scalar_type
+            }
+            _ => true,
+        }) || primitive.value_type.qualifications.is_empty()
             || qualification_domains(module, primitive.value_type.qualifications).is_none_or(
                 |domains| {
                     domains.iter().any(|id| {
@@ -247,18 +245,14 @@ fn validate_transfers(module: &TerminalModule) -> Result<(), ScalarQualification
         {
             return malformed("primitive scalar storage lost its complete declared type");
         }
-        let atomic = module
-            .types
-            .structural_types
-            .iter()
-            .find(|ty| ty.id == primitive.structural_type)
+        let atomic = declaration
             .is_some_and(|ty| matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_)));
         if atomic && !atomic_resident_admits_zero(module, primitive.value_type.qualifications)? {
             return malformed("atomic resident domain does not admit the cell's initial zero");
         }
     }
     for machine in &module.machines {
-        validate_machine_transfers(module, machine)
+        validate_machine_transfers(module, types, machine)
             .map_err(|error| error.in_machine(machine.id))?;
     }
     Ok(())
@@ -338,6 +332,7 @@ fn scalar_zero_values(machine: &TerminalMachine) -> Vec<ValueId> {
 /// stores of one lowered machine.
 fn validate_machine_transfers(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
 ) -> Result<(), ScalarQualificationError> {
     use terminal_psi::{OperationKind, TargetMachineCallable};
@@ -555,15 +550,17 @@ fn validate_machine_transfers(
                             "packed integer operation requires an array result",
                         ),
                     )?;
-                    let (leaf, _) = crate::scalar_array_leaf_declaration(
-                        module.types.structural_types.iter(),
-                        result.structural_type,
-                    )
-                    .ok_or(
-                        ScalarQualificationError::MalformedStructuralFoundation(
-                            "packed integer result has no scalar lanes",
-                        ),
-                    )?;
+                    let (leaf, _) =
+                        crate::scalars::scalar_array::scalar_array_leaf_declaration_with(
+                            types,
+                            module.types.structural_types.len(),
+                            result.structural_type,
+                        )
+                        .ok_or(
+                            ScalarQualificationError::MalformedStructuralFoundation(
+                                "packed integer result has no scalar lanes",
+                            ),
+                        )?;
                     if !scalar_array_leaf_domains(module, result, leaf)?.is_empty() {
                         return malformed(
                             "packed integer arithmetic cannot establish scalar membership",
@@ -576,18 +573,19 @@ fn validate_machine_transfers(
                             "scalar array initialization lost its storage declaration",
                         ),
                     )?;
-                    let leaf = if let Some((leaf, count)) = crate::scalar_array_leaf_declaration(
-                        module.types.structural_types.iter(),
-                        result.structural_type,
-                    ) {
+                    let leaf = if let Some((leaf, count)) =
+                        crate::scalars::scalar_array::scalar_array_leaf_declaration_with(
+                            types,
+                            module.types.structural_types.len(),
+                            result.structural_type,
+                        ) {
                         if count != elements.len() as u64 {
                             return malformed("scalar array has a different declared leaf count");
                         }
                         leaf
-                    } else if let Some((leaf, _)) = crate::scalar_array_application_leaf(
-                        module.types.structural_types.iter(),
-                        result.structural_type,
-                    ) {
+                    } else if let Some((leaf, _)) =
+                        crate::scalar_array_application_leaf(types, result.structural_type)
+                    {
                         leaf
                     } else {
                         return malformed("scalar array has no exact primitive leaf declaration");
@@ -639,8 +637,14 @@ fn validate_machine_transfers(
                 } => {
                     if qualification_domains(module, declared.get(*value)?.qualifications)
                         != Some(
-                            storage_qualification_domains(module, machine, *destination, path)?
-                                .as_slice(),
+                            storage_qualification_domains(
+                                module,
+                                types,
+                                machine,
+                                *destination,
+                                path,
+                            )?
+                            .as_slice(),
                         )
                     {
                         return malformed(
@@ -654,8 +658,13 @@ fn validate_machine_transfers(
                     value,
                     ..
                 } => {
-                    let expected =
-                        element_view_qualification_domains(module, machine, destination, path)?;
+                    let expected = element_view_qualification_domains(
+                        module,
+                        types,
+                        machine,
+                        destination,
+                        path,
+                    )?;
                     if qualification_domains(module, declared.get(*value)?.qualifications)
                         != Some(expected.as_slice())
                     {
@@ -668,7 +677,7 @@ fn validate_machine_transfers(
                     place, path, event, ..
                 } => {
                     validate_atomic_resident(
-                        module, machine, &declared, operation, *place, path, event,
+                        module, types, machine, &declared, operation, *place, path, event,
                     )?;
                     continue;
                 }
@@ -793,10 +802,10 @@ fn validate_machine_transfers(
                 ),
                 OperationKind::PrimitiveScalarRead { source, path }
                 | OperationKind::StructuralLeafCopy { source, path } => Some(
-                    storage_qualification_domains(module, machine, *source, path)?,
+                    storage_qualification_domains(module, types, machine, *source, path)?,
                 ),
                 OperationKind::ElementViewRead { source, path, .. } => Some(
-                    element_view_qualification_domains(module, machine, source, path)?,
+                    element_view_qualification_domains(module, types, machine, source, path)?,
                 ),
                 _ => None,
             };
@@ -815,6 +824,7 @@ fn validate_machine_transfers(
 
 fn element_view_qualification_domains(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     view_arg: &terminal_psi::StructuralArgument,
     path: &[terminal_psi::StructuralPathSegment],
@@ -824,14 +834,11 @@ fn element_view_qualification_domains(
             "scalar element view lost its declared root",
         ),
     )?;
-    let view = crate::runtime_structural_path_tip(
-        module.types.structural_types.iter(),
-        root,
-        &view_arg.path,
-    )
-    .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-        "scalar element view lost its declared carrier",
-    ))?;
+    let view = crate::runtime_structural_path_tip(types, root, &view_arg.path).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "scalar element view lost its declared carrier",
+        ),
+    )?;
     let element = match view.shape {
         terminal_psi::StructuralTypeShape::ElementView { element, .. }
         | terminal_psi::StructuralTypeShape::FixedArray { element, .. } => element,
@@ -841,7 +848,7 @@ fn element_view_qualification_domains(
             ));
         }
     };
-    let set = storage_type_qualifications(module, element, path)?;
+    let set = storage_type_qualifications(module, types, element, path)?;
     if !set.is_empty() {
         return Ok(qualification_domains(module, set)
             .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
@@ -862,11 +869,11 @@ fn element_view_qualification_domains(
     if selected.is_empty() {
         return Ok(Vec::new());
     }
-    let tip =
-        crate::runtime_structural_path_tip(module.types.structural_types.iter(), element, path)
-            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-                "scalar element view path has no declared carrier",
-            ))?;
+    let tip = crate::runtime_structural_path_tip(types, element, path).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
+            "scalar element view path has no declared carrier",
+        ),
+    )?;
     let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) = tip.shape else {
         return Err(ScalarQualificationError::MalformedStructuralFoundation(
             "scalar element view path does not select a primitive carrier",
@@ -1427,6 +1434,7 @@ fn declared_place_memberships(
 
 fn storage_qualification_domains(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
@@ -1436,9 +1444,7 @@ fn storage_qualification_domains(
             "scalar storage has no declared root",
         ),
     )?;
-    if let Some(field) =
-        crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
-    {
+    if let Some(field) = crate::runtime_structural_field(types, root, path) {
         return Ok(
             qualification_domains(module, field_qualifications(module, field.id))
                 .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
@@ -1447,10 +1453,11 @@ fn storage_qualification_domains(
                 .to_vec(),
         );
     }
-    let tip = crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
-        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+    let tip = crate::runtime_structural_path_tip(types, root, path).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
             "scalar storage path has no declared carrier",
-        ))?;
+        ),
+    )?;
     let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) = tip.shape else {
         return malformed("scalar storage path does not select a primitive carrier");
     };
@@ -1500,6 +1507,7 @@ fn atomic_resident_admits_zero(
 /// atomic field's qualification row, or a standalone cell's primitive row.
 fn atomic_resident_domains(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
@@ -1509,16 +1517,14 @@ fn atomic_resident_domains(
             "atomic location has no declared root",
         ),
     )?;
-    let set = if let Some(field) =
-        crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
-    {
+    let set = if let Some(field) = crate::runtime_structural_field(types, root, path) {
         field_qualifications(module, field.id)
     } else {
-        let tip =
-            crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
-                .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
-                    "atomic location has no declared cell",
-                ))?;
+        let tip = crate::runtime_structural_path_tip(types, root, path).ok_or(
+            ScalarQualificationError::MalformedStructuralFoundation(
+                "atomic location has no declared cell",
+            ),
+        )?;
         primitive_qualifications(module, tip.id)
     };
     Ok(qualification_domains(module, set)
@@ -1536,8 +1542,10 @@ fn atomic_resident_domains(
 /// that value computed from the observed prior and established into the
 /// resident's domains, which is how its membership is proved for every
 /// prior the cell can hold.
+#[allow(clippy::too_many_arguments)]
 fn validate_atomic_resident(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     declared: &ScalarValues<'_>,
     operation: &terminal_psi::Operation,
@@ -1546,7 +1554,7 @@ fn validate_atomic_resident(
     event: &terminal_psi::AtomicAccessEvent,
 ) -> Result<(), ScalarQualificationError> {
     use terminal_psi::{AtomicAccessEvent, AtomicReadModifyWrite as Update, OperationKind};
-    let resident = atomic_resident_domains(module, machine, place, path)?;
+    let resident = atomic_resident_domains(module, types, machine, place, path)?;
     let domains_of = |value: ValueId| {
         qualification_domains(module, declared.get(value)?.qualifications).ok_or(
             ScalarQualificationError::MalformedStructuralFoundation(
@@ -1641,33 +1649,25 @@ fn validate_atomic_resident(
 
 fn storage_type_qualifications(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     root: semantic_vocabulary::StructuralTypeId,
     path: &[terminal_psi::StructuralPathSegment],
 ) -> Result<ScalarQualificationSetId, ScalarQualificationError> {
-    if let Some(field) =
-        crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
-    {
+    if let Some(field) = crate::runtime_structural_field(types, root, path) {
         return Ok(field_qualifications(module, field.id));
     }
-    let tip = crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
-        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+    let tip = crate::runtime_structural_path_tip(types, root, path).ok_or(
+        ScalarQualificationError::MalformedStructuralFoundation(
             "scalar storage path has no declared carrier",
-        ))?;
+        ),
+    )?;
     if !matches!(
         tip.shape,
         terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
     ) {
         return malformed("scalar storage path does not select a primitive carrier");
     }
-    Ok(module
-        .types
-        .scalar_qualifications
-        .primitives
-        .iter()
-        .find(|row| row.structural_type == tip.id)
-        .map_or(ScalarQualificationSetId::ZERO, |row| {
-            row.value_type.qualifications
-        }))
+    Ok(primitive_qualifications(module, tip.id))
 }
 
 pub fn qualification_domains(
@@ -1820,7 +1820,9 @@ fn validate_bodies_into(
     if sets.windows(2).any(|pair| pair[0] == pair[1]) {
         return malformed("scalar qualification catalog repeats an equivalent set");
     }
-    validate_transfers(module)?;
+    let types =
+        crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+    validate_transfers(module, &types)?;
     for domain in &catalog.domains {
         if !domain.required_memberships_are_well_formed(&catalog.domains) {
             return malformed("scalar domain has ambiguous, cyclic or wrong-carrier prerequisites");

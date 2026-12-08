@@ -306,6 +306,7 @@ pub(super) fn validate_change(
 
 pub(super) fn byte_change_judgment(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     places: &Declared<'_>,
     change: &StructuralQualificationChange,
     source: &StructuralArgument,
@@ -349,15 +350,14 @@ pub(super) fn byte_change_judgment(
             DisplayedSubject::Referent => &[StructuralPathSegment::Referent][..],
             DisplayedSubject::AllElements => &[StructuralPathSegment::AllElements][..],
         };
-        let carrier =
-            crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
-                .ok_or(StructuralQualificationError {
-                    violation: None,
-                    machine,
-                    detail: "a byte qualification change has no declared displayed carrier",
-                })?
-                .id;
-        if !crate::byte_predicate_carrier(module.types.structural_types.iter(), carrier) {
+        let carrier = crate::runtime_structural_path_tip(types, root, path)
+            .ok_or(StructuralQualificationError {
+                violation: None,
+                machine,
+                detail: "a byte qualification change has no declared displayed carrier",
+            })?
+            .id;
+        if !crate::byte_predicate_carrier(types, carrier) {
             return malformed(
                 machine,
                 "a byte qualification change has a non-byte carrier",
@@ -430,6 +430,7 @@ pub(super) fn validate_machine(
                     })
     };
     let places = Declared::new(machine)?;
+    let types = rows.type_index();
     let id = Some(machine.id);
     validate_declared(module, &places)?;
     let changes: Vec<_> = module
@@ -497,6 +498,7 @@ pub(super) fn validate_machine(
                         )?;
                         if let Some(established) = byte_change_judgment(
                             module,
+                            types,
                             &places,
                             changes[index],
                             argument,
@@ -511,6 +513,7 @@ pub(super) fn validate_machine(
                     None => {
                         let actual = argument_memberships(
                             module,
+                            types,
                             &places,
                             argument,
                             parameter.structural_type,
@@ -557,7 +560,7 @@ pub(super) fn validate_machine(
             }
         }
         if let Some((_, inputs)) = block.terminator.declared_invocation() {
-            validate_arguments(module, &places, inputs, None)?;
+            validate_arguments(module, types, &places, inputs, None)?;
         }
         for operation in &block.operations {
             let result = operation.result.structural();
@@ -575,7 +578,7 @@ pub(super) fn validate_machine(
                 Memberships::of(&result.qualifications, &result.projected_qualifications)
             });
             if let Some(inputs) = operation.declared_invocation() {
-                validate_arguments(module, &places, inputs, produced.as_ref())?;
+                validate_arguments(module, types, &places, inputs, produced.as_ref())?;
                 continue;
             }
             if let Some(call) = operation.kind.callable_invocation()
@@ -599,6 +602,7 @@ pub(super) fn validate_machine(
                 });
                 validate_call_memberships(
                     module,
+                    types,
                     &places,
                     call.structural_arguments,
                     &contract.structural_parameters,
@@ -617,7 +621,9 @@ pub(super) fn validate_machine(
                 } = &operation.kind
                 {
                     let target = match field {
-                        Some(field) => selected_field(module, machine, *destination, path, *field)?,
+                        Some(field) => {
+                            selected_field(module, types, machine, *destination, path, *field)?
+                        }
                         None => path.clone(),
                     };
                     require_exact(
@@ -636,7 +642,7 @@ pub(super) fn validate_machine(
                     path,
                     field: Some(field),
                 } => {
-                    let selected = selected_field(module, machine, *source, path, *field)?;
+                    let selected = selected_field(module, types, machine, *source, path, *field)?;
                     if !field_keeps_domains(
                         operation,
                         Some(*field),
@@ -786,13 +792,10 @@ pub(super) fn validate_machine(
                         && let Some(StructuralTypeShape::ElementView { element, .. }) = result_type
                             .and_then(|id| module.structural_type(id))
                             .map(|row| &row.shape)
-                        && let Some(collection) = crate::runtime_structural_path_tip(
-                            module.types.structural_types.iter(),
-                            *root,
-                            &source.path,
-                        )
-                        && crate::collection_backing(
-                            module.types.structural_types.iter(),
+                        && let Some(collection) =
+                            crate::runtime_structural_path_tip(types, *root, &source.path)
+                        && crate::storage::collection_backing::collection_backing_indexed(
+                            types,
                             collection.id,
                             *element,
                         )
@@ -841,7 +844,7 @@ pub(super) fn validate_machine(
                         .map(|row| &row.shape)
                     {
                         Some(StructuralTypeShape::Reference { referent, .. }) => {
-                            argument_memberships(module, &places, source, *referent)?
+                            argument_memberships(module, types, &places, source, *referent)?
                         }
                         _ => places.argument(source),
                     };
@@ -1138,6 +1141,7 @@ fn validate_provisional_uses(
 /// The path to `field` of the value at `path` beneath `root`.
 pub(super) fn selected_field(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
     root: PlaceId,
     path: &[StructuralPathSegment],
@@ -1147,9 +1151,7 @@ pub(super) fn selected_field(
     let Some(root_type) = machine.structural_place_type(root) else {
         return malformed(id, "a structural field access has no declared root");
     };
-    let Some(owner) =
-        crate::qualification_path_carrier(module.types.structural_types.iter(), root_type, path)
-    else {
+    let Some(owner) = crate::qualification_path_carrier(types, root_type, path) else {
         return malformed(id, "a structural field access has no declared owner");
     };
     let Some(segments) = field_segments(module, owner, None, field) else {
@@ -1162,6 +1164,7 @@ pub(super) fn selected_field(
 
 pub(super) fn validate_arguments(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     places: &Declared<'_>,
     inputs: terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
     produced: Option<&Memberships>,
@@ -1198,6 +1201,7 @@ pub(super) fn validate_arguments(
     };
     validate_call_memberships(
         module,
+        types,
         places,
         inputs.structural_arguments,
         formals,
@@ -1213,26 +1217,25 @@ pub(super) fn validate_arguments(
 /// `PrimitiveScalar` carrier.
 fn argument_memberships(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     places: &Declared<'_>,
     argument: &terminal_psi::StructuralArgument,
     carrier: StructuralTypeId,
 ) -> Judged<Memberships> {
     let mut delivered = places.argument(argument);
     if matches!(
-        module.structural_type(carrier).map(|row| &row.shape),
+        types.find(carrier).map(|row| &row.shape),
         Some(StructuralTypeShape::PrimitiveScalar(_))
     ) && let Some((_, root, _)) = places.row(argument.place)
-        && let Some(field) = crate::runtime_structural_field(
-            module.types.structural_types.iter(),
-            *root,
-            &argument.path,
-        )
-        && let Some(field_qual) = module
-            .types
-            .scalar_qualifications
-            .fields
-            .iter()
-            .find(|row| row.field == field.id)
+        && let Some(field) = crate::runtime_structural_field(types, *root, &argument.path)
+        && let Some(field_qual) = {
+            let fields = &module.types.scalar_qualifications.fields;
+            fields
+                .binary_search_by_key(&field.id, |row| row.field)
+                .ok()
+                .map(|index| &fields[index])
+                .or_else(|| fields.iter().find(|row| row.field == field.id))
+        }
         && !field_qual.value_type.qualifications.is_empty()
     {
         let value_decl = terminal_psi::ValueDeclaration {
@@ -1260,6 +1263,7 @@ fn argument_memberships(
 
 pub(super) fn validate_call_memberships(
     module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     places: &Declared<'_>,
     arguments: &[terminal_psi::StructuralArgument],
     formals: &[terminal_psi::StructuralParameterDeclaration],
@@ -1271,7 +1275,7 @@ pub(super) fn validate_call_memberships(
         return malformed(id, "a structural call has a different formal roster");
     }
     for (argument, formal) in arguments.iter().zip(formals) {
-        let actual = argument_memberships(module, places, argument, formal.structural_type)?;
+        let actual = argument_memberships(module, types, places, argument, formal.structural_type)?;
         require_exact(
             places,
             &actual,

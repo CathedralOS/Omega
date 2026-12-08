@@ -182,16 +182,16 @@ pub fn byte_qualification_predicates_in<'domain>(
 }
 
 pub fn byte_predicate_carrier<'types>(
-    types: impl Iterator<Item = &'types terminal_psi::StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     carrier: StructuralTypeId,
 ) -> bool {
-    let Some(declaration) = crate::structural_declaration(types.clone(), carrier) else {
+    let Some(declaration) = types.unique(carrier) else {
         return false;
     };
     match declaration.shape {
         StructuralTypeShape::ByteSequence(_) => true,
         StructuralTypeShape::FixedArray { element, .. } => {
-            crate::structural_declaration(types.clone(), element).is_some_and(|row| {
+            types.unique(element).is_some_and(|row| {
                 matches!(row.shape, StructuralTypeShape::PrimitiveScalar(
                     semantic_vocabulary::ScalarType::Integer(integer)
                 ) if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned && integer.bits() == Some(8) && !integer.is_address())

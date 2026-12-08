@@ -33,6 +33,9 @@ pub(crate) struct DescriptorRowSource<'a, 'm> {
     /// The bundle built on the first closure when no caller supplied one,
     /// or why the module has none.
     built: OnceLock<Result<ModuleAnalyses<'m>, DescriptorGraphError>>,
+    /// Standalone structural-type index when `ModuleAnalyses` is unavailable
+    /// (for example on a malformed module with duplicate machine IDs).
+    fallback_types: OnceLock<crate::descriptor_lifetimes::StructuralTypeIndex<'m>>,
 }
 
 impl<'a, 'm> DescriptorRowSource<'a, 'm> {
@@ -42,6 +45,7 @@ impl<'a, 'm> DescriptorRowSource<'a, 'm> {
             module: analyses.module(),
             given: Some(analyses),
             built: OnceLock::new(),
+            fallback_types: OnceLock::new(),
         }
     }
 
@@ -51,11 +55,26 @@ impl<'a, 'm> DescriptorRowSource<'a, 'm> {
             module,
             given: None,
             built: OnceLock::new(),
+            fallback_types: OnceLock::new(),
         }
     }
 
     pub(crate) fn module(&self) -> &'m TerminalModule {
         self.module
+    }
+
+    pub(crate) fn type_index(&self) -> &crate::descriptor_lifetimes::StructuralTypeIndex<'m> {
+        if let Some(analyses) = self.given {
+            return analyses.types();
+        }
+        if let Some(Ok(analyses)) = self.built.get() {
+            return analyses.types();
+        }
+        self.fallback_types.get_or_init(|| {
+            crate::descriptor_lifetimes::StructuralTypeIndex::new(
+                &self.module.types.structural_types,
+            )
+        })
     }
 
     pub(crate) fn analyses(&self) -> Result<&ModuleAnalyses<'m>, DescriptorGraphError> {
