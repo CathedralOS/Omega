@@ -7,7 +7,7 @@ public const PSI_STAGE_COUNT: u64 = 8;
 public const NATIVE_STAGE_COUNT: u64 = 14;
 public const TOTAL_STAGES: u64 = 22;
 public const OVERHEAD_STAGE_COUNT: u64 = 5;
-public const SUB_STAGE_COUNT: u64 = 10;
+public const SUB_STAGE_COUNT: u64 = 12;
 public const MAX_WORKLOADS: u64 = 24;
 public const MAX_RUNTIME_ROWS: u64 = 16;
 public const MAX_SCOPES: u64 = 8;
@@ -49,12 +49,9 @@ public data WorkloadEntry [copy] {
     has_overhead: bool;
     overhead_us: [u64; 5];
     overhead_present: [bool; 5];
-    build_psi_us: u64;
-    dep_psi_us: u64;
-    dep_handoff_psi_us: u64;
     has_sub_stages: bool;
-    sub_us: [u64; 10];
-    sub_present: [bool; 10];
+    sub_us: [u64; 12];
+    sub_present: [bool; 12];
 }
 
 public data CompileSummary {
@@ -138,7 +135,9 @@ requires idx < SUB_STAGE_COUNT terminates? {
         6 -> "psi04_share_callers",
         7 -> "build_interpret",
         8 -> "build_admit",
-        _ -> "dep_handoff_capture"
+        9 -> "dep_handoff_capture",
+        10 -> "build_psi",
+        _ -> "dep_psi"
     }
 }
 
@@ -149,20 +148,14 @@ public machine sat_sub(a: u64, b: u64) -> u64 terminates? {
     }
 }
 
-// Non-overlapping microseconds for Build & Dependencies bucket `idx`, subtracting
-// `Build` / `Dependency Builds` / `Dependency Handoff` Psi 00..07 time that is
-// already attributed in `psi_stages`.
+// Non-overlapping microseconds for Build & Dependencies bucket `idx`.
+// `Build`, `Dependency Builds`, and `Dependency Handoff` Psi 00..07 work stays
+// accounted inside its parent Build & Dependencies bucket (and is recorded
+// separately in `sub_stages` as `build_psi` / `dep_psi`) so Product `psi_stages`
+// only aggregates the Product's own Psi 00..07 time and volume.
 public machine overhead_net_us(w: @WorkloadEntry, idx: u64) -> u64
 requires idx < OVERHEAD_STAGE_COUNT terminates? {
-    transition idx {
-        0 -> sat_sub(w.overhead_us[0], w.build_psi_us),
-        1 -> sat_sub(w.overhead_us[1], w.dep_psi_us),
-        2 -> {
-            let overflow: u64 = sat_sub(w.dep_psi_us, w.overhead_us[1]);
-            sat_sub(w.overhead_us[2], sat_add(w.dep_handoff_psi_us, overflow))
-        },
-        _ -> w.overhead_us[idx]
-    }
+    w.overhead_us[idx]
 }
 
 // Map non-Psi / non-Native top-level overhead stages into `0..4`, or `5` if not an overhead bucket.
@@ -590,9 +583,6 @@ machine clear_workload(w: @mutable WorkloadEntry) terminates? {
     w.bin_kib_tenths = 0;
     w.has_native = false;
     w.has_overhead = false;
-    w.build_psi_us = 0;
-    w.dep_psi_us = 0;
-    w.dep_handoff_psi_us = 0;
     w.has_sub_stages = false;
     clear_stages(w, 0);
     clear_overhead(w, 0);
@@ -1129,42 +1119,38 @@ public machine parse_compile_tsv(src: @[u8], out: @mutable CompileSummary) termi
         let key: u64 = map_stage_key(stage_name);
         match key < TOTAL_STAGES && in_k_start <= in_k_end && in_k_end <= line.length && out_k_start <= out_k_end && out_k_end <= line.length {
             true -> {
-                record_stage_row(
-                    @mutable out.workloads[widx],
-                    key,
-                    scope,
-                    elapsed_us,
-                    has_in,
-                    in_u,
-                    @line[in_k_start..in_k_end],
-                    has_out,
-                    out_u,
-                    @line[out_k_start..out_k_end]
-                );
-                match key < PSI_STAGE_COUNT {
+                let is_build_psi: bool = key < PSI_STAGE_COUNT && |text|::bytes_eq(scope, "Build");
+                let is_dep_psi: bool = key < PSI_STAGE_COUNT
+                    && (|text|::bytes_eq(scope, "Dependency Builds") || |text|::bytes_eq(scope, "Dependency Handoff"));
+                match is_build_psi {
                     true -> {
-                        match |text|::bytes_eq(scope, "Build") {
+                        out.workloads[widx].has_sub_stages = true;
+                        out.workloads[widx].sub_present[10] = true;
+                        out.workloads[widx].sub_us[10] = sat_add(out.workloads[widx].sub_us[10], elapsed_us);
+                    },
+                    false -> {
+                        match is_dep_psi {
                             true -> {
-                                out.workloads[widx].build_psi_us = sat_add(out.workloads[widx].build_psi_us, elapsed_us);
+                                out.workloads[widx].has_sub_stages = true;
+                                out.workloads[widx].sub_present[11] = true;
+                                out.workloads[widx].sub_us[11] = sat_add(out.workloads[widx].sub_us[11], elapsed_us);
                             },
                             false -> {
-                                match |text|::bytes_eq(scope, "Dependency Builds") {
-                                    true -> {
-                                        out.workloads[widx].dep_psi_us = sat_add(out.workloads[widx].dep_psi_us, elapsed_us);
-                                    },
-                                    false -> {
-                                        match |text|::bytes_eq(scope, "Dependency Handoff") {
-                                            true -> {
-                                                out.workloads[widx].dep_handoff_psi_us = sat_add(out.workloads[widx].dep_handoff_psi_us, elapsed_us);
-                                            },
-                                            false -> {}
-                                        }
-                                    }
-                                }
+                                record_stage_row(
+                                    @mutable out.workloads[widx],
+                                    key,
+                                    scope,
+                                    elapsed_us,
+                                    has_in,
+                                    in_u,
+                                    @line[in_k_start..in_k_end],
+                                    has_out,
+                                    out_u,
+                                    @line[out_k_start..out_k_end]
+                                );
                             }
                         }
-                    },
-                    false -> {}
+                    }
                 };
             },
             false -> {}

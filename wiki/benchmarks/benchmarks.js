@@ -57,10 +57,31 @@
     { key: "psi04_share_callers", label: "Psi 04: share callers", color: "#62825b" },
     { key: "build_interpret", label: "Build: interpret", color: "#8f6b29" },
     { key: "build_admit", label: "Build: admit", color: "#b86b52" },
+    { key: "build_psi", label: "Build: Psi 00..07", color: "#c2845b" },
+    { key: "dep_psi", label: "Dep Builds: Psi 00..07", color: "#9e5c52" },
     { key: "dep_handoff_capture", label: "Dep handoff: capture", color: "#a65d53" },
     { key: "build_judgment", label: "Build: judgment", color: "#c2845b" },
     { key: "dep_build_judgment", label: "Dep Builds: judgment", color: "#9e5c52" },
     { key: "source_acquisition", label: "Source acquisition", color: "#7f939e" },
+  ];
+
+  // Known methodology / volume-shift markers for Psi 00..07 Stage Deep Dive history.
+  const PSI_HISTORY_ANNOTATIONS = [
+    {
+      revPrefix: "8af32a8",
+      label: "#10311 +dep Psi",
+      note: "#10311 began counting Build & Dependency Psi 00..07 inside Psi buckets (+18k–20k stdlib insns, inflating blended insns/s).",
+    },
+    {
+      revPrefix: "8cc2caa",
+      tooltipOnly: true,
+      note: "Includes Build & Dependency stdlib Psi volume from #10311 (pruned in #10383 at adc9ff2).",
+    },
+    {
+      revPrefix: "adc9ff2",
+      label: "#10383 −stdlib",
+      note: "#10383 pruned unreachable stdlib before Psi 05–07 (−17,829 insns) and added bundled build store reuse.",
+    },
   ];
 
   const ALL_STAGES = [
@@ -1279,10 +1300,16 @@
               extra = ` (access plans: ${fmtMs(w.sub_stages.psi04_access_plans)})`;
             } else if (st.key === "open_dep_handoff" && w?.sub_stages?.dep_handoff_capture != null) {
               extra = ` (handoff capture: ${fmtMs(w.sub_stages.dep_handoff_capture)})`;
-            } else if (st.key === "open_resolve_sources" && w?.sub_stages?.build_interpret != null) {
-              extra = ` (Build interpret: ${fmtMs(w.sub_stages.build_interpret)})`;
-            } else if (st.key === "open_execute_build" && w?.sub_stages?.build_interpret != null) {
-              extra = ` (Build interpret: ${fmtMs(w.sub_stages.build_interpret)})`;
+            } else if (st.key === "open_resolve_sources" && (w?.sub_stages?.dep_psi != null || w?.sub_stages?.build_interpret != null)) {
+              const parts = [];
+              if (w.sub_stages.dep_psi != null) parts.push(`Dep Psi: ${fmtMs(w.sub_stages.dep_psi)}`);
+              if (w.sub_stages.build_interpret != null) parts.push(`Build interpret: ${fmtMs(w.sub_stages.build_interpret)}`);
+              extra = ` (${parts.join(", ")})`;
+            } else if (st.key === "open_execute_build" && (w?.sub_stages?.build_psi != null || w?.sub_stages?.build_interpret != null)) {
+              const parts = [];
+              if (w.sub_stages.build_psi != null) parts.push(`Build Psi: ${fmtMs(w.sub_stages.build_psi)}`);
+              if (w.sub_stages.build_interpret != null) parts.push(`Build interpret: ${fmtMs(w.sub_stages.build_interpret)}`);
+              extra = ` (${parts.join(", ")})`;
             } else if (st.key === "unaccounted_ms" && !(w?.build_dep_stages || w?.overhead_stages)) {
               extra = " (Build & Dependencies — legacy snapshot)";
             }
@@ -1532,7 +1559,8 @@
       }
     }
 
-    mountSeriesChart(histBox, profHist, seriesList, unit, state.diveScale === "log", { wide: true });
+    const annotations = stSpec.group === "Psi" ? PSI_HISTORY_ANNOTATIONS : [];
+    mountSeriesChart(histBox, profHist, seriesList, unit, state.diveScale === "log", { wide: true, annotations });
   }
 
   function renderStageDiveSnapshot(overlays, stKey, stSpec, passingNames) {
@@ -2184,11 +2212,19 @@
       return;
     }
 
+    const resolvedAnn = (opts.annotations || [])
+      .map((a) => {
+        const revIdx = uniqueRevs.findIndex((r) => r.revision && r.revision.startsWith(a.revPrefix));
+        return revIdx >= 0 ? { ...a, revIdx } : null;
+      })
+      .filter(Boolean);
+    const visibleAnn = resolvedAnn.filter((a) => !a.tooltipOnly);
+
     const w = opts.wide ? 920 : 540;
     const h = opts.wide ? 235 : 195;
     const pL = 62;
     const pR = opts.wide ? 128 : 94;
-    const pT = 16;
+    const pT = visibleAnn.length ? 26 : 16;
     const pB = 30;
     const pw = w - pL - pR;
     const ph = h - pT - pB;
@@ -2314,16 +2350,41 @@
       )
       .join("");
 
+    const annPositions = visibleAnn
+      .map((a) => ({ ...a, x: xForIdx(a.revIdx), labelX: xForIdx(a.revIdx) }))
+      .sort((a, b) => a.x - b.x);
+    const minAnnGap = 96;
+    for (let i = 1; i < annPositions.length; i++) {
+      if (annPositions[i].labelX - annPositions[i - 1].labelX < minAnnGap) {
+        const mid = (annPositions[i - 1].labelX + annPositions[i].labelX) / 2;
+        annPositions[i - 1].labelX = Math.max(pL + 40, mid - minAnnGap / 2);
+        annPositions[i].labelX = Math.min(w - pR - 40, mid + minAnnGap / 2);
+      }
+    }
+    const annotationSvg = annPositions
+      .map(
+        (a) => `
+          <g class="ts-ann">
+            <title>${esc(a.note)}</title>
+            <line x1="${a.x.toFixed(1)}" y1="${pT}" x2="${a.x.toFixed(1)}" y2="${pT + ph}" stroke="rgba(143,107,41,0.45)" stroke-dasharray="3 3"/>
+            <text x="${a.labelX.toFixed(1)}" y="${(pT - 7).toFixed(1)}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="8.5" font-weight="600" fill="#8f6b29">${esc(a.label)}</text>
+          </g>`
+      )
+      .join("");
+
     const singleNote =
       uniqueRevs.length === 1
         ? `<div class="ts-note">1 commit recorded on this host — trend lines connect automatically at 2+ commits.</div>`
-        : "";
+        : visibleAnn.length
+          ? `<div class="ts-note">Methodology markers: ${visibleAnn.map((a) => esc(a.label)).join(" · ")} — hover a marked commit for details.</div>`
+          : "";
 
     container.innerHTML = `
       <div class="hist-legend">${legend}</div>
       <div class="ts-wrap">
         <svg class="ts-svg" viewBox="0 0 ${w} ${h}">
           ${grid}
+          ${annotationSvg}
           ${xLabels}
           <line class="ts-crosshair" x1="0" y1="${pT}" x2="0" y2="${pT + ph}" stroke="rgba(46,42,36,0.3)" stroke-dasharray="2 2" visibility="hidden"/>
           ${drawn}
@@ -2367,6 +2428,9 @@
       }
       rows.sort((a, b) => b.v - a.v);
 
+      const hitAnn = resolvedAnn.find((a) => a.revIdx === bestIdx);
+      const annHtml = hitAnn ? `<div class="tt-note">${esc(hitAnn.note)}</div>` : "";
+
       tooltip.innerHTML = `
         <div class="tt-head"><span>${esc(rev.revision.slice(0, 10))}</span><span>${esc(rev.date)}</span></div>
         ${rows
@@ -2377,7 +2441,7 @@
               <span class="tt-val">${fmtNumCompact(r.v)}${esc(unit)}</span>
             </div>`
           )
-          .join("")}`;
+          .join("")}${annHtml}`;
       tooltip.hidden = false;
       const ttRect = tooltip.getBoundingClientRect();
       let left = e.clientX + 14;

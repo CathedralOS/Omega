@@ -994,6 +994,15 @@ a:hover { text-decoration: underline; }
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
+.chart-tooltip .tt-note {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--rule-soft);
+  font-size: 10px;
+  line-height: 1.35;
+  color: #8f6b29;
+  white-space: normal;
+}
 .legend-chip.dashed .swatch {
   background: transparent !important;
   border-top: 2px dashed #6b7c8a;
