@@ -507,6 +507,7 @@ public const TYK_PTR: u8 = 16;            // Inert typed foreign pointer `Ptr<T>
 
 public const TYK_ATOMIC: u8 = 17;         // elem_ty identifies the scalar exchanged by the cell.
 public const TYK_ACCESSOR: u8 = 18;       // Accessor<T>: elem_ty = T, decl_id = dom_slot, array_len = field_idx.
+public const TYK_QUAL: u8 = 19;           // Domain-qualified element type: elem_ty = inner TypeId, decl_id = interned FlatIR qual type, array_len = domain_mask.
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;

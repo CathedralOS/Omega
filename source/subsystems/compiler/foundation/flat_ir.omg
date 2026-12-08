@@ -732,7 +732,7 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|pops|::Progr
         }
         machine step_c(src: @[u8], i: u64, e: u64) -> u64
         requires i < e, e <= src.length terminates? {
-            transition src[i] == 44 {
+            transition src[i] == 44 || src[i] == 38 {
                 true -> i,
                 _ -> scan_comma_dl(src, i + 1, e)
             }
@@ -776,7 +776,10 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|pops|::Progr
             true -> match is_float_type(base_ty) { true -> |arena|::DOM_MASK_FINITE, _ -> 0 },
             _ -> match bit > 0 && (bit as u64) < 64 {
                 true -> match domain_carrier_matches(prog, prog.domains[bit as u64].carrier_ty, base_ty) {
-                    true -> prog.domains[bit as u64].ancestor_mask,
+                    true -> match prog.domains[bit as u64].ancestor_mask != 0 {
+                        true -> prog.domains[bit as u64].ancestor_mask,
+                        _ -> (1u64 << (bit as u64))
+                    },
                     _ -> 0
                 },
                 _ -> 0

@@ -1230,12 +1230,144 @@ public machine arg_domain_matches(prog: @|pops|::ProgramArena, res: ExprResult, 
         && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY
         && |fir|::type_domain_mask(prog, exp_ty) != 0
         && |fir|::type_domain_mask(prog, res.type_id) == |fir|::type_domain_mask(prog, exp_ty);
-    let elem_ok: bool = !|fir|::is_borrow_type(b_exp) || br_arr_qual || br_arr_self
+    // For borrowed array parameters (`ir.borrowed_array_params[pid]`), `elem_type` holds the
+    // array's element type (e.g. `i32 in Wrapping`), not a domain on the array itself; element
+    // domain compatibility is checked separately by `arr_elem_domain_matches`.
+    let di: u64 = match res.val_id > 0 && res.val_id < |fir|::MAX_VALS { true -> ir.vals[res.val_id].def_inst, _ -> 0 };
+    let dp: u64 = match di > 0 && di < |fir|::MAX_INSTS && (ir.insts[di].op == |fir|::OP_READ || ir.insts[di].op == |fir|::OP_REBORROW) {
+        true -> ir.insts[di].arg0,
+        _ -> 0
+    };
+    let got_is_br_arr_param: bool = dp > 0 && dp < |fir|::MAX_PLACES && ir.borrowed_array_params[dp]
+        && |fir|::is_borrow_type(b_exp) && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY;
+    let elem_ok: bool = !|fir|::is_borrow_type(b_exp) || br_arr_qual || br_arr_self || got_is_br_arr_param
         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
         || (exp_elem != |fir|::TY_NONE && got_elem == |fir|::TY_NONE && |fir|::type_domain_mask(prog, exp_elem) == 0)
         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem));
     val_dom_ok && elem_ok
+}
+
+// Verify that the element-type domain qualification of a borrowed array argument (`@arr`,
+// `@s.arr`, or forwarded `@[T in Domain; N]` param) matches the callee parameter's element domain.
+public machine arr_elem_domain_matches(
+    src: @[u8], prog: @|pops|::ProgramArena, res: ExprResult,
+    callee_fid: u64, first_p: u64, arg_idx: u64, exp_ty: u16, exp_elem: u16, ir: @|fir|::FlatIR
+) -> bool terminates? {
+    let b_exp: u16 = |fir|::strip_domains(prog, exp_ty);
+    let check_needed: bool = first_p > 0 && first_p < |arena|::MAX_PARAMS && arg_idx < |arena|::MAX_PARAMS
+        && first_p + arg_idx < |arena|::MAX_PARAMS
+        && |fir|::is_borrow_type(b_exp) && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY
+        && res.val_id > 0 && res.val_id < |fir|::MAX_VALS;
+    transition check_needed {
+        true -> do_check(src, prog, res.val_id, callee_fid, first_p + arg_idx, ir),
+        _ -> true
+    }
+    machine do_check(src: @[u8], prog: @|pops|::ProgramArena, vid: u64, callee_fid: u64, p_slot: u64, ir: @|fir|::FlatIR) -> bool
+    requires vid < |fir|::MAX_VALS, p_slot < |arena|::MAX_PARAMS terminates? {
+        let p: |ptab|::Param = prog.params[p_slot];
+        let exp_m: u64 = parse_arr_elem_dom_mask(src, prog, p.type_start, p.type_len, callee_fid);
+        let di: u64 = ir.vals[vid].def_inst;
+        let got_m: u64 = match di > 0 && di < |fir|::MAX_INSTS {
+            true -> read_arg_elem_mask(prog, di, ir),
+            _ -> 0
+        };
+        got_m == exp_m
+    }
+    machine read_arg_elem_mask(prog: @|pops|::ProgramArena, di: u64, ir: @|fir|::FlatIR) -> u64
+    requires di < |fir|::MAX_INSTS terminates? {
+        let ins: |fir|::Inst = ir.insts[di];
+        let pid: u64 = ins.arg0;
+        let is_param_fwd: bool = (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_REBORROW)
+            && pid > 0 && pid < |fir|::MAX_PLACES && ir.borrowed_array_params[pid];
+        let is_whole_arr: bool = ins.op == |fir|::OP_BORROW
+            && pid > 0 && pid < |fir|::MAX_PLACES
+            && |fir|::strip_domains(prog, ir.places[pid].type_id) == |fir|::TY_ARRAY;
+        let fb_car: u64 = ir.field_borrows[di].carrier as u64;
+        transition {
+            is_param_fwd -> |fir|::type_domain_mask(prog, ir.places[pid].elem_type),
+            is_whole_arr -> |fir|::type_domain_mask(prog, ir.places[pid].elem_type),
+            fb_car > 0 && fb_car < |arena|::MAX_TYPES && prog.types[fb_car].kind == |arena|::TYK_ARRAY -> read_te_elem_mask(prog, prog.types[fb_car].elem_ty as u64),
+            _ -> 0
+        }
+    }
+    machine read_te_elem_mask(prog: @|pops|::ProgramArena, et: u64) -> u64 terminates? {
+        transition et > 0 && et < |arena|::MAX_TYPES && prog.types[et].kind == |arena|::TYK_QUAL {
+            true -> prog.types[et].array_len,
+            _ -> 0
+        }
+    }
+    machine parse_arr_elem_dom_mask(src: @[u8], prog: @|pops|::ProgramArena, s: u64, l: u64, fid: u64) -> u64 terminates? {
+        transition s <= src.length && l <= src.length - s && l > 3 {
+            true -> find_lb(src, prog, s, s + l, fid),
+            _ -> 0
+        }
+        machine find_lb(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64, fid: u64) -> u64
+        requires i <= e, e <= src.length terminates? {
+            transition i < e {
+                true -> chk_lb(src, prog, i, e, fid),
+                _ -> 0
+            }
+        }
+        machine chk_lb(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64, fid: u64) -> u64
+        requires i < e, e <= src.length terminates? {
+            transition src[i] == 91 {
+                true -> skip_ws(src, prog, i + 1, e, fid),
+                _ -> find_lb(src, prog, i + 1, e, fid)
+            }
+        }
+        machine skip_ws(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64, fid: u64) -> u64
+        requires i <= e, e <= src.length terminates? {
+            transition i < e {
+                true -> chk_ws(src, prog, i, e, fid),
+                _ -> 0
+            }
+        }
+        machine chk_ws(src: @[u8], prog: @|pops|::ProgramArena, i: u64, e: u64, fid: u64) -> u64
+        requires i < e, e <= src.length terminates? {
+            transition src[i] == 32 || src[i] == 9 {
+                true -> skip_ws(src, prog, i + 1, e, fid),
+                _ -> find_sc(src, prog, i, i, e, 0, fid)
+            }
+        }
+        machine find_sc(src: @[u8], prog: @|pops|::ProgramArena, start: u64, i: u64, e: u64, depth: u64, fid: u64) -> u64
+        requires start <= i, i <= e, e <= src.length terminates? {
+            transition i < e {
+                true -> step_sc(src, prog, start, i, e, depth, fid),
+                _ -> 0
+            }
+        }
+        machine step_sc(src: @[u8], prog: @|pops|::ProgramArena, start: u64, i: u64, e: u64, depth: u64, fid: u64) -> u64
+        requires start <= i, i < e, e <= src.length terminates? {
+            let b: u8 = src[i];
+            transition {
+                depth == 0 && b == 59 -> eval_elem(src, prog, start, i, fid),
+                (b == 91 || b == 60 || b == 40) && depth < 32 -> find_sc(src, prog, start, i + 1, e, depth + 1, fid),
+                (b == 93 || b == 62 || b == 41) && depth > 0 -> find_sc(src, prog, start, i + 1, e, depth - 1, fid),
+                _ -> find_sc(src, prog, start, i + 1, e, depth, fid)
+            }
+        }
+        machine eval_elem(src: @[u8], prog: @|pops|::ProgramArena, start: u64, end_i: u64, fid: u64) -> u64
+        requires start <= end_i, end_i <= src.length terminates? {
+            let te: u64 = trim_span_ws_end(src, start, end_i);
+            let elen: u64 = match te >= start && te <= end_i { true -> te - start, _ -> 0 };
+            let in_off: u64 = match elen >= 6 { true -> |fir|::find_in_kw_offset(src, start, elen), _ -> 0 };
+            transition in_off > start && in_off < 1000000000 && in_off + 2 < start + elen {
+                true -> resolve_dom(src, prog, start, in_off, start + elen, fid),
+                _ -> 0
+            }
+        }
+        machine resolve_dom(src: @[u8], prog: @|pops|::ProgramArena, start: u64, in_off: u64, end_i: u64, fid: u64) -> u64
+        requires start < in_off, in_off < 1000000000, in_off + 2 < end_i, end_i <= src.length terminates? {
+            let raw_be: u64 = trim_span_ws_end(src, start, in_off);
+            let be: u64 = match raw_be >= start && raw_be <= in_off { true -> raw_be, _ -> start };
+            let bty: u16 = resolve_base_type_in_file(src, prog, fid, start, be - start);
+            match bty != |fir|::TY_NONE {
+                true -> |fir|::resolve_domain_list_mask_in_file(src, prog, bty, in_off + 2, end_i, fid),
+                _ -> 0
+            }
+        }
+    }
 }
 
 // Check if `callee_id` is a conformer of a DECL_BOUNDARY (forbidden from direct call per boundary_calls.md).
@@ -1812,6 +1944,7 @@ requires et_idx < |arena|::MAX_TYPES terminates? {
         3 -> |fir|::TY_SLICE,
         4 -> match (ete.flags & |arena|::TYF_WRITE) != 0 { true -> |fir|::TY_BORROW_WRITE, _ -> match (ete.flags & |arena|::TYF_MUT) != 0 { true -> |fir|::TY_BORROW_MUT, _ -> |fir|::TY_BORROW } },
         10 -> match et_idx < |arena|::MAX_TYPES { true -> (|fir|::TY_LAYOUT_BASE + (et_idx as u16)), _ -> |fir|::TY_NONE },
+        19 -> match ete.decl_id < 65536 { true -> ete.decl_id as u16, _ -> |fir|::TY_NONE },
         1 -> match ete.elem_ty != 0 {
             true -> ete.elem_ty,
             _ -> match is_signed_or_flt {

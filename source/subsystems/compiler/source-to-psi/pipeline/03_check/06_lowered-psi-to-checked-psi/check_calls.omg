@@ -1000,7 +1000,16 @@ public machine check_call_inst(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
                         && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY
                         && |fir|::type_domain_mask(prog, exp_ty) != 0
                         && |fir|::type_domain_mask(prog, got_ty) == |fir|::type_domain_mask(prog, exp_ty);
-                    let e_ok: bool = !|fir|::is_borrow_type(bexp) || br_arr_qual || br_arr_self
+                    // For borrowed array parameters (`ir.borrowed_array_params[pid]`), `elem_type` holds the
+                    // array's element type (e.g. `i32 in Wrapping`), not a domain on the array itself.
+                    let di_a: u64 = ir.vals[avid].def_inst;
+                    let dp_a: u64 = match di_a > 0 && di_a < |fir|::MAX_INSTS && (ir.insts[di_a].op == |fir|::OP_READ || ir.insts[di_a].op == |fir|::OP_REBORROW) {
+                        true -> ir.insts[di_a].arg0,
+                        _ -> 0
+                    };
+                    let got_is_br_arr_param: bool = dp_a > 0 && dp_a < |fir|::MAX_PLACES && ir.borrowed_array_params[dp_a]
+                        && |fir|::is_borrow_type(bexp) && |fir|::strip_domains(prog, exp_elem) == |fir|::TY_ARRAY;
+                    let e_ok: bool = !|fir|::is_borrow_type(bexp) || br_arr_qual || br_arr_self || got_is_br_arr_param
                         || (exp_elem == |fir|::TY_NONE && (got_elem == |fir|::TY_NONE || |fir|::type_domain_mask(prog, got_elem) == 0))
                         || (exp_elem != |fir|::TY_NONE && got_elem != |fir|::TY_NONE
                             && |fir|::type_domain_mask(prog, got_elem) == |fir|::type_domain_mask(prog, exp_elem));
