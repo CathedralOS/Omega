@@ -86,6 +86,8 @@ pub(crate) struct SignatureTypeIdentityContext<'scope> {
 pub(crate) struct TypeIdentityContext<'binders> {
     pub(crate) portable_machine_applications:
         Option<&'binders super::portable_machine_applications::PortableMachineApplications>,
+    pub(crate) operation_records:
+        Option<&'binders super::portable_machine_applications::OperationRecordTable>,
     pub(crate) storage_value_indices: bool,
     // A formed member keeps the source computation that produced its settled argument.
     pub(crate) formation_source: bool,
@@ -229,7 +231,7 @@ pub(crate) enum SubstitutionSemantics {
     Simultaneous,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TypeIdentityQualification {
     #[default]
     Ordinary,

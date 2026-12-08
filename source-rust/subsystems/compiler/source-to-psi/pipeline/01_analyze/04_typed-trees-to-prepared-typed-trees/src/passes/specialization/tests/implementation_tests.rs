@@ -691,6 +691,81 @@ fn a_record_identity_includes_every_declared_value_field() {
 }
 
 #[test]
+fn shared_operation_record_table_agrees_with_fresh_encoding_and_preserves_refusals() {
+    use crate::source_state::expression::StaticMachineArgument;
+    use crate::source_state::type_identity::{
+        DeclaredStaticOperandIdentityRequest, IndexIdentityArgument, OperationRecordTable,
+    };
+
+    let Source {
+        mut program,
+        step,
+        hold,
+        main,
+        ..
+    } = source_with_typed_record(true);
+    let table = OperationRecordTable::new();
+    let fresh = program
+        .canonical_operation_record_value(hold, &[])
+        .expect("fresh encoding succeeds");
+    let first = program
+        .canonical_operation_record_value_with_records(hold, &[], Some(&table))
+        .expect("first shared encoding succeeds");
+    let second = program
+        .canonical_operation_record_value_with_records(hold, &[], Some(&table))
+        .expect("second shared encoding succeeds");
+    assert_eq!(first.identity(), fresh.identity());
+    assert_eq!(second.identity(), fresh.identity());
+    assert_eq!(table.len(), 1);
+
+    let operand = StaticMachineArgument {
+        symbol: hold,
+        ..Default::default()
+    };
+    let fresh_declared = program
+        .declared_static_operand_identity(DeclaredStaticOperandIdentityRequest {
+            operand: IndexIdentityArgument::StaticArgument(&operand),
+            lexical_owner: main,
+            binders: &[],
+            lifetime_binders: &[],
+            exact_toolchain_sources: &[],
+        })
+        .expect("fresh declared operand identity");
+    let shared_declared = program
+        .declared_static_operand_identity_with_records(
+            DeclaredStaticOperandIdentityRequest {
+                operand: IndexIdentityArgument::StaticArgument(&operand),
+                lexical_owner: main,
+                binders: &[],
+                lifetime_binders: &[],
+                exact_toolchain_sources: &[],
+            },
+            Some(&table),
+        )
+        .expect("shared declared operand identity");
+    assert_eq!(shared_declared, fresh_declared);
+
+    // Negative twin: adding an ordinary value field to the trait schema makes
+    // the closed operation record invalid; a fresh table on the mutated tree
+    // must refuse both the first and repeated lookups.
+    program
+        .symbols
+        .append_children(step, [(SymbolKind::Field, SymbolNameRef::Static("state"))]);
+    let invalid_table = OperationRecordTable::new();
+    assert!(
+        program
+            .canonical_operation_record_value_with_records(hold, &[], Some(&invalid_table))
+            .is_err()
+    );
+    assert!(
+        program
+            .canonical_operation_record_value_with_records(hold, &[], Some(&invalid_table))
+            .is_err()
+    );
+    assert_eq!(invalid_table.len(), 1);
+}
+
+#[test]
 fn a_typed_const_record_keeps_its_value_binding_and_exact_named_call() {
     let Source {
         mut program,

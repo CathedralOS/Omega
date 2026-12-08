@@ -594,16 +594,18 @@ pub(crate) fn portable_boundary_slot_view_value_in_context(
     Ok(result)
 }
 
-pub(crate) fn portable_operation_record_value(
+pub(crate) fn portable_operation_record_value_with_records(
     program: &TypedTrees,
     symbol: SymbolHandle,
     exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    operation_records: Option<&OperationRecordTable>,
 ) -> Result<application_identity::const_value::CanonicalConstValue, String> {
     let missing_exact_owner = Cell::new(false);
     let result = portable_operation_record_value_in_context(
         program,
         symbol,
         &TypeIdentityContext {
+            operation_records,
             qualification: TypeIdentityQualification::PackageQualified,
             exact_toolchain_sources,
             missing_exact_nominal_owner: Some(&missing_exact_owner),
@@ -704,6 +706,120 @@ pub(crate) fn portable_record_schema_identity_in_context(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct OperationRecordKey {
+    symbol_index: u32,
+    symbol_generation: u32,
+    qualification: TypeIdentityQualification,
+    requires_exact_owner: bool,
+    uses_exact_sources: bool,
+}
+
+#[derive(Clone)]
+struct RecordedOperationRecord {
+    result: Result<application_identity::const_value::CanonicalConstValue, String>,
+    error: Option<String>,
+    missing_exact_nominal_owner: bool,
+    invalid_application: bool,
+    encountered_elided_regions: bool,
+    invalid_index_argument: bool,
+}
+
+/// Pass-scoped table of closed canonical operation-record values computed
+/// against one immutable `TypedTrees`.
+///
+/// Closed conformances carry no free binders, scopes or lifetimes, so repeated
+/// checks over the same `TypedTrees` and toolchain-source list produce the same
+/// encoded value and diagnostic flags.
+#[derive(Default)]
+pub struct OperationRecordTable {
+    exact_toolchain_sources: RefCell<Option<Vec<(source_text::SourceId, [u8; 32])>>>,
+    entries: RefCell<Vec<(OperationRecordKey, RecordedOperationRecord)>>,
+}
+
+impl OperationRecordTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.borrow().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.borrow().is_empty()
+    }
+
+    fn key_for(
+        &self,
+        symbol: SymbolHandle,
+        context: &TypeIdentityContext<'_>,
+    ) -> Option<OperationRecordKey> {
+        if context.storage_value_indices
+            || context.formation_source
+            || context.declared_carrier
+            || context.erase_constraints
+            || !context.application_scopes.is_empty()
+            || !context.resolved_lifetimes.is_empty()
+            || !context.lifetime_binders.is_empty()
+            || !context.active_runtime_call_expressions.is_empty()
+            || !context.active_callable_signatures.is_empty()
+            || !context.callable_scope_owners.is_empty()
+            || context.callable_operand_shape
+            || context.structural_callable_identity
+            || context.signature_owners.is_some()
+            || context.encountered_regions.is_some()
+            || context.signature_elision.is_some()
+            || context.signature_region_projection.is_some()
+            || !context.binders.is_empty()
+            || !context.substitutions.is_empty()
+            || context.require_owned_substitution_regions
+            || context.signature_argument.is_some()
+            || !context.substitution_scope_starts.is_empty()
+            || !context.active_const_substitutions.is_empty()
+            || !context.index_substitutions.is_empty()
+            || !context.match_subjects.is_empty()
+        {
+            return None;
+        }
+        let uses_exact_sources = if context.exact_toolchain_sources.is_empty() {
+            false
+        } else {
+            let mut stored = self.exact_toolchain_sources.borrow_mut();
+            match stored.as_deref() {
+                Some(existing) if existing == context.exact_toolchain_sources => true,
+                Some(_) => return None,
+                None => {
+                    *stored = Some(context.exact_toolchain_sources.to_vec());
+                    true
+                }
+            }
+        };
+        Some(OperationRecordKey {
+            symbol_index: symbol.arena_index(),
+            symbol_generation: symbol.generation(),
+            qualification: context.qualification,
+            requires_exact_owner: context.missing_exact_nominal_owner.is_some(),
+            uses_exact_sources,
+        })
+    }
+
+    fn lookup(&self, key: OperationRecordKey) -> Option<RecordedOperationRecord> {
+        let entries = self.entries.borrow();
+        let index = entries
+            .binary_search_by_key(&key, |(stored_key, _)| *stored_key)
+            .ok()?;
+        Some(entries[index].1.clone())
+    }
+
+    fn record(&self, key: OperationRecordKey, entry: RecordedOperationRecord) {
+        let mut entries = self.entries.borrow_mut();
+        if let Err(index) = entries.binary_search_by_key(&key, |(stored_key, _)| *stored_key) {
+            entries.insert(index, (key, entry));
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PortableMachineApplications {
     active: RefCell<Vec<SymbolHandle>>,
@@ -720,17 +836,117 @@ impl PortableMachineApplications {
         if self.active.borrow().contains(&symbol) {
             return Err("static record has a cyclic selected argument identity".into());
         }
-        self.active.borrow_mut().push(symbol);
-        let result = program
-            .canonical_operation_record_value_in_context(symbol, context)
-            .map_err(str::to_owned);
-        self.active.borrow_mut().pop();
-        if let Err(reason) = &result {
-            self.error
-                .borrow_mut()
-                .get_or_insert_with(|| reason.clone());
+        let shared = context
+            .operation_records
+            .and_then(|table| table.key_for(symbol, context).map(|key| (table, key)));
+        if let Some((table, key)) = shared
+            && let Some(entry) = table.lookup(key)
+        {
+            if entry.missing_exact_nominal_owner
+                && let Some(flag) = context.missing_exact_nominal_owner
+            {
+                flag.set(true);
+            }
+            if entry.invalid_application
+                && let Some(flag) = context.invalid_application
+            {
+                flag.set(true);
+            }
+            if entry.encountered_elided_regions
+                && let Some(flag) = context.encountered_elided_regions
+            {
+                flag.set(true);
+            }
+            if entry.invalid_index_argument
+                && let Some(flag) = context.invalid_index_argument
+            {
+                flag.set(true);
+            }
+            if let Some(reason) = entry.error {
+                self.error.borrow_mut().get_or_insert(reason);
+            }
+            return entry.result;
         }
-        result
+        let active_was_empty = self.active.borrow().is_empty();
+        let had_error = self.error.borrow().is_some();
+        self.active.borrow_mut().push(symbol);
+        if let Some((table, key)) = shared {
+            let local_missing = Cell::new(false);
+            let local_invalid_application = Cell::new(false);
+            let local_elided_regions = Cell::new(false);
+            let local_invalid_index = Cell::new(false);
+            let local_context = TypeIdentityContext {
+                missing_exact_nominal_owner: context
+                    .missing_exact_nominal_owner
+                    .map(|_| &local_missing),
+                invalid_application: context
+                    .invalid_application
+                    .map(|_| &local_invalid_application),
+                encountered_elided_regions: context
+                    .encountered_elided_regions
+                    .map(|_| &local_elided_regions),
+                invalid_index_argument: context
+                    .invalid_index_argument
+                    .map(|_| &local_invalid_index),
+                ..*context
+            };
+            let result = program
+                .canonical_operation_record_value_in_context(symbol, &local_context)
+                .map_err(str::to_owned);
+            self.active.borrow_mut().pop();
+            if local_missing.get()
+                && let Some(flag) = context.missing_exact_nominal_owner
+            {
+                flag.set(true);
+            }
+            if local_invalid_application.get()
+                && let Some(flag) = context.invalid_application
+            {
+                flag.set(true);
+            }
+            if local_elided_regions.get()
+                && let Some(flag) = context.encountered_elided_regions
+            {
+                flag.set(true);
+            }
+            if local_invalid_index.get()
+                && let Some(flag) = context.invalid_index_argument
+            {
+                flag.set(true);
+            }
+            if let Err(reason) = &result {
+                self.error
+                    .borrow_mut()
+                    .get_or_insert_with(|| reason.clone());
+            }
+            // Only store results that cannot depend on an outer cycle or prior
+            // error in this projection.
+            if !had_error && (result.is_ok() || active_was_empty) {
+                table.record(
+                    key,
+                    RecordedOperationRecord {
+                        result: result.clone(),
+                        error: self.error.borrow().clone(),
+                        missing_exact_nominal_owner: local_missing.get(),
+                        invalid_application: local_invalid_application.get(),
+                        encountered_elided_regions: local_elided_regions.get(),
+                        invalid_index_argument: local_invalid_index.get(),
+                    },
+                );
+            }
+            result
+        } else {
+            let result = program
+                .canonical_operation_record_value_in_context(symbol, context)
+                .map_err(str::to_owned);
+            self.active.borrow_mut().pop();
+            if let Err(reason) = &result {
+                self.error
+                    .borrow_mut()
+                    .get_or_insert_with(|| reason.clone());
+            }
+            result
+        }
     }
 
     fn selection(

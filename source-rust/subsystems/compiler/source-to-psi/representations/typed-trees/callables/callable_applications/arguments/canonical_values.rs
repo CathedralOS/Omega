@@ -1208,10 +1208,20 @@ impl crate::source_state::TypedTrees {
         symbol: symbols::SymbolHandle,
         exact_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
-        crate::source_state::type_identity::portable_machine_applications::portable_operation_record_value(
+        self.canonical_operation_record_value_with_records(symbol, exact_sources, None)
+    }
+
+    pub fn canonical_operation_record_value_with_records(
+        &self,
+        symbol: symbols::SymbolHandle,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+        operation_records: Option<&crate::source_state::type_identity::OperationRecordTable>,
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        crate::source_state::type_identity::portable_machine_applications::portable_operation_record_value_with_records(
             self,
             symbol,
             exact_sources,
+            operation_records,
         )
         .map_err(|_| "a canonical operation record lost its finite selected-value identity")
     }
@@ -1241,9 +1251,22 @@ impl crate::source_state::TypedTrees {
         target: crate::source_state::trait_definition::StaticRecordTarget,
         exact_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
+        self.canonical_static_record_target_value_with_records(target, exact_sources, None)
+    }
+
+    pub fn canonical_static_record_target_value_with_records(
+        &self,
+        target: crate::source_state::trait_definition::StaticRecordTarget,
+        exact_sources: &[(source_text::SourceId, [u8; 32])],
+        operation_records: Option<&crate::source_state::type_identity::OperationRecordTable>,
+    ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
         match target {
             crate::source_state::trait_definition::StaticRecordTarget::Implementation(symbol) => {
-                self.canonical_operation_record_value(symbol, exact_sources)
+                self.canonical_operation_record_value_with_records(
+                    symbol,
+                    exact_sources,
+                    operation_records,
+                )
             }
             crate::source_state::trait_definition::StaticRecordTarget::BoundarySlotView {
                 slot,

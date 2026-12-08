@@ -160,11 +160,20 @@ impl TypedTrees {
         &self,
         request: DeclaredStaticOperandIdentityRequest<'_>,
     ) -> Option<NormalizedTypeIdentity> {
+        self.declared_static_operand_identity_with_records(request, None)
+    }
+
+    pub fn declared_static_operand_identity_with_records(
+        &self,
+        request: DeclaredStaticOperandIdentityRequest<'_>,
+        operation_records: Option<&super::OperationRecordTable>,
+    ) -> Option<NormalizedTypeIdentity> {
         let invalid = Cell::new(false);
         let identity = substitution::index_argument(
             self,
             request.operand,
             &TypeIdentityContext {
+                operation_records,
                 application_owner: request.lexical_owner,
                 application_argument_owner: request.lexical_owner,
                 binders: request.binders,

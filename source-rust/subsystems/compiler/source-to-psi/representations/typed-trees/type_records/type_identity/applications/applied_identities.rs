@@ -95,6 +95,16 @@ pub fn applied_index_identity(
     lexical_owner: SymbolHandle,
     scopes: &[AppliedTypeIdentityScope<'_>],
 ) -> Option<NormalizedTypeIdentity> {
+    applied_index_identity_with_records(program, argument, lexical_owner, scopes, None)
+}
+
+pub(crate) fn applied_index_identity_with_records(
+    program: &TypedTrees,
+    argument: IndexIdentityArgument<'_>,
+    lexical_owner: SymbolHandle,
+    scopes: &[AppliedTypeIdentityScope<'_>],
+    operation_records: Option<&super::OperationRecordTable>,
+) -> Option<NormalizedTypeIdentity> {
     qualified_applied_index_identity(
         program,
         argument,
@@ -102,6 +112,7 @@ pub fn applied_index_identity(
         scopes,
         TypeIdentityQualification::Ordinary,
         &[],
+        operation_records,
     )
 }
 
@@ -118,6 +129,7 @@ pub fn portable_applied_index_identity(
         scopes,
         TypeIdentityQualification::PackageQualified,
         &[],
+        None,
     )
 }
 
@@ -128,12 +140,14 @@ fn qualified_applied_index_identity(
     scopes: &[AppliedTypeIdentityScope<'_>],
     qualification: TypeIdentityQualification,
     resolved_lifetimes: &[(LifetimeParameterIdentity, LifetimeParameterIdentity)],
+    operation_records: Option<&super::OperationRecordTable>,
 ) -> Option<NormalizedTypeIdentity> {
     let invalid = Cell::new(false);
     let identity = substitution::index_argument(
         program,
         argument,
         &TypeIdentityContext {
+            operation_records,
             application_scopes: scopes,
             resolved_lifetimes,
             application_owner: lexical_owner,

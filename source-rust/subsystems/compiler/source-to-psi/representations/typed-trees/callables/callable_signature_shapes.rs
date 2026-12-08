@@ -520,6 +520,21 @@ impl crate::source_state::TypedTrees {
         ),
         String,
     > {
+        self.source_call_selected_operand_with_records(owner, call, None)
+    }
+
+    pub fn source_call_selected_operand_with_records<'source>(
+        &'source self,
+        owner: SymbolHandle,
+        call: crate::source_state::references::StaticArgumentCall<'source>,
+        operation_records: Option<&crate::source_state::type_identity::OperationRecordTable>,
+    ) -> Result<
+        (
+            std::borrow::Cow<'source, crate::source_state::expression::StaticMachineArgument>,
+            SymbolHandle,
+        ),
+        String,
+    > {
         use crate::source_state::expression::StaticMachineArgument;
         use crate::source_state::references::StaticArgumentCall;
         let (dispatch, receiver) = match call {
@@ -543,7 +558,11 @@ impl crate::source_state::TypedTrees {
         if let Some(dispatch) = dispatch {
             let (operand, supplying) =
                 self.selected_implementation_operand(owner, dispatch.evidence_parameter)?;
-            self.static_operand_region_supplier(operand, supplying)?;
+            self.static_operand_region_supplier_with_records(
+                operand,
+                supplying,
+                operation_records,
+            )?;
             return Ok((std::borrow::Cow::Borrowed(operand), supplying));
         }
         let member = self
@@ -661,7 +680,11 @@ impl crate::source_state::TypedTrees {
         {
             return Err("selected call receiver lost its complete implementation tuple".into());
         }
-        let supplier = self.static_operand_region_supplier(&operand, supplier)?;
+        let supplier = self.static_operand_region_supplier_with_records(
+            &operand,
+            supplier,
+            operation_records,
+        )?;
         Ok((operand, supplier))
     }
 
@@ -675,9 +698,28 @@ impl crate::source_state::TypedTrees {
         selected_supplier: SymbolHandle,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Result<Option<SelectedRecordCallOperand>, String> {
+        self.source_call_record_operand_with_records(
+            owner,
+            call,
+            selected,
+            selected_supplier,
+            exact_toolchain_sources,
+            None,
+        )
+    }
+
+    pub fn source_call_record_operand_with_records(
+        &self,
+        owner: SymbolHandle,
+        call: crate::source_state::references::StaticArgumentCall<'_>,
+        selected: &crate::source_state::expression::StaticMachineArgument,
+        selected_supplier: SymbolHandle,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        operation_records: Option<&crate::source_state::type_identity::OperationRecordTable>,
+    ) -> Result<Option<SelectedRecordCallOperand>, String> {
         use crate::source_state::static_applications::StaticMachineBindingValue;
         use crate::source_state::type_identity::{
-            DeclaredStaticOperandIdentityRequest, IndexIdentityArgument,
+            DeclaredStaticOperandIdentityRequest, IndexIdentityArgument, OperationRecordTable,
         };
 
         let application = call.application();
@@ -693,19 +735,30 @@ impl crate::source_state::TypedTrees {
         let Some((parameter, _)) = self.static_record_source_receiver(application)? else {
             return Ok(None);
         };
+        let local_records;
+        let records = match operation_records {
+            Some(records) => records,
+            None => {
+                local_records = OperationRecordTable::new();
+                &local_records
+            }
+        };
         let identity = |operand: &crate::source_state::expression::StaticMachineArgument,
                         supplier,
                         lifetime_binders: &[(
             crate::source_state::type_identity::LifetimeParameterIdentity,
             usize,
         )]| {
-            self.declared_static_operand_identity(DeclaredStaticOperandIdentityRequest {
-                operand: IndexIdentityArgument::StaticArgument(operand),
-                lexical_owner: supplier,
-                binders: &[],
-                lifetime_binders,
-                exact_toolchain_sources,
-            })
+            self.declared_static_operand_identity_with_records(
+                DeclaredStaticOperandIdentityRequest {
+                    operand: IndexIdentityArgument::StaticArgument(operand),
+                    lexical_owner: supplier,
+                    binders: &[],
+                    lifetime_binders,
+                    exact_toolchain_sources,
+                },
+                Some(records),
+            )
             .and_then(|identity| self.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())
             .ok_or("selected record operand has no complete canonical identity")
@@ -804,19 +857,23 @@ impl crate::source_state::TypedTrees {
                         self.resolve_static_record_target(selected.symbol, &schema, true)
                         && schema.same_application(self, &selected_schema)
                     {
-                        self.canonical_static_record_target_value(
-                            actual_target,
-                            exact_toolchain_sources,
-                        )
-                        .ok()
-                        .and_then(|value| value.index_identity())
-                            == self
-                                .canonical_static_record_target_value(
-                                    selected_target,
+                        actual_target == selected_target
+                            || self
+                                .canonical_static_record_target_value_with_records(
+                                    actual_target,
                                     exact_toolchain_sources,
+                                    Some(records),
                                 )
                                 .ok()
                                 .and_then(|value| value.index_identity())
+                                == self
+                                    .canonical_static_record_target_value_with_records(
+                                        selected_target,
+                                        exact_toolchain_sources,
+                                        Some(records),
+                                    )
+                                    .ok()
+                                    .and_then(|value| value.index_identity())
                     } else {
                         identity(&actual, frame.argument_owner, &[])?
                             == identity(selected, selected_supplier, &[])?
