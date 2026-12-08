@@ -10,6 +10,10 @@ Code, create an ignored checkout-local link when `.claude/skills` is absent:
 
 **Never work in the main checkout directory.** Always create or acquire a worktree under `.agents/worktrees/` (or the `.agents/worktree/worker-N` pool via `mbx xtask worktree acquire`) before editing files, building, or creating commits, so the main directory stays clean and fast-forwards on `git pull`.
 
+**Check `origin/main` before debugging out-of-scope bugs or slowness.** This repository moves fast. Whenever you hit a failure, regression, or performance bottleneck outside your own edits, run `git fetch origin main` and check `git log --oneline HEAD..origin/main` before investigating or profiling. If `main` already touched that area, rebase your worktree onto `origin/main` first instead of debugging a stale base.
+
+**Stop runaway runs and iterate on small repros.** Never passively wait while a build or test process balloons in memory or burns hours. Stop it immediately, diagnose the leak or bottleneck, and iterate on a small, fast reproducer before re-running large suites.
+
 **Skill invocation.** Use a repository skill only when the user explicitly asks for that skill in chat. This also applies to workers and to links between skills. Otherwise carry out the task using the project instructions and ordinary tools.
 
 Omega is a proof-checked systems language whose programs are data-oriented
