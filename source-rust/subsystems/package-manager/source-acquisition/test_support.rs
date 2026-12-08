@@ -103,11 +103,11 @@ pub(crate) fn resolve_git_source_from_hardened_base(
 
 pub(crate) fn primed_git_cache(stem: &str) -> (PathBuf, PathBuf, GitSourceRequest) {
     let (repository, _) = create_git_source(&format!("{stem}-source"));
-    let cache = temp_root(&format!("{stem}-cache"));
+    let store = temp_root(&format!("{stem}-cache"));
     let request = local_git_request(&repository, "HEAD");
-    resolve_git_source_from_hardened_base(&request, &cache, LocalSourceLimits::default())
+    resolve_git_source_from_hardened_base(&request, &store, LocalSourceLimits::default())
         .expect("prime cache");
-    (repository, cache, request)
+    (repository, store, request)
 }
 
 pub(crate) fn resolve_local_source_snapshot_from_hardened_base(
@@ -240,8 +240,8 @@ pub(crate) fn create_git_source_with_format(
     (root, commit)
 }
 
-pub(crate) fn git_cache_entry_root(cache: &Path, request: &GitSourceRequest) -> PathBuf {
-    git_storage_lane(cache).join(git_cache_entry_name(request))
+pub(crate) fn git_cache_entry_root(store: &Path, request: &GitSourceRequest) -> PathBuf {
+    git_storage_lane(store).join(git_cache_entry_name(request))
 }
 
 fn git_cache_entry_name(request: &GitSourceRequest) -> String {
@@ -256,18 +256,18 @@ fn git_cache_entry_name(request: &GitSourceRequest) -> String {
 }
 
 pub(crate) fn open_verified_git_repository(
-    cache: &Path,
+    store: &Path,
     request: &GitSourceRequest,
 ) -> VerifiedGitRepository {
-    let canonical_cache = git_storage_lane(cache)
+    let canonical_store = git_storage_lane(store)
         .canonicalize()
         .expect("canonicalize Git cache");
-    let cache_directory =
-        open_absolute_directory_nofollow(&canonical_cache).expect("retain Git cache parent");
-    let entry_root = canonical_cache.join(git_cache_entry_name(request));
+    let store_directory =
+        open_absolute_directory_nofollow(&canonical_store).expect("retain Git cache parent");
+    let entry_root = canonical_store.join(git_cache_entry_name(request));
     let entry_name = entry_root.file_name().expect("Git cache entry has a name");
     VerifiedGitRepository::open(
-        &cache_directory,
+        &store_directory,
         entry_name,
         &entry_root,
         request.locator_identity(),

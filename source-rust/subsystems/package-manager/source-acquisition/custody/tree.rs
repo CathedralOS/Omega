@@ -1,6 +1,6 @@
 /*
-Capability-rooted cache tree and ancestry verification (`CacheCustodyKind`,
-`CacheCustodyMeasurement`, `verify_cache_custody`, and
+Capability-rooted cache tree and ancestry verification (`StorageCustodyKind`,
+`StorageCustodyMeasurement`, `verify_cache_custody`, and
 `verify_retained_cache_custody_root`).
 
 `verify_retained_cache_custody_root` uses a single no-follow open to reconcile
@@ -39,20 +39,20 @@ use platform_custody::record_file::{RecordFileLimits, RecordFileRoot};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum CacheCustodyKind {
+pub(crate) enum StorageCustodyKind {
     Git,
     LocalSnapshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CacheCustodyMeasurement {
+pub(crate) struct StorageCustodyMeasurement {
     pub(crate) entry_count: usize,
     pub(crate) logical_bytes: u64,
     pub(crate) maximum_depth: usize,
 }
 
 pub(crate) fn read_bounded_cache_record(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &Path,
     relative_path: &Path,
     maximum_bytes: usize,
@@ -70,7 +70,7 @@ pub(crate) fn read_bounded_cache_record(
 }
 
 pub(crate) fn read_bounded_cache_record_from_open_directory(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     directory: &CapabilityDirectory,
     root: &Path,
     relative_path: &Path,
@@ -100,16 +100,16 @@ pub(crate) fn read_bounded_cache_record_from_open_directory(
 pub(crate) fn verify_git_cache_custody(
     root: &Path,
     limits: LocalSourceLimits,
-) -> Result<CacheCustodyMeasurement, SourceResolveError> {
+) -> Result<StorageCustodyMeasurement, SourceResolveError> {
     verify_cache_custody(
         root,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         git_cache_custody_byte_limit(limits),
     )
 }
 
 pub(crate) fn verify_git_cache_root_custody(root: &Path) -> Result<(), SourceResolveError> {
-    verify_cache_custody_root(root, CacheCustodyKind::Git)
+    verify_cache_custody_root(root, StorageCustodyKind::Git)
 }
 
 pub(crate) fn verify_local_cache_custody(
@@ -118,7 +118,7 @@ pub(crate) fn verify_local_cache_custody(
 ) -> Result<(), SourceResolveError> {
     verify_cache_custody(
         root,
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         local_cache_custody_byte_limit(limits),
     )
     .map(|_| ())
@@ -126,12 +126,12 @@ pub(crate) fn verify_local_cache_custody(
 
 #[cfg(test)]
 pub(crate) fn verify_local_cache_root_custody(root: &Path) -> Result<(), SourceResolveError> {
-    verify_cache_custody_root(root, CacheCustodyKind::LocalSnapshot)
+    verify_cache_custody_root(root, StorageCustodyKind::LocalSnapshot)
 }
 
 pub(crate) fn verify_cache_custody_root(
     root: &Path,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
 ) -> Result<(), SourceResolveError> {
     verify_cache_ancestry(kind, root)?;
     let metadata = std::fs::symlink_metadata(root).at(root)?;
@@ -149,7 +149,7 @@ pub(crate) fn verify_cache_custody_root(
 
 pub(crate) fn verify_retained_cache_custody_root(
     root: &Path,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     retained: &CapabilityDirectory,
     replaced: &'static str,
 ) -> Result<(), SourceResolveError> {
@@ -170,7 +170,7 @@ pub(crate) fn verify_retained_cache_child_custody_root(
     parent_path: &Path,
     parent: &CapabilityDirectory,
     root: &Path,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     retained: &CapabilityDirectory,
     replaced: &'static str,
 ) -> Result<(), SourceResolveError> {
@@ -187,7 +187,7 @@ pub(crate) fn verify_retained_cache_child_custody_root(
 }
 
 fn classify_retained_cache_directory(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &Path,
 ) -> Result<std::fs::Metadata, SourceResolveError> {
     let metadata = std::fs::symlink_metadata(root).at(root)?;
@@ -203,7 +203,7 @@ fn classify_retained_cache_directory(
 }
 
 fn verify_retained_cache_directory(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &Path,
     metadata: &std::fs::Metadata,
     named: &CapabilityDirectory,
@@ -227,7 +227,7 @@ fn verify_retained_cache_directory(
 }
 
 #[cfg(unix)]
-fn verify_cache_ancestry(kind: CacheCustodyKind, root: &Path) -> Result<(), SourceResolveError> {
+fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), SourceResolveError> {
     use std::os::unix::fs::MetadataExt;
 
     let effective_user = nix::unistd::Uid::effective().as_raw();
@@ -268,7 +268,7 @@ fn verify_cache_ancestry(kind: CacheCustodyKind, root: &Path) -> Result<(), Sour
 }
 
 #[cfg(windows)]
-fn verify_cache_ancestry(kind: CacheCustodyKind, root: &Path) -> Result<(), SourceResolveError> {
+fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), SourceResolveError> {
     let ancestors: Vec<&Path> = root.ancestors().collect();
     let mut verified_parent: Option<CapabilityDirectory> = None;
     for ancestor in ancestors.into_iter().rev() {
@@ -291,7 +291,7 @@ fn verify_cache_ancestry(kind: CacheCustodyKind, root: &Path) -> Result<(), Sour
 }
 
 #[cfg(all(not(unix), not(windows)))]
-fn verify_cache_ancestry(_kind: CacheCustodyKind, _root: &Path) -> Result<(), SourceResolveError> {
+fn verify_cache_ancestry(_kind: StorageCustodyKind, _root: &Path) -> Result<(), SourceResolveError> {
     Ok(())
 }
 
@@ -312,16 +312,16 @@ pub(crate) fn local_cache_custody_byte_limit(limits: LocalSourceLimits) -> u64 {
 
 pub(crate) fn verify_cache_custody(
     root: &Path,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     byte_limit: u64,
-) -> Result<CacheCustodyMeasurement, SourceResolveError> {
+) -> Result<StorageCustodyMeasurement, SourceResolveError> {
     verify_cache_custody_root(root, kind)?;
     let root_directory = open_absolute_directory_nofollow(root)
         .map_err(|error| cache_custody_invalid(kind, root, error.to_string()))?;
     verify_cache_custody_from_open_root(root, root_directory, kind, byte_limit)
 }
 
-fn entry_ceiling_exceeded(kind: CacheCustodyKind, root: &Path) -> SourceResolveError {
+fn entry_ceiling_exceeded(kind: StorageCustodyKind, root: &Path) -> SourceResolveError {
     cache_custody_invalid(
         kind,
         root,
@@ -334,9 +334,9 @@ fn entry_ceiling_exceeded(kind: CacheCustodyKind, root: &Path) -> SourceResolveE
 pub(crate) fn verify_cache_custody_from_open_root(
     root: &Path,
     root_directory: CapabilityDirectory,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     byte_limit: u64,
-) -> Result<CacheCustodyMeasurement, SourceResolveError> {
+) -> Result<StorageCustodyMeasurement, SourceResolveError> {
     let root_metadata = root_directory.dir_metadata().at(root)?;
     let mut pending = vec![(PathBuf::new(), root.to_path_buf(), root_metadata, 0usize)];
     let mut observed = 0usize;
@@ -440,7 +440,7 @@ pub(crate) fn verify_cache_custody_from_open_root(
             }
         }
     }
-    Ok(CacheCustodyMeasurement {
+    Ok(StorageCustodyMeasurement {
         entry_count: observed,
         logical_bytes,
         maximum_depth,
@@ -458,7 +458,7 @@ pub(crate) fn open_cache_custody_directory(
     relative_path: &Path,
     display_path: &Path,
     classified: &CapabilityMetadata,
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
 ) -> Result<CapabilityDirectory, SourceResolveError> {
     let mut directory = root.try_clone().at(display_path)?;
     for component in relative_path.components() {
@@ -487,12 +487,12 @@ pub(crate) fn open_cache_custody_directory(
 }
 
 pub(crate) fn cache_custody_invalid(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     message: impl Into<String>,
 ) -> SourceResolveError {
     match kind {
-        CacheCustodyKind::Git => cache_invalid(path, message),
-        CacheCustodyKind::LocalSnapshot => local_snapshot_invalid(path, message),
+        StorageCustodyKind::Git => cache_invalid(path, message),
+        StorageCustodyKind::LocalSnapshot => local_snapshot_invalid(path, message),
     }
 }

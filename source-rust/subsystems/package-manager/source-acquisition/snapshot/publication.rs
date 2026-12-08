@@ -8,7 +8,7 @@ use crate::source_acquisition::custody::publication::{
 };
 #[cfg(test)]
 use crate::source_acquisition::custody::tree::verify_cache_custody_root;
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody_invalid};
 use crate::source_acquisition::limits::STAGING_SEQUENCE;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
@@ -29,14 +29,14 @@ pub(crate) struct PendingMaterializedSnapshot {
     pub(crate) parent: CapabilityDirectory,
     pub(crate) directory: Option<CapabilityDirectory>,
     pub(crate) stage_name: OsString,
-    pub(crate) kind: CacheCustodyKind,
+    pub(crate) kind: StorageCustodyKind,
     pub(crate) published: bool,
 }
 
 impl PendingMaterializedSnapshot {
     #[cfg(test)]
     pub(crate) fn create(
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
         snapshots: &Path,
         prefix: &str,
     ) -> Result<Self, SourceResolveError> {
@@ -47,7 +47,7 @@ impl PendingMaterializedSnapshot {
     }
 
     pub(crate) fn create_from_open_parent(
-        kind: CacheCustodyKind,
+        kind: StorageCustodyKind,
         snapshots: &Path,
         retained_parent: &CapabilityDirectory,
         prefix: &str,

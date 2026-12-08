@@ -2,7 +2,7 @@
 // an open staging root (`FollowSymlinks::No` and `create_new(true)`).
 
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody_invalid};
 #[cfg(not(unix))]
 use crate::source_acquisition::error::git_tree_invalid;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
@@ -17,7 +17,7 @@ use std::io::Write;
 use std::path::{Component, Path};
 
 pub(crate) fn open_or_create_snapshot_directory(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &CapabilityDirectory,
     relative_path: &Path,
     display_root: &Path,
@@ -50,7 +50,7 @@ pub(crate) fn open_or_create_snapshot_directory(
 }
 
 pub(crate) fn write_snapshot_file_from_open_root(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &CapabilityDirectory,
     relative_path: &Path,
     display_root: &Path,
@@ -92,7 +92,7 @@ pub(crate) fn write_snapshot_file_from_open_root(
 
 #[cfg(unix)]
 pub(crate) fn create_snapshot_symlink_from_open_root(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &CapabilityDirectory,
     relative_path: &Path,
     display_root: &Path,
@@ -123,7 +123,7 @@ pub(crate) fn create_snapshot_symlink_from_open_root(
 
 #[cfg(not(unix))]
 pub(crate) fn create_snapshot_symlink_from_open_root(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &CapabilityDirectory,
     relative_path: &Path,
     display_root: &Path,

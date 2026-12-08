@@ -3,18 +3,3 @@
 # may only fall: derived data is computed once by its owner, not cached
 # (AGENTS.md conventions).
 # Written by `cargo xtask check-rules --update-cache-state`.
-8 source-rust/subsystems/package-manager/source-acquisition/custody/lock.rs
-21 source-rust/subsystems/package-manager/source-acquisition/custody/platform.rs
-6 source-rust/subsystems/package-manager/source-acquisition/custody/publication.rs
-15 source-rust/subsystems/package-manager/source-acquisition/custody/tree.rs
-1 source-rust/subsystems/package-manager/source-acquisition/error.rs
-2 source-rust/subsystems/package-manager/source-acquisition/git/cache/invalidation.rs
-1 source-rust/subsystems/package-manager/source-acquisition/git/resolution/issuance.rs
-3 source-rust/subsystems/package-manager/source-acquisition/git/snapshot.rs
-4 source-rust/subsystems/package-manager/source-acquisition/local/snapshot/snapshot.rs
-1 source-rust/subsystems/package-manager/source-acquisition/observations/storage.rs
-4 source-rust/subsystems/package-manager/source-acquisition/snapshot/construction.rs
-6 source-rust/subsystems/package-manager/source-acquisition/snapshot/permissions.rs
-3 source-rust/subsystems/package-manager/source-acquisition/snapshot/publication.rs
-3 source-rust/subsystems/package-manager/source-acquisition/storage.rs
-1 source-rust/subsystems/package-manager/source-acquisition/test_support.rs

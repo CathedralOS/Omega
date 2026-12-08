@@ -2,7 +2,7 @@
 // and replaced staging directory names.
 
 use super::{
-    CacheCustodyKind, PendingCacheEntry, SourceResolveError, open_absolute_directory_nofollow,
+    StorageCustodyKind, PendingCacheEntry, SourceResolveError, open_absolute_directory_nofollow,
     publish_cache_directory, temp_root,
 };
 use std::ffi::OsStr;
@@ -20,7 +20,7 @@ fn cache_publication_rejects_a_preexisting_destination() {
     std::fs::create_dir(&publication).expect("create existing publication");
 
     let error = publish_cache_directory(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         &canonical_cache,
         &staged,
         &publication,

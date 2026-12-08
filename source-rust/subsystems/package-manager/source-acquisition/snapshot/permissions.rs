@@ -13,7 +13,7 @@ Unix so `remove_unpublished` and test teardowns can delete sealed trees.
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody_invalid};
 #[cfg(unix)]
 use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
@@ -29,7 +29,7 @@ use std::path::Path;
 use super::construction::set_open_snapshot_file_mode;
 
 pub(crate) fn verify_open_snapshot_tree_modes(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &CapabilityDirectory,
     display_root: &Path,
 ) -> Result<(), SourceResolveError> {
@@ -94,7 +94,7 @@ pub(crate) fn verify_open_snapshot_tree_modes(
 
 #[cfg(unix)]
 fn verify_capability_snapshot_directory_mode(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
@@ -112,7 +112,7 @@ fn verify_capability_snapshot_directory_mode(
 
 #[cfg(not(unix))]
 fn verify_capability_snapshot_directory_mode(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
@@ -121,7 +121,7 @@ fn verify_capability_snapshot_directory_mode(
 
 #[cfg(unix)]
 fn verify_capability_snapshot_file_mode(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
@@ -139,7 +139,7 @@ fn verify_capability_snapshot_file_mode(
 
 #[cfg(not(unix))]
 fn verify_capability_snapshot_file_mode(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
@@ -154,7 +154,7 @@ fn verify_capability_snapshot_file_mode(
 }
 
 pub(crate) fn make_open_snapshot_read_only(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     root: &CapabilityDirectory,
     display_root: &Path,
 ) -> Result<(), SourceResolveError> {

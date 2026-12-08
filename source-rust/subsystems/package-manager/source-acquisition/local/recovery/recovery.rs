@@ -4,7 +4,7 @@
 // content checks as a live acquisition.
 
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;
 use crate::source_acquisition::custody::tree::verify_local_cache_custody;
 use crate::source_acquisition::error::local_snapshot_invalid;
@@ -118,7 +118,7 @@ fn verify_selected_snapshot(
     let publication = collection.join(address.publication_name());
     let lock_name = address.lock_name();
     let lock_started = timings.as_ref().map(|_| std::time::Instant::now());
-    let lock = CacheEntryLock::acquire_local_from_parent(
+    let lock = StorageEntryLock::acquire_local_from_parent(
         &collection,
         directory,
         OsStr::new(&lock_name),

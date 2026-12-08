@@ -12,7 +12,7 @@
 use super::ResolvedLocalSource;
 use super::{same_source_identity, verify_selected_live_source_unchanged};
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::local_snapshot_invalid;
 use crate::source_acquisition::limits::{LOCAL_SNAPSHOT_METADATA, LOCAL_SNAPSHOT_SOURCE, LocalSourceLimits};
 use crate::source_acquisition::snapshot::construction::{
@@ -36,7 +36,7 @@ pub(super) fn materialize_local_snapshot(
 ) -> Result<ResolvedLocalSource, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
     let pending = PendingMaterializedSnapshot::create(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         snapshots,
         &format!(".source-{identity}.stage"),
     )?;
@@ -60,7 +60,7 @@ pub(super) fn materialize_local_snapshot_from_open_parent(
 ) -> Result<ResolvedLocalSource, SourceResolveError> {
     let identity = &captured.normalized.content_identity;
     let pending = PendingMaterializedSnapshot::create_from_open_parent(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         snapshots,
         retained_snapshots,
         &format!(".source-{identity}.stage"),
@@ -98,7 +98,7 @@ fn materialize_pending_local_snapshot(
         match &entry.kind {
             CapturedLocalEntryKind::Directory => {
                 open_or_create_snapshot_directory(
-                    CacheCustodyKind::LocalSnapshot,
+                    StorageCustodyKind::LocalSnapshot,
                     &source_directory,
                     &entry.relative_path,
                     &source,
@@ -106,7 +106,7 @@ fn materialize_pending_local_snapshot(
             }
             CapturedLocalEntryKind::File { bytes, executable } => {
                 write_snapshot_file_from_open_root(
-                    CacheCustodyKind::LocalSnapshot,
+                    StorageCustodyKind::LocalSnapshot,
                     &source_directory,
                     &entry.relative_path,
                     &source,
@@ -116,7 +116,7 @@ fn materialize_pending_local_snapshot(
             }
             CapturedLocalEntryKind::Symlink { target_bytes } => {
                 create_snapshot_symlink_from_open_root(
-                    CacheCustodyKind::LocalSnapshot,
+                    StorageCustodyKind::LocalSnapshot,
                     &source_directory,
                     &entry.relative_path,
                     &source,
@@ -136,7 +136,7 @@ fn materialize_pending_local_snapshot(
     verify_selected_live_source_unchanged(expected_live, limits, &captured.selected)?;
 
     write_snapshot_file_from_open_root(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         pending.directory()?,
         Path::new(LOCAL_SNAPSHOT_METADATA),
         &pending.root,
@@ -144,7 +144,7 @@ fn materialize_pending_local_snapshot(
         false,
     )?;
     make_open_snapshot_read_only(
-        CacheCustodyKind::LocalSnapshot,
+        StorageCustodyKind::LocalSnapshot,
         pending.directory()?,
         &pending.root,
     )?;

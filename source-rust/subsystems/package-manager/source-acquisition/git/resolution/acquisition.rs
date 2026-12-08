@@ -5,16 +5,16 @@
 // entry in the first retained lane while verifying every participating lane's
 // path identity before and after the resolution (so a lane that moved mid-run
 // outranks the resolution result). `with_git_repository_from_retained_cache`
-// runs under a single bounded `GitExecutor` and `CacheEntryLock`: it discards
+// runs under a single bounded `GitExecutor` and `StorageEntryLock`: it discards
 // incomplete entries when new acquisition is permitted, opens or creates the
 // verified repository, delegates commit/tree inspection to `repository`, and
 // preserves healthy caches on transient transport/process failures
 // (`may_preserve_cache`) or offline exact-revision misses while invalidating
 // entries that fail custody or object authentication.
 
-use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::publication::{direct_cache_child_name, retained_cache_directory_exists};
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::cache::creation::create_git_cache_entry;
 use crate::source_acquisition::git::cache::identity::git_cache_identity;
@@ -112,7 +112,7 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
         &str,
         LocalSourceLimits,
     ) -> Result<Evidence, SourceResolveError>,
-    issue: impl FnOnce(Evidence, &CacheEntryLock, &Path) -> Result<Output, SourceResolveError>,
+    issue: impl FnOnce(Evidence, &StorageEntryLock, &Path) -> Result<Output, SourceResolveError>,
 ) -> Result<Output, SourceResolveError> {
     selection.validate_request(request)?;
     let execution_transport = request.execution_transport();
@@ -131,11 +131,11 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
         let entry_root = cache_dir.join(format!("git-{cache_identity}"));
         let lock_name = OsString::from(format!("git-{cache_identity}.lock"));
         let entry_lock =
-            CacheEntryLock::acquire_from_parent(cache_dir, cache_directory, &lock_name, &executor)?;
+            StorageEntryLock::acquire_from_parent(cache_dir, cache_directory, &lock_name, &executor)?;
         let entry_name =
-            direct_cache_child_name(CacheCustodyKind::Git, cache_dir, &entry_root)?.to_os_string();
+            direct_cache_child_name(StorageCustodyKind::Git, cache_dir, &entry_root)?.to_os_string();
         let mut cache_entry_existed = retained_cache_directory_exists(
-            CacheCustodyKind::Git,
+            StorageCustodyKind::Git,
             entry_lock.parent(),
             &entry_name,
             &entry_root,

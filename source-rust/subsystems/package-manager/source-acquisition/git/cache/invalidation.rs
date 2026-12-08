@@ -15,7 +15,7 @@ use crate::source_acquisition::custody::publication::direct_cache_child_name;
 #[cfg(unix)]
 use crate::source_acquisition::custody::publication::synchronize_directory;
 #[cfg(all(test, unix))]
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, verify_git_cache_root_custody};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, verify_git_cache_root_custody};
 use crate::source_acquisition::limits::GIT_CACHE_METADATA;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
 use crate::source_acquisition::tree::filesystem::io_error;
@@ -28,28 +28,28 @@ use crate::source_acquisition::error::cache_invalid;
 pub(crate) fn invalidate_git_cache_entry_from_retained_parent(
     entry_root: &Path,
 ) -> Result<(), SourceResolveError> {
-    let cache_root = entry_root
+    let store_root = entry_root
         .parent()
         .ok_or_else(|| cache_invalid(entry_root, "Git cache entry has no cache parent"))?;
-    verify_git_cache_root_custody(cache_root)?;
-    let cache_directory = open_absolute_directory_nofollow(cache_root)
-        .map_err(|error| cache_invalid(cache_root, error.to_string()))?;
-    let entry_name = direct_cache_child_name(CacheCustodyKind::Git, cache_root, entry_root)?;
+    verify_git_cache_root_custody(store_root)?;
+    let store_directory = open_absolute_directory_nofollow(store_root)
+        .map_err(|error| cache_invalid(store_root, error.to_string()))?;
+    let entry_name = direct_cache_child_name(StorageCustodyKind::Git, store_root, entry_root)?;
     invalidate_git_cache_entry_from_open_parent(
-        cache_root,
-        &cache_directory,
+        store_root,
+        &store_directory,
         entry_name,
         entry_root,
     )
 }
 
 pub(crate) fn invalidate_git_cache_entry_from_open_parent(
-    cache_root: &Path,
-    cache_directory: &CapabilityDirectory,
+    store_root: &Path,
+    store_directory: &CapabilityDirectory,
     entry_name: &OsStr,
     entry_root: &Path,
 ) -> Result<(), SourceResolveError> {
-    let classified = cache_directory
+    let classified = store_directory
         .symlink_metadata(entry_name)
         .at(entry_root)?;
     if classified.file_type().is_symlink() || !classified.is_dir() {
@@ -58,7 +58,7 @@ pub(crate) fn invalidate_git_cache_entry_from_open_parent(
             "Git cache invalidation target is not a concrete directory",
         ));
     }
-    let entry_directory = cache_directory
+    let entry_directory = store_directory
         .open_dir_nofollow(entry_name)
         .map_err(|error| cache_invalid(entry_root, error.to_string()))?;
     let opened = entry_directory.dir_metadata().at(entry_root)?;
@@ -73,21 +73,21 @@ pub(crate) fn invalidate_git_cache_entry_from_open_parent(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(&entry_root.join(GIT_CACHE_METADATA), error)),
     }
-    synchronize_cache_parent(cache_directory, cache_root)
+    synchronize_cache_parent(store_directory, store_root)
 }
 
 #[cfg(unix)]
 pub(super) fn synchronize_cache_parent(
-    cache_directory: &CapabilityDirectory,
-    cache_root: &Path,
+    store_directory: &CapabilityDirectory,
+    store_root: &Path,
 ) -> Result<(), SourceResolveError> {
-    synchronize_directory(cache_directory).at(cache_root)
+    synchronize_directory(store_directory).at(store_root)
 }
 
 #[cfg(not(unix))]
 pub(super) fn synchronize_cache_parent(
-    _cache_directory: &CapabilityDirectory,
-    _cache_root: &Path,
+    _store_directory: &CapabilityDirectory,
+    _store_root: &Path,
 ) -> Result<(), SourceResolveError> {
     Ok(())
 }

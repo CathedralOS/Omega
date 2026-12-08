@@ -1,7 +1,7 @@
 // Windows direct-child custody verification tests
 // (`verify_retained_cache_child_custody_root`).
 
-use crate::source_acquisition::custody::tree::{CacheCustodyKind, verify_retained_cache_child_custody_root};
+use crate::source_acquisition::custody::tree::{StorageCustodyKind, verify_retained_cache_child_custody_root};
 use crate::source_acquisition::test_support::temp_root;
 use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 
@@ -18,7 +18,7 @@ fn sibling_walk_rejects_a_different_retained_child_identity() {
         &root,
         &parent,
         &child,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &retained,
         "retained child changed",
     )
@@ -41,7 +41,7 @@ fn sibling_walk_rejects_a_descendant_in_place_of_a_direct_child() {
         &root,
         &parent,
         &child,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &retained,
         "retained child changed",
     )
@@ -67,7 +67,7 @@ fn sibling_walk_reconciles_the_named_child_with_its_opened_parent() {
         &parent_path,
         &parent,
         &child,
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &retained,
         "retained child changed",
     )

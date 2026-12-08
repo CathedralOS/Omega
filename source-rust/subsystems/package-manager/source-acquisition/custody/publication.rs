@@ -18,7 +18,7 @@ use super::platform::{
 };
 #[cfg(test)]
 use super::tree::verify_cache_custody_root;
-use super::tree::{CacheCustodyKind, cache_custody_invalid};
+use super::tree::{StorageCustodyKind, cache_custody_invalid};
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::error::cache_invalid;
 use crate::source_acquisition::limits::STAGING_SEQUENCE;
@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 #[cfg(test)]
 pub(crate) fn publish_cache_directory(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     parent: &Path,
     staged: &Path,
     publication: &Path,
@@ -60,7 +60,7 @@ pub(crate) fn publish_cache_directory(
 }
 
 pub(crate) fn direct_cache_child_name<'a>(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     parent: &Path,
     child: &'a Path,
 ) -> Result<&'a OsStr, SourceResolveError> {
@@ -86,7 +86,7 @@ pub(crate) fn direct_cache_child_name<'a>(
 }
 
 pub(crate) fn retained_cache_directory_exists(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     parent: &CapabilityDirectory,
     name: &OsStr,
     path: &Path,
@@ -102,7 +102,7 @@ pub(crate) fn retained_cache_directory_exists(
 }
 
 pub(crate) fn publish_cache_directory_from_open_parent(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     parent: &Path,
     directory: &CapabilityDirectory,
     staged_name: &OsStr,
@@ -192,13 +192,13 @@ pub(crate) struct PendingCacheEntry {
 
 impl PendingCacheEntry {
     pub(crate) fn create(
-        cache_dir: &Path,
-        cache_directory: &CapabilityDirectory,
-        _cache_identity: &str,
+        store_dir: &Path,
+        store_directory: &CapabilityDirectory,
+        _store_identity: &str,
     ) -> Result<Self, SourceResolveError> {
-        let parent = cache_directory.try_clone().map_err(|error| {
+        let parent = store_directory.try_clone().map_err(|error| {
             cache_invalid(
-                cache_dir,
+                store_dir,
                 format!("could not retain the Git cache publication parent: {error}"),
             )
         })?;
@@ -206,12 +206,12 @@ impl PendingCacheEntry {
             let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let stage_name =
                 OsString::from(format!(".git-stage-{}-{sequence}", std::process::id()));
-            let root = cache_dir.join(&stage_name);
+            let root = store_dir.join(&stage_name);
             match create_private_cache_directory(&parent, &stage_name) {
                 Ok(()) => {
                     let provisional = ProvisionalCacheDirectory::new(&parent, &stage_name);
                     let directory = retain_private_cache_directory(
-                        CacheCustodyKind::Git,
+                        StorageCustodyKind::Git,
                         &parent,
                         &stage_name,
                         &root,
@@ -230,7 +230,7 @@ impl PendingCacheEntry {
             }
         }
         Err(cache_invalid(
-            cache_dir,
+            store_dir,
             "could not allocate a unique Git cache staging directory",
         ))
     }
@@ -249,7 +249,7 @@ impl PendingCacheEntry {
         let directory = self.directory()?;
         create_private_cache_directory(directory, name).at(path)?;
         let provisional = ProvisionalCacheDirectory::new(directory, OsStr::new(name));
-        retain_private_cache_directory(CacheCustodyKind::Git, directory, OsStr::new(name), path)?;
+        retain_private_cache_directory(StorageCustodyKind::Git, directory, OsStr::new(name), path)?;
         provisional.disarm();
         Ok(())
     }
@@ -269,21 +269,21 @@ impl PendingCacheEntry {
         Ok(retained)
     }
 
-    fn verify_parent_path_identity(&self, cache_dir: &Path) -> Result<(), SourceResolveError> {
-        verify_retained_cache_parent_path(CacheCustodyKind::Git, cache_dir, &self.parent)
+    fn verify_parent_path_identity(&self, store_dir: &Path) -> Result<(), SourceResolveError> {
+        verify_retained_cache_parent_path(StorageCustodyKind::Git, store_dir, &self.parent)
     }
 
     pub(crate) fn verify_ambient_path_identity(
         &self,
-        cache_dir: &Path,
+        store_dir: &Path,
     ) -> Result<(), SourceResolveError> {
-        self.verify_parent_path_identity(cache_dir)?;
+        self.verify_parent_path_identity(store_dir)?;
         self.verify_path_identity().map(|_| ())
     }
 
     pub(crate) fn publish(
         &mut self,
-        cache_dir: &Path,
+        store_dir: &Path,
         entry_root: &Path,
         entry_name: &OsStr,
     ) -> Result<(), SourceResolveError> {
@@ -291,8 +291,8 @@ impl PendingCacheEntry {
         drop(self.directory.take());
         let renamed = std::cell::Cell::new(false);
         let publication_result = publish_cache_directory_from_open_parent(
-            CacheCustodyKind::Git,
-            cache_dir,
+            StorageCustodyKind::Git,
+            store_dir,
             &self.parent,
             &self.stage_name,
             entry_name,
@@ -371,7 +371,7 @@ pub(crate) fn create_private_cache_directory(
 }
 
 pub(crate) fn retain_private_cache_directory(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     parent: &CapabilityDirectory,
     name: &OsStr,
     path: &Path,

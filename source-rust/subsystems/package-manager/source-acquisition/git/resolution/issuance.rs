@@ -6,7 +6,7 @@
 // matches the validated `GitSourceRequest` and object formats, and records the
 // final `GitRetainedStorageCustody` measurement.
 
-use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::lock::StorageEntryLock;
 use crate::source_acquisition::custody::tree::{verify_git_cache_custody, verify_git_cache_root_custody};
 use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
 use crate::source_acquisition::git::objects::identity::git_object_algorithm;
@@ -22,18 +22,18 @@ use std::path::Path;
 pub(super) fn finalize_git_resolution(
     pending: PendingResolvedGitSource,
     request: &GitSourceRequest,
-    entry_lock: &CacheEntryLock,
-    cache_root: &Path,
+    entry_lock: &StorageEntryLock,
+    store_root: &Path,
     entry_root: &Path,
     limits: LocalSourceLimits,
 ) -> Result<ResolvedGitSource, SourceResolveError> {
     entry_lock.verify_path_identity()?;
-    verify_git_cache_root_custody(cache_root)?;
+    verify_git_cache_root_custody(store_root)?;
     verify_git_cache_custody(entry_root, limits)?;
     verify_pending_git_snapshot(&pending, limits)?;
 
     entry_lock.verify_path_identity()?;
-    verify_git_cache_root_custody(cache_root)?;
+    verify_git_cache_root_custody(store_root)?;
     let retained_storage_measurement = verify_git_cache_custody(entry_root, limits)?;
     validate_pending_git_request(&pending, request)?;
     validate_pending_git_source_custody(&pending, limits)?;

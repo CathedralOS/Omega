@@ -13,7 +13,7 @@ same handle.
 
 #[cfg(any(target_os = "macos", windows))]
 use super::lock::same_std_and_capability_file_identity;
-use super::tree::{CacheCustodyKind, cache_custody_invalid};
+use super::tree::{StorageCustodyKind, cache_custody_invalid};
 use crate::source_acquisition::SourceResolveError;
 #[cfg(any(target_os = "macos", windows))]
 use crate::source_acquisition::tree::filesystem::{IoResultAt, open_absolute_directory_nofollow};
@@ -29,7 +29,7 @@ macro_rules! non_windows_verify_stub {
     ($name:ident) => {
         #[cfg(not(windows))]
         pub(super) fn $name(
-            _kind: CacheCustodyKind,
+            _kind: StorageCustodyKind,
             _path: &Path,
             _parent: &CapabilityDirectory,
             _name: &OsStr,
@@ -50,7 +50,7 @@ pub(crate) fn same_capability_file_identity(
 }
 
 pub(crate) fn verify_capability_cache_node_owner_and_mode(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     metadata: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
@@ -73,7 +73,7 @@ pub(crate) fn verify_capability_cache_node_owner_and_mode(
 }
 
 pub(super) fn verify_cache_node_owner_and_mode(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     metadata: &std::fs::Metadata,
 ) -> Result<(), SourceResolveError> {
@@ -99,7 +99,7 @@ pub(super) fn verify_cache_node_owner_and_mode(
 // symbolic link (whose mode the platform ignores) may be group/other-writable.
 #[cfg(unix)]
 fn verify_owner_and_mode(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     owner: u32,
     mode: u32,
@@ -124,7 +124,7 @@ fn verify_owner_and_mode(
 
 #[cfg(windows)]
 pub(super) fn verify_windows_open_cache_directory_identity(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     classified: &std::fs::Metadata,
 ) -> Result<(), SourceResolveError> {
@@ -148,7 +148,7 @@ pub(super) fn verify_windows_open_cache_directory_identity(
 
 #[cfg(windows)]
 pub(super) fn retain_verified_windows_cache_ancestor(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     classified: &std::fs::Metadata,
     verified_parent: Option<&CapabilityDirectory>,
@@ -181,7 +181,7 @@ pub(super) fn retain_verified_windows_cache_ancestor(
 
 #[cfg(not(windows))]
 pub(super) fn verify_windows_open_cache_directory_identity(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _classified: &std::fs::Metadata,
 ) -> Result<(), SourceResolveError> {
@@ -190,7 +190,7 @@ pub(super) fn verify_windows_open_cache_directory_identity(
 
 #[cfg(windows)]
 pub(super) fn verify_windows_open_cache_regular_file_identity(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     parent: &CapabilityDirectory,
     name: &OsStr,
@@ -220,7 +220,7 @@ non_windows_verify_stub!(verify_windows_open_cache_regular_file_identity);
 
 #[cfg(windows)]
 pub(super) fn verify_windows_open_cache_link_identity(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     parent: &CapabilityDirectory,
     name: &OsStr,
@@ -250,7 +250,7 @@ non_windows_verify_stub!(verify_windows_open_cache_link_identity);
 
 #[cfg(target_os = "macos")]
 pub(super) fn verify_macos_cache_link_extended_acl_custody(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
 ) -> Result<(), SourceResolveError> {
     let has_allow_entry = platform_custody::extended_acl_has_allow_entry(
@@ -276,7 +276,7 @@ pub(super) fn verify_macos_cache_link_extended_acl_custody(
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn verify_macos_cache_link_extended_acl_custody(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
 ) -> Result<(), SourceResolveError> {
     Ok(())
@@ -284,7 +284,7 @@ pub(super) fn verify_macos_cache_link_extended_acl_custody(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn verify_macos_open_cache_extended_acl_custody(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     file: &File,
 ) -> Result<(), SourceResolveError> {
@@ -308,7 +308,7 @@ pub(crate) fn verify_macos_open_cache_extended_acl_custody(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn verify_macos_open_cache_directory_acl_custody(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     classified: &std::fs::Metadata,
 ) -> Result<(), SourceResolveError> {
@@ -317,7 +317,7 @@ pub(crate) fn verify_macos_open_cache_directory_acl_custody(
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn verify_macos_open_cache_directory_acl_custody(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _classified: &std::fs::Metadata,
 ) -> Result<(), SourceResolveError> {
@@ -326,7 +326,7 @@ pub(crate) fn verify_macos_open_cache_directory_acl_custody(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn verify_macos_cache_ancestor_acl_custody(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     classified: &std::fs::Metadata,
     parent: Option<&CapabilityDirectory>,
@@ -364,7 +364,7 @@ pub(crate) fn verify_macos_cache_ancestor_acl_custody(
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn verify_macos_cache_ancestor_acl_custody(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _classified: &std::fs::Metadata,
     _parent: Option<&CapabilityDirectory>,
@@ -374,7 +374,7 @@ pub(crate) fn verify_macos_cache_ancestor_acl_custody(
 
 #[cfg(target_os = "macos")]
 pub(crate) fn verify_macos_opened_cache_directory_acl_custody(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     directory: &CapabilityDirectory,
 ) -> Result<(), SourceResolveError> {
@@ -387,7 +387,7 @@ pub(crate) fn verify_macos_opened_cache_directory_acl_custody(
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn verify_macos_opened_cache_directory_acl_custody(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _directory: &CapabilityDirectory,
 ) -> Result<(), SourceResolveError> {
@@ -396,7 +396,7 @@ pub(crate) fn verify_macos_opened_cache_directory_acl_custody(
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn verify_macos_open_cache_extended_acl_custody(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _file: &File,
 ) -> Result<(), SourceResolveError> {
@@ -405,7 +405,7 @@ pub(crate) fn verify_macos_open_cache_extended_acl_custody(
 
 #[cfg(target_os = "macos")]
 pub(super) fn verify_macos_open_cache_regular_file_acl_custody(
-    kind: CacheCustodyKind,
+    kind: StorageCustodyKind,
     path: &Path,
     parent: &CapabilityDirectory,
     name: &OsStr,
@@ -433,7 +433,7 @@ pub(super) fn verify_macos_open_cache_regular_file_acl_custody(
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn verify_macos_open_cache_regular_file_acl_custody(
-    _kind: CacheCustodyKind,
+    _kind: StorageCustodyKind,
     _path: &Path,
     _parent: &CapabilityDirectory,
     _name: &OsStr,

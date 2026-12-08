@@ -24,7 +24,7 @@ use cap_std::fs::{
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::verify_capability_cache_node_owner_and_mode;
 use crate::source_acquisition::custody::publication::PendingCacheEntry;
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::git::cache::replace_canonical_git_control_file;
 use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
@@ -141,7 +141,7 @@ pub(crate) fn create_git_cache_entry(
     metadata.sync_all().at(&metadata_path)?;
     let metadata_custody = metadata.metadata().at(&metadata_path)?;
     verify_capability_cache_node_owner_and_mode(
-        CacheCustodyKind::Git,
+        StorageCustodyKind::Git,
         &metadata_path,
         &metadata_custody,
     )?;

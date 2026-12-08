@@ -3,7 +3,7 @@ use crate::source_acquisition::custody::platform::{
     same_capability_file_identity, verify_capability_cache_node_owner_and_mode,
     verify_macos_open_cache_extended_acl_custody,
 };
-use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::custody::tree::StorageCustodyKind;
 use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
 use crate::source_acquisition::limits::STAGING_SEQUENCE;
 use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error};
@@ -175,7 +175,7 @@ fn verify_git_batch_request_identity(
             "Git batch-request name does not identify the retained file",
         ));
     }
-    verify_capability_cache_node_owner_and_mode(CacheCustodyKind::Git, path, &named)?;
+    verify_capability_cache_node_owner_and_mode(StorageCustodyKind::Git, path, &named)?;
     #[cfg(unix)]
     {
         use cap_fs_ext::OsMetadataExt;
@@ -187,7 +187,7 @@ fn verify_git_batch_request_identity(
             ));
         }
     }
-    verify_macos_open_cache_extended_acl_custody(CacheCustodyKind::Git, path, file)?;
+    verify_macos_open_cache_extended_acl_custody(StorageCustodyKind::Git, path, file)?;
     Ok(())
 }
 
