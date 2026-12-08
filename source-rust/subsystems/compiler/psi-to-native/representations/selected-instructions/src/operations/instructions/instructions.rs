@@ -304,6 +304,14 @@ pub enum SelectedInstructionKind {
     PackedSaturatingSubI16x8,
     PackedSaturatingAddU16x8,
     PackedSaturatingSubU16x8,
+    PackedMinI8x16,
+    PackedMaxI8x16,
+    PackedMinU16x8,
+    PackedMaxU16x8,
+    PackedMinI32x4,
+    PackedMaxI32x4,
+    PackedMinU32x4,
+    PackedMaxU32x4,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -415,6 +423,14 @@ pub enum SelectedInstructionKind {
     PackedSaturatingSubI16x8Reg,
     PackedSaturatingAddU16x8Reg,
     PackedSaturatingSubU16x8Reg,
+    PackedMinI8x16Reg,
+    PackedMaxI8x16Reg,
+    PackedMinU16x8Reg,
+    PackedMaxU16x8Reg,
+    PackedMinI32x4Reg,
+    PackedMaxI32x4Reg,
+    PackedMinU32x4Reg,
+    PackedMaxU32x4Reg,
     PackedAbsI16x8Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
@@ -821,6 +837,14 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8
             | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8
             | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8
+            | $crate::SelectedInstructionKind::PackedMinI8x16
+            | $crate::SelectedInstructionKind::PackedMaxI8x16
+            | $crate::SelectedInstructionKind::PackedMinU16x8
+            | $crate::SelectedInstructionKind::PackedMaxU16x8
+            | $crate::SelectedInstructionKind::PackedMinI32x4
+            | $crate::SelectedInstructionKind::PackedMaxI32x4
+            | $crate::SelectedInstructionKind::PackedMinU32x4
+            | $crate::SelectedInstructionKind::PackedMaxU32x4
             | $crate::SelectedInstructionKind::PackedMulI32x4
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4
@@ -913,6 +937,14 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSaturatingSubI16x8Reg
             | $crate::SelectedInstructionKind::PackedSaturatingAddU16x8Reg
             | $crate::SelectedInstructionKind::PackedSaturatingSubU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI8x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxI8x16Reg
+            | $crate::SelectedInstructionKind::PackedMinU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxU16x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMaxI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMinU32x4Reg
+            | $crate::SelectedInstructionKind::PackedMaxU32x4Reg
             | $crate::SelectedInstructionKind::PackedMulI32x4Reg
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg

@@ -179,6 +179,14 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSaturatingSubI16x8
             | SelectedInstructionKind::PackedSaturatingAddU16x8
             | SelectedInstructionKind::PackedSaturatingSubU16x8
+            | SelectedInstructionKind::PackedMinI8x16
+            | SelectedInstructionKind::PackedMaxI8x16
+            | SelectedInstructionKind::PackedMinU16x8
+            | SelectedInstructionKind::PackedMaxU16x8
+            | SelectedInstructionKind::PackedMinI32x4
+            | SelectedInstructionKind::PackedMaxI32x4
+            | SelectedInstructionKind::PackedMinU32x4
+            | SelectedInstructionKind::PackedMaxU32x4
             | SelectedInstructionKind::PackedShuffleI16x8 { .. }
             | SelectedInstructionKind::PackedShuffleGeneralI16x8 { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
@@ -215,6 +223,14 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSaturatingSubI16x8Reg
             | SelectedInstructionKind::PackedSaturatingAddU16x8Reg
             | SelectedInstructionKind::PackedSaturatingSubU16x8Reg
+            | SelectedInstructionKind::PackedMinI8x16Reg
+            | SelectedInstructionKind::PackedMaxI8x16Reg
+            | SelectedInstructionKind::PackedMinU16x8Reg
+            | SelectedInstructionKind::PackedMaxU16x8Reg
+            | SelectedInstructionKind::PackedMinI32x4Reg
+            | SelectedInstructionKind::PackedMaxI32x4Reg
+            | SelectedInstructionKind::PackedMinU32x4Reg
+            | SelectedInstructionKind::PackedMaxU32x4Reg
             | SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { .. }
             | SelectedInstructionKind::PackedShuffleI16x8Reg { .. }
             | SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg

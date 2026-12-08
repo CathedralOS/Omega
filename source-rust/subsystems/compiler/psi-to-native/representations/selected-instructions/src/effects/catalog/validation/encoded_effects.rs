@@ -316,6 +316,14 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedSaturatingSubI16x8
             | MachineSemanticKind::PackedSaturatingAddU16x8
             | MachineSemanticKind::PackedSaturatingSubU16x8
+            | MachineSemanticKind::PackedMinI8x16
+            | MachineSemanticKind::PackedMaxI8x16
+            | MachineSemanticKind::PackedMinU16x8
+            | MachineSemanticKind::PackedMaxU16x8
+            | MachineSemanticKind::PackedMinI32x4
+            | MachineSemanticKind::PackedMaxI32x4
+            | MachineSemanticKind::PackedMinU32x4
+            | MachineSemanticKind::PackedMaxU32x4
             | MachineSemanticKind::PackedMulI32x4
             | MachineSemanticKind::PackedSubI32x4
             | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating

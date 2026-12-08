@@ -108,6 +108,38 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    MinBytesSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MaxBytesSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MinWordsUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MaxWordsUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MinDoublewordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MaxDoublewordsSigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MinDoublewordsUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    MaxDoublewordsUnsigned {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     CompareGreaterWordsSigned {
         destination_xmm: u8,
         source_xmm: u8,
@@ -376,6 +408,46 @@ pub enum Instruction {
         right_xmm: u8,
     },
     Vpsubusw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpminsb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmaxsb {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpminuw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmaxuw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpminsd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmaxsd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpminud {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vpmaxud {
         destination_xmm: u8,
         left_xmm: u8,
         right_xmm: u8,
@@ -933,6 +1005,126 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xd9, destination_xmm, left_xmm, right_xmm),
+            Self::Vpminsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x38,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3c,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpminuw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3a,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxuw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3e,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpminsd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x39,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxsd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3d,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpminud {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3b,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxud {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3f,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::Vpcmpgtw {
                 destination_xmm,
                 left_xmm,
@@ -1923,6 +2115,70 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (2, 1, false, 0x38) => (
+                    Self::Vpminsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3c) => (
+                    Self::Vpmaxsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3a) => (
+                    Self::Vpminuw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3e) => (
+                    Self::Vpmaxuw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x39) => (
+                    Self::Vpminsd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3d) => (
+                    Self::Vpmaxsd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3b) => (
+                    Self::Vpminud {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3f) => (
+                    Self::Vpmaxud {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0x65) => (
                     Self::Vpcmpgtw {
                         destination_xmm: reg,
@@ -2462,6 +2718,38 @@ impl Instruction {
         | Self::MulHighRoundScaleWords {
             destination_xmm,
             source_xmm,
+        }
+        | Self::MinBytesSigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MaxBytesSigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MinWordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MaxWordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MinDoublewordsSigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MaxDoublewordsSigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MinDoublewordsUnsigned {
+            destination_xmm,
+            source_xmm,
+        }
+        | Self::MaxDoublewordsUnsigned {
+            destination_xmm,
+            source_xmm,
         } = self
         {
             if destination_xmm >= 16 || source_xmm >= 16 {
@@ -2470,6 +2758,14 @@ impl Instruction {
             let op3 = match self {
                 Self::AbsWordsSigned { .. } => 0x1d,
                 Self::MulHighRoundScaleWords { .. } => 0x0b,
+                Self::MinBytesSigned { .. } => 0x38,
+                Self::MinDoublewordsSigned { .. } => 0x39,
+                Self::MinWordsUnsigned { .. } => 0x3a,
+                Self::MinDoublewordsUnsigned { .. } => 0x3b,
+                Self::MaxBytesSigned { .. } => 0x3c,
+                Self::MaxDoublewordsSigned { .. } => 0x3d,
+                Self::MaxWordsUnsigned { .. } => 0x3e,
+                Self::MaxDoublewordsUnsigned { .. } => 0x3f,
                 _ => unreachable!(),
             };
             output.push(0x66);
@@ -2797,7 +3093,14 @@ impl Instruction {
             [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
             _ => (0, 0, bytes),
         };
-        if let [0x0f, 0x38, op3 @ (0x1d | 0x0b), modrm, rest @ ..] = bytes {
+        if let [
+            0x0f,
+            0x38,
+            op3 @ (0x1d | 0x0b | 0x38 | 0x39 | 0x3a | 0x3b | 0x3c | 0x3d | 0x3e | 0x3f),
+            modrm,
+            rest @ ..,
+        ] = bytes
+        {
             if prefix == 0x66 && (modrm >> 6) == 3 {
                 let destination_xmm = reg_high | ((modrm >> 3) & 7);
                 let source_xmm = rm_high | (modrm & 7);
@@ -2807,6 +3110,38 @@ impl Instruction {
                         source_xmm,
                     },
                     0x0b => Self::MulHighRoundScaleWords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x38 => Self::MinBytesSigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x39 => Self::MinDoublewordsSigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x3a => Self::MinWordsUnsigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x3b => Self::MinDoublewordsUnsigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x3c => Self::MaxBytesSigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x3d => Self::MaxDoublewordsSigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x3e => Self::MaxWordsUnsigned {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x3f => Self::MaxDoublewordsUnsigned {
                         destination_xmm,
                         source_xmm,
                     },

@@ -548,6 +548,24 @@ public machine vmaxq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
     Uint8x16 { lanes: out }
 }
 
+public machine vminq_s8(a: @Int8x16, b: @Int8x16) -> Int8x16 {
+    let ua: Uint8x16 = vreinterpretq_u8_s8(a);
+    let ub: Uint8x16 = vreinterpretq_u8_s8(b);
+    mutable out: [u8; 16];
+    asm { vpminsb out, ua.lanes, ub.lanes }
+    let packed: Uint8x16 = Uint8x16 { lanes: out };
+    vreinterpretq_s8_u8(@packed)
+}
+
+public machine vmaxq_s8(a: @Int8x16, b: @Int8x16) -> Int8x16 {
+    let ua: Uint8x16 = vreinterpretq_u8_s8(a);
+    let ub: Uint8x16 = vreinterpretq_u8_s8(b);
+    mutable out: [u8; 16];
+    asm { vpmaxsb out, ua.lanes, ub.lanes }
+    let packed: Uint8x16 = Uint8x16 { lanes: out };
+    vreinterpretq_s8_u8(@packed)
+}
+
 public machine vceqq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
     mutable out: [u8; 16];
     asm { vpcmpeqb out, a.lanes, b.lanes }
@@ -664,6 +682,24 @@ public machine vmaxq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
     Int16x8 { lanes: out }
 }
 
+public machine vminq_u16(a: @Uint16x8, b: @Uint16x8) -> Uint16x8 {
+    let sa: Int16x8 = vreinterpretq_s16_u16(a);
+    let sb: Int16x8 = vreinterpretq_s16_u16(b);
+    mutable out: [i16; 8];
+    asm { vpminuw out, sa.lanes, sb.lanes }
+    let packed: Int16x8 = Int16x8 { lanes: out };
+    vreinterpretq_u16_s16(@packed)
+}
+
+public machine vmaxq_u16(a: @Uint16x8, b: @Uint16x8) -> Uint16x8 {
+    let sa: Int16x8 = vreinterpretq_s16_u16(a);
+    let sb: Int16x8 = vreinterpretq_s16_u16(b);
+    mutable out: [i16; 8];
+    asm { vpmaxuw out, sa.lanes, sb.lanes }
+    let packed: Int16x8 = Int16x8 { lanes: out };
+    vreinterpretq_u16_s16(@packed)
+}
+
 public machine vceqq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
     mutable out: [i16; 8];
     asm { vpcmpeqw out, a.lanes, b.lanes }
@@ -732,6 +768,30 @@ public machine vmulq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {
     mutable out: [i32; 4];
     asm { vpmulld out, a.lanes, b.lanes }
     Int32x4 { lanes: out }
+}
+
+public machine vminq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vpminsd out, a.lanes, b.lanes }
+    Int32x4 { lanes: out }
+}
+
+public machine vmaxq_s32(a: @Int32x4, b: @Int32x4) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vpmaxsd out, a.lanes, b.lanes }
+    Int32x4 { lanes: out }
+}
+
+public machine vminq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vpminud out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
+}
+
+public machine vmaxq_u32(a: @Uint32x4, b: @Uint32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vpmaxud out, a.lanes, b.lanes }
+    Uint32x4 { lanes: out }
 }
 
 public machine vshrq_n_s32<const Count: u64>(a: @Int32x4) -> Int32x4

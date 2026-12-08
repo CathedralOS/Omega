@@ -680,6 +680,14 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedSaturatingSubI16x8Reg
         | SelectedInstructionKind::PackedSaturatingAddU16x8Reg
         | SelectedInstructionKind::PackedSaturatingSubU16x8Reg
+        | SelectedInstructionKind::PackedMinI8x16Reg
+        | SelectedInstructionKind::PackedMaxI8x16Reg
+        | SelectedInstructionKind::PackedMinU16x8Reg
+        | SelectedInstructionKind::PackedMaxU16x8Reg
+        | SelectedInstructionKind::PackedMinI32x4Reg
+        | SelectedInstructionKind::PackedMaxI32x4Reg
+        | SelectedInstructionKind::PackedMinU32x4Reg
+        | SelectedInstructionKind::PackedMaxU32x4Reg
         | SelectedInstructionKind::PackedMulI32x4Reg
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
         | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg

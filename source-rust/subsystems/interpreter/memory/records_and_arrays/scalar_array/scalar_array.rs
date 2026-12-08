@@ -899,7 +899,11 @@ impl TerminalExecution<'_> {
                 | PackedIntegerBinaryOperation::SaturatingAddU8x16
                 | PackedIntegerBinaryOperation::SaturatingSubU8x16
                 | PackedIntegerBinaryOperation::SaturatingAddI8x16
-                | PackedIntegerBinaryOperation::SaturatingSubI8x16),
+                | PackedIntegerBinaryOperation::SaturatingSubI8x16
+                | PackedIntegerBinaryOperation::MinI8x16
+                | PackedIntegerBinaryOperation::MaxI8x16
+                | PackedIntegerBinaryOperation::MinU32x4
+                | PackedIntegerBinaryOperation::MaxU32x4),
             left,
             right,
         } = &operation.kind
@@ -974,6 +978,34 @@ impl TerminalExecution<'_> {
                         .map(|i| {
                             u64::from((l[i] as u8 as i8).saturating_sub(r[i] as u8 as i8) as u8)
                         })
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::MinI8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8 as i8).min(r[i] as u8 as i8) as u8))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::MaxI8x16 => {
+                    let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..16)
+                        .map(|i| u64::from((l[i] as u8 as i8).max(r[i] as u8 as i8) as u8))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::MinU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..4)
+                        .map(|i| u64::from((l[i] as u32).min(r[i] as u32)))
+                        .collect()
+                }
+                PackedIntegerBinaryOperation::MaxU32x4 => {
+                    let l: [u64; 4] = self.packed_input_u64_lanes(left, input_check)?;
+                    let r: [u64; 4] = self.packed_input_u64_lanes(right, input_check)?;
+                    (0..4)
+                        .map(|i| u64::from((l[i] as u32).max(r[i] as u32)))
                         .collect()
                 }
                 PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => {
@@ -1181,7 +1213,9 @@ impl TerminalExecution<'_> {
                 op @ (PackedIntegerBinaryOperation::WrappingAddI32x4
                 | PackedIntegerBinaryOperation::WrappingMulI32x4
                 | PackedIntegerBinaryOperation::WrappingSubI32x4
-                | PackedIntegerBinaryOperation::CmpGtI32x4),
+                | PackedIntegerBinaryOperation::CmpGtI32x4
+                | PackedIntegerBinaryOperation::MinI32x4
+                | PackedIntegerBinaryOperation::MaxI32x4),
             left,
             right,
         } = &operation.kind
@@ -1213,6 +1247,8 @@ impl TerminalExecution<'_> {
                             0
                         }
                     }
+                    PackedIntegerBinaryOperation::MinI32x4 => lv.min(rv),
+                    PackedIntegerBinaryOperation::MaxI32x4 => lv.max(rv),
                     _ => unreachable!(),
                 };
                 Ok(TerminalScalarValue::Integer {
@@ -1837,6 +1873,8 @@ fn packed_binary_lanes(
         SaturatingSubU16x8 => {
             std::array::from_fn(|i| (left[i] as u16).saturating_sub(right[i] as u16) as i16)
         }
+        MinU16x8 => std::array::from_fn(|i| (left[i] as u16).min(right[i] as u16) as i16),
+        MaxU16x8 => std::array::from_fn(|i| (left[i] as u16).max(right[i] as u16) as i16),
         CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
         BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
         BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
@@ -1884,6 +1922,12 @@ fn packed_binary_lanes(
         | SaturatingSubU8x16
         | SaturatingAddI8x16
         | SaturatingSubI8x16
+        | MinI8x16
+        | MaxI8x16
+        | MinI32x4
+        | MaxI32x4
+        | MinU32x4
+        | MaxU32x4
         | PackI32x4PairToI16x8Saturating
         | ConcatU8x8
         | NarrowPairI16x8ToU8x16Saturating => {

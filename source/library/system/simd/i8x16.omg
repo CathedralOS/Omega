@@ -245,16 +245,24 @@ public machine min(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
-    let m: |mask|::Mask<u8, 16> = cmp_lt(left, right);
-    select(@m, left, right)
+    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
+    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
+    mutable out: [u8; 16];
+    asm { vpminsb out, l.values, r.values }
+    let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
+    from_u8x16(@packed)
 }
 
 public machine max(
     left: @|simd|::Lanes<i8, 16>,
     right: @|simd|::Lanes<i8, 16>
 ) -> |simd|::Lanes<i8, 16> {
-    let m: |mask|::Mask<u8, 16> = cmp_gt(left, right);
-    select(@m, left, right)
+    let l: |simd|::Lanes<u8, 16> = to_u8x16(left);
+    let r: |simd|::Lanes<u8, 16> = to_u8x16(right);
+    mutable out: [u8; 16];
+    asm { vpmaxsb out, l.values, r.values }
+    let packed: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: out };
+    from_u8x16(@packed)
 }
 
 public machine shift_elements_left(

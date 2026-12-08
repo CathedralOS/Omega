@@ -65,6 +65,14 @@ macro_rules! declared_semantics {
             | Semantic::PackedSaturatingSubI16x8
             | Semantic::PackedSaturatingAddU16x8
             | Semantic::PackedSaturatingSubU16x8
+            | Semantic::PackedMinI8x16
+            | Semantic::PackedMaxI8x16
+            | Semantic::PackedMinU16x8
+            | Semantic::PackedMaxU16x8
+            | Semantic::PackedMinI32x4
+            | Semantic::PackedMaxI32x4
+            | Semantic::PackedMinU32x4
+            | Semantic::PackedMaxU32x4
             | Semantic::PackedSubF32x4
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
@@ -208,6 +216,14 @@ pub(super) fn declaration(
         | Semantic::PackedSaturatingSubI16x8
         | Semantic::PackedSaturatingAddU16x8
         | Semantic::PackedSaturatingSubU16x8
+        | Semantic::PackedMinI8x16
+        | Semantic::PackedMaxI8x16
+        | Semantic::PackedMinU16x8
+        | Semantic::PackedMaxU16x8
+        | Semantic::PackedMinI32x4
+        | Semantic::PackedMaxI32x4
+        | Semantic::PackedMinU32x4
+        | Semantic::PackedMaxU32x4
         | Semantic::PackedSubF32x4
         | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8
@@ -232,7 +248,18 @@ pub(super) fn declaration(
             // its three memory operands can also need a longer VEX or address.
             if semantic == Semantic::PackedTblU8x16 {
                 crate::encoder_resolved(42, Some(48))
-            } else if semantic == Semantic::PackedMulI32x4 {
+            } else if matches!(
+                semantic,
+                Semantic::PackedMulI32x4
+                    | Semantic::PackedMinI8x16
+                    | Semantic::PackedMaxI8x16
+                    | Semantic::PackedMinU16x8
+                    | Semantic::PackedMaxU16x8
+                    | Semantic::PackedMinI32x4
+                    | Semantic::PackedMaxI32x4
+                    | Semantic::PackedMinU32x4
+                    | Semantic::PackedMaxU32x4
+            ) {
                 crate::encoder_resolved(17, Some(23))
             } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {
                 crate::encoder_resolved(53, Some(59))
