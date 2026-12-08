@@ -518,8 +518,13 @@ pub(crate) fn encode_unchecked(
         Kind::CompareI64Zero => append_self_test(&mut bytes, regs[0]),
         Kind::CompareI64 => rr64(&mut bytes, 0x39, regs[1], regs[0]),
         Kind::CompareI64Immediate { immediate } => {
-            bytes.extend([rex64(0, 0, regs[0]), 0x81, modrm(3, 7, regs[0])]);
-            bytes.extend(u12(immediate)?.to_le_bytes());
+            let imm = u12(immediate)?;
+            if imm <= 127 {
+                bytes.extend([rex64(0, 0, regs[0]), 0x83, modrm(3, 7, regs[0]), imm as u8]);
+            } else {
+                bytes.extend([rex64(0, 0, regs[0]), 0x81, modrm(3, 7, regs[0])]);
+                bytes.extend(imm.to_le_bytes());
+            }
         }
         Kind::ByteViewAddress | Kind::WrappingAddI64 | Kind::ExactAddI64 { .. } => {
             append_lea_reg(&mut bytes, regs[0], regs[1], regs[2]);
@@ -700,8 +705,13 @@ pub(crate) fn encode_unchecked(
             if regs[1] != regs[0] {
                 rr64(&mut bytes, 0x89, regs[0], regs[1]);
             }
-            bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, 4, regs[1])]);
-            bytes.extend(((1u32 << width) - 1).to_le_bytes());
+            let mask = (1u32 << width) - 1;
+            if mask <= 127 {
+                bytes.extend([rex64(0, 0, regs[1]), 0x83, modrm(3, 4, regs[1]), mask as u8]);
+            } else {
+                bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, 4, regs[1])]);
+                bytes.extend(mask.to_le_bytes());
+            }
         }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
             0 => append_self_clear(&mut bytes, regs[2]),

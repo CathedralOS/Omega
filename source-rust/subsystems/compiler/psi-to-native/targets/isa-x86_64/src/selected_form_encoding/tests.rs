@@ -1667,3 +1667,116 @@ fn add_shifted_left_i64_encodes_scaled_lea_and_rejects_out_of_range() {
         .is_err()
     );
 }
+
+#[test]
+fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() {
+    let p = phys();
+
+    // CompareI64Immediate: 0..=127 uses 4-byte 0x83 imm8; 128..=4095 uses 7-byte 0x81 imm32.
+    let cmp_key = Key {
+        family: Family::CompareI64Immediate,
+        variant: 0,
+    };
+    for (imm, reg, expected) in [
+        (0u128, "rax", &[0x48, 0x83, 0xf8, 0x00][..]),
+        (127, "r11", &[0x49, 0x83, 0xfb, 0x7f]),
+        (128, "rax", &[0x48, 0x81, 0xf8, 0x80, 0x00, 0x00, 0x00]),
+    ] {
+        let kind = Kind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(imm),
+        };
+        let ops = views(p, &[reg]);
+        let enc = encode_x86_64_selected_form(p, kind, cmp_key, &ops).unwrap();
+        assert_eq!(enc.bytes(), expected, "CompareI64Immediate({imm})");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, cmp_key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+    // Overlong imm32 encoding for immediate=127 must be rejected.
+    assert!(
+        validate_x86_64_selected_form_encoding(
+            p,
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(127),
+            },
+            cmp_key,
+            &views(p, &["rax"]),
+            &[0x48, 0x81, 0xf8, 0x7f, 0, 0, 0],
+        )
+        .is_err()
+    );
+
+    // BitwiseAndI64Mask: width 1..=7 uses 0x83 imm8; width 8..=31 uses 0x81 imm32.
+    let mask_key = Key {
+        family: Family::BitwiseAndI64Mask,
+        variant: 0,
+    };
+    for (width, ops_names, expected) in [
+        (7u8, &["rax", "rax"][..], &[0x48, 0x83, 0xe0, 0x7f][..]),
+        (
+            7,
+            &["rcx", "rax"],
+            &[0x48, 0x89, 0xc8, 0x48, 0x83, 0xe0, 0x7f],
+        ),
+        (
+            8,
+            &["rax", "rax"],
+            &[0x48, 0x81, 0xe0, 0xff, 0x00, 0x00, 0x00],
+        ),
+    ] {
+        let kind = Kind::BitwiseAndI64Mask { width };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_form(p, kind, mask_key, &ops).unwrap();
+        assert_eq!(enc.bytes(), expected, "BitwiseAndI64Mask({width})");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, mask_key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    // Load8Indexed: ordinary base uses 5-byte mod=00; rbp/r13 uses 6-byte mod=01 disp8=0.
+    let load8_key = Key {
+        family: Family::Load8Indexed,
+        variant: 0,
+    };
+    for (ops_names, expected) in [
+        (
+            &["rcx", "rax", "rax"][..],
+            &[0x48, 0x0f, 0xb6, 0x04, 0x01][..],
+        ),
+        (
+            &["r13", "rcx", "r15"],
+            &[0x4d, 0x0f, 0xb6, 0x7c, 0x0d, 0x00],
+        ),
+    ] {
+        let ops = views(p, ops_names);
+        let enc =
+            encode_x86_64_selected_memory_form(p, Kind::Load8Indexed, load8_key, &ops, 0).unwrap();
+        assert_eq!(enc.bytes(), expected, "Load8Indexed({ops_names:?})");
+        assert_eq!(
+            validate_x86_64_selected_memory_form(
+                p,
+                Kind::Load8Indexed,
+                load8_key,
+                &ops,
+                0,
+                enc.bytes()
+            )
+            .unwrap(),
+            enc
+        );
+    }
+    // Overlong 9-byte disp32=0 encoding for Load8Indexed must be rejected.
+    assert!(
+        validate_x86_64_selected_memory_form(
+            p,
+            Kind::Load8Indexed,
+            load8_key,
+            &views(p, &["rcx", "rax", "rax"]),
+            0,
+            &[0x48, 0x0f, 0xb6, 0x84, 0x01, 0, 0, 0, 0],
+        )
+        .is_err()
+    );
+}

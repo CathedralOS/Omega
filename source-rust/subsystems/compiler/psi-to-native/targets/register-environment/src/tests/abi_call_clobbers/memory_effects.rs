@@ -449,13 +449,12 @@ fn expected_size(
             Store => resolved(3, 9),
             AddressOffset | Load32 | Load64 => resolved(3, 8),
             Load8 | Load16 => resolved(4, 9),
-            Load8Indexed => MachineSizeKnowledge::ExactBytes(9),
             // REX, opcode, ModRM and SIB, plus a zero disp8 for an rbp or r13
-            // base; the 16-bit form adds the 0F escape byte.
-            Load16Indexed => resolved(5, 6),
+            // base; the 8-bit and 16-bit forms add the 0F escape byte.
+            Load8Indexed | Load16Indexed => resolved(5, 6),
             Load32Indexed | Load64Indexed => resolved(4, 5),
-            Store64 => resolved(15, 31),
-            FrameAddress => resolved(8, 23),
+            Store64 => resolved(7, 27),
+            FrameAddress => resolved(4, 23),
             other => panic!("{other:?} is not a selected memory rule"),
         },
         Architecture::Aarch64 => match semantic {
@@ -467,7 +466,7 @@ fn expected_size(
             StorePacked => resolved(24, 56),
             AddressOffset => resolved(4, 1_032),
             FrameAddress => resolved(4, 2_068),
-            Store64 => resolved(8, 2_072),
+            Store64 => resolved(4, 2_072),
             Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | Load8
             | Load16 | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected memory rule"),
