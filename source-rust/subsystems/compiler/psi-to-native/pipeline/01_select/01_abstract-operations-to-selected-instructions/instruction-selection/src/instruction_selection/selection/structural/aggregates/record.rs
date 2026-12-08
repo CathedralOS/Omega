@@ -128,6 +128,42 @@ pub(crate) fn establish(
         &fields,
         shape.byte_size,
     );
+    if builder
+        .transport
+        .place_aliasing
+        .is_direct_indirect_return_record(row.operation, result.place)
+        && let Some(result_pointer) = builder.transport.result_pointer
+        && let Some(destination) = source
+            .structural
+            .as_ref()
+            .and_then(|signature| signature.result.as_ref())
+            .map(|returned| returned.place)
+    {
+        let before = builder.instructions.len();
+        zero_uncovered_storage(row, builder, destination, result_pointer, *shape, &covered)?;
+        write_fields(
+            source,
+            row,
+            builder,
+            destination,
+            result.structural_type,
+            result_pointer,
+            initializers,
+            &fields,
+        )?;
+        if builder.instructions.len() == before {
+            builder.pending_provenance.operations.push(row.operation);
+            builder
+                .pending_provenance
+                .work
+                .extend(row.work.iter().cloned());
+        }
+        builder
+            .transport
+            .pointers
+            .push((result.place, result_pointer));
+        return Ok(());
+    }
     let pointer = initialize_storage_with_covered(row, builder, result.place, *shape, &covered)?;
     if shape.byte_size == 0 {
         builder.transport.pointers.push((result.place, pointer));
@@ -173,16 +209,28 @@ pub(crate) fn initialize_storage_with_covered(
         shape.alignment,
     );
     let pointer = local_storage::address(builder, row, slot, 0, shape.byte_size.max(1), true)?;
+    zero_uncovered_storage(row, builder, destination, pointer, shape, covered_ranges)?;
+    Ok(pointer)
+}
+
+fn zero_uncovered_storage(
+    row: &LegalizedScalarInstruction,
+    builder: &mut Builder<'_>,
+    destination: PlaceId,
+    pointer: VirtualRegisterId,
+    shape: calling_conventions::ValueShape,
+    covered_ranges: &[(u32, u32)],
+) -> Result<(), SelectedInstructionError> {
     if shape.byte_size == 0 {
-        return Ok(pointer);
+        return Ok(());
     }
     let merged = merge_covered_ranges(covered_ranges, shape.byte_size);
     if is_fully_covered(&merged, 0, shape.byte_size) {
-        return Ok(pointer);
+        return Ok(());
     }
     let chunks = uncovered_zero_chunks(shape.byte_size, &merged);
     if chunks.is_empty() {
-        return Ok(pointer);
+        return Ok(());
     }
     let inline_store_budget = (super::super::zero_fill::INLINE_HOME_MAX_BYTES / 8) as usize;
     if shape.byte_size > super::super::zero_fill::INLINE_HOME_MAX_BYTES
@@ -196,7 +244,7 @@ pub(crate) fn initialize_storage_with_covered(
             shape.byte_size,
             SelectedMemoryAccessRole::WritePlace,
         )?;
-        return Ok(pointer);
+        return Ok(());
     }
     let zero = transport_register(builder, destination, 0)?;
     builder.emit_materialize_i64(IntegerValue::Unsigned(0), zero, provenance(row))?;
@@ -213,7 +261,7 @@ pub(crate) fn initialize_storage_with_covered(
             Vec::new(),
         )?;
     }
-    Ok(pointer)
+    Ok(())
 }
 
 pub(crate) fn structural_operand_writes_whole_shape(
