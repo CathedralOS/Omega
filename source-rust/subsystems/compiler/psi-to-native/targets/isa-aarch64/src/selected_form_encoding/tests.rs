@@ -3418,3 +3418,66 @@ fn rotate_right_i64_immediate_encodes_extr_and_rejects_out_of_range_shift() {
         .is_err()
     );
 }
+
+#[test]
+fn shifted_alu_i64_encodes_all_fifteen_forms_and_rejects_out_of_range_shift() {
+    use selected_instructions::{
+        MachineAlternativeFamily as Fam, MachineAlternativeKey, SelectedInstructionKind as Kind,
+        ShiftDirection as Dir, ShiftedAluOp as Op,
+    };
+
+    let physical = crate::validated_aarch64_physical_register_model();
+    let reg = |name: &str| physical.model().view_named(name).unwrap().id;
+    let alt = MachineAlternativeKey {
+        family: Fam::ShiftedAluI64,
+        variant: 0,
+    };
+    let ops = [reg("x1"), reg("x2"), reg("x3")];
+
+    for (op, base) in [
+        (Op::Add, 0x8b00_0000u32),
+        (Op::Subtract, 0xcb00_0000),
+        (Op::BitwiseAnd, 0x8a00_0000),
+        (Op::BitwiseOr, 0xaa00_0000),
+        (Op::BitwiseXor, 0xca00_0000),
+    ] {
+        for (dir, bits) in [
+            (Dir::Left, 0u32),
+            (Dir::RightUnsigned, 1u32),
+            (Dir::RightSigned, 2u32),
+        ] {
+            for shift in [1u8, 17, 63] {
+                let encoded = crate::encode_aarch64_selected_form(
+                    physical,
+                    Kind::ShiftedAluI64 {
+                        op,
+                        shift_kind: dir,
+                        shift,
+                    },
+                    alt,
+                    &ops,
+                )
+                .expect("encode shifted ALU");
+                let expected =
+                    base | (bits << 22) | (2 << 16) | (u32::from(shift) << 10) | (1 << 5) | 3;
+                assert_eq!(encoded.bytes, expected.to_le_bytes());
+            }
+        }
+    }
+
+    for bad_shift in [0u8, 64] {
+        assert!(
+            crate::encode_aarch64_selected_form(
+                physical,
+                Kind::ShiftedAluI64 {
+                    op: Op::BitwiseXor,
+                    shift_kind: Dir::RightUnsigned,
+                    shift: bad_shift,
+                },
+                alt,
+                &ops,
+            )
+            .is_err()
+        );
+    }
+}

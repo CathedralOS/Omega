@@ -1523,6 +1523,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ByteViewAddress
             | SelectedInstructionKind::AddShiftedLeftI64 { .. }
             | SelectedInstructionKind::MultiplyAddI64
+            | SelectedInstructionKind::ShiftedAluI64 { .. }
             | SelectedInstructionKind::MaterializeI64 { .. }
             | SelectedInstructionKind::CopyI64
             | SelectedInstructionKind::Load8 { .. }
@@ -1832,6 +1833,13 @@ enum PureExpr {
     // Dominator-tree pure integer/address expressions (cleared at calls/clobbers):
     AddI64(VirtualRegisterId, VirtualRegisterId),
     AddShiftedLeftI64(VirtualRegisterId, VirtualRegisterId, u8),
+    ShiftedAluI64(
+        selected_instructions::ShiftedAluOp,
+        selected_instructions::ShiftDirection,
+        VirtualRegisterId,
+        VirtualRegisterId,
+        u8,
+    ),
     MultiplyAddI64(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId),
     AddI64Imm(VirtualRegisterId, u64),
     SubI64(VirtualRegisterId, VirtualRegisterId),
@@ -2036,6 +2044,22 @@ fn pure_expr_of(
             let index = resolve(&inst.operands[1])?;
             let dst = def(&inst.operands[2])?;
             Some((PureExpr::AddShiftedLeftI64(base, index, shift), dst))
+        }
+        SelectedInstructionKind::ShiftedAluI64 {
+            op,
+            shift_kind,
+            shift,
+        } => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let lhs = resolve(&inst.operands[0])?;
+            let rhs = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            Some((
+                PureExpr::ShiftedAluI64(op, shift_kind, lhs, rhs, shift),
+                dst,
+            ))
         }
         SelectedInstructionKind::MultiplyAddI64 => {
             if inst.operands.len() != 4 {

@@ -904,6 +904,7 @@ fn encoded_effects(
         | S::ExactRemainderI64
         | S::ByteViewAddress
         | S::AddShiftedLeftI64
+        | S::ShiftedAluI64
         | S::BitwiseAndI64
         | S::BitwiseOrI64
         | S::BitwiseXorI64

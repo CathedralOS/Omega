@@ -404,6 +404,39 @@ impl<'a> Expressions<'a> {
                 self.input(row, 2)?,
                 Expr::binary(Binary::Multiply, self.input(row, 0)?, self.input(row, 1)?),
             ),
+            Kind::ShiftedAluI64 {
+                op,
+                shift_kind,
+                shift,
+            } if (1..=63).contains(shift)
+                && matches!(
+                    shift_kind,
+                    selected_instructions::ShiftDirection::Left
+                        | selected_instructions::ShiftDirection::RightUnsigned
+                ) =>
+            {
+                let alu = match op {
+                    selected_instructions::ShiftedAluOp::Add => Binary::Add,
+                    selected_instructions::ShiftedAluOp::Subtract => Binary::Subtract,
+                    selected_instructions::ShiftedAluOp::BitwiseAnd => Binary::And,
+                    selected_instructions::ShiftedAluOp::BitwiseOr => Binary::Or,
+                    selected_instructions::ShiftedAluOp::BitwiseXor => Binary::Xor,
+                };
+                let shift_op = match shift_kind {
+                    selected_instructions::ShiftDirection::Left => Binary::Left,
+                    selected_instructions::ShiftDirection::RightUnsigned => Binary::Right,
+                    selected_instructions::ShiftDirection::RightSigned => unreachable!(),
+                };
+                Expr::binary(
+                    alu,
+                    self.input(row, 0)?,
+                    Expr::binary(
+                        shift_op,
+                        self.input(row, 1)?,
+                        Expr::constant(u64::from(*shift)),
+                    ),
+                )
+            }
             Kind::BitwiseAndI64 => self.binary(row, Binary::And)?,
             Kind::BitwiseAndI64Mask { width } if (1..=63).contains(width) => Expr::binary(
                 Binary::And,

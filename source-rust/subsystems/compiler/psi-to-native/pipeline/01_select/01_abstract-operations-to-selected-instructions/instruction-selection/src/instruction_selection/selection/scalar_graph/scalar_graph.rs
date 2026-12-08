@@ -1242,6 +1242,11 @@ pub(crate) fn select_function(
         constraints,
         catalog,
     )?;
+    crate::instruction_selection::selection::shifted_alu_fusion::fuse_shifted_alu(
+        &mut selected,
+        constraints,
+        catalog,
+    )?;
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
             "selected block or virtual register ID differs from its position",

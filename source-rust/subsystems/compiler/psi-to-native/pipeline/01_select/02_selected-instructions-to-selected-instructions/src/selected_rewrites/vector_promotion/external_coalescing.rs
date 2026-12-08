@@ -647,6 +647,7 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ByteViewAddress
         | SelectedInstructionKind::AddShiftedLeftI64 { .. }
         | SelectedInstructionKind::MultiplyAddI64
+        | SelectedInstructionKind::ShiftedAluI64 { .. }
         | SelectedInstructionKind::WrappingMultiplyI64
         | SelectedInstructionKind::WrappingAddI64
         | SelectedInstructionKind::WrappingSubtractI64

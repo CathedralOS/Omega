@@ -6,5 +6,6 @@ pub(crate) mod jump_contraction;
 pub(crate) mod parameter_use;
 pub(crate) mod place_declaration;
 pub(crate) mod shared_parameters;
+pub(crate) mod shifted_alu_fusion;
 pub(crate) mod value_transport;
 pub(crate) mod view_descriptor_loads;

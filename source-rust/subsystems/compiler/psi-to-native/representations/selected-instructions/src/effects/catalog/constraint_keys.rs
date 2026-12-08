@@ -631,6 +631,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedLoad128Frame => return self.rows.packed_load_128_frame,
             MachineSemanticKind::PackedStore128Frame => return self.rows.packed_store_128_frame,
             MachineSemanticKind::MultiplyAddI64 => return self.rows.multiply_add_i64,
+            MachineSemanticKind::ShiftedAluI64 => {
+                return match self.rows.multiply_add_i64 {
+                    Some(_) => Some(self.rows.add_i64),
+                    None => None,
+                };
+            }
             MachineSemanticKind::CopyFloat64 => return self.rows.copy_float64,
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
