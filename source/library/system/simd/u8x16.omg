@@ -363,6 +363,53 @@ requires Count < 16u64 {
     |simd|::Lanes { values: out }
 }
 
+// Extract 16 bytes starting at byte offset `Count` from the 32-byte concatenation `[low, high]`:
+// `out[i] = low[i + Count]` when `i + Count < 16`, else `high[i + Count - 16]`.
+public machine align_right_const<const Count: u64>(
+    high: @|simd|::Lanes<u8, 16>,
+    low: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpalignr out, high.values, low.values, Count }
+    |simd|::Lanes { values: out }
+}
+
+// Rotate lanes left by a compile-time count (`out[i] = input[(i + Count) % 16]`).
+public machine rotate_elements_left_const<const Count: u64>(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpalignr out, input.values, input.values, Count }
+    |simd|::Lanes { values: out }
+}
+
+// Rotate lanes right by a compile-time count (`out[i] = input[(i + 16 - Count) % 16]`).
+public machine rotate_elements_right_const<const Count: u64>(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+requires Count < 16u64 {
+    transition Count {
+        0u64 -> (|simd|::Lanes { values: input.values }),
+        1u64 -> align_right_const::<15u64>(input, input),
+        2u64 -> align_right_const::<14u64>(input, input),
+        3u64 -> align_right_const::<13u64>(input, input),
+        4u64 -> align_right_const::<12u64>(input, input),
+        5u64 -> align_right_const::<11u64>(input, input),
+        6u64 -> align_right_const::<10u64>(input, input),
+        7u64 -> align_right_const::<9u64>(input, input),
+        8u64 -> align_right_const::<8u64>(input, input),
+        9u64 -> align_right_const::<7u64>(input, input),
+        10u64 -> align_right_const::<6u64>(input, input),
+        11u64 -> align_right_const::<5u64>(input, input),
+        12u64 -> align_right_const::<4u64>(input, input),
+        13u64 -> align_right_const::<3u64>(input, input),
+        14u64 -> align_right_const::<2u64>(input, input),
+        _ -> align_right_const::<1u64>(input, input)
+    }
+}
+
 public machine rotate_elements_left(
     input: @|simd|::Lanes<u8, 16>,
     count: u64

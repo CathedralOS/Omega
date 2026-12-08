@@ -198,6 +198,8 @@ requires i < 4090 terminates? {
             shape == 3 -> lower_shift_cnt(src, prog, mono, prov, ts, e1, pk, dst_pid, v0, pos, base, ir),
             shape == 4 && e1.next_tok < 4094 && |lcor|::tok_kind(ts, e1.next_tok) == |lex|::TOK_COMMA ->
                 lower_op3(src, prog, mono, prov, ts, e1.next_tok + 1, pk, dst_pid, v0, e1.val_id, pos, base, ir),
+            shape == 5 && e1.next_tok < 4094 && |lcor|::tok_kind(ts, e1.next_tok) == |lex|::TOK_COMMA ->
+                lower_op3_imm(src, prog, mono, prov, ts, e1.next_tok + 1, pk, dst_pid, v0, e1.val_id, pos, base, ir),
             _ -> 0
         }
     }
@@ -249,6 +251,63 @@ requires i < 4090 terminates? {
         transition e2.val_id > 0 && emit_packed_and_store(dst_pid, pk, v0, v1, e2.val_id, pos, ir) {
             true -> after_one_asm(src, prog, mono, prov, ts, e2.next_tok, pos, base, ir),
             _ -> 0
+        }
+    }
+
+    machine lower_op3_imm(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        op3_i: u64,
+        pk: u64,
+        dst_pid: u64,
+        v0: u64,
+        v1: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> u64
+    requires dst_pid < |fir|::MAX_PLACES terminates? {
+        transition op3_i < 4094 && |lcor|::tok_kind(ts, op3_i) == |lex|::TOK_INT {
+            true -> lower_op3_lit(src, prog, mono, prov, ts, op3_i, pk, dst_pid, v0, v1, pos, base, ir),
+            _ -> lower_op3_expr(src, prog, mono, prov, ts, op3_i, pk, dst_pid, v0, v1, pos, base, ir)
+        }
+        machine lower_op3_lit(
+            src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream, op3_i: u64, pk: u64, dst_pid: u64, v0: u64, v1: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+        ) -> u64
+        requires op3_i < 4094, dst_pid < |fir|::MAX_PLACES terminates? {
+            let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, op3_i, base), |lcor|::tok_len(ts, op3_i));
+            transition pi.ok && pi.val < 16 && emit_packed_and_store(dst_pid, pk, v0, v1, pi.val, pos, ir) {
+                true -> after_one_asm(src, prog, mono, prov, ts, op3_i + 1, pos, base, ir),
+                _ -> 0
+            }
+        }
+        machine lower_op3_expr(
+            src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream, op3_i: u64, pk: u64, dst_pid: u64, v0: u64, v1: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+        ) -> u64
+        requires dst_pid < |fir|::MAX_PLACES terminates? {
+            let e2: |lcor|::ExprResult = lower_expr_top(src, prog, mono, prov, ts, op3_i, base, |fir|::TY_NONE, ir);
+            let di: u64 = match e2.val_id > 0 && e2.val_id < 1024 { true -> ir.vals[e2.val_id].def_inst, _ -> 0 };
+            transition di > 0 && di < |fir|::MAX_INSTS {
+                true -> chk_op3_const(src, prog, mono, prov, ts, e2, di, pk, dst_pid, v0, v1, pos, base, ir),
+                _ -> 0
+            }
+        }
+        machine chk_op3_const(
+            src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream, e2: |lcor|::ExprResult, di: u64, pk: u64, dst_pid: u64, v0: u64, v1: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR
+        ) -> u64
+        requires di < |fir|::MAX_INSTS, dst_pid < |fir|::MAX_PLACES terminates? {
+            let is_c: bool = ir.insts[di].op == |fir|::OP_CONST_INT;
+            let cnt: u64 = ir.insts[di].imm;
+            transition is_c && cnt < 16 && emit_packed_and_store(dst_pid, pk, v0, v1, cnt, pos, ir) {
+                true -> after_one_asm(src, prog, mono, prov, ts, e2.next_tok, pos, base, ir),
+                _ -> 0
+            }
         }
     }
 }

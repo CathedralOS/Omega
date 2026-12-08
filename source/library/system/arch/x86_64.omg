@@ -1063,3 +1063,12 @@ public machine mm_cvttps_epi32(a: @M128) -> M128i {
     asm { vcvttps2dq out, a.lanes }
     i32x4_to_m128i(@out)
 }
+
+// Concatenate 16-byte vectors `a` (high) and `b` (low), shift right by `Count` bytes (`Count < 16`),
+// and return the low 16 bytes (SSSE3 `PALIGNR` / AVX `VPALIGNR`).
+public machine mm_alignr_epi8<const Count: u64>(a: @M128i, b: @M128i) -> M128i
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpalignr out, a.bytes, b.bytes, Count }
+    M128i { bytes: out }
+}

@@ -5474,3 +5474,130 @@ public machine main() {}
         "vcvtdq2ps with [u32; 4] must be refused, but succeeded:\n{report}"
     );
 }
+
+#[test]
+fn packed_vpalignr_byte_align_and_rotate_match_psi_and_native() {
+    let source = r#"
+use {system}/arch/aarch64.omg as aarch64;
+use {system}/arch/x86_64.omg as x86_64;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+
+public machine main() crashes? Trap {
+    let lo_arr: [u8; 16] = [
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8,
+        8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
+    ];
+    let hi_arr: [u8; 16] = [
+        16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8,
+        24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8
+    ];
+    let lo: |simd|::Lanes<u8, 16> = |u8x16|::load(@lo_arr);
+    let hi: |simd|::Lanes<u8, 16> = |u8x16|::load(@hi_arr);
+
+    // Portable align_right_const for counts 0, 1, 4, 15.
+    let a0: |simd|::Lanes<u8, 16> = |u8x16|::align_right_const::<0u64>(@hi, @lo);
+    let a1: |simd|::Lanes<u8, 16> = |u8x16|::align_right_const::<1u64>(@hi, @lo);
+    let a4: |simd|::Lanes<u8, 16> = |u8x16|::align_right_const::<4u64>(@hi, @lo);
+    let a15: |simd|::Lanes<u8, 16> = |u8x16|::align_right_const::<15u64>(@hi, @lo);
+
+    // Portable rotate_elements_left_const and rotate_elements_right_const (u8x16 + i8x16).
+    let rl3: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_left_const::<3u64>(@lo);
+    let rr3: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right_const::<3u64>(@lo);
+    let rr0: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right_const::<0u64>(@lo);
+    let rr_rt: |simd|::Lanes<u8, 16> = |u8x16|::rotate_elements_right_const::<3u64>(@rl3);
+
+    let s_lo: |simd|::Lanes<i8, 16> = |simd|::Lanes {
+        values: [
+            -8i8, -7i8, -6i8, -5i8, -4i8, -3i8, -2i8, -1i8,
+            0i8, 1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 7i8
+        ]
+    };
+    let s_hi: |simd|::Lanes<i8, 16> = |simd|::Lanes {
+        values: [
+            10i8, 11i8, 12i8, 13i8, 14i8, 15i8, 16i8, 17i8,
+            18i8, 19i8, 20i8, 21i8, 22i8, 23i8, 24i8, 25i8
+        ]
+    };
+    let s_al: |simd|::Lanes<i8, 16> = |i8x16|::align_right_const::<5u64>(@s_hi, @s_lo);
+    let s_rl: |simd|::Lanes<i8, 16> = |i8x16|::rotate_elements_left_const::<2u64>(@s_lo);
+    let s_rr: |simd|::Lanes<i8, 16> = |i8x16|::rotate_elements_right_const::<2u64>(@s_lo);
+
+    // Per-arch wrappers: Intel mm_alignr_epi8(high, low) vs Arm vextq_u8(low, high).
+    let x_hi: |x86_64|::M128i = |x86_64|::M128i { bytes: hi_arr };
+    let x_lo: |x86_64|::M128i = |x86_64|::M128i { bytes: lo_arr };
+    let x_res: |x86_64|::M128i = |x86_64|::mm_alignr_epi8::<4u64>(@x_hi, @x_lo);
+
+    let arm_lo: |aarch64|::Uint8x16 = |aarch64|::Uint8x16 { lanes: lo_arr };
+    let arm_hi: |aarch64|::Uint8x16 = |aarch64|::Uint8x16 { lanes: hi_arr };
+    let arm_res: |aarch64|::Uint8x16 = |aarch64|::vextq_u8::<4u64>(@arm_lo, @arm_hi);
+
+    let arm_slo: |aarch64|::Int8x16 = |aarch64|::Int8x16 { lanes: s_lo.values };
+    let arm_shi: |aarch64|::Int8x16 = |aarch64|::Int8x16 { lanes: s_hi.values };
+    let arm_sres: |aarch64|::Int8x16 = |aarch64|::vextq_s8::<5u64>(@arm_slo, @arm_shi);
+
+    let ok: bool =
+        a0.values[0] == 0u8 && a0.values[15] == 15u8
+        && a1.values[0] == 1u8 && a1.values[14] == 15u8 && a1.values[15] == 16u8
+        && a4.values[0] == 4u8 && a4.values[11] == 15u8 && a4.values[12] == 16u8 && a4.values[15] == 19u8
+        && a15.values[0] == 15u8 && a15.values[1] == 16u8 && a15.values[15] == 30u8
+        && rl3.values[0] == 3u8 && rl3.values[12] == 15u8 && rl3.values[13] == 0u8 && rl3.values[15] == 2u8
+        && rr3.values[0] == 13u8 && rr3.values[2] == 15u8 && rr3.values[3] == 0u8 && rr3.values[15] == 12u8
+        && rr0.values[0] == 0u8 && rr0.values[15] == 15u8
+        && rr_rt.values[0] == 0u8 && rr_rt.values[7] == 7u8 && rr_rt.values[15] == 15u8
+        && s_al.values[0] == -3i8 && s_al.values[10] == 7i8 && s_al.values[11] == 10i8 && s_al.values[15] == 14i8
+        && s_rl.values[0] == -6i8 && s_rl.values[14] == -8i8 && s_rl.values[15] == -7i8
+        && s_rr.values[0] == 6i8 && s_rr.values[1] == 7i8 && s_rr.values[2] == -8i8
+        && x_res.bytes[0] == 4u8 && x_res.bytes[12] == 16u8 && x_res.bytes[15] == 19u8
+        && arm_res.lanes[0] == 4u8 && arm_res.lanes[12] == 16u8 && arm_res.lanes[15] == 19u8
+        && arm_sres.lanes[0] == -3i8 && arm_sres.lanes[11] == 10i8 && arm_sres.lanes[15] == 14i8;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_vpalignr_rejects_out_of_range_count() {
+    let source = r#"
+public machine bad(hi: @[u8; 16], lo: @[u8; 16]) -> [u8; 16] {
+    mutable dst: [u8; 16];
+    asm { vpalignr dst, hi, lo, 16 }
+    dst
+}
+public machine main() {}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "vpalignr with count 16 must be refused, but succeeded:\n{report}"
+    );
+}

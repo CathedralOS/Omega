@@ -1910,6 +1910,7 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedAbsDiffI16x8
             | SelectedInstructionKind::PackedMulI16x8
             | SelectedInstructionKind::PackedTblU8x16
+            | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
             | SelectedInstructionKind::PackedBitOrU8x16
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
@@ -2045,6 +2046,12 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedTblU8x16Reg,
                         self.packed_keys
                             .tbl_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedAlignRightBytesU8x16 { count } => (
+                        SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { count },
+                        self.packed_keys
+                            .align_right_bytes_u8x16_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedBitOrU8x16 => (

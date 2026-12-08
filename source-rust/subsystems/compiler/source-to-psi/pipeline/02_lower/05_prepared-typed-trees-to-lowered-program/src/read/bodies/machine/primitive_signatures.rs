@@ -377,8 +377,7 @@ impl<'t> Program<'t> {
                     .iter()
                     .all(|param| matches!(param, ValueType::Record(..)));
             let same_inputs = inputs < 2
-                || signature
-                    .parameters
+                || signature.parameters[..inputs]
                     .windows(2)
                     .all(|pair| pair[0] == pair[1]);
             let result_ok = matches!(signature.result, Some(ValueType::Record(..)));

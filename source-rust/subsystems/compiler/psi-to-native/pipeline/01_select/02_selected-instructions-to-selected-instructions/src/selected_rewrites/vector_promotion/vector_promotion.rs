@@ -133,6 +133,7 @@ struct PackedRegKeys {
     bit_select_i16x8_reg: Option<RegisterConstraintKey>,
     mul_i16x8_reg: Option<RegisterConstraintKey>,
     tbl_u8x16_reg: Option<RegisterConstraintKey>,
+    align_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
     bit_or_u8x16_reg: Option<RegisterConstraintKey>,
     cmpeq_u8x16_reg: Option<RegisterConstraintKey>,
     cmpgt_i8x16_reg: Option<RegisterConstraintKey>,
@@ -261,6 +262,7 @@ impl PackedRegKeys {
             bit_select_i16x8_reg: keys.packed_bit_select_i16x8_reg,
             mul_i16x8_reg: keys.packed_mul_i16x8_reg,
             tbl_u8x16_reg: keys.packed_tbl_u8x16_reg,
+            align_right_bytes_u8x16_reg: keys.packed_align_right_bytes_u8x16_reg,
             bit_or_u8x16_reg: keys.packed_bit_or_u8x16_reg,
             cmpeq_u8x16_reg: keys.packed_cmpeq_u8x16_reg,
             cmpgt_i8x16_reg: keys.packed_cmpgt_i8x16_reg,
@@ -509,6 +511,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedAbsDiffI16x8
         | SelectedInstructionKind::PackedMulI16x8
         | SelectedInstructionKind::PackedTblU8x16
+        | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
         | SelectedInstructionKind::PackedBitOrU8x16
         | SelectedInstructionKind::PackedCmpEqU8x16
         | SelectedInstructionKind::PackedCmpGtI8x16

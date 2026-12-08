@@ -298,6 +298,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             MulAddWordsToI32x4 => writer.u8(64),
             CmpEqU64x2 => writer.u8(65),
             CmpGtI64x2 => writer.u8(66),
+            AlignRightBytesU8x16 { count } => {
+                writer.u8(67);
+                writer.u8(*count);
+            }
         }
         Ok(())
     }
@@ -381,6 +385,15 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             64 => MulAddWordsToI32x4,
             65 => CmpEqU64x2,
             66 => CmpGtI64x2,
+            67 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed byte align count exceeds 16-byte width",
+                    ));
+                }
+                AlignRightBytesU8x16 { count }
+            }
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

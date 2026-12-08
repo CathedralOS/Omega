@@ -1159,3 +1159,20 @@ public machine vcvtq_s32_f32(a: @Float32x4) -> Int32x4 {
     asm { vcvttps2dq out, a.lanes }
     Int32x4 { lanes: out }
 }
+
+// Extract 16 bytes from the concatenation `[a, b]` starting at byte offset `Count` (`EXT Vd.16B, Va.16B, Vb.16B, #Count`).
+public machine vextq_u8<const Count: u64>(a: @Uint8x16, b: @Uint8x16) -> Uint8x16
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpalignr out, b.lanes, a.lanes, Count }
+    Uint8x16 { lanes: out }
+}
+
+// Extract 16 signed bytes from the concatenation `[a, b]` starting at byte offset `Count` (`EXT Vd.16B, Va.16B, Vb.16B, #Count`).
+public machine vextq_s8<const Count: u64>(a: @Int8x16, b: @Int8x16) -> Int8x16
+requires Count < 16u64 {
+    let ua: Uint8x16 = vreinterpretq_u8_s8(a);
+    let ub: Uint8x16 = vreinterpretq_u8_s8(b);
+    let res: Uint8x16 = vextq_u8::<Count>(@ua, @ub);
+    vreinterpretq_s8_u8(@res)
+}

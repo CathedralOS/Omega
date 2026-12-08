@@ -2531,6 +2531,23 @@ fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
             &["q1", "q0"],
             &[0x4ea0_b820],
         ),
+        (
+            Kind::PackedAlignRightBytesU8x16 { count: 4 },
+            Fam::PackedAlignRightBytesU8x16,
+            &["x0", "x1", "x2"],
+            &[
+                0x3dc0_0000, // ldr q0, [x0] (high)
+                0x3dc0_0021, // ldr q1, [x1] (low)
+                0x6e00_2020, // ext v0.16b, v1.16b, v0.16b, #4
+                0x3d80_0040, // str q0, [x2]
+            ],
+        ),
+        (
+            Kind::PackedAlignRightBytesU8x16Reg { count: 4 },
+            Fam::PackedAlignRightBytesU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e01_2040], // ext v0.16b, v2.16b, v1.16b, #4
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);

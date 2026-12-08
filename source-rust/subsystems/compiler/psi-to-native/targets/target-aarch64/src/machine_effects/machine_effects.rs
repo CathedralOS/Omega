@@ -248,6 +248,7 @@ fn declaration(
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
+                | MachineSemanticKind::PackedAlignRightBytesU8x16
                 | MachineSemanticKind::PackedBitOrU8x16
                 | MachineSemanticKind::PackedMulI32x4
                 | MachineSemanticKind::PackedSubI32x4
@@ -438,6 +439,7 @@ fn declaration(
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
+                | MachineSemanticKind::PackedAlignRightBytesU8x16
                 | MachineSemanticKind::PackedBitOrU8x16
                 | MachineSemanticKind::PackedMulI32x4
                 | MachineSemanticKind::PackedSubI32x4
@@ -882,6 +884,7 @@ fn encoded_effects(
         | S::PackedAbsDiffI16x8
         | S::PackedMulI16x8
         | S::PackedTblU8x16
+        | S::PackedAlignRightBytesU8x16
         | S::PackedBitOrU8x16
         | S::PackedCmpEqU8x16
         | S::PackedCmpGtI8x16
@@ -1196,6 +1199,7 @@ fn encoded_effects(
         S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
+        | S::PackedAlignRightBytesU8x16Reg
         | S::PackedBitOrU8x16Reg
         | S::PackedCmpEqU8x16Reg
         | S::PackedCmpGtI8x16Reg
@@ -1545,6 +1549,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedAbsDiffI16x8
         | MachineSemanticKind::PackedMulI16x8
         | MachineSemanticKind::PackedTblU8x16
+        | MachineSemanticKind::PackedAlignRightBytesU8x16
         | MachineSemanticKind::PackedBitOrU8x16
         | MachineSemanticKind::PackedCmpEqU8x16
         | MachineSemanticKind::PackedCmpGtI8x16

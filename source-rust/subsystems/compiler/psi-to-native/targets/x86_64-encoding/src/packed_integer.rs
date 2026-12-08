@@ -806,6 +806,12 @@ pub enum Instruction {
         right_xmm: u8,
         high: bool,
     },
+    Vpalignr {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+        count: u8,
+    },
     Vfmadd231ps {
         destination_xmm: u8,
         a_xmm: u8,
@@ -1861,6 +1867,22 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(if high { 0x11 } else { 0 }),
             }),
+            Self::Vpalignr {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x0f,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
             Self::Vfmadd231ps {
                 destination_xmm,
                 a_xmm,
@@ -2203,6 +2225,18 @@ impl Instruction {
                 return Some((instruction, tail));
             }
             let (instruction, tail) = match (map, pp, w, opcode) {
+                (3, 1, false, 0x0f) => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    (
+                        Self::Vpalignr {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
                 (3, 1, false, 0x44) => {
                     let (&halves, tail) = after_modrm.split_first()?;
                     let high = match halves {

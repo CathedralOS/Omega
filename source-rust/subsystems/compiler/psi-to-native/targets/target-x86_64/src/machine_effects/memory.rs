@@ -105,6 +105,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedMulHighRoundScaleI16x8
             | Semantic::PackedMulI16x8
             | Semantic::PackedTblU8x16
+            | Semantic::PackedAlignRightBytesU8x16
             | Semantic::PackedBitOrU8x16
             | Semantic::PackedMulI32x4
             | Semantic::PackedShiftRightArithmeticI32x4
@@ -266,6 +267,7 @@ pub(super) fn declaration(
         | Semantic::PackedAbsDiffI16x8
         | Semantic::PackedMulI16x8
         | Semantic::PackedTblU8x16
+        | Semantic::PackedAlignRightBytesU8x16
         | Semantic::PackedBitOrU8x16
         | Semantic::PackedMulI32x4
         | Semantic::PackedSubI32x4
@@ -285,6 +287,8 @@ pub(super) fn declaration(
             // its three memory operands can also need a longer VEX or address.
             if semantic == Semantic::PackedTblU8x16 {
                 crate::encoder_resolved(42, Some(48))
+            } else if semantic == Semantic::PackedAlignRightBytesU8x16 {
+                crate::encoder_resolved(18, Some(24))
             } else if matches!(
                 semantic,
                 Semantic::PackedMulI32x4

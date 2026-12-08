@@ -459,7 +459,8 @@ fn spec(
         | Kind::PackedCmpEqF64x2
         | Kind::PackedCmpLtF64x2
         | Kind::PackedCmpLeF64x2
-        | Kind::PackedAddU32x4 => {
+        | Kind::PackedAddU32x4
+        | Kind::PackedAlignRightBytesU8x16 { .. } => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
                     Family::PackedAddI16x8,
@@ -933,6 +934,20 @@ fn spec(
                         right_xmm: 1,
                     },
                 ),
+                Kind::PackedAlignRightBytesU8x16 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    (
+                        Family::PackedAlignRightBytesU8x16,
+                        Insn::Vpalignr {
+                            destination_xmm: 0,
+                            left_xmm: 0,
+                            right_xmm: 1,
+                            count,
+                        },
+                    )
+                }
                 _ => (
                     Family::PackedBitAndNotI16x8,
                     Insn::BitwiseAndNotPacked {
@@ -2175,7 +2190,8 @@ fn spec(
         | Kind::PackedCmpLtF64x2Reg
         | Kind::PackedCmpLeF64x2Reg
         | Kind::PackedAddU32x4Reg
-        | Kind::PackedConcatU8x8Reg => {
+        | Kind::PackedConcatU8x8Reg
+        | Kind::PackedAlignRightBytesU8x16Reg { .. } => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Family::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Family::PackedSubI16x8Reg,
@@ -2244,6 +2260,7 @@ fn spec(
                 Kind::PackedCmpLeF64x2Reg => Family::PackedCmpLeF64x2Reg,
                 Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
                 Kind::PackedConcatU8x8Reg => Family::PackedConcatU8x8Reg,
+                Kind::PackedAlignRightBytesU8x16Reg { .. } => Family::PackedAlignRightBytesU8x16Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -2572,6 +2589,17 @@ fn spec(
                     left_xmm: l,
                     right_xmm: r,
                 },
+                Kind::PackedAlignRightBytesU8x16Reg { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    Insn::Vpalignr {
+                        destination_xmm: d,
+                        left_xmm: l,
+                        right_xmm: r,
+                        count,
+                    }
+                }
                 _ => Insn::Vpandn {
                     destination_xmm: d,
                     left_xmm: l,

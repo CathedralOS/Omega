@@ -284,6 +284,7 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedAbsDiffI16x8
             | MachineSemanticKind::PackedMulI16x8
             | MachineSemanticKind::PackedTblU8x16
+            | MachineSemanticKind::PackedAlignRightBytesU8x16
             | MachineSemanticKind::PackedBitOrU8x16
             | MachineSemanticKind::PackedCmpEqU8x16
             | MachineSemanticKind::PackedCmpGtI8x16

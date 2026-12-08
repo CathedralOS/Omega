@@ -1046,6 +1046,21 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             ],
         ),
         (
+            Kind::PackedAlignRightBytesU8x16 { count: 4 },
+            Family::PackedAlignRightBytesU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc4, 0xe3, 0x79, 0x0f, 0xc1, 0x04,
+                0xf3, 0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAlignRightBytesU8x16Reg { count: 4 },
+            Family::PackedAlignRightBytesU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc4, 0xe3, 0x71, 0x0f, 0xc2, 0x04],
+        ),
+        (
             Kind::PackedConvertI32x4ToF32x4Reg,
             Family::PackedConvertI32x4ToF32x4Reg,
             &["xmm1", "xmm0"],

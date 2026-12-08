@@ -159,6 +159,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_abs_diff_i16x8: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8),
             packed_mul_i16x8: Some(crate::AARCH64_PACKED_MUL_I16X8),
             packed_tbl_u8x16: Some(crate::AARCH64_PACKED_TBL_U8X16),
+            packed_align_right_bytes_u8x16: Some(crate::AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16),
             packed_bit_or_u8x16: Some(crate::AARCH64_PACKED_BIT_OR_U8X16),
             packed_mul_i32x4: Some(crate::AARCH64_PACKED_MUL_I32X4),
             packed_shift_right_i32x4: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_I32X4),
@@ -303,6 +304,9 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_bit_select_i16x8_reg: Some(crate::AARCH64_PACKED_BIT_SELECT_I16X8_REG),
             packed_mul_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_I16X8_REG),
             packed_tbl_u8x16_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),
+            packed_align_right_bytes_u8x16_reg: Some(
+                crate::AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG,
+            ),
             packed_bit_or_u8x16_reg: Some(crate::AARCH64_PACKED_BIT_OR_U8X16_REG),
             packed_mul_i32x4_reg: Some(crate::AARCH64_PACKED_MUL_I32X4_REG),
             packed_shift_right_i32x4_reg: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_I32X4_REG),

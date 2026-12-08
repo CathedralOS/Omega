@@ -742,6 +742,12 @@ fn byte_compare_movemask_and_store_dword_round_trip() {
                     destination_xmm: r0,
                     source_xmm: (r1 + 5) & 15,
                 },
+                Vpalignr {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                    count: (r0 + r1) & 15,
+                },
             ] {
                 let mut bytes = Vec::new();
                 instruction.encode(&mut bytes).unwrap();
@@ -781,6 +787,15 @@ fn byte_compare_movemask_and_store_dword_round_trip() {
             source_xmm: 9,
         }),
         [0xc4, 0x41, 0x7a, 0x5b, 0xc1]
+    );
+    assert_eq!(
+        encode_check(Vpalignr {
+            destination_xmm: 0,
+            left_xmm: 0,
+            right_xmm: 1,
+            count: 4,
+        }),
+        [0xc4, 0xe3, 0x79, 0x0f, 0xc1, 0x04]
     );
 }
 

@@ -925,6 +925,7 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedAbsDiffI16x8
             | SelectedInstructionKind::PackedMulI16x8
             | SelectedInstructionKind::PackedTblU8x16
+            | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
             | SelectedInstructionKind::PackedBitOrU8x16
             | SelectedInstructionKind::PackedCmpEqU8x16
             | SelectedInstructionKind::PackedCmpGtI8x16
@@ -1544,6 +1545,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedAbsDiffI16x8
                 | SelectedInstructionKind::PackedMulI16x8
                 | SelectedInstructionKind::PackedTblU8x16
+                | SelectedInstructionKind::PackedAlignRightBytesU8x16 { .. }
                 | SelectedInstructionKind::PackedBitOrU8x16
                 | SelectedInstructionKind::PackedCmpEqU8x16
                 | SelectedInstructionKind::PackedCmpGtI8x16
