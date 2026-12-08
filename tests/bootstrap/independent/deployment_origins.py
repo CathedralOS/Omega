@@ -4,7 +4,7 @@ import os
 import re
 import struct
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 
@@ -43,10 +43,19 @@ def check_revision(snapshot, revision):
         raise ValueError('deployment revision must name a commit')
 
 
+def owned_directory(package, relative, has_build):
+    """Return whether a package-relative directory belongs to the package itself."""
+    # A nested Build starts a separate package. The bundled core default is
+    # a selectable Build source owned by core itself.
+    return (relative.name != '.git' and relative != PurePosixPath('build') and
+            (not has_build or package / relative == PurePosixPath('source/library/core/defaults')))
+
+
 def package_blobs(snapshot, revision, root):
-    """Return ordinary Omega source blobs and their package-relative paths."""
+    """Return ordinary package-owned Omega source blobs and package-relative paths."""
     if not canonical_path(root):
         raise ValueError('invalid package root')
+    package = PurePosixPath(root.decode('ascii'))
     inventory = {}
     for record in git_object(snapshot, 'ls-tree', '-rz', revision, '--', root).split(b'\0'):
         if not record:
@@ -62,9 +71,15 @@ def package_blobs(snapshot, revision, root):
             if not canonical_path(relative):
                 raise ValueError(f'invalid package source path: {path!r}')
             inventory[relative] = oid
-    if not inventory:
+    owned = {}
+    for relative, oid in inventory.items():
+        rel_path = PurePosixPath(relative.decode('ascii'))
+        if all(owned_directory(package, parent, (parent / 'build.omg').as_posix().encode('ascii') in inventory)
+               for parent in rel_path.parents if parent.parts):
+            owned[relative] = oid
+    if not owned:
         raise ValueError(f'empty package source inventory at {root!r}')
-    return inventory
+    return owned
 
 
 def verify(snapshot, revision, roots, wire, *, reader=None, omega="omega"):

@@ -34,9 +34,14 @@ def main(reader):
         git('config', 'user.name', 'Deployment test')
         git('config', 'user.email', 'deployment-test@example.invalid')
         for name, content in [('app/main.omg', main_source), ('dep/lib.omg', lib),
-                              ('app/build.omg', build), ('dep/build.omg', build), ('dep/README', b'notes')]:
+                              ('app/build.omg', build), ('dep/build.omg', build), ('dep/README', b'notes'),
+                              ('app/subpkg/build.omg', build), ('app/subpkg/main.omg', lib),
+                              ('app/build/generated.omg', lib),
+                              ('source/library/core/build.omg', build),
+                              ('source/library/core/defaults/build.omg', build),
+                              ('source/library/core/core.omg', lib)]:
             file = repo / name
-            file.parent.mkdir(exist_ok=True)
+            file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(content)
         git('add', '.')
         git('update-index', '--chmod=+x', 'dep/lib.omg')
@@ -45,12 +50,27 @@ def main(reader):
         (repo / 'app/main.omg').write_bytes(b'dirty working tree')
         assert verify(repo, commit, ['app', 'dep'], wire, reader=reader) == b'app\0dep\0'
 
+        # Core owns its selectable defaults/build.omg even though it is a nested Build file.
+        core_wire = encode([('core', 1)], [], [(0, lib)], 0, b'main', paths=('core.omg',),
+                           build_sources=[(0, 'build.omg', build), (0, 'defaults/build.omg', build)],
+                           build_entries=[(0, 0)])[0]
+        assert verify(repo, commit, ['source/library/core'], core_wire, reader=reader) == b'source/library/core\0'
+
         def reject(data=wire, roots=('app', 'dep'), revision=commit):
             try:
                 verify(repo, revision, roots, data, reader=reader)
             except ValueError:
                 return
             raise AssertionError(f'accepted invalid deployment, roots={roots}, revision={revision}')
+
+        core_without_default = encode([('core', 1)], [], [(0, lib)], 0, b'main', paths=('core.omg',),
+                                      build_sources=[(0, 'build.omg', build)], build_entries=[(0, 0)])[0]
+        reject(core_without_default, roots=('source/library/core',))
+        # A nested independent package or build/ output directory is never owned by its parent.
+        reject(request(paths=('main.omg', 'subpkg/main.omg', 'lib.omg'),
+                       units=[(0, main_source), (0, lib), (1, lib)]))
+        reject(request(paths=('main.omg', 'build/generated.omg', 'lib.omg'),
+                       units=[(0, main_source), (0, lib), (1, lib)]))
 
         reject(request(units=[(0, main_source + b'x'), (1, lib)]))
         reject(request(builds=[(0, 'build.omg', build + b'x'), (1, 'build.omg', build)]))
@@ -72,6 +92,17 @@ def main(reader):
         git('commit', '-qm', 'extra source')
         reject(revision=git('rev-parse', 'HEAD').decode().strip())
         git('rm', '-q', 'dep/extra.omg')
+        # A subdirectory without its own build.omg still belongs to the parent package.
+        (repo / 'dep/sub').mkdir()
+        (repo / 'dep/sub/helper.omg').write_bytes(lib)
+        git('add', 'dep/sub/helper.omg')
+        git('commit', '-qm', 'nested source without build')
+        sub_commit = git('rev-parse', 'HEAD').decode().strip()
+        reject(revision=sub_commit)
+        with_sub = request(paths=('main.omg', 'lib.omg', 'sub/helper.omg'),
+                           units=[(0, main_source), (1, lib), (1, lib)])
+        assert verify(repo, sub_commit, ['app', 'dep'], with_sub, reader=reader) == b'app\0dep\0'
+        git('rm', '-q', 'dep/sub/helper.omg')
         blob = git('hash-object', '-w', '--stdin', data=b'somewhere').decode().strip()
         git('update-index', '--add', '--cacheinfo', f'120000,{blob},dep/link')
         git('commit', '-qm', 'symlink')
