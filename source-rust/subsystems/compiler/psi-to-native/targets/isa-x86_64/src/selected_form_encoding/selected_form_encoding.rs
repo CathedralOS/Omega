@@ -278,6 +278,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. }
+            | SelectedInstructionKind::PackedShiftLeftI16x8 { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. }
+            | SelectedInstructionKind::PackedShiftLeftU64x2 { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
             | SelectedInstructionKind::PackedBitAndU32x4
             | SelectedInstructionKind::PackedBitAndNotU32x4
             | SelectedInstructionKind::PackedBitXorU64x2
@@ -327,6 +331,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
+            | SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
+            | SelectedInstructionKind::PackedShiftLeftU64x2Reg { .. }
+            | SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { .. }
             | SelectedInstructionKind::PackedBitAndU32x4Reg
             | SelectedInstructionKind::PackedBitAndNotU32x4Reg
             | SelectedInstructionKind::PackedBitXorU64x2Reg

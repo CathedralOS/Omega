@@ -285,10 +285,14 @@ pub enum PackedIntegerPrimitive {
     CmpGtI64x2,
     SqrtF32x4,
     SqrtF64x2,
+    ShiftLeftI16x8,
+    ShiftRightLogicalI16x8,
+    ShiftLeftU64x2,
+    ShiftRightLogicalU64x2,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 112] = [
+    pub const ALL: [Self; 116] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -401,6 +405,10 @@ impl PackedIntegerPrimitive {
         Self::CmpGtI64x2,
         Self::SqrtF32x4,
         Self::SqrtF64x2,
+        Self::ShiftLeftI16x8,
+        Self::ShiftRightLogicalI16x8,
+        Self::ShiftLeftU64x2,
+        Self::ShiftRightLogicalU64x2,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -522,6 +530,10 @@ impl PackedIntegerPrimitive {
             Self::CmpGtI64x2 => "vpcmpgtq",
             Self::SqrtF32x4 => "vsqrtps",
             Self::SqrtF64x2 => "vsqrtpd",
+            Self::ShiftLeftI16x8 => "vpsllw",
+            Self::ShiftRightLogicalI16x8 => "vpsrlw",
+            Self::ShiftLeftU64x2 => "vpsllq",
+            Self::ShiftRightLogicalU64x2 => "vpsrlq",
         }
     }
 
@@ -643,7 +655,11 @@ impl PackedIntegerPrimitive {
             | Self::SplatF32x8
             | Self::HsumF32x8
             | Self::SqrtF32x4
-            | Self::SqrtF64x2 => 1,
+            | Self::SqrtF64x2
+            | Self::ShiftLeftI16x8
+            | Self::ShiftRightLogicalI16x8
+            | Self::ShiftLeftU64x2
+            | Self::ShiftRightLogicalU64x2 => 1,
         }
     }
 
@@ -654,7 +670,11 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightI32x4
             | Self::RoundingShiftRightI32x4
             | Self::ShiftLeftU32x4
-            | Self::ShiftRightLogicalU32x4 => 1,
+            | Self::ShiftRightLogicalU32x4
+            | Self::ShiftLeftI16x8
+            | Self::ShiftRightLogicalI16x8
+            | Self::ShiftLeftU64x2
+            | Self::ShiftRightLogicalU64x2 => 1,
             _ => 0,
         }
     }
@@ -1700,6 +1720,38 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::SqrtF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpsllw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftLeftI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpsrlw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftRightLogicalI16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpsllq",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftLeftU64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpsrlq",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftRightLogicalU64x2,
         )),
     ),
     row(

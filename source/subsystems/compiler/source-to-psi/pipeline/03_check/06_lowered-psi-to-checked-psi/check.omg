@@ -15910,8 +15910,10 @@ machine check_simd_packed_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, c
             true -> (a1 > 0 && a1 < |fir|::MAX_VALS && cs.val_known[a1] == 1),
             _ -> true
         };
+        let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW;
+        let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
         let aux_ok: bool = match shape {
-            3 -> ((pk == |fir|::SIMD_PK_VPSRAW && aux < 16) || (pk != |fir|::SIMD_PK_VPSRAW && aux < 32)),
+            3 -> ((is_w16 && aux < 16) || (is_q64 && aux < 64) || (!is_w16 && !is_q64 && aux < 32)),
             4 -> (aux > 0 && aux < 1024 && cs.val_known[aux] == 1),
             5 -> (aux >= 1 && aux <= 16),
             _ -> true

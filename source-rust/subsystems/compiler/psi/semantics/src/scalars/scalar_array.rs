@@ -150,11 +150,23 @@ pub fn packed_integer_unary_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::Result,
         ) => (IntegerSign::Unsigned, 32, 4),
         (
+            ShiftLeftI16x8 { count: 0..=15 } | ShiftRightLogicalI16x8 { count: 0..=15 },
+            PackedArrayRole::Input | PackedArrayRole::Result,
+        ) => (IntegerSign::Signed, 16, 8),
+        (
+            ShiftLeftU64x2 { count: 0..=63 } | ShiftRightLogicalU64x2 { count: 0..=63 },
+            PackedArrayRole::Input | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 64, 2),
+        (
             ShiftRightArithmeticI16x8 { .. }
             | ShiftRightArithmeticI32x4 { .. }
             | RoundingShiftRightArithmeticI32x4 { .. }
             | ShiftLeftU32x4 { .. }
-            | ShiftRightLogicalU32x4 { .. },
+            | ShiftRightLogicalU32x4 { .. }
+            | ShiftLeftI16x8 { .. }
+            | ShiftRightLogicalI16x8 { .. }
+            | ShiftLeftU64x2 { .. }
+            | ShiftRightLogicalU64x2 { .. },
             _,
         )
         | (_, PackedArrayRole::RightInput) => return None,

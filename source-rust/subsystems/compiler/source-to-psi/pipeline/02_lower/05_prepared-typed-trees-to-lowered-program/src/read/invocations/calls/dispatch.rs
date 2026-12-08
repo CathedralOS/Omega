@@ -83,6 +83,12 @@ impl<'t> Program<'t> {
                 .filter(|&index| {
                     let max_imm = if matches!(
                         primitive,
+                        PackedIntegerPrimitive::ShiftLeftU64x2
+                            | PackedIntegerPrimitive::ShiftRightLogicalU64x2
+                    ) {
+                        64
+                    } else if matches!(
+                        primitive,
                         PackedIntegerPrimitive::ShiftRightI32x4
                             | PackedIntegerPrimitive::RoundingShiftRightI32x4
                             | PackedIntegerPrimitive::ShiftLeftU32x4
@@ -422,6 +428,30 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::SqrtF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,
             ),
+            PackedIntegerPrimitive::ShiftLeftI16x8 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftLeftI16x8 {
+                    count: shift_count("vpsllw")?,
+                },
+            ),
+            PackedIntegerPrimitive::ShiftRightLogicalI16x8 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 {
+                        count: shift_count("vpsrlw")?,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::ShiftLeftU64x2 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftLeftU64x2 {
+                    count: shift_count("vpsllq")?,
+                },
+            ),
+            PackedIntegerPrimitive::ShiftRightLogicalU64x2 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 {
+                        count: shift_count("vpsrlq")?,
+                    },
+                )
+            }
             PackedIntegerPrimitive::MulHighI16x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MulHighI16x8,
             ),

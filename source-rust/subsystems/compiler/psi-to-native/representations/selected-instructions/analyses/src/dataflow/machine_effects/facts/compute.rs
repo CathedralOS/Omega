@@ -642,6 +642,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedShiftRightLogicalU32x4 { .. } => {
             MachineSemanticKind::PackedShiftRightLogicalU32x4
         }
+        SelectedInstructionKind::PackedShiftLeftI16x8 { .. } => {
+            MachineSemanticKind::PackedShiftLeftI16x8
+        }
+        SelectedInstructionKind::PackedShiftRightLogicalI16x8 { .. } => {
+            MachineSemanticKind::PackedShiftRightLogicalI16x8
+        }
+        SelectedInstructionKind::PackedShiftLeftU64x2 { .. } => {
+            MachineSemanticKind::PackedShiftLeftU64x2
+        }
+        SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. } => {
+            MachineSemanticKind::PackedShiftRightLogicalU64x2
+        }
         SelectedInstructionKind::PackedBitAndU32x4 => MachineSemanticKind::PackedBitAndU32x4,
         SelectedInstructionKind::PackedBitAndNotU32x4 => MachineSemanticKind::PackedBitAndNotU32x4,
         SelectedInstructionKind::PackedBitXorU32x4 => MachineSemanticKind::PackedBitXorU32x4,
@@ -842,6 +854,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. } => {
             MachineSemanticKind::PackedShiftRightLogicalU32x4Reg
+        }
+        SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. } => {
+            MachineSemanticKind::PackedShiftLeftI16x8Reg
+        }
+        SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. } => {
+            MachineSemanticKind::PackedShiftRightLogicalI16x8Reg
+        }
+        SelectedInstructionKind::PackedShiftLeftU64x2Reg { .. } => {
+            MachineSemanticKind::PackedShiftLeftU64x2Reg
+        }
+        SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { .. } => {
+            MachineSemanticKind::PackedShiftRightLogicalU64x2Reg
         }
         SelectedInstructionKind::PackedBitAndU32x4Reg => MachineSemanticKind::PackedBitAndU32x4Reg,
         SelectedInstructionKind::PackedBitAndNotU32x4Reg => {

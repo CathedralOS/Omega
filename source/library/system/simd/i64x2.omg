@@ -104,6 +104,20 @@ public machine wrapping_sub(
     from_u64x2(@diff)
 }
 
+public machine shift_left<const Count: u64>(source: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2>
+requires Count < 64u64 {
+    let raw: |simd|::Lanes<u64, 2> = to_u64x2(source);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<Count>(@raw);
+    from_u64x2(@out)
+}
+
+public machine shift_right_logical<const Count: u64>(source: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2>
+requires Count < 64u64 {
+    let raw: |simd|::Lanes<u64, 2> = to_u64x2(source);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<Count>(@raw);
+    from_u64x2(@out)
+}
+
 public machine wrapping_mul(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>

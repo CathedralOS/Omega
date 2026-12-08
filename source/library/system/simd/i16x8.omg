@@ -122,6 +122,20 @@ requires Count < 16u64 {
     |simd|::Lanes { values: values }
 }
 
+public machine shift_left<const Count: u64>(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8>
+requires Count < 16u64 {
+    mutable values: [i16; 8];
+    asm { vpsllw values, input.values, Count }
+    |simd|::Lanes { values: values }
+}
+
+public machine shift_right_logical<const Count: u64>(input: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8>
+requires Count < 16u64 {
+    mutable values: [i16; 8];
+    asm { vpsrlw values, input.values, Count }
+    |simd|::Lanes { values: values }
+}
+
 public machine widen_u8x8(input: @[u8; 8]) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpmovzxbw values, input }

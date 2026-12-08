@@ -216,6 +216,22 @@ public machine bit_and(
     from_i16_array(@out)
 }
 
+public machine shift_left<const Count: u64>(source: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u16, 8>
+requires Count < 16u64 {
+    let s: [i16; 8] = to_i16_array(source);
+    mutable out: [i16; 8];
+    asm { vpsllw out, s, Count }
+    from_i16_array(@out)
+}
+
+public machine shift_right<const Count: u64>(source: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u16, 8>
+requires Count < 16u64 {
+    let s: [i16; 8] = to_i16_array(source);
+    mutable out: [i16; 8];
+    asm { vpsrlw out, s, Count }
+    from_i16_array(@out)
+}
+
 public machine bit_or(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>

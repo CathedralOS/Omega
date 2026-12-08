@@ -1365,8 +1365,12 @@ count byte from 0 through 31), low 4-word widening of `i16x8` to `i32x4` (16),
 high 4-word widening of `i16x8` to `i32x4` (17), 4-channel 8-lane SoA-to-AoS
 interleave (18), 16-byte sign-bit movemask to `[u32; 1]` (19), logical left
 shift of `u32x4` (20, followed by a count byte from 0 through 31), logical
-right shift of `u32x4` (21, followed by a count byte from 0 through 31), or
-16-byte little-endian load to `u32x4` (22).
+right shift of `u32x4` (21, followed by a count byte from 0 through 31),
+16-byte little-endian load to `u32x4` (22), logical left shift of `i16x8` (23,
+followed by a count byte from 0 through 15), logical right shift of `i16x8`
+(24, followed by a count byte from 0 through 15), logical left shift of `u64x2`
+(25, followed by a count byte from 0 through 63), or logical right shift of
+`u64x2` (26, followed by a count byte from 0 through 63).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

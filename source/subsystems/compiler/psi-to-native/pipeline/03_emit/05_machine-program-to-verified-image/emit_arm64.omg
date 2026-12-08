@@ -2720,6 +2720,10 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             109 -> emit_word(out, enc_neon_rrr(1323316224u32, vd, vn, vm)), // vpcmpgtq: cmgt.2d (0x4ee03400)
             110 -> emit_word(out, enc_neon_rr(1856108544u32, vd, vn)),      // vsqrtps: fsqrt.4s (0x6ea1f800)
             111 -> emit_word(out, enc_neon_rr(1860302848u32, vd, vn)),      // vsqrtpd: fsqrt.2d (0x6ee1f800)
+            112 -> emit_pk_shl16(aux, vd, vn, out),                         // vpsllw: shl.8h (0x4f105400)
+            113 -> emit_pk_ushr16(aux, vd, vn, out),                        // vpsrlw: ushr.8h (0x6f100400)
+            114 -> emit_pk_shl64(aux, vd, vn, out),                         // vpsllq: shl.2d (0x4f405400)
+            115 -> emit_pk_ushr64(aux, vd, vn, out),                        // vpsrlq: ushr.2d (0x6f400400)
             _ -> false
         }
     }
@@ -2761,6 +2765,34 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             cnt >= 32 -> false,
             cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
             _ -> emit_word(out, 1864369152u32 | ((((32 - (cnt & 31)) as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_shl16(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition {
+            cnt >= 16 -> false,
+            cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, 1326470144u32 | (((cnt as u32) & 15) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_ushr16(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition {
+            cnt >= 16 -> false,
+            cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, 1863320576u32 | ((((16 - (cnt & 15)) as u32) & 15) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_shl64(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition {
+            cnt >= 64 -> false,
+            cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, 1329615872u32 | (((cnt as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
+        }
+    }
+    machine emit_pk_ushr64(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        transition {
+            cnt >= 64 -> false,
+            cnt == 0 -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn)),
+            _ -> emit_word(out, 1866466304u32 | ((((64 - (cnt & 63)) as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
         }
     }
     machine emit_pk_pair_narrow(lo_op: u32, hi_op: u32, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {

@@ -45,6 +45,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsI16x8
             | Kind::PackedSqrtF32x4
             | Kind::PackedSqrtF64x2
+            | Kind::PackedShiftLeftI16x8 { .. }
+            | Kind::PackedShiftRightLogicalI16x8 { .. }
+            | Kind::PackedShiftLeftU64x2 { .. }
+            | Kind::PackedShiftRightLogicalU64x2 { .. }
             | Kind::PackedAddU32x4
             | Kind::PackedUdotU8x16ToU32x4
             | Kind::PackedBitXorU64x2
@@ -151,6 +155,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsI16x8Reg
             | Kind::PackedSqrtF32x4Reg
             | Kind::PackedSqrtF64x2Reg
+            | Kind::PackedShiftLeftI16x8Reg { .. }
+            | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+            | Kind::PackedShiftLeftU64x2Reg { .. }
+            | Kind::PackedShiftRightLogicalU64x2Reg { .. }
             | Kind::PackedAddU32x4Reg
             | Kind::PackedUdotU8x16ToU32x4Reg
             | Kind::PackedBitXorU64x2Reg
@@ -943,6 +951,10 @@ fn encode(
         | Kind::PackedShiftRightArithmeticI32x4 { .. }
         | Kind::PackedShiftLeftU32x4 { .. }
         | Kind::PackedShiftRightLogicalU32x4 { .. }
+        | Kind::PackedShiftLeftI16x8 { .. }
+        | Kind::PackedShiftRightLogicalI16x8 { .. }
+        | Kind::PackedShiftLeftU64x2 { .. }
+        | Kind::PackedShiftRightLogicalU64x2 { .. }
         | Kind::PackedWidenI16x4ToI32x4
         | Kind::PackedNarrowI32x4ToI16x4Saturating => {
             let (family, memory) = match kind {
@@ -990,6 +1002,34 @@ fn encode(
                 ),
                 Kind::PackedShiftRightLogicalU32x4 { .. } => (
                     Fam::PackedShiftRightLogicalU32x4,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedShiftLeftI16x8 { .. } => (
+                    Fam::PackedShiftLeftI16x8,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedShiftRightLogicalI16x8 { .. } => (
+                    Fam::PackedShiftRightLogicalI16x8,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedShiftLeftU64x2 { .. } => (
+                    Fam::PackedShiftLeftU64x2,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedShiftRightLogicalU64x2 { .. } => (
+                    Fam::PackedShiftRightLogicalU64x2,
                     MemEff::PackedUnary16To16BytesV1 {
                         source_pointer_operand: 0,
                         destination_pointer_operand: 1,
@@ -1106,6 +1146,70 @@ fn encode(
                     } else {
                         // shl v0.4s, v0.4s, #count
                         0x4f20_5400 | (u32::from(count) << 16)
+                    };
+                    words.extend([
+                        0x3dc0_0000 | (u32::from(r[0]) << 5),
+                        shift_op,
+                        0x3d80_0000 | (u32::from(r[1]) << 5),
+                    ]);
+                }
+                Kind::PackedShiftLeftI16x8 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let shift_op = if count == 0 {
+                        0xd503_201f_u32
+                    } else {
+                        // shl v0.8h, v0.8h, #count
+                        0x4f10_5400 | (u32::from(count) << 16)
+                    };
+                    words.extend([
+                        0x3dc0_0000 | (u32::from(r[0]) << 5),
+                        shift_op,
+                        0x3d80_0000 | (u32::from(r[1]) << 5),
+                    ]);
+                }
+                Kind::PackedShiftRightLogicalI16x8 { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let shift_op = if count == 0 {
+                        0xd503_201f_u32
+                    } else {
+                        // ushr v0.8h, v0.8h, #count
+                        0x6f10_0400 | (u32::from(16 - count) << 16)
+                    };
+                    words.extend([
+                        0x3dc0_0000 | (u32::from(r[0]) << 5),
+                        shift_op,
+                        0x3d80_0000 | (u32::from(r[1]) << 5),
+                    ]);
+                }
+                Kind::PackedShiftLeftU64x2 { count } => {
+                    if count >= 64 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let shift_op = if count == 0 {
+                        0xd503_201f_u32
+                    } else {
+                        // shl v0.2d, v0.2d, #count
+                        0x4f40_5400 | (u32::from(count) << 16)
+                    };
+                    words.extend([
+                        0x3dc0_0000 | (u32::from(r[0]) << 5),
+                        shift_op,
+                        0x3d80_0000 | (u32::from(r[1]) << 5),
+                    ]);
+                }
+                Kind::PackedShiftRightLogicalU64x2 { count } => {
+                    if count >= 64 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    let shift_op = if count == 0 {
+                        0xd503_201f_u32
+                    } else {
+                        // ushr v0.2d, v0.2d, #count
+                        0x6f40_0400 | (u32::from(64 - count) << 16)
                     };
                     words.extend([
                         0x3dc0_0000 | (u32::from(r[0]) << 5),
@@ -2023,6 +2127,10 @@ fn encode(
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
         | Kind::PackedShiftRightLogicalU32x4Reg { .. }
+        | Kind::PackedShiftLeftI16x8Reg { .. }
+        | Kind::PackedShiftRightLogicalI16x8Reg { .. }
+        | Kind::PackedShiftLeftU64x2Reg { .. }
+        | Kind::PackedShiftRightLogicalU64x2Reg { .. }
         | Kind::PackedWidenU8x8ToI16x8Reg
         | Kind::PackedWidenI16x4ToI32x4Reg
         | Kind::PackedWidenLowI16x8ToI32x4Reg
@@ -2045,6 +2153,14 @@ fn encode(
                 Kind::PackedShiftLeftU32x4Reg { .. } => Fam::PackedShiftLeftU32x4Reg,
                 Kind::PackedShiftRightLogicalU32x4Reg { .. } => {
                     Fam::PackedShiftRightLogicalU32x4Reg
+                }
+                Kind::PackedShiftLeftI16x8Reg { .. } => Fam::PackedShiftLeftI16x8Reg,
+                Kind::PackedShiftRightLogicalI16x8Reg { .. } => {
+                    Fam::PackedShiftRightLogicalI16x8Reg
+                }
+                Kind::PackedShiftLeftU64x2Reg { .. } => Fam::PackedShiftLeftU64x2Reg,
+                Kind::PackedShiftRightLogicalU64x2Reg { .. } => {
+                    Fam::PackedShiftRightLogicalU64x2Reg
                 }
                 Kind::PackedWidenU8x8ToI16x8Reg => Fam::PackedWidenU8x8ToI16x8Reg,
                 Kind::PackedWidenI16x4ToI32x4Reg => Fam::PackedWidenI16x4ToI32x4Reg,
@@ -2117,6 +2233,56 @@ fn encode(
                         // ushr v(d).4s, v(s).4s, #count
                         0x6f20_0400
                             | (u32::from(32 - count) << 16)
+                            | (u32::from(s) << 5)
+                            | u32::from(d)
+                    }
+                }
+                Kind::PackedShiftLeftI16x8Reg { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        neon_rrr(0x4ea0_1c00, d, s, s)
+                    } else {
+                        // shl v(d).8h, v(s).8h, #count
+                        0x4f10_5400 | (u32::from(count) << 16) | (u32::from(s) << 5) | u32::from(d)
+                    }
+                }
+                Kind::PackedShiftRightLogicalI16x8Reg { count } => {
+                    if count >= 16 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        neon_rrr(0x4ea0_1c00, d, s, s)
+                    } else {
+                        // ushr v(d).8h, v(s).8h, #count
+                        0x6f10_0400
+                            | (u32::from(16 - count) << 16)
+                            | (u32::from(s) << 5)
+                            | u32::from(d)
+                    }
+                }
+                Kind::PackedShiftLeftU64x2Reg { count } => {
+                    if count >= 64 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        neon_rrr(0x4ea0_1c00, d, s, s)
+                    } else {
+                        // shl v(d).2d, v(s).2d, #count
+                        0x4f40_5400 | (u32::from(count) << 16) | (u32::from(s) << 5) | u32::from(d)
+                    }
+                }
+                Kind::PackedShiftRightLogicalU64x2Reg { count } => {
+                    if count >= 64 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    if count == 0 {
+                        neon_rrr(0x4ea0_1c00, d, s, s)
+                    } else {
+                        // ushr v(d).2d, v(s).2d, #count
+                        0x6f40_0400
+                            | (u32::from(64 - count) << 16)
                             | (u32::from(s) << 5)
                             | u32::from(d)
                     }

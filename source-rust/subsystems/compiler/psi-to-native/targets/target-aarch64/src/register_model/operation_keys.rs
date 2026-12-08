@@ -572,6 +572,22 @@ pub const AARCH64_PACKED_SQRT_F32X4_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1172);
 pub const AARCH64_PACKED_SQRT_F64X2_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1173);
+pub const AARCH64_PACKED_SHIFT_LEFT_I16X8: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1174);
+pub const AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1175);
+pub const AARCH64_PACKED_SHIFT_LEFT_U64X2: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1176);
+pub const AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1177);
+pub const AARCH64_PACKED_SHIFT_LEFT_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1178);
+pub const AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1179);
+pub const AARCH64_PACKED_SHIFT_LEFT_U64X2_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1180);
+pub const AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1181);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -584,7 +600,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 330] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 338] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -915,6 +931,14 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 330] = 
     AARCH64_PACKED_SQRT_F64X2,
     AARCH64_PACKED_SQRT_F32X4_REG,
     AARCH64_PACKED_SQRT_F64X2_REG,
+    AARCH64_PACKED_SHIFT_LEFT_I16X8,
+    AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8,
+    AARCH64_PACKED_SHIFT_LEFT_U64X2,
+    AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2,
+    AARCH64_PACKED_SHIFT_LEFT_I16X8_REG,
+    AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG,
+    AARCH64_PACKED_SHIFT_LEFT_U64X2_REG,
+    AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2_REG,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

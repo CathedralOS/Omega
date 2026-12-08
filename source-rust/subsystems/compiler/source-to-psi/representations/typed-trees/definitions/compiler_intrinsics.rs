@@ -860,7 +860,9 @@ fn packed_integer_header(
             PackedIntegerPrimitive::WrappingAddU64x2
             | PackedIntegerPrimitive::WrappingSubU64x2
             | PackedIntegerPrimitive::CmpEqU64x2
-            | PackedIntegerPrimitive::CmpGtI64x2 => (u64_atom, 2),
+            | PackedIntegerPrimitive::CmpGtI64x2
+            | PackedIntegerPrimitive::ShiftLeftU64x2
+            | PackedIntegerPrimitive::ShiftRightLogicalU64x2 => (u64_atom, 2),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -943,7 +945,9 @@ fn packed_integer_header(
             PackedIntegerPrimitive::WrappingAddU64x2
             | PackedIntegerPrimitive::WrappingSubU64x2
             | PackedIntegerPrimitive::CmpEqU64x2
-            | PackedIntegerPrimitive::CmpGtI64x2 => (u64_atom, 2),
+            | PackedIntegerPrimitive::CmpGtI64x2
+            | PackedIntegerPrimitive::ShiftLeftU64x2
+            | PackedIntegerPrimitive::ShiftRightLogicalU64x2 => (u64_atom, 2),
             PackedIntegerPrimitive::AddF32x4
             | PackedIntegerPrimitive::SubF32x4
             | PackedIntegerPrimitive::MulF32x4
@@ -1027,6 +1031,11 @@ fn packed_immediate_contracts(
     use crate::source_state::expression::{BinaryOperator, ExpressionNode};
     use crate::source_state::types::TypeReferenceNode;
     let expected_limit = if matches!(
+        primitive,
+        PackedIntegerPrimitive::ShiftLeftU64x2 | PackedIntegerPrimitive::ShiftRightLogicalU64x2
+    ) {
+        64
+    } else if matches!(
         primitive,
         PackedIntegerPrimitive::ShiftRightI32x4
             | PackedIntegerPrimitive::RoundingShiftRightI32x4

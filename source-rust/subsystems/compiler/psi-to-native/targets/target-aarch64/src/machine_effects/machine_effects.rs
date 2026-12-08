@@ -332,6 +332,10 @@ fn declaration(
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedShiftLeftU32x4
                 | MachineSemanticKind::PackedShiftRightLogicalU32x4
+                | MachineSemanticKind::PackedShiftLeftI16x8
+                | MachineSemanticKind::PackedShiftRightLogicalI16x8
+                | MachineSemanticKind::PackedShiftLeftU64x2
+                | MachineSemanticKind::PackedShiftRightLogicalU64x2
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -478,6 +482,10 @@ fn declaration(
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedShiftLeftU32x4
                 | MachineSemanticKind::PackedShiftRightLogicalU32x4
+                | MachineSemanticKind::PackedShiftLeftI16x8
+                | MachineSemanticKind::PackedShiftRightLogicalI16x8
+                | MachineSemanticKind::PackedShiftLeftU64x2
+                | MachineSemanticKind::PackedShiftRightLogicalU64x2
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -1098,6 +1106,10 @@ fn encoded_effects(
         | S::PackedRoundingShiftRightArithmeticI32x4Reg
         | S::PackedShiftLeftU32x4Reg
         | S::PackedShiftRightLogicalU32x4Reg
+        | S::PackedShiftLeftI16x8Reg
+        | S::PackedShiftRightLogicalI16x8Reg
+        | S::PackedShiftLeftU64x2Reg
+        | S::PackedShiftRightLogicalU64x2Reg
         | S::PackedWidenLowI16x8ToI32x4Reg
         | S::PackedWidenHighI16x8ToI32x4Reg
         | S::PackedWidenI16x4ToI32x4Reg
@@ -1265,6 +1277,10 @@ fn encoded_effects(
         | S::PackedRoundingShiftRightArithmeticI32x4
         | S::PackedShiftLeftU32x4
         | S::PackedShiftRightLogicalU32x4
+        | S::PackedShiftLeftI16x8
+        | S::PackedShiftRightLogicalI16x8
+        | S::PackedShiftLeftU64x2
+        | S::PackedShiftRightLogicalU64x2
         | S::PackedWidenLowI16x8ToI32x4
         | S::PackedWidenHighI16x8ToI32x4 => {
             let mut effects = memory(
@@ -1554,6 +1570,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedShiftLeftU32x4
         | MachineSemanticKind::PackedShiftRightLogicalU32x4
+        | MachineSemanticKind::PackedShiftLeftI16x8
+        | MachineSemanticKind::PackedShiftRightLogicalI16x8
+        | MachineSemanticKind::PackedShiftLeftU64x2
+        | MachineSemanticKind::PackedShiftRightLogicalU64x2
         | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
         | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
         | MachineSemanticKind::PackedWidenU8x8ToI16x8

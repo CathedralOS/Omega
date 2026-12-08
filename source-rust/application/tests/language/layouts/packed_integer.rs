@@ -3973,3 +3973,186 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_16bit_64bit_shift_ops_match_psi_and_native() {
+    let w_in: [i16; 8] = [-32768, -1, 0, 1, 0x1234, -4660, 32767, -2];
+    let uw_in: [u16; 8] = [0x8000, 0xffff, 0, 1, 0x1234, 0xedcc, 0x7fff, 0xfffe];
+    let q_in: [u64; 2] = [0x8123_4567_89ab_cdef, 0x0fed_cba9_8765_4321];
+    let iq_in: [i64; 2] = [i64::MIN, -1];
+
+    let w_shl4: [i16; 8] = w_in.map(|x| ((x as u16) << 4) as i16);
+    let w_srl4: [i16; 8] = w_in.map(|x| ((x as u16) >> 4) as i16);
+    let w_shl15: [i16; 8] = w_in.map(|x| ((x as u16) << 15) as i16);
+    let w_srl15: [i16; 8] = w_in.map(|x| ((x as u16) >> 15) as i16);
+    let uw_chain: [u16; 8] = uw_in.map(|x| (x << 3) >> 2);
+    let q_shl13: [u64; 2] = q_in.map(|x| x << 13);
+    let q_srl13: [u64; 2] = q_in.map(|x| x >> 13);
+    let q_shl63: [u64; 2] = q_in.map(|x| x << 63);
+    let q_srl63: [u64; 2] = q_in.map(|x| x >> 63);
+    let q_chain: [u64; 2] = q_in.map(|x| (x << 7) >> 3);
+    let iq_shl1: [i64; 2] = iq_in.map(|x| ((x as u64) << 1) as i64);
+    let iq_srl63: [i64; 2] = iq_in.map(|x| ((x as u64) >> 63) as i64);
+
+    let fmt_i16x8 = |v: [i16; 8]| format!("[{}]", v.map(|x| format!("{x}i16")).join(", "));
+    let fmt_u16x8 = |v: [u16; 8]| format!("[{}]", v.map(|x| format!("{x}u16")).join(", "));
+    let fmt_u64x2 = |v: [u64; 2]| format!("[{}u64, {}u64]", v[0], v[1]);
+    let fmt_i64x2 = |v: [i64; 2]| format!("[{}i64, {}i64]", v[0], v[1]);
+    let eq_i16x8 = |name: &str, v: [i16; 8]| {
+        (0..8)
+            .map(|i| format!("{name}[{i}] == {}i16", v[i]))
+            .collect::<Vec<_>>()
+            .join(" && ")
+    };
+    let eq_u16x8 = |name: &str, v: [u16; 8]| {
+        (0..8)
+            .map(|i| format!("{name}[{i}] == {}u16", v[i]))
+            .collect::<Vec<_>>()
+            .join(" && ")
+    };
+    let eq_u64x2 =
+        |name: &str, v: [u64; 2]| format!("{name}[0] == {}u64 && {name}[1] == {}u64", v[0], v[1]);
+    let eq_i64x2 =
+        |name: &str, v: [i64; 2]| format!("{name}[0] == {}i64 && {name}[1] == {}i64", v[0], v[1]);
+
+    let source = format!(
+        r#"
+use {{system}}/simd/simd.omg as simd;
+use {{system}}/simd/i16x8.omg as i16x8;
+use {{system}}/simd/u16x8.omg as u16x8;
+use {{system}}/simd/u64x2.omg as u64x2;
+use {{system}}/simd/i64x2.omg as i64x2;
+use {{system}}/arch/x86_64.omg as x86;
+use {{system}}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {{
+    // 1. Portable i16x8 shift_left / shift_right_logical (counts 0, 4, 15)
+    let w_arr: [i16; 8] = {w_lit};
+    let vw: |simd|::Lanes<i16, 8> = |i16x8|::load(@w_arr);
+    let w_l0: |simd|::Lanes<i16, 8> = |i16x8|::shift_left::<0u64>(@vw);
+    let w_r0: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<0u64>(@vw);
+    let w_l4: |simd|::Lanes<i16, 8> = |i16x8|::shift_left::<4u64>(@vw);
+    let w_r4: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<4u64>(@vw);
+    let w_l15: |simd|::Lanes<i16, 8> = |i16x8|::shift_left::<15u64>(@vw);
+    let w_r15: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<15u64>(@vw);
+
+    // 2. Portable u16x8 chained shifts (exercises register-promoted forms)
+    let uw_arr: [u16; 8] = {uw_lit};
+    let vuw: |simd|::Lanes<u16, 8> = |u16x8|::load(@uw_arr);
+    let uw_mid: |simd|::Lanes<u16, 8> = |u16x8|::shift_left::<3u64>(@vuw);
+    let uw_ch: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<2u64>(@uw_mid);
+
+    // 3. Portable u64x2 / i64x2 shifts (counts 0, 13, 63, and chained)
+    let q_arr: [u64; 2] = {q_lit};
+    let vq: |simd|::Lanes<u64, 2> = |u64x2|::load(@q_arr);
+    let q_l0: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<0u64>(@vq);
+    let q_r0: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<0u64>(@vq);
+    let q_l13: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<13u64>(@vq);
+    let q_r13: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<13u64>(@vq);
+    let q_l63: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<63u64>(@vq);
+    let q_r63: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<63u64>(@vq);
+    let q_mid: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<7u64>(@vq);
+    let q_ch: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<3u64>(@q_mid);
+
+    let iq_arr: [i64; 2] = {iq_lit};
+    let viq: |simd|::Lanes<i64, 2> = |i64x2|::load(@iq_arr);
+    let iq_l1: |simd|::Lanes<i64, 2> = |i64x2|::shift_left::<1u64>(@viq);
+    let iq_r63: |simd|::Lanes<i64, 2> = |i64x2|::shift_right_logical::<63u64>(@viq);
+
+    // 4. Per-architecture wrappers: x86_64 & aarch64
+    let xw_bytes: |simd|::Lanes<u8, 16> = |i16x8|::to_le_bytes(@vw);
+    let xw_in: |x86|::M128i = |x86|::mm_load_si128(@xw_bytes.values);
+    let xw_l4_m: |x86|::M128i = |x86|::mm_slli_epi16::<4u64>(@xw_in);
+    let xw_r4_m: |x86|::M128i = |x86|::mm_srli_epi16::<4u64>(@xw_in);
+    let xw_l4_v: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@xw_l4_m.bytes[..], 0u64);
+    let xw_r4_v: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@xw_r4_m.bytes[..], 0u64);
+    let xw_l4: [i16; 8] = xw_l4_v.values;
+    let xw_r4: [i16; 8] = xw_r4_v.values;
+
+    let xq_bytes: |simd|::Lanes<u8, 16> = |u64x2|::to_le_bytes(@vq);
+    let xq_in: |x86|::M128i = |x86|::mm_load_si128(@xq_bytes.values);
+    let xq_l13_m: |x86|::M128i = |x86|::mm_slli_epi64::<13u64>(@xq_in);
+    let xq_r13_m: |x86|::M128i = |x86|::mm_srli_epi64::<13u64>(@xq_in);
+    let xq_l13_v: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(@xq_l13_m.bytes[..], 0u64);
+    let xq_r13_v: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(@xq_r13_m.bytes[..], 0u64);
+    let xq_l13: [u64; 2] = xq_l13_v.values;
+    let xq_r13: [u64; 2] = xq_r13_v.values;
+
+    let aw_in: |arm|::Int16x8 = |arm|::Int16x8 {{ lanes: w_arr }};
+    let aw_l4: |arm|::Int16x8 = |arm|::vshlq_n_s16::<4u64>(@aw_in);
+    let auw_in: |arm|::Uint16x8 = |arm|::Uint16x8 {{ lanes: uw_arr }};
+    let auw_mid: |arm|::Uint16x8 = |arm|::vshlq_n_u16::<3u64>(@auw_in);
+    let auw_ch: |arm|::Uint16x8 = |arm|::vshrq_n_u16::<2u64>(@auw_mid);
+    let aq_in: |arm|::Uint64x2 = |arm|::Uint64x2 {{ lanes: q_arr }};
+    let aq_l13: |arm|::Uint64x2 = |arm|::vshlq_n_u64::<13u64>(@aq_in);
+    let aq_r13: |arm|::Uint64x2 = |arm|::vshrq_n_u64::<13u64>(@aq_in);
+    let aiq_in: |arm|::Int64x2 = |arm|::Int64x2 {{ lanes: iq_arr }};
+    let aiq_l1: |arm|::Int64x2 = |arm|::vshlq_n_s64::<1u64>(@aiq_in);
+
+    let ok_w: bool = ({eq_w_l0}) && ({eq_w_r0}) && ({eq_w_l4}) && ({eq_w_r4})
+        && ({eq_w_l15}) && ({eq_w_r15}) && ({eq_uw_ch});
+    let ok_q: bool = ({eq_q_l0}) && ({eq_q_r0}) && ({eq_q_l13}) && ({eq_q_r13})
+        && ({eq_q_l63}) && ({eq_q_r63}) && ({eq_q_ch}) && ({eq_iq_l1}) && ({eq_iq_r63});
+    let ok_arch: bool = ({eq_xw_l4}) && ({eq_xw_r4}) && ({eq_xq_l13}) && ({eq_xq_r13})
+        && ({eq_aw_l4}) && ({eq_auw_ch}) && ({eq_aq_l13}) && ({eq_aq_r13}) && ({eq_aiq_l1});
+
+    transition ok_w && ok_q && ok_arch {{
+        true -> done(),
+        false -> wrong()
+    }}
+    machine done() {{}}
+    machine wrong() crashes Trap {{ crash Trap; }}
+}}
+"#,
+        w_lit = fmt_i16x8(w_in),
+        uw_lit = fmt_u16x8(uw_in),
+        q_lit = fmt_u64x2(q_in),
+        iq_lit = fmt_i64x2(iq_in),
+        eq_w_l0 = eq_i16x8("w_l0.values", w_in),
+        eq_w_r0 = eq_i16x8("w_r0.values", w_in),
+        eq_w_l4 = eq_i16x8("w_l4.values", w_shl4),
+        eq_w_r4 = eq_i16x8("w_r4.values", w_srl4),
+        eq_w_l15 = eq_i16x8("w_l15.values", w_shl15),
+        eq_w_r15 = eq_i16x8("w_r15.values", w_srl15),
+        eq_uw_ch = eq_u16x8("uw_ch.values", uw_chain),
+        eq_q_l0 = eq_u64x2("q_l0.values", q_in),
+        eq_q_r0 = eq_u64x2("q_r0.values", q_in),
+        eq_q_l13 = eq_u64x2("q_l13.values", q_shl13),
+        eq_q_r13 = eq_u64x2("q_r13.values", q_srl13),
+        eq_q_l63 = eq_u64x2("q_l63.values", q_shl63),
+        eq_q_r63 = eq_u64x2("q_r63.values", q_srl63),
+        eq_q_ch = eq_u64x2("q_ch.values", q_chain),
+        eq_iq_l1 = eq_i64x2("iq_l1.values", iq_shl1),
+        eq_iq_r63 = eq_i64x2("iq_r63.values", iq_srl63),
+        eq_xw_l4 = eq_i16x8("xw_l4", w_shl4),
+        eq_xw_r4 = eq_i16x8("xw_r4", w_srl4),
+        eq_xq_l13 = eq_u64x2("xq_l13", q_shl13),
+        eq_xq_r13 = eq_u64x2("xq_r13", q_srl13),
+        eq_aw_l4 = eq_i16x8("aw_l4.lanes", w_shl4),
+        eq_auw_ch = eq_u16x8("auw_ch.lanes", uw_chain),
+        eq_aq_l13 = eq_u64x2("aq_l13.lanes", q_shl13),
+        eq_aq_r13 = eq_u64x2("aq_r13.lanes", q_srl13),
+        eq_aiq_l1 = eq_i64x2("aiq_l1.lanes", iq_shl1),
+    );
+    assert_silent_return_under_each_selection(&source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(&source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

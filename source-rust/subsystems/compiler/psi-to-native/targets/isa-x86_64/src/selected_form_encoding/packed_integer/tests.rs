@@ -905,6 +905,62 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf9, 0x51, 0xc1],
         ),
         (
+            Kind::PackedShiftLeftI16x8 { count: 7 },
+            Family::PackedShiftLeftI16x8,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x71, 0xf0, 0x07, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftRightLogicalI16x8 { count: 15 },
+            Family::PackedShiftRightLogicalI16x8,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x71, 0xd0, 0x0f, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftLeftU64x2 { count: 40 },
+            Family::PackedShiftLeftU64x2,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x73, 0xf0, 0x28, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU64x2 { count: 63 },
+            Family::PackedShiftRightLogicalU64x2,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0x66, 0x0f, 0x73, 0xd0, 0x3f, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedShiftLeftI16x8Reg { count: 7 },
+            Family::PackedShiftLeftI16x8Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x71, 0xf1, 0x07],
+        ),
+        (
+            Kind::PackedShiftRightLogicalI16x8Reg { count: 15 },
+            Family::PackedShiftRightLogicalI16x8Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x71, 0xd1, 0x0f],
+        ),
+        (
+            Kind::PackedShiftLeftU64x2Reg { count: 40 },
+            Family::PackedShiftLeftU64x2Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x73, 0xf1, 0x28],
+        ),
+        (
+            Kind::PackedShiftRightLogicalU64x2Reg { count: 63 },
+            Family::PackedShiftRightLogicalU64x2Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x73, 0xd1, 0x3f],
+        ),
+        (
             Kind::PackedMulHighRoundScaleI16x8,
             Family::PackedMulHighRoundScaleI16x8,
             &["rdi", "rsi", "rdx"],
