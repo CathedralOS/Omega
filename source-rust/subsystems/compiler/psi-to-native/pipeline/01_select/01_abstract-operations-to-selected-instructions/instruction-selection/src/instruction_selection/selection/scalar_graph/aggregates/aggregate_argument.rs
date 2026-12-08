@@ -346,6 +346,84 @@ pub(crate) fn transport(
             None
         };
         if byte_size == 16
+            && target.destination.shape.class == calling_conventions::ValueClass::Vector128
+            && stack_offset.is_none()
+            && register.is_some()
+        {
+            if let Some((src_ptr, src_disp)) = prepared_pointer {
+                let load128_key = builder
+                    .constraints
+                    .keys
+                    .packed_load_128
+                    .ok_or_else(|| SelectedInstructionError::custody())?;
+                let value =
+                    super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                        builder,
+                        load128_key,
+                        place,
+                        source_offset,
+                    )?;
+                if indices.is_empty() {
+                    super::super::structural_case::memory(
+                        builder,
+                        block,
+                        place,
+                        source_offset,
+                        16,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                } else {
+                    super::super::structural::runtime_address::footprint(
+                        builder,
+                        operation,
+                        place,
+                        source_offset,
+                        16,
+                        indices,
+                        super::super::structural::runtime_address::Written::None,
+                    )?;
+                }
+                builder.emit(
+                    selected_instructions::SelectedInstructionKind::PackedLoad128 {
+                        byte_offset: src_disp,
+                    },
+                    load128_key,
+                    &[src_ptr, value],
+                    Default::default(),
+                )?;
+                registers.push(value);
+                continue;
+            }
+            let input = builder
+                .transport
+                .fragments
+                .iter()
+                .find(|fragment| {
+                    fragment.place == place
+                        && fragment.byte_offset == source_offset
+                        && fragment.byte_size == 16
+                })
+                .map(|fragment| fragment.register)
+                .ok_or_else(|| SelectedInstructionError::custody())?;
+            let copy_key = builder
+                .constraints
+                .keys
+                .packed_copy_128_reg
+                .ok_or_else(|| SelectedInstructionError::custody())?;
+            let output =
+                super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                    builder, copy_key, place, offset,
+                )?;
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::PackedCopy128Reg,
+                copy_key,
+                &[input, output],
+                Default::default(),
+            )?;
+            registers.push(output);
+            continue;
+        }
+        if byte_size == 16
             && let Some((load128_key, store128_key)) = vector128_indirect_keys
             && let Some((src_ptr, src_disp)) = prepared_pointer
             && let Some(stack_offset) = stack_offset

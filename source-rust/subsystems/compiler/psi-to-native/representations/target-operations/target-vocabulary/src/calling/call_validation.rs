@@ -261,6 +261,17 @@ fn direct_aggregate_registers(placement: &ValuePlacement) -> bool {
     if placement.shape == ValueShape::integer(0, 1) && placement.locations.is_empty() {
         return true;
     }
+    if placement.shape.class == calling_conventions::ValueClass::Vector128 {
+        return placement.shape.byte_size == 16
+            && matches!(
+                placement.locations.as_slice(),
+                [ValueLocation::Register {
+                    value_byte_offset: 0,
+                    byte_size: 16,
+                    ..
+                }]
+            );
+    }
     if !placement.shape.class.is_integer()
         || placement.shape.byte_size == 0
         || placement.shape.byte_size > 16

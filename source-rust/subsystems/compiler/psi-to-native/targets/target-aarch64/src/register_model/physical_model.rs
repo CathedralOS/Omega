@@ -45,6 +45,20 @@ pub fn aarch64_fixed_register_view(
     model.model().view_named(&name).map(|view| view.id)
 }
 
+pub fn aarch64_fixed_vector128_register_view(
+    model: &ValidatedPhysicalRegisterModel,
+    register: MachineRegister,
+) -> Option<RegisterViewId> {
+    if model.identity() != canonical_aarch64_physical_register_model_identity() {
+        return None;
+    }
+    let name = match register {
+        MachineRegister::Aarch64V(index @ 0..=31) => format!("q{index}"),
+        _ => return None,
+    };
+    model.model().view_named(&name).map(|view| view.id)
+}
+
 // The validated canonical model holds the only process-wide copy; the raw
 // view borrows it so the table is built and validated exactly once.
 pub fn aarch64_physical_register_model_ref() -> &'static PhysicalRegisterModel {

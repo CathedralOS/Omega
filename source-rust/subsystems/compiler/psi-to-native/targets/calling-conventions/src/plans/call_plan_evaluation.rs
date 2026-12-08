@@ -116,6 +116,15 @@ fn validate_signature_shapes(
                     "scalar floating-point call values must be f32 or f64 sized".into(),
                 ));
             }
+            ValueClass::Vector128
+                if !(policy.is_aapcs64() || policy == CallingPolicy::SystemVAMD64)
+                    || shape.byte_size != 16 =>
+            {
+                return Err(PlanDiagnostic(
+                    "128-bit vector call values require a supported native policy and a 16-byte shape"
+                        .into(),
+                ));
+            }
             ValueClass::HomogeneousFloatAggregate { members }
                 if !(policy.is_aapcs64() || policy == CallingPolicy::SystemVAMD64)
                     || !(1..=4).contains(&members)
@@ -695,7 +704,7 @@ fn evaluate_split_bank_call(
             continue;
         }
         let float_members = match shape.class {
-            ValueClass::Float => Some(1),
+            ValueClass::Float | ValueClass::Vector128 => Some(1),
             ValueClass::HomogeneousFloatAggregate { members } => Some(members),
             ValueClass::Integer | ValueClass::IntegerAggregate => None,
             ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference => {
@@ -779,7 +788,11 @@ fn evaluate_split_bank_call(
             if float_members.is_some() {
                 float_index = float_register_count;
             }
-            if policy == CallingPolicy::DarwinAapcs64 && shape.class != ValueClass::IntegerAggregate
+            if policy == CallingPolicy::DarwinAapcs64
+                && !matches!(
+                    shape.class,
+                    ValueClass::IntegerAggregate | ValueClass::Vector128
+                )
             {
                 // Apple arm64 packs a stack scalar or float record at its
                 // natural alignment with no 8-byte minimum slot.
@@ -1058,7 +1071,9 @@ fn result_placement(
             })?,
             shape,
         )],
-        ValueClass::Float => vec![register_location(float_register(0), shape)],
+        ValueClass::Float | ValueClass::Vector128 => {
+            vec![register_location(float_register(0), shape)]
+        }
         ValueClass::BorrowedReference | ValueClass::BorrowedScalarReference => {
             return Err(PlanDiagnostic(
                 "borrowed references cannot be call results".into(),
@@ -1132,4 +1147,103 @@ fn stack_end(offset: u32, byte_size: u32) -> Result<u32, PlanDiagnostic> {
     offset
         .checked_add(byte_size)
         .ok_or_else(|| PlanDiagnostic("call-plan stack extent exceeds 32-bit storage".into()))
+}
+
+#[cfg(test)]
+mod vector128_tests {
+    use super::*;
+
+    #[test]
+    fn vector128_args_and_result_use_v0_to_v7_and_spill_ninth_on_aapcs64() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::vector128(16); 9],
+            result: Some(ValueShape::vector128(16)),
+        };
+        for policy in [CallingPolicy::Aapcs64, CallingPolicy::DarwinAapcs64] {
+            let plan = evaluate_call_plan(policy, &signature).expect("valid vector128 plan");
+            assert_eq!(plan.parameters.len(), 9);
+            for i in 0..8u8 {
+                assert_eq!(
+                    plan.parameters[usize::from(i)].locations,
+                    vec![ValueLocation::register(MachineRegister::Aarch64V(i), 0, 16)]
+                );
+            }
+            assert_eq!(
+                plan.parameters[8].locations,
+                vec![ValueLocation::stack(0, 0, 16, 16)]
+            );
+            assert_eq!(
+                plan.result.as_ref().expect("result").locations,
+                vec![ValueLocation::register(MachineRegister::Aarch64V(0), 0, 16)]
+            );
+        }
+    }
+
+    #[test]
+    fn vector128_args_and_result_use_xmm0_to_xmm7_and_spill_ninth_on_system_v() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::vector128(16); 9],
+            result: Some(ValueShape::vector128(16)),
+        };
+        let plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &signature)
+            .expect("valid system-v vector128 plan");
+        assert_eq!(plan.parameters.len(), 9);
+        for i in 0..8u8 {
+            assert_eq!(
+                plan.parameters[usize::from(i)].locations,
+                vec![ValueLocation::register(MachineRegister::X86Xmm(i), 0, 16)]
+            );
+        }
+        assert_eq!(
+            plan.parameters[8].locations,
+            vec![
+                ValueLocation::stack(0, 0, 8, 8),
+                ValueLocation::stack(8, 8, 8, 8),
+            ]
+        );
+        assert_eq!(
+            plan.result.as_ref().expect("result").locations,
+            vec![ValueLocation::register(MachineRegister::X86Xmm(0), 0, 16)]
+        );
+    }
+
+    #[test]
+    fn vector128_shares_simd_register_bank_with_scalar_floats() {
+        let signature = CallSignature {
+            parameters: vec![
+                ValueShape::integer(8, 8),
+                ValueShape::float(4),
+                ValueShape::vector128(16),
+                ValueShape::float(8),
+            ],
+            result: Some(ValueShape::vector128(16)),
+        };
+        let plan = evaluate_call_plan(CallingPolicy::DarwinAapcs64, &signature)
+            .expect("mixed gpr/float/vector128 plan");
+        assert_eq!(
+            plan.parameters[0].locations,
+            vec![ValueLocation::register(MachineRegister::Aarch64X(0), 0, 8)]
+        );
+        assert_eq!(
+            plan.parameters[1].locations,
+            vec![ValueLocation::register(MachineRegister::Aarch64V(0), 0, 4)]
+        );
+        assert_eq!(
+            plan.parameters[2].locations,
+            vec![ValueLocation::register(MachineRegister::Aarch64V(1), 0, 16)]
+        );
+        assert_eq!(
+            plan.parameters[3].locations,
+            vec![ValueLocation::register(MachineRegister::Aarch64V(2), 0, 8)]
+        );
+    }
+
+    #[test]
+    fn vector128_rejected_on_microsoft_x64() {
+        let signature = CallSignature {
+            parameters: vec![ValueShape::vector128(16)],
+            result: None,
+        };
+        assert!(evaluate_call_plan(CallingPolicy::MicrosoftX64, &signature).is_err());
+    }
 }

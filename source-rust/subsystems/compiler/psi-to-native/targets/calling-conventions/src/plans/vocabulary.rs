@@ -54,6 +54,9 @@ pub enum ValueClass {
     /// Its register movement is integer-like; it is not a scalar stack value.
     IntegerAggregate,
     Float,
+    /// Internal 128-bit packed SIMD vector passed/returned in a single vector
+    /// register (`v0..v7` on AArch64, `xmm0..xmm7` on x86-64).
+    Vector128,
     BorrowedReference,
     BorrowedScalarReference,
     HomogeneousFloatAggregate {
@@ -187,6 +190,14 @@ impl ValueShape {
             class: ValueClass::Float,
             byte_size: byte_size as u32,
             alignment: byte_size,
+        }
+    }
+
+    pub const fn vector128(alignment: u16) -> Self {
+        Self {
+            class: ValueClass::Vector128,
+            byte_size: 16,
+            alignment,
         }
     }
 

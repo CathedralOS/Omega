@@ -2321,6 +2321,7 @@ pub fn aarch64_register_constraint_catalog(
     super::system_calls::append_constraints(&mut constraints, model);
     float_scalar_calls::append_constraints(&mut constraints, model);
     indirect_results::append_constraints(&mut constraints, model);
+    super::vector_calls::append_constraints(&mut constraints, model);
     for (key, inputs) in [
         (crate::AARCH64_IEEE_FLOAT_ARITHMETIC, 2),
         (crate::AARCH64_IEEE_FLOAT_UNARY, 1),
@@ -2526,6 +2527,16 @@ pub fn aarch64_register_constraint_catalog(
                 required.extend(aarch64_register_aggregate_call_keys(darwin));
                 required.extend(aarch64_mixed_aggregate_call_keys(darwin));
                 required.extend(aarch64_register_aggregate_return_keys(darwin));
+                required.extend(super::vector_calls::aarch64_vector128_unit_call_keys(
+                    darwin,
+                ));
+                required.extend(super::vector_calls::aarch64_vector128_scalar_call_keys(
+                    darwin,
+                ));
+                required.extend(super::vector_calls::aarch64_vector128_aggregate_call_keys(
+                    darwin,
+                ));
+                required.push(super::vector_calls::aarch64_vector128_return_key(darwin));
             }
             required.extend(aarch64_aapcs64_normalized_foreign_call_keys());
             required.extend(aarch64_darwin_normalized_foreign_call_keys());

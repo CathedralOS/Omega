@@ -71,19 +71,26 @@ impl StructuralCallSignature {
         formals: impl IntoIterator<Item = (StructuralTypeId, StructuralAccess)>,
         result: Option<ValueShape>,
         declarations: &StructuralLayouts<'_>,
+        policy: CallingPolicy,
     ) -> Result<Self, LoweringError> {
         let mut shapes = scalar_shapes.to_vec();
         for (structural_type, access) in formals {
             let referent = declarations
                 .formal_storage_shape(structural_type, access)
                 .map_err(crate::target_lowering::structural_layout::geometry_error)?;
-            shapes.push(Self::parameter_shape(
+            let shape = Self::parameter_shape(
                 ParameterLane::Internal,
                 structural_type,
                 referent,
                 access,
                 declarations,
-            ));
+            );
+            let shape = if access == StructuralAccess::Owned {
+                declarations.internal_owned_value_shape(structural_type, policy, shape)
+            } else {
+                shape
+            };
+            shapes.push(shape);
         }
         Ok(Self {
             signature: CallSignature {

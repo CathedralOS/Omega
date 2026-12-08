@@ -57,6 +57,7 @@ pub(super) fn analyze_non_escaping_slots(
         let candidate = matches!(
             slot,
             LocalStorageSlotId::Structural { .. }
+                | LocalStorageSlotId::StructuralParameter { .. }
                 | LocalStorageSlotId::Inlined { .. }
                 | LocalStorageSlotId::StructuralBlockParameter { .. }
                 | LocalStorageSlotId::EdgeSnapshot { .. }

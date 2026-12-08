@@ -445,6 +445,10 @@ name = "x86_branch_layout"
 path = "tests/native/optimizations/x86_branch_layout.rs"
 
 [[test]]
+name = "internal_vector128_abi"
+path = "tests/native/optimizations/internal_vector128_abi.rs"
+
+[[test]]
 name = "unimplemented_native_optimizations"
 path = "tests/native/optimizations/unimplemented_native_optimizations.rs"
 

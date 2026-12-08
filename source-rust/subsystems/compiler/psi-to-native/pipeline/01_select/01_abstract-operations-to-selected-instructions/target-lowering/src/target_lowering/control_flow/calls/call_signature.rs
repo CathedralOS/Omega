@@ -59,8 +59,11 @@ pub(crate) fn prepare(
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let policy = calling_conventions::CallingPolicy::native_for_target(target);
     let result = if let Some(result) = declaration.structural_result() {
-        Some(super::aggregate_results::value_home_layout(result.structural_type, types)?.shape())
+        let storage =
+            super::aggregate_results::value_home_layout(result.structural_type, types)?.shape();
+        Some(types.internal_owned_value_shape(result.structural_type, policy, storage))
     } else {
         declaration
             .scalar_result()
@@ -70,7 +73,8 @@ pub(crate) fn prepare(
             })
             .transpose()?
     };
-    let signature = StructuralCallSignature::derive(&scalar_shapes, formals, result, types)?;
+    let signature =
+        StructuralCallSignature::derive(&scalar_shapes, formals, result, types, policy)?;
     let call_plan = signature.plan(target)?;
     let shapes = [scalar_shapes.as_slice(), signature.structural_shapes()].concat();
     if call_plan.parameters.len() != shapes.len() {

@@ -31,7 +31,8 @@ pub(crate) fn owned_value_shape(
     structural_type: semantic_vocabulary::StructuralTypeId,
 ) -> Option<ValueShape> {
     let types = source.geometry();
-    owned_storage_shape(structural_type, types)
+    let referent = owned_storage_shape(structural_type, types)?;
+    Some(types.internal_owned_value_shape(structural_type, source.call_plan.policy, referent))
 }
 
 pub(crate) fn accepts_stack_parameter_entry(
@@ -100,9 +101,46 @@ pub(crate) fn register_argument_order(call: &LegalizedScalarCall) -> Vec<usize> 
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     order.sort_by_key(|index| {
-        call.arguments[*index].placement().shape.class == calling_conventions::ValueClass::Float
+        matches!(
+            call.arguments[*index].placement().shape.class,
+            calling_conventions::ValueClass::Float | calling_conventions::ValueClass::Vector128
+        )
     });
     order
+}
+
+pub(crate) fn call_uses_vector128_arg_bank(call: &LegalizedScalarCall) -> bool {
+    call.arguments.iter().any(|argument| {
+        argument.placement().shape.class == calling_conventions::ValueClass::Vector128
+            && placement_register_count(argument.placement()) != 0
+    })
+}
+
+fn argument_fixed_view(
+    environment: &ValidatedTargetRegisterEnvironment,
+    register: target_vocabulary::MachineRegister,
+    placement: &calling_conventions::ValuePlacement,
+    use_vector128_bank: bool,
+) -> Option<register_model::RegisterViewId> {
+    if placement.shape.class == calling_conventions::ValueClass::Vector128
+        || (use_vector128_bank && placement.shape.class == calling_conventions::ValueClass::Float)
+    {
+        environment.fixed_vector128_register_view(register)
+    } else {
+        environment.fixed_register_view(register)
+    }
+}
+
+fn result_fixed_view(
+    environment: &ValidatedTargetRegisterEnvironment,
+    register: target_vocabulary::MachineRegister,
+    placement: &calling_conventions::ValuePlacement,
+) -> Option<register_model::RegisterViewId> {
+    if placement.shape.class == calling_conventions::ValueClass::Vector128 {
+        environment.fixed_vector128_register_view(register)
+    } else {
+        environment.fixed_register_view(register)
+    }
 }
 
 fn is_register_location(location: &&ValueLocation) -> bool {
@@ -160,6 +198,7 @@ pub(crate) fn tail_call_key(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Option<RegisterConstraintKey> {
     let order = register_argument_order(call);
+    let use_vector128_bank = call_uses_vector128_arg_bank(call);
     let mut views = Vec::new();
     for index in &order {
         let placement = call.arguments[*index].placement();
@@ -170,10 +209,20 @@ pub(crate) fn tail_call_key(
                 let Some(register) = location.direct_register() else {
                     continue;
                 };
-                views.push(environment.fixed_register_view(register)?);
+                views.push(argument_fixed_view(
+                    environment,
+                    register,
+                    placement,
+                    use_vector128_bank,
+                )?);
             }
         } else {
-            views.push(environment.fixed_register_view(placement_register(placement)?)?);
+            views.push(argument_fixed_view(
+                environment,
+                placement_register(placement)?,
+                placement,
+                use_vector128_bank,
+            )?);
         }
     }
     let keys = environment.selected_keys();
@@ -230,6 +279,7 @@ fn invocation_key(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Option<RegisterConstraintKey> {
     let order = register_argument_order(call);
+    let use_vector128_bank = call_uses_vector128_arg_bank(call);
     let mut views = Vec::new();
     for index in &order {
         let placement = call.arguments[*index].placement();
@@ -240,10 +290,20 @@ fn invocation_key(
                 let Some(register) = location.direct_register() else {
                     continue;
                 };
-                views.push(environment.fixed_register_view(register)?);
+                views.push(argument_fixed_view(
+                    environment,
+                    register,
+                    placement,
+                    use_vector128_bank,
+                )?);
             }
         } else {
-            views.push(environment.fixed_register_view(placement_register(placement)?)?);
+            views.push(argument_fixed_view(
+                environment,
+                placement_register(placement)?,
+                placement,
+                use_vector128_bank,
+            )?);
         }
     }
     let mut inputs = views.len();
@@ -256,7 +316,7 @@ fn invocation_key(
             let ValueLocation::Register { register, .. } = location else {
                 return None;
             };
-            views.push(environment.fixed_register_view(*register)?);
+            views.push(result_fixed_view(environment, *register, result)?);
         }
     }
     let keys = environment.selected_keys();
@@ -514,6 +574,7 @@ pub(crate) fn validate(
         return Err(invalid());
     }
     let order = register_argument_order(call);
+    let use_vector128_bank = call_uses_vector128_arg_bank(call);
     for (index, placement) in call.call_plan.parameters.iter().chain(result).enumerate() {
         if index == count && placement.locations.is_empty() {
             continue;
@@ -539,7 +600,8 @@ pub(crate) fn validate(
                 let operand = row.operands.get(start + fragment).ok_or_else(invalid)?;
                 if operand.access != RegisterOperandAccess::Use
                     || operand.fixed_view.is_none()
-                    || operand.fixed_view != environment.fixed_register_view(register)
+                    || operand.fixed_view
+                        != argument_fixed_view(environment, register, placement, use_vector128_bank)
                 {
                     return Err(invalid());
                 }
@@ -557,7 +619,7 @@ pub(crate) fn validate(
                     .ok_or_else(invalid)?;
                 if operand.access != RegisterOperandAccess::Def
                     || operand.fixed_view.is_none()
-                    || operand.fixed_view != environment.fixed_register_view(*register)
+                    || operand.fixed_view != result_fixed_view(environment, *register, placement)
                 {
                     return Err(invalid());
                 }
@@ -641,8 +703,13 @@ pub(crate) fn validate(
             }
             _ => return Err(invalid()),
         };
+        let expected_view = if index == count {
+            result_fixed_view(environment, *register, placement)
+        } else {
+            argument_fixed_view(environment, *register, placement, use_vector128_bank)
+        };
         if operand.fixed_view.is_none()
-            || operand.fixed_view != environment.fixed_register_view(*register)
+            || operand.fixed_view != expected_view
             || operand.access
                 != if index == count {
                     RegisterOperandAccess::Def

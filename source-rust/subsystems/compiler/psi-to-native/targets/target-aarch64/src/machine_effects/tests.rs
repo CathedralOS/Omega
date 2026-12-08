@@ -522,11 +522,14 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
         );
         assert_eq!(
             keys.call_unit_mixed,
-            if darwin {
+            (if darwin {
                 crate::aarch64_darwin_mixed_unit_call_keys()
             } else {
                 crate::aarch64_aapcs64_mixed_unit_call_keys()
-            }
+            })
+            .into_iter()
+            .chain(crate::aarch64_vector128_unit_call_keys(darwin))
+            .collect::<Vec<_>>()
         );
         let mut expected_scalar = if darwin {
             crate::aarch64_darwin_register_call_keys()
@@ -534,6 +537,7 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
             crate::aarch64_aapcs64_register_call_keys()
         };
         expected_scalar.extend(crate::aarch64_float_scalar_call_keys(darwin));
+        expected_scalar.extend(crate::aarch64_vector128_scalar_call_keys(darwin));
         assert_eq!(keys.call_scalar, expected_scalar);
         assert_eq!(
             keys.call_aggregate,
@@ -541,9 +545,15 @@ fn selected_keys_declare_the_supported_aarch64_pairs() {
                 .into_iter()
                 .chain(crate::aarch64_mixed_aggregate_call_keys(darwin))
                 .chain(crate::aarch64_indirect_aggregate_call_keys(darwin))
+                .chain(crate::aarch64_vector128_aggregate_call_keys(darwin))
                 .collect::<Vec<_>>()
         );
-        eq!(keys.return_aggregate => crate::aarch64_register_aggregate_return_keys(darwin));
+        eq!(
+            keys.return_aggregate => crate::aarch64_register_aggregate_return_keys(darwin)
+                .into_iter()
+                .chain(std::iter::once(crate::aarch64_vector128_return_key(darwin)))
+                .collect::<Vec<_>>()
+        );
         eq!(keys.return_float => crate::aarch64_float_scalar_return_keys(darwin));
     }
 }

@@ -1263,6 +1263,7 @@ pub fn x86_64_register_constraint_catalog(
     super::system_calls::append_constraints(&mut constraints, model);
     float_scalar_calls::append_constraints(&mut constraints, model);
     indirect_results::append_constraints(&mut constraints, model);
+    super::vector_calls::append_constraints(&mut constraints, model);
     packed_constraints::append_constraints(&mut constraints, model);
     packed_memory::append_constraints(&mut constraints, model);
     constraints.push(condition_clobbering_row(

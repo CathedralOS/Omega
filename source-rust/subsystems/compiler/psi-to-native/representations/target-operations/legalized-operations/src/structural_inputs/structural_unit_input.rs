@@ -34,7 +34,13 @@ pub fn accepts_graph(
     for (position, parameter) in parameters.iter().enumerate() {
         let semantic = parameter.semantic;
         let Some(shape) = (if semantic.access == StructuralAccess::Owned {
-            stored_value_shape(semantic.structural_type, structural_types)
+            stored_value_shape(semantic.structural_type, structural_types).map(|referent| {
+                structural_types.internal_owned_value_shape(
+                    semantic.structural_type,
+                    call_plan.policy,
+                    referent,
+                )
+            })
         } else {
             parameter_shape(semantic, structural_types)
         }) else {

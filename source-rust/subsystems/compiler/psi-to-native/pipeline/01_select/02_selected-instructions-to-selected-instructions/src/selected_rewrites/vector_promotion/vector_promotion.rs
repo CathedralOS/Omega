@@ -1826,8 +1826,24 @@ fn promote_function(
             if !resolved_edges.is_empty() {
                 let mut def_info: HashMap<VirtualRegisterId, (usize, bool)> = HashMap::new();
                 let mut last_use: HashMap<VirtualRegisterId, usize> = HashMap::new();
+                let mut fixed_view_vregs: HashSet<VirtualRegisterId> = function
+                    .virtual_registers
+                    .iter()
+                    .filter(|r| r.entry_fixed_view.is_some())
+                    .map(|r| r.id)
+                    .collect();
+                for inst in function.blocks.iter().flat_map(block_instructions) {
+                    for op in &inst.operands {
+                        if op.fixed_view.is_some() {
+                            fixed_view_vregs.insert(op.virtual_register);
+                        }
+                    }
+                }
                 for (inst_idx, inst) in out.iter().enumerate() {
                     for op in &inst.operands {
+                        if op.fixed_view.is_some() {
+                            fixed_view_vregs.insert(op.virtual_register);
+                        }
                         if matches!(
                             op.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
@@ -1920,6 +1936,7 @@ fn promote_function(
                                 || is_param_mismatch
                                 || is_ec_or_interferes
                                 || unsupported_origin
+                                || fixed_view_vregs.contains(&raw_arg_vreg)
                             {
                                 let ck = copy_key.ok_or_else(StructuralRewriteError::custody)?;
                                 let (_, copied) = ctx.emit_def_inst(

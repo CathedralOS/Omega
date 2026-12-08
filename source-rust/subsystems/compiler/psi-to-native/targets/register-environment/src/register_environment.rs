@@ -55,7 +55,8 @@ use selected_instructions::SelectedConstraintKeys;
 use target::{Architecture, NativeTarget, ObjectFormat};
 use target_aarch64::{
     AARCH64_PLATFORM_RESERVATION_OVERLAY, Aarch64RegisterConstraintCatalogValidationError,
-    aarch64_fixed_register_view, aarch64_reserves_platform_register,
+    aarch64_fixed_register_view, aarch64_fixed_vector128_register_view,
+    aarch64_reserves_platform_register,
 };
 use target_x86_64::{
     X86_64RegisterConstraintCatalogValidationError, x86_64_fixed_register_view,
@@ -281,6 +282,13 @@ impl ValidatedTargetRegisterEnvironment {
     pub fn fixed_register_view(&self, register: MachineRegister) -> Option<RegisterViewId> {
         fixed_register_view(self.parts.physical, register)
     }
+
+    pub fn fixed_vector128_register_view(
+        &self,
+        register: MachineRegister,
+    ) -> Option<RegisterViewId> {
+        fixed_vector128_register_view(self.parts.physical, register)
+    }
 }
 
 pub fn fixed_register_view(
@@ -290,6 +298,19 @@ pub fn fixed_register_view(
     match physical.model().architecture {
         Architecture::X86_64 => x86_64_fixed_register_view(physical, register),
         Architecture::Aarch64 => aarch64_fixed_register_view(physical, register),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
+    }
+}
+
+pub fn fixed_vector128_register_view(
+    physical: &ValidatedPhysicalRegisterModel,
+    register: MachineRegister,
+) -> Option<RegisterViewId> {
+    match physical.model().architecture {
+        Architecture::X86_64 => matches!(register, MachineRegister::X86Xmm(_))
+            .then(|| x86_64_fixed_register_view(physical, register))
+            .flatten(),
+        Architecture::Aarch64 => aarch64_fixed_vector128_register_view(physical, register),
         Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }

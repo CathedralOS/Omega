@@ -202,6 +202,8 @@ fn register_constraint_catalog_closes_the_required_x86_64_inventory() {
             + x86_64_system_v_aggregate_return_keys().len()
             + x86_64_microsoft_aggregate_call_keys().len()
             + x86_64_microsoft_aggregate_return_keys().len()
+            + crate::x86_64_system_v_vector128_aggregate_call_keys().len()
+            + 1
             + x86_64_system_v_normalized_foreign_call_keys().len()
             + x86_64_microsoft_normalized_foreign_call_keys().len()
             + crate::x86_64_linux_system_call_keys().len()

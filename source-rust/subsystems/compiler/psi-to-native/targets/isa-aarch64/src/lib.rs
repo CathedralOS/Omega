@@ -149,9 +149,10 @@ pub use register_model::{
     AARCH64_DARWIN_RETURN_UNIT, AARCH64_JUMP, AARCH64_MATERIALIZE_I64, AARCH64_SCAN_BYTE_SEQUENCE,
     AARCH64_SUBTRACT_I64, AARCH64_SUBTRACT_I64_IMMEDIATE, AARCH64_ZERO_BYTES,
     Aarch64RegisterConstraintCatalogValidationError, aarch64_fixed_register_view,
-    aarch64_physical_register_model, aarch64_preservation_convention_for_target,
-    aarch64_register_constraint_catalog, prepare_aarch64_register_constraint_catalog,
-    validate_aarch64_register_constraint_catalog, validated_aarch64_physical_register_model,
+    aarch64_fixed_vector128_register_view, aarch64_physical_register_model,
+    aarch64_preservation_convention_for_target, aarch64_register_constraint_catalog,
+    prepare_aarch64_register_constraint_catalog, validate_aarch64_register_constraint_catalog,
+    validated_aarch64_physical_register_model,
 };
 pub use register_model::{
     AARCH64_ADDRESS_OFFSET, AARCH64_BYTE_LITERAL_IMAGE_ADDRESS,
@@ -234,6 +235,10 @@ pub(crate) use hosted_sequences::{
 };
 pub use register_model::aarch64_indirect_aggregate_call_keys;
 pub use register_model::{aarch64_float_scalar_call_keys, aarch64_float_scalar_return_keys};
+pub use register_model::{
+    aarch64_vector128_aggregate_call_keys, aarch64_vector128_return_key,
+    aarch64_vector128_scalar_call_keys, aarch64_vector128_unit_call_keys,
+};
 
 pub use register_model::{AARCH64_ACCESSOR_READ, AARCH64_ACCESSOR_WRITE};
 pub use register_model::{AARCH64_SYSTEM_REGISTER_READ, AARCH64_SYSTEM_REGISTER_WRITE};

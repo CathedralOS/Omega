@@ -209,6 +209,9 @@ fn expected_no_normal_mechanics(
     };
     keys.extend(crate::x86_64_float_scalar_call_keys(ms));
     keys.extend(crate::x86_64_indirect_aggregate_call_keys(ms));
+    if !ms {
+        keys.extend(crate::x86_64_system_v_vector128_aggregate_call_keys());
+    }
     let catalog = x86_64_register_constraint_catalog_for(physical);
     let rsp = physical
         .model()
@@ -265,6 +268,7 @@ fn expected_call_mechanics(
                     .into_iter()
                     .chain(crate::x86_64_system_v_mixed_aggregate_call_keys())
                     .chain(crate::x86_64_indirect_aggregate_call_keys(false))
+                    .chain(crate::x86_64_system_v_vector128_aggregate_call_keys())
                     .collect()
             }
         } else if float_scalar {

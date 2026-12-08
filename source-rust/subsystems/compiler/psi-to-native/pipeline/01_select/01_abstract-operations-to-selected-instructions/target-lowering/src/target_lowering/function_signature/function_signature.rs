@@ -87,6 +87,7 @@ pub(crate) fn prepare_function_signature(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let policy = calling_conventions::CallingPolicy::native_for_target(target);
     let signature = StructuralCallSignature::derive(
         &scalar_parameter_shapes,
         function
@@ -95,7 +96,12 @@ pub(crate) fn prepare_function_signature(
             .map(|parameter| (parameter.structural_type, parameter.access)),
         match &function.result {
             AbstractFunctionResult::Structural(result) => {
-                Some(result_home_layout(result, structural_types)?.shape())
+                let storage = result_home_layout(result, structural_types)?.shape();
+                Some(structural_types.internal_owned_value_shape(
+                    result.structural_type,
+                    policy,
+                    storage,
+                ))
             }
             _ => function
                 .result
@@ -117,6 +123,7 @@ pub(crate) fn prepare_function_signature(
                 .transpose()?,
         },
         structural_types,
+        policy,
     )?;
     let parameter_shapes = signature.structural_shapes().to_vec();
     let call_plan = match scalar_abi {

@@ -868,6 +868,8 @@ pub fn x86_64_required_register_constraints() -> Vec<Key> {
         required.extend(x86_64_float_scalar_return_keys(microsoft));
         required.extend(x86_64_indirect_aggregate_call_keys(microsoft));
     }
+    required.extend(super::vector_calls::x86_64_system_v_vector128_aggregate_call_keys());
+    required.push(super::vector_calls::x86_64_system_v_vector128_return_key());
     required.extend(super::system_calls::x86_64_linux_system_call_keys());
     required.extend([X86_64_LOAD_PACKED, X86_64_STORE_PACKED]);
     required.sort_unstable();

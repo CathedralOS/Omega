@@ -676,12 +676,17 @@ pub(crate) fn lower_terminator(
                 .structural_homes
                 .get(source)
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+            let expected_result_shape = structural_types.internal_owned_value_shape(
+                home.structural_type(),
+                prepared.call_plan.policy,
+                home.layout.shape(),
+            );
             if !matches_result(home.structural_type(), home.multiplicity())
                 || prepared
                     .call_plan
                     .result
                     .as_ref()
-                    .is_none_or(|placement| placement.shape != home.layout.shape())
+                    .is_none_or(|placement| placement.shape != expected_result_shape)
                 || !trivial_affine_locals.is_empty()
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));

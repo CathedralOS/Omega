@@ -11,20 +11,27 @@ pub(crate) fn load(
     byte_size: u32,
 ) -> Result<(), SelectedInstructionError> {
     let mut operands = vec![pointer, output];
-    let (kind, key) = match load_transfer(&builder.constraints.keys, byte_size, byte_offset) {
-        Some(pair) => pair,
-        None => {
-            let width = selected_instructions::PackedByteWidth::from_byte_size(
-                byte_size
-                    .try_into()
-                    .map_err(|_| SelectedInstructionError::custody())?,
-            )
-            .ok_or_else(|| SelectedInstructionError::custody())?;
-            operands.push(scratch(builder)?);
-            (
-                SelectedInstructionKind::LoadPacked { byte_offset, width },
-                builder.constraints.keys.load_packed,
-            )
+    let (kind, key) = if byte_size == 16 {
+        (
+            SelectedInstructionKind::PackedLoad128 { byte_offset },
+            builder.constraints.keys.packed_load_128,
+        )
+    } else {
+        match load_transfer(&builder.constraints.keys, byte_size, byte_offset) {
+            Some(pair) => pair,
+            None => {
+                let width = selected_instructions::PackedByteWidth::from_byte_size(
+                    byte_size
+                        .try_into()
+                        .map_err(|_| SelectedInstructionError::custody())?,
+                )
+                .ok_or_else(|| SelectedInstructionError::custody())?;
+                operands.push(scratch(builder)?);
+                (
+                    SelectedInstructionKind::LoadPacked { byte_offset, width },
+                    builder.constraints.keys.load_packed,
+                )
+            }
         }
     };
     builder.emit(
@@ -44,24 +51,28 @@ pub(crate) fn store(
 ) -> Result<(), SelectedInstructionError> {
     let byte_size = u8::try_from(byte_size).map_err(|_| SelectedInstructionError::custody())?;
     let mut operands = vec![pointer, value];
-    let (kind, key) =
-        if let Some(width) = selected_instructions::PackedByteWidth::from_byte_size(byte_size) {
-            operands.push(scratch(builder)?);
-            (
-                SelectedInstructionKind::StorePacked { byte_offset, width },
-                builder.constraints.keys.store_packed,
-            )
-        } else if matches!(byte_size, 1 | 2 | 4 | 8) {
-            (
-                SelectedInstructionKind::Store {
-                    byte_offset,
-                    byte_size,
-                },
-                builder.constraints.keys.store,
-            )
-        } else {
-            return Err(SelectedInstructionError::custody());
-        };
+    let (kind, key) = if byte_size == 16 {
+        (
+            SelectedInstructionKind::PackedStore128 { byte_offset },
+            builder.constraints.keys.packed_store_128,
+        )
+    } else if let Some(width) = selected_instructions::PackedByteWidth::from_byte_size(byte_size) {
+        operands.push(scratch(builder)?);
+        (
+            SelectedInstructionKind::StorePacked { byte_offset, width },
+            builder.constraints.keys.store_packed,
+        )
+    } else if matches!(byte_size, 1 | 2 | 4 | 8) {
+        (
+            SelectedInstructionKind::Store {
+                byte_offset,
+                byte_size,
+            },
+            builder.constraints.keys.store,
+        )
+    } else {
+        return Err(SelectedInstructionError::custody());
+    };
     builder.emit(
         kind,
         key.ok_or_else(|| SelectedInstructionError::custody())?,

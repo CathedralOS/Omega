@@ -22,6 +22,8 @@ mod operation_keys;
 mod physical_model;
 #[path = "calling/system_calls/system_calls.rs"]
 mod system_calls;
+#[path = "calling/vector_calls.rs"]
+mod vector_calls;
 pub use system_calls::aarch64_linux_system_call_keys;
 #[cfg(test)]
 mod tests;
@@ -192,9 +194,13 @@ pub use operation_keys::{
     AARCH64_REQUIRED_REGISTER_CONSTRAINTS,
 };
 pub use physical_model::{
-    aarch64_fixed_register_view, aarch64_physical_register_model,
-    validated_aarch64_physical_register_model,
+    aarch64_fixed_register_view, aarch64_fixed_vector128_register_view,
+    aarch64_physical_register_model, validated_aarch64_physical_register_model,
 };
 pub use physical_model::{
     aarch64_physical_register_model_ref, canonical_aarch64_physical_register_model_identity,
+};
+pub use vector_calls::{
+    aarch64_vector128_aggregate_call_keys, aarch64_vector128_return_key,
+    aarch64_vector128_scalar_call_keys, aarch64_vector128_unit_call_keys,
 };

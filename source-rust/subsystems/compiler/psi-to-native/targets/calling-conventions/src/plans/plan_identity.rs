@@ -230,6 +230,7 @@ impl Fnv1a {
             ValueClass::Integer => self.u8(0),
             ValueClass::IntegerAggregate => self.u8(6),
             ValueClass::Float => self.u8(1),
+            ValueClass::Vector128 => self.u8(7),
             ValueClass::BorrowedReference => self.u8(4),
             ValueClass::BorrowedScalarReference => self.u8(5),
             ValueClass::HomogeneousFloatAggregate { members } => {

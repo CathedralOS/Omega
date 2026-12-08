@@ -109,6 +109,7 @@ fn is_pure_identity_copy(inst: &SelectedInstruction) -> bool {
         inst.kind,
         SelectedInstructionKind::CopyI64
             | SelectedInstructionKind::CopyFloat64
+            | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::Float64ToVector128
             | SelectedInstructionKind::Vector128ToFloat64
     ) && inst.operands.len() == 2

@@ -89,6 +89,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
                         .into_iter()
                         .chain(crate::x86_64_system_v_mixed_aggregate_call_keys())
                         .chain(crate::x86_64_indirect_aggregate_call_keys(false))
+                        .chain(crate::x86_64_system_v_vector128_aggregate_call_keys())
                         .collect()
                 }
                 X86_64SelectedAbi::Microsoft => {
@@ -102,6 +103,11 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             return_aggregate: match abi {
                 X86_64SelectedAbi::SystemV => {
                     crate::register_model::x86_64_system_v_aggregate_return_keys()
+                        .into_iter()
+                        .chain(std::iter::once(
+                            crate::x86_64_system_v_vector128_return_key(),
+                        ))
+                        .collect()
                 }
                 X86_64SelectedAbi::Microsoft => {
                     crate::register_model::x86_64_microsoft_aggregate_return_keys()

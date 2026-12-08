@@ -338,7 +338,9 @@ fn scalar_read_avoids_parameter_home(
         .is_some_and(|idx| {
             let parameter = &signature.parameters[eligible[idx].1];
             owned_parameter_has_incoming_memory(parameter)
-                || (direct_fragments(&parameter.target.placement)
+                || (parameter.target.placement.shape.class
+                    != calling_conventions::ValueClass::Vector128
+                    && direct_fragments(&parameter.target.placement)
                     && crate::instruction_selection::selection::construction::scalar_graph::structural::aggregates::place_aliasing::direct_fragment_scalar_read_geometry(
                         source, row,
                     )
@@ -421,6 +423,11 @@ fn argument_transport_requires_home(
         )
     }) {
         return false;
+    }
+    if (source.shape.class == calling_conventions::ValueClass::Vector128)
+        != (argument.destination.shape.class == calling_conventions::ValueClass::Vector128)
+    {
+        return true;
     }
     let can_forward =
         |offset: u32, size: u32| {
@@ -532,6 +539,11 @@ pub(crate) fn call_result<'a>(
         }
         _ => return None,
     };
+    let shape = source.geometry().internal_owned_value_shape(
+        result.structural_type,
+        call.call_plan.policy,
+        shape,
+    );
     let placement = call.result_placement.as_ref()?;
     if call.call_plan.result.as_ref() != Some(placement)
         || placement.shape != shape
@@ -746,6 +758,11 @@ pub(crate) fn returned_parameter<'a>(
         semantic,
         source.geometry(),
     )?;
+    let shape = source.geometry().internal_owned_value_shape(
+        semantic.structural_type,
+        source.call_plan.policy,
+        shape,
+    );
     if parameter.target.shape != shape
         || parameter.target.placement.shape != shape
         || placement.shape != shape
@@ -769,7 +786,10 @@ pub(crate) fn inline_argument_fragments(placement: &calling_conventions::ValuePl
     if direct_fragments(placement) {
         return true;
     }
-    if !placement.shape.class.is_integer() || placement.shape.byte_size == 0 {
+    if !(placement.shape.class.is_integer()
+        || placement.shape.class == calling_conventions::ValueClass::Vector128)
+        || placement.shape.byte_size == 0
+    {
         return false;
     }
     let Some(calling_conventions::ValueLocation::Stack {
@@ -831,7 +851,13 @@ pub(crate) fn owned_argument_placement(placement: &calling_conventions::ValuePla
                 value_byte_offset,
                 byte_size,
                 ..
-            } if (1..=8).contains(byte_size) => (*value_byte_offset, *byte_size),
+            } if (1..=8).contains(byte_size)
+                || (placement.shape.class == calling_conventions::ValueClass::Vector128
+                    && *value_byte_offset == 0
+                    && *byte_size == 16) =>
+            {
+                (*value_byte_offset, *byte_size)
+            }
             calling_conventions::ValueLocation::Stack {
                 value_byte_offset,
                 byte_size,
@@ -901,6 +927,17 @@ pub(crate) fn direct_fragments(placement: &calling_conventions::ValuePlacement) 
         placement,
     ) {
         return true;
+    }
+    if placement.shape.class == calling_conventions::ValueClass::Vector128 {
+        return placement.shape.byte_size == 16
+            && matches!(
+                placement.locations.as_slice(),
+                [calling_conventions::ValueLocation::Register {
+                    value_byte_offset: 0,
+                    byte_size: 16,
+                    ..
+                }]
+            );
     }
     if !placement.shape.class.is_integer() || !(1..=2).contains(&placement.locations.len()) {
         return false;
@@ -990,7 +1027,8 @@ pub(crate) fn returned<'a>(
             return None;
         }
     };
-    let structural_type = source.geometry().declaration(structural_type).ok()?;
+    let structural_type_id = structural_type;
+    let structural_type = source.geometry().declaration(structural_type_id).ok()?;
     if !terminal_semantics::normal_completion::structural_return_carrier_matches(
         declared,
         structural_type,
@@ -999,6 +1037,11 @@ pub(crate) fn returned<'a>(
         return None;
     }
     let placement = source.call_plan.result.as_ref()?;
+    let shape = source.geometry().internal_owned_value_shape(
+        structural_type_id,
+        source.call_plan.policy,
+        shape,
+    );
     if placement.shape != shape
         || !(direct_fragments(placement) || indirect_result(placement).is_some())
     {

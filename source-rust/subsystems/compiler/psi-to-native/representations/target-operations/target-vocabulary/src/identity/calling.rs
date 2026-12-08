@@ -164,6 +164,7 @@ pub fn encode_shape(bytes: &mut Vec<u8>, shape: ValueShape) {
         ValueClass::Integer => bytes.push(1),
         ValueClass::IntegerAggregate => bytes.push(7),
         ValueClass::Float => bytes.push(2),
+        ValueClass::Vector128 => bytes.push(8),
         ValueClass::BorrowedReference => bytes.push(5),
         ValueClass::BorrowedScalarReference => bytes.push(6),
         ValueClass::HomogeneousFloatAggregate { members } => {
