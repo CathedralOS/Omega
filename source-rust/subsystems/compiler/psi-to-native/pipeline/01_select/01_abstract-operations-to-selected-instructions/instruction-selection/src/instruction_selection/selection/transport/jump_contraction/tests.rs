@@ -2314,3 +2314,175 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         cd_fn.blocks[0].terminator
     );
 }
+
+#[test]
+fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
+    use selected_instructions::{
+        SelectedFunctionContracts, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let build = |native: NativeTarget,
+                 shl: u8,
+                 shr: u8,
+                 signed_shr: bool,
+                 combiner: SelectedInstructionKind| {
+        let env = register_environment::baseline_target_register_environment(native).unwrap();
+        let catalog = env.constraints().clone();
+        let keys = env.selected_keys();
+        let constraints = SelectedSelectionConstraints {
+            keys: keys.clone(),
+            fixed_inputs: Vec::new(),
+        };
+        let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let i0 = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::ShiftLeftI64Immediate { shift: shl },
+            keys.copy_i64,
+            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let shr_kind = if signed_shr {
+            SelectedInstructionKind::ShiftRightI64Immediate { shift: shr }
+        } else {
+            SelectedInstructionKind::ShiftRightU64Immediate { shift: shr }
+        };
+        let i1 = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(1),
+            shr_kind,
+            keys.copy_i64,
+            &[VirtualRegisterId(0), VirtualRegisterId(2)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let comb_key = match combiner {
+            SelectedInstructionKind::WrappingAddI64 => keys.add_i64,
+            _ => keys.subtract_i64,
+        };
+        let i2 = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(2),
+            combiner,
+            comb_key,
+            &[
+                VirtualRegisterId(1),
+                VirtualRegisterId(2),
+                VirtualRegisterId(3),
+            ],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let ret = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(3),
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            &[VirtualRegisterId(3)],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![
+                    v(
+                        0,
+                        VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                    ),
+                    v(
+                        1,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 1,
+                        },
+                    ),
+                    v(
+                        2,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 1,
+                        },
+                    ),
+                    v(
+                        3,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 2,
+                        },
+                    ),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![i0, i1, i2],
+                terminator: SelectedTerminator::Return {
+                    instruction: ret,
+                    psi_return_edge: EdgeId::new(10).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        (func, constraints, catalog)
+    };
+
+    for native in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        for combiner in [
+            SelectedInstructionKind::BitwiseOrI64,
+            SelectedInstructionKind::BitwiseXorI64,
+            SelectedInstructionKind::WrappingAddI64,
+        ] {
+            let (mut func, c, cat) = build(native, 13, 51, false, combiner);
+            super::fuse_rotate_right(&mut func, &c, &cat).unwrap();
+            assert_eq!(func.blocks[0].instructions.len(), 1);
+            assert_eq!(
+                func.blocks[0].instructions[0].kind,
+                SelectedInstructionKind::RotateRightI64Immediate { shift: 51 }
+            );
+            assert_eq!(
+                func.blocks[0].instructions[0].operands[0].virtual_register,
+                VirtualRegisterId(0)
+            );
+        }
+
+        // Negative 1: non-complementary shifts (13 + 50 != 64) stay unfused.
+        let (mut bad_sum, c, cat) =
+            build(native, 13, 50, false, SelectedInstructionKind::BitwiseOrI64);
+        super::fuse_rotate_right(&mut bad_sum, &c, &cat).unwrap();
+        assert_eq!(bad_sum.blocks[0].instructions.len(), 3);
+
+        // Negative 2: arithmetic right shift (sign-extending) must never fuse into rotate.
+        let (mut arith_shr, c, cat) =
+            build(native, 13, 51, true, SelectedInstructionKind::BitwiseOrI64);
+        super::fuse_rotate_right(&mut arith_shr, &c, &cat).unwrap();
+        assert_eq!(arith_shr.blocks[0].instructions.len(), 3);
+    }
+}

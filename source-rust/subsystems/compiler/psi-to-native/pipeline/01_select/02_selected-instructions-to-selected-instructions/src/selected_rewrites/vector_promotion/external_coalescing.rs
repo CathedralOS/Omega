@@ -657,6 +657,7 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+        | SelectedInstructionKind::RotateRightI64Immediate { .. }
         | SelectedInstructionKind::BitwiseAndI64Mask { .. }
         | SelectedInstructionKind::Float32ToBits
         | SelectedInstructionKind::Float64ToBits

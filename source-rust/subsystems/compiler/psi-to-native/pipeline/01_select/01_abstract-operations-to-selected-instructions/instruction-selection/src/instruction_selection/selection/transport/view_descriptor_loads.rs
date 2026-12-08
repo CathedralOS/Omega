@@ -1597,6 +1597,7 @@ fn is_non_writing_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
             | SelectedInstructionKind::ShiftRightU64Immediate { .. }
             | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+            | SelectedInstructionKind::RotateRightI64Immediate { .. }
             | SelectedInstructionKind::ZeroExtendU8
             | SelectedInstructionKind::ZeroExtendU16
             | SelectedInstructionKind::ZeroExtendU32
@@ -1839,6 +1840,7 @@ enum PureExpr {
     ShlImm(VirtualRegisterId, u8),
     ShrUImm(VirtualRegisterId, u8),
     ShrIImm(VirtualRegisterId, u8),
+    RorImm(VirtualRegisterId, u8),
     BitAnd(VirtualRegisterId, VirtualRegisterId),
     BitOr(VirtualRegisterId, VirtualRegisterId),
     BitXor(VirtualRegisterId, VirtualRegisterId),
@@ -2061,6 +2063,14 @@ fn pure_expr_of(
             let src = resolve(&inst.operands[0])?;
             let dst = def(&inst.operands[1])?;
             Some((PureExpr::ShrIImm(src, shift), dst))
+        }
+        SelectedInstructionKind::RotateRightI64Immediate { shift } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::RorImm(src, shift), dst))
         }
         SelectedInstructionKind::BitwiseAndI64 => {
             if inst.operands.len() != 3 {

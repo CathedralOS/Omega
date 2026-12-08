@@ -424,6 +424,18 @@ impl<'a> Expressions<'a> {
                 self.input(row, 0)?,
                 Expr::constant(u64::from(*shift)),
             ),
+            Kind::RotateRightI64Immediate { shift } if (1..=63).contains(shift) => {
+                let source = self.input(row, 0)?;
+                Expr::binary(
+                    Binary::Or,
+                    Expr::binary(
+                        Binary::Right,
+                        source.clone(),
+                        Expr::constant(u64::from(*shift)),
+                    ),
+                    Expr::binary(Binary::Left, source, Expr::constant(u64::from(64 - *shift))),
+                )
+            }
             Kind::MaterializeBooleanEqual
             | Kind::MaterializeBooleanU64LessThan
             | Kind::MaterializeBooleanU64LessOrEqual => {

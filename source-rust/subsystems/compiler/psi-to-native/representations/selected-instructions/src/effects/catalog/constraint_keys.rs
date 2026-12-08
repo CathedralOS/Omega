@@ -877,6 +877,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::ShiftLeftI64Immediate
             | MachineSemanticKind::ShiftRightU64Immediate
             | MachineSemanticKind::ShiftRightI64Immediate
+            | MachineSemanticKind::RotateRightI64Immediate
             | MachineSemanticKind::BitwiseAndI64Mask => self.rows.copy_i64,
             MachineSemanticKind::ExactAddI64Immediate => self.rows.add_i64_immediate,
             MachineSemanticKind::ExactSubtractI64 => self.rows.subtract_i64,

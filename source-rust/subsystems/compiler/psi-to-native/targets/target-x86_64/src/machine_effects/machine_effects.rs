@@ -512,6 +512,7 @@ fn encoded_effects(
         | Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
         | Semantic::ShiftRightI64Immediate
+        | Semantic::RotateRightI64Immediate
         | Semantic::BitwiseAndI64Mask => plain(vec![0], vec![1]),
         Semantic::ByteViewAddress
         | Semantic::AddShiftedLeftI64
@@ -1022,7 +1023,8 @@ fn size(semantic: Semantic) -> Size {
         Semantic::ExactSubtractI64Immediate => crate::encoder_resolved(4, Some(8)),
         Semantic::ShiftLeftI64Immediate
         | Semantic::ShiftRightU64Immediate
-        | Semantic::ShiftRightI64Immediate => crate::encoder_resolved(4, Some(7)),
+        | Semantic::ShiftRightI64Immediate
+        | Semantic::RotateRightI64Immediate => crate::encoder_resolved(4, Some(7)),
         Semantic::BitwiseAndI64Mask => crate::encoder_resolved(4, Some(10)),
         Semantic::ConditionalBranchNonZero
         | Semantic::ConditionalBranchZero

@@ -97,6 +97,7 @@ enum SimpleForm {
     Cset(u8),
     Csel(u8),
     Rr(u32),
+    Ror(u8),
     Rr2(u32, u32),
     Copy,
     RmRd(u32),
@@ -115,6 +116,7 @@ impl SimpleForm {
             Self::Fixed(_) => 0,
             Self::Cset(_) | Self::Cmp0 | Self::CmpImm(_) => 1,
             Self::Rr(_)
+            | Self::Ror(_)
             | Self::Rr2(_, _)
             | Self::Copy
             | Self::RmRd(_)
@@ -130,9 +132,12 @@ impl SimpleForm {
             Self::Fixed(_) => (vec![], vec![], false, false),
             Self::Cset(_) => (vec![], vec![0], false, true),
             Self::Csel(_) => (vec![0, 1], vec![2], false, true),
-            Self::Rr(_) | Self::Rr2(_, _) | Self::Copy | Self::RmRd(_) | Self::Rri12(_, _) => {
-                (vec![0], vec![1], false, false)
-            }
+            Self::Rr(_)
+            | Self::Ror(_)
+            | Self::Rr2(_, _)
+            | Self::Copy
+            | Self::RmRd(_)
+            | Self::Rri12(_, _) => (vec![0], vec![1], false, false),
             Self::Cmp0 | Self::CmpImm(_) => (vec![0], vec![], true, false),
             Self::CmpReg => (vec![0, 1], vec![], true, false),
             Self::Rrr(_) | Self::Rem(_) => (vec![0, 1], vec![2], false, false),
@@ -148,6 +153,13 @@ impl SimpleForm {
             }
             Self::Csel(cond) => w.push(enc::csel(r[2], r[0], r[1], cond)),
             Self::Rr(op) => w.push(enc::rr(op, r[1], r[0])),
+            Self::Ror(shift) => w.push(
+                0x93c0_0000
+                    | (u32::from(r[0]) << 16)
+                    | (u32::from(shift) << 10)
+                    | (u32::from(r[0]) << 5)
+                    | u32::from(r[1]),
+            ),
             Self::Rr2(op1, op2) => {
                 w.push(enc::rr(op1, r[1], r[0]));
                 w.push(enc::rr(op2, r[1], r[1]));
@@ -244,6 +256,9 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         }
         Kind::ShiftRightI64Immediate { shift } if (1..=63).contains(&shift) => {
             (Fam::ShiftRightI64Immediate, S::Rr(0x9340_fc00 | (u32::from(shift) << 16)))
+        }
+        Kind::RotateRightI64Immediate { shift } if (1..=63).contains(&shift) => {
+            (Fam::RotateRightI64Immediate, S::Ror(shift))
         }
         Kind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
             (Fam::BitwiseAndI64Mask, S::Rr(0x9240_0000 | (u32::from(width - 1) << 10)))
