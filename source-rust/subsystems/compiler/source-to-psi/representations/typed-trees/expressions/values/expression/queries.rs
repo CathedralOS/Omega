@@ -447,6 +447,36 @@ impl ExpressionTable {
         self.metadata_mut(expression).executable_domain_tests = tests;
     }
 
+    pub fn set_resolved_domain_cast(
+        &mut self,
+        expression: ExpressionHandle,
+        plan: ResolvedDomainCast,
+    ) -> ResolvedDomainCastHandle {
+        let handle = self.resolved_domain_casts.insert(plan);
+        self.metadata_mut(expression).resolved_domain_cast = handle;
+        handle
+    }
+
+    pub fn resolved_domain_cast(
+        &self,
+        expression: ExpressionHandle,
+    ) -> Option<&ResolvedDomainCast> {
+        let handle = self.metadata(expression).resolved_domain_cast;
+        handle
+            .is_valid()
+            .then(|| self.resolved_domain_casts.get(handle))
+    }
+
+    pub fn resolved_domain_cast_mut(
+        &mut self,
+        expression: ExpressionHandle,
+    ) -> Option<&mut ResolvedDomainCast> {
+        let handle = self.metadata(expression).resolved_domain_cast;
+        handle
+            .is_valid()
+            .then(|| self.resolved_domain_casts.get_mut(handle))
+    }
+
     pub fn insert_expression_handles(
         &mut self,
         expressions: impl IntoIterator<Item = ExpressionHandle>,

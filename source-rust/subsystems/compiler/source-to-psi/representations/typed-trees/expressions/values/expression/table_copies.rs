@@ -255,12 +255,14 @@ impl ExpressionTable {
             materialization_source
         };
         let carrier = self.constructed_value_type_reference(source);
+        let resolved_domain_cast = self.metadata(source).resolved_domain_cast;
         *self.expression_mut(destination) = node;
         self.set_pattern_component(destination, component);
         self.set_source_span(destination, source_span);
         self.metadata_mut(destination)
             .authored_selection_occurrences = occurrences;
         self.metadata_mut(destination).materialization_source = materialization_source;
+        self.metadata_mut(destination).resolved_domain_cast = resolved_domain_cast;
         self.build_selection_inputs.0[super::source_span_index(destination)] = build_inputs;
         if carrier.is_valid() {
             self.set_constructed_value_type_reference(destination, carrier);
@@ -919,6 +921,49 @@ impl ExpressionTable {
         }
         self.set_pattern_component(copied, component);
         copies.expressions.push((expression, copied));
+        let original_plan = match source {
+            CopySource::Own => self.resolved_domain_cast(expression).cloned(),
+            CopySource::Table(table) => table.resolved_domain_cast(expression).cloned(),
+        };
+        if let Some(original_plan) = original_plan {
+            let remap_expr = |old: ExpressionHandle| {
+                copies
+                    .expressions
+                    .iter()
+                    .rev()
+                    .find_map(|&(orig, new)| (orig == old).then_some(new))
+                    .unwrap_or(old)
+            };
+            let remapped = super::ResolvedDomainCast {
+                operand: remap_expr(original_plan.operand),
+                input_type: original_plan.input_type,
+                result_type: original_plan.result_type,
+                slice_element: original_plan.slice_element,
+                added_domains: original_plan
+                    .added_domains
+                    .into_iter()
+                    .map(|entry| super::ResolvedDomainEntry {
+                        entry: remap_expr(entry.entry),
+                        ..entry
+                    })
+                    .collect(),
+                removed_domains: original_plan
+                    .removed_domains
+                    .into_iter()
+                    .map(|entry| super::ResolvedDomainEntry {
+                        entry: remap_expr(entry.entry),
+                        ..entry
+                    })
+                    .collect(),
+                entry_handles: original_plan
+                    .entry_handles
+                    .into_iter()
+                    .map(remap_expr)
+                    .collect(),
+                adds_trapping_policy: original_plan.adds_trapping_policy,
+            };
+            self.set_resolved_domain_cast(copied, remapped);
+        }
         if materialization_source.is_valid() {
             let authored =
                 self.copy_subtree_with_occurrences(source, materialization_source, retain, copies);

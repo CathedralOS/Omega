@@ -400,12 +400,11 @@ impl<'scope> Initializers<'scope> {
         }
         let (value, encoding) =
             folded.ok_or_else(|| invocation_error("constant evaluation returned no result"))?;
-        let node = program
-            .materialize_canonical_const_value(carrier, &value)
+        let expression = program
+            .materialize_canonical_const_expression(carrier, &value)
             .ok_or_else(|| {
                 invocation_error("constant result does not materialize in its declared carrier")
             })?;
-        let expression = program.expression_table.insert(node);
         let span = program
             .tables
             .const_declarations

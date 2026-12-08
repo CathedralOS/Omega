@@ -130,6 +130,32 @@ pub struct ExecutableDomainTest {
     pub application: semantic_vocabulary::SemanticDomainId,
 }
 
+/// One resolved leaf domain added or removed by a simultaneous domain cast run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
+pub struct ResolvedDomainEntry {
+    pub symbol: SymbolHandle,
+    pub semantic_id: semantic_vocabulary::SemanticDomainId,
+    pub arguments: HandleSpan<crate::source_state::types::TypeReferenceHandle>,
+    pub entry: ExpressionHandle,
+}
+
+/// Complete domain-cast accounting plan published by Stage 03 (`domain_cast_accounting`)
+/// onto an additive side-table so Stage 05 reads the run directly without walking
+/// backwards through nested `Cast` nodes or inverting `result_type`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+pub struct ResolvedDomainCast {
+    pub operand: ExpressionHandle,
+    pub input_type: crate::source_state::types::TypeReferenceHandle,
+    pub result_type: crate::source_state::types::TypeReferenceHandle,
+    pub slice_element: bool,
+    pub added_domains: Vec<ResolvedDomainEntry>,
+    pub removed_domains: Vec<ResolvedDomainEntry>,
+    pub entry_handles: Vec<ExpressionHandle>,
+    pub adds_trapping_policy: bool,
+}
+
+pub type ResolvedDomainCastHandle = Handle<ResolvedDomainCast>;
+
 // A continuation appends nodes and their provenance in the same private
 // rows. Sharing the nodes alone would still copy every metadata column.
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -150,6 +176,7 @@ struct ExpressionMetadata {
     construction_required_type: Handle<crate::source_state::types::TypeReferenceHandle>,
     authored_selection_occurrences: HandleSpan<StoredAuthoredSelectionOccurrenceId>,
     executable_domain_tests: HandleSpan<ExecutableDomainTest>,
+    resolved_domain_cast: ResolvedDomainCastHandle,
 }
 
 fn stored_expression_handle(handle: ExpressionHandle) -> Handle<StoredExpression> {
@@ -174,6 +201,7 @@ pub struct ExpressionTable {
     construction_required_type_count: usize,
     authored_selection_occurrence_ids: Arena<StoredAuthoredSelectionOccurrenceId>,
     executable_domain_test_rows: Arena<ExecutableDomainTest>,
+    resolved_domain_casts: Arena<ResolvedDomainCast>,
     expression_handles: Arena<ExpressionHandle>,
     name_path_members: Arena<Identifier>,
     name_path_member_symbols: Arena<SymbolHandle>,

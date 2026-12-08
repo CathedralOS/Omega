@@ -1189,13 +1189,41 @@ fn account_run(
     }
     // Intermediate entries carry the exact set accounted for so far.
     // Only the whole simultaneous run needs a closed refinement chain.
+    let initial_atoms: Vec<Atom> = members.iter().map(|(atom, _, _)| *atom).collect();
     let mut running = members;
-    for entry in &named {
+    let mut first_before = TypeReferenceHandle::invalid();
+    let mut last_after = TypeReferenceHandle::invalid();
+    let mut removed_domains = Vec::new();
+    for (position, entry) in named.iter().enumerate() {
         let before = spell(source, program, carrier, &running)?;
         match entry.entry.kind {
             CastEntryKind::Keep => {}
             CastEntryKind::Remove => {
-                running.retain(|member| !entry.atoms.iter().any(|removed| removed.0 == member.0))
+                running.retain(|member| !entry.atoms.iter().any(|removed| removed.0 == member.0));
+                let entry_args = entry
+                    .selection
+                    .map_or(arena::HandleSpan::empty(), |(_, _, args)| args);
+                for (atom, _, node) in &entry.atoms {
+                    if let Atom::Declared(symbol, semantic_id) = *atom {
+                        let arguments = if let Some(TypeConstraintNode::Domain(domain)) = node
+                            && !domain.arguments.is_empty()
+                        {
+                            program
+                                .type_reference_table
+                                .insert_type_reference_handles(domain.arguments.iter().copied())
+                        } else if entry.atoms.len() == 1 {
+                            entry_args
+                        } else {
+                            arena::HandleSpan::empty()
+                        };
+                        removed_domains.push(crate::source_state::expression::ResolvedDomainEntry {
+                            symbol,
+                            semantic_id,
+                            arguments,
+                            entry: entry.handle,
+                        });
+                    }
+                }
             }
             CastEntryKind::Add => {
                 running.extend(entry.atoms.iter().cloned());
@@ -1240,6 +1268,10 @@ fn account_run(
             }
             None => (before, after),
         };
+        if position == 0 {
+            first_before = before;
+        }
+        last_after = after;
         let ExpressionNode::Cast(cast) = program.expression_table.expression_mut(entry.handle)
         else {
             continue;
@@ -1263,6 +1295,53 @@ fn account_run(
             }
         }
     }
+    let mut added_domains = Vec::new();
+    for (atom, _, node) in &running {
+        if let Atom::Declared(symbol, semantic_id) = *atom
+            && !initial_atoms.contains(atom)
+            && !added_domains.iter().any(
+                |existing: &crate::source_state::expression::ResolvedDomainEntry| {
+                    existing.symbol == symbol && existing.semantic_id == semantic_id
+                },
+            )
+        {
+            let arguments = if let Some(TypeConstraintNode::Domain(domain)) = node
+                && !domain.arguments.is_empty()
+            {
+                program
+                    .type_reference_table
+                    .insert_type_reference_handles(domain.arguments.iter().copied())
+            } else {
+                arena::HandleSpan::empty()
+            };
+            added_domains.push(crate::source_state::expression::ResolvedDomainEntry {
+                symbol,
+                semantic_id,
+                arguments,
+                entry: outermost,
+            });
+        }
+    }
+    let adds_trapping_policy = named.iter().any(|entry| {
+        entry.entry.kind == CastEntryKind::Add
+            && entry
+                .atoms
+                .iter()
+                .any(|(atom, _, _)| *atom == Atom::Policy(ArithmeticDomain::Trapping))
+    });
+    program.expression_table.set_resolved_domain_cast(
+        outermost,
+        crate::source_state::expression::ResolvedDomainCast {
+            operand: run[0].1.value,
+            input_type: first_before,
+            result_type: last_after,
+            slice_element,
+            added_domains,
+            removed_domains,
+            entry_handles: named.iter().map(|entry| entry.handle).collect(),
+            adds_trapping_policy,
+        },
+    );
     Ok(())
 }
 

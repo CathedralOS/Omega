@@ -251,6 +251,7 @@ impl ExpressionTable {
                 capacity.authored_selection_occurrences,
             ),
             executable_domain_test_rows: Arena::default(),
+            resolved_domain_casts: Arena::default(),
             expression_handles: Arena::with_capacity(capacity.expression_handles),
             name_path_members: Arena::with_capacity(capacity.name_path_members),
             name_path_member_symbols: Arena::with_capacity(capacity.name_path_member_symbols),
@@ -305,6 +306,7 @@ impl ExpressionTable {
             .retire_all_retain_capacity();
         self.executable_domain_test_rows
             .retire_all_retain_capacity();
+        self.resolved_domain_casts.retire_all_retain_capacity();
         self.expression_handles.retire_all_retain_capacity();
         self.name_path_members.retire_all_retain_capacity();
         self.name_path_member_symbols.retire_all_retain_capacity();

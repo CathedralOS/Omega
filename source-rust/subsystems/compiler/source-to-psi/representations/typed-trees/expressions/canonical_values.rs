@@ -54,15 +54,21 @@ pub(crate) fn declared_domain_qualifications(
     Some((base, outermost_first))
 }
 
-pub(crate) fn materialize(
+pub(crate) fn materialize_with_plan(
     program: &mut TypedTrees,
     declared_type: TypeReferenceHandle,
     value: &DecodedCanonicalConstValue,
-) -> Option<ExpressionNode> {
+) -> Option<(
+    ExpressionNode,
+    Option<crate::source_state::expression::ResolvedDomainCast>,
+)> {
     let (base, domains) = declared_domain_qualifications(program, declared_type)?;
     let domains = domains.into_iter().cloned().collect::<Vec<_>>();
     let mut node = materialize_carrier(program, base, declared_type, value)?;
     let mut input_type = base;
+    let mut operand_handle = crate::source_state::expression::ExpressionHandle::invalid();
+    let mut added_domains = Vec::with_capacity(domains.len());
+    let mut resolved_plan = None;
     for (position, domain) in domains.iter().enumerate() {
         // Wrap one domain per cast: `target_type` is the input type and `result_type`
         // accumulates all domains added so far.
@@ -82,8 +88,30 @@ pub(crate) fn materialize(
                     constraints,
                 })
         };
+        let child = program.expression_table.insert(node);
+        if position == 0 {
+            operand_handle = child;
+        }
+        added_domains.push(crate::source_state::expression::ResolvedDomainEntry {
+            symbol: domain.symbol,
+            semantic_id: domain.semantic_id,
+            arguments: arena::HandleSpan::empty(),
+            entry: crate::source_state::expression::ExpressionHandle::invalid(),
+        });
+        if position + 1 == domains.len() {
+            resolved_plan = Some(crate::source_state::expression::ResolvedDomainCast {
+                operand: operand_handle,
+                input_type: base,
+                result_type,
+                slice_element: false,
+                added_domains: std::mem::take(&mut added_domains),
+                removed_domains: Vec::new(),
+                entry_handles: Vec::new(),
+                adds_trapping_policy: false,
+            });
+        }
         node = ExpressionNode::Cast(TableCastExpression {
-            value: program.expression_table.insert(node),
+            value: child,
             target_type: input_type,
             operand_type: Default::default(),
             recast_storage_type: Default::default(),
@@ -98,7 +126,20 @@ pub(crate) fn materialize(
         });
         input_type = result_type;
     }
-    Some(node)
+    Some((node, resolved_plan))
+}
+
+pub(crate) fn materialize_expression(
+    program: &mut TypedTrees,
+    declared_type: TypeReferenceHandle,
+    value: &DecodedCanonicalConstValue,
+) -> Option<crate::source_state::expression::ExpressionHandle> {
+    let (node, plan) = materialize_with_plan(program, declared_type, value)?;
+    let handle = program.expression_table.insert(node);
+    if let Some(plan) = plan {
+        program.expression_table.set_resolved_domain_cast(handle, plan);
+    }
+    Some(handle)
 }
 
 fn added(first: bool) -> CastForm {
@@ -275,8 +316,8 @@ fn materialize_carrier(
             }
             let mut elements = Vec::with_capacity(length);
             for value in values {
-                let element = materialize(program, element_type, value)?;
-                elements.push(program.expression_table.insert(element));
+                let element = materialize_expression(program, element_type, value)?;
+                elements.push(element);
             }
             Some(ExpressionNode::ArrayLiteral(
                 program.expression_table.insert_expression_handles(elements),
@@ -387,11 +428,11 @@ fn record(
         if declared.name.as_str() != name || !declared.symbol.is_valid() {
             return None;
         }
-        let value = materialize(program, declared.type_reference, value)?;
+        let value = materialize_expression(program, declared.type_reference, value)?;
         materialized.push(TableStructLiteralField {
             name: declared.name.clone(),
             field_symbol: declared.symbol,
-            value: program.expression_table.insert(value),
+            value,
         });
     }
     literal.fields = program.expression_table.insert_struct_fields(materialized);
@@ -674,6 +715,25 @@ impl TypedTrees {
         carrier: TypeReferenceHandle,
         value: &DecodedCanonicalConstValue,
     ) -> Option<ExpressionNode> {
-        materialize(self, carrier, value)
+        materialize_with_plan(self, carrier, value).map(|(node, _)| node)
+    }
+
+    pub fn materialize_canonical_const_value_with_plan(
+        &mut self,
+        carrier: TypeReferenceHandle,
+        value: &DecodedCanonicalConstValue,
+    ) -> Option<(
+        ExpressionNode,
+        Option<crate::source_state::expression::ResolvedDomainCast>,
+    )> {
+        materialize_with_plan(self, carrier, value)
+    }
+
+    pub fn materialize_canonical_const_expression(
+        &mut self,
+        carrier: TypeReferenceHandle,
+        value: &DecodedCanonicalConstValue,
+    ) -> Option<crate::source_state::expression::ExpressionHandle> {
+        materialize_expression(self, carrier, value)
     }
 }

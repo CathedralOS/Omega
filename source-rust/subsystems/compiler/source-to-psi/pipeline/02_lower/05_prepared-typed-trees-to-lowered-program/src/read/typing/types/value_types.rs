@@ -712,11 +712,11 @@ impl Program<'_> {
                             Unserved::Type("constrained by more than four declared domains"),
                         )
                     })?;
+                    let _ = written;
                     qualification.domains = match spelling {
                         DomainSpelling::CompleteType => {
                             self.with_refinement(id, qualification.domains, instance)?
                         }
-                        DomainSpelling::CastCoordinate => written,
                     };
                 }
                 TypeConstraintNode::Domain(_) => {

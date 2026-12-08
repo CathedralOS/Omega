@@ -220,7 +220,6 @@ impl DomainUse {
 #[derive(Clone, Copy)]
 pub(super) enum DomainSpelling {
     CompleteType,
-    CastCoordinate,
 }
 
 #[cfg(test)]

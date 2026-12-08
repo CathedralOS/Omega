@@ -722,6 +722,46 @@ impl CallableApplication {
                         &arguments,
                         cast.semantic_domain_id,
                     )?;
+                    if let Some(mut plan) = program
+                        .expression_table
+                        .resolved_domain_cast(handle)
+                        .cloned()
+                    {
+                        plan.input_type = self.type_reference(program, plan.input_type)?;
+                        plan.result_type = self.type_reference(program, plan.result_type)?;
+                        for entry in &mut plan.added_domains {
+                            entry.arguments = self.type_arguments(program, entry.arguments)?;
+                            let entry_args = program
+                                .type_reference_table
+                                .type_reference_handles(entry.arguments)
+                                .to_vec();
+                            entry.semantic_id = self.domain_identity(
+                                program,
+                                entry.symbol,
+                                &entry_args,
+                                entry.semantic_id,
+                            )?;
+                        }
+                        for entry in &mut plan.removed_domains {
+                            entry.arguments = self.type_arguments(program, entry.arguments)?;
+                            let entry_args = program
+                                .type_reference_table
+                                .type_reference_handles(entry.arguments)
+                                .to_vec();
+                            entry.semantic_id = self.domain_identity(
+                                program,
+                                entry.symbol,
+                                &entry_args,
+                                entry.semantic_id,
+                            )?;
+                        }
+                        if let Some(slot) = program
+                            .expression_table
+                            .resolved_domain_cast_mut(handle)
+                        {
+                            *slot = plan;
+                        }
+                    }
                     Some(expression::ExpressionNode::Cast(cast))
                 }
                 expression::ExpressionNode::TypeExpression(reference) => {

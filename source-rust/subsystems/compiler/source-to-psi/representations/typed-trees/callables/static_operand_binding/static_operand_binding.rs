@@ -291,8 +291,7 @@ impl Operand {
                                 symbol: argument.symbol,
                                 name,
                             })
-                    } else if let Ok(node) = aggregate.expression(program) {
-                        let expression = program.expression_table.insert(node);
+                    } else if let Ok(expression) = aggregate.insert_expression(program) {
                         program
                             .type_reference_table
                             .insert(TypeReferenceNode::ConstExpression(expression))
@@ -372,8 +371,7 @@ impl Operand {
                         }
                     };
                     let reference = if let Some(value) = &bare_scalar {
-                        let node = value.expression(program)?;
-                        let expression = program.expression_table.insert(node);
+                        let expression = value.insert_expression(program)?;
                         program
                             .type_reference_table
                             .insert(TypeReferenceNode::ConstExpression(expression))
@@ -875,6 +873,73 @@ impl Value {
             Self::Aggregate { value, .. } => value.atom(),
             Self::SourceExpression { identity, .. } => identity.clone(),
         }
+    }
+
+    pub fn insert_expression(
+        &self,
+        program: &mut TypedTrees,
+    ) -> Served<crate::source_state::expression::ExpressionHandle> {
+        Ok(match self {
+            Self::Integer(literal) => program
+                .expression_table
+                .insert(ExpressionNode::Integer(literal.clone())),
+            Self::Boolean(value) => program
+                .expression_table
+                .insert(ExpressionNode::Boolean(*value)),
+            Self::QualifiedScalar { carrier, scalar } => {
+                let decoded = match scalar.as_ref() {
+                    Self::Integer(literal) => {
+                        let landing = literal
+                            .landing()
+                            .ok_or(Stop::Defect("qualified scalar integer has no landing"))?;
+                        let value = literal
+                            .value_bignum()
+                            .ok_or(Stop::Defect("qualified scalar integer has no value"))?;
+                        application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                            integer_type: landing.landed_type,
+                            value,
+                        }
+                    }
+                    Self::Boolean(value) => {
+                        application_identity::const_value::DecodedCanonicalConstValue::Boolean(
+                            *value,
+                        )
+                    }
+                    _ => return Err(Stop::Defect("qualified scalar is neither integer nor bool")),
+                };
+                program
+                    .materialize_canonical_const_expression(*carrier, &decoded)
+                    .ok_or(unserved(
+                        "a domain-qualified static scalar could not be materialized in its \
+                         declared carrier",
+                    ))?
+            }
+            Self::Aggregate { carrier, value } => {
+                let decoded = value
+                    .decode_encoding()
+                    .ok_or(Stop::Defect("checked static value has no encoding"))?;
+                program
+                    .materialize_canonical_const_expression(*carrier, &decoded)
+                    .ok_or(unserved(
+                        "a static value could not be materialized in its declared carrier",
+                    ))?
+            }
+            Self::SourceExpression {
+                expression,
+                lexical_owner,
+                ..
+            } => {
+                let copy = program.expression_table.copy_graph(None, *expression);
+                for &(_, copied) in &copy.correspondence {
+                    if program.expression_table.call_node(copied).is_some() {
+                        program
+                            .retain_call_static_argument_context(copied, *lexical_owner)
+                            .map_err(unserved)?;
+                    }
+                }
+                copy.root
+            }
+        })
     }
 
     pub fn expression(&self, program: &mut TypedTrees) -> Served<ExpressionNode> {

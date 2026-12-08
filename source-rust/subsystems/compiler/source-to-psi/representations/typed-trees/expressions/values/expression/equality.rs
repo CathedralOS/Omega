@@ -130,6 +130,7 @@ impl ExpressionTable {
             construction_required_types,
             authored_selection_occurrence_ids,
             executable_domain_test_rows,
+            resolved_domain_casts,
             expression_handles,
             name_path_members,
             name_path_member_symbols,
