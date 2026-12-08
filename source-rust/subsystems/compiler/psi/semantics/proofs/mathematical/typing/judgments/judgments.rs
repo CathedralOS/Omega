@@ -233,8 +233,15 @@ impl InferredTypes {
         }
     }
 
+    #[inline]
     fn scope(&mut self, context: &Context) -> InferenceScope {
         let bindings = &context.bindings[self.initial_bindings..];
+        if bindings.is_empty() {
+            if !self.active_bindings.is_empty() {
+                self.active_bindings.clear();
+            }
+            return InferenceScope(0);
+        }
         let mut common = 0;
         while common < self.active_bindings.len()
             && common < bindings.len()
@@ -555,7 +562,6 @@ enum Pending<'a> {
 }
 
 enum Operation<'a> {
-    ReusedInference(TermHandle),
     CheckConversion(comparison::Query<'a>),
     Convert(comparison::Query<'a>),
     Infer(TermHandle),

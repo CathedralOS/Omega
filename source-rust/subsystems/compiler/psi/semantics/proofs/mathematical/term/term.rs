@@ -1,9 +1,10 @@
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use arena::Arena;
 
-use crate::substitution::FastHashMap;
+use crate::substitution::FastHasher;
 
 #[derive(record_storage::Record)]
 pub enum Level {
@@ -155,19 +156,48 @@ impl Subterms {
     }
 
     #[inline]
-    fn from_slice(items: &[(TermHandle, u8)]) -> Self {
-        let mut handles = [TermHandle::invalid(); MAX_SUBTERMS];
-        let mut binders = [0u8; MAX_SUBTERMS];
-        let mut index = 0;
-        while index < items.len() {
-            handles[index] = items[index].0;
-            binders[index] = items[index].1;
-            index += 1;
-        }
+    const fn one(a: (TermHandle, u8)) -> Self {
         Self {
-            handles,
-            binders,
-            count: items.len() as u8,
+            handles: [
+                a.0,
+                TermHandle::invalid(),
+                TermHandle::invalid(),
+                TermHandle::invalid(),
+            ],
+            binders: [a.1, 0, 0, 0],
+            count: 1,
+        }
+    }
+
+    #[inline]
+    const fn two(a: (TermHandle, u8), b: (TermHandle, u8)) -> Self {
+        Self {
+            handles: [a.0, b.0, TermHandle::invalid(), TermHandle::invalid()],
+            binders: [a.1, b.1, 0, 0],
+            count: 2,
+        }
+    }
+
+    #[inline]
+    const fn three(a: (TermHandle, u8), b: (TermHandle, u8), c: (TermHandle, u8)) -> Self {
+        Self {
+            handles: [a.0, b.0, c.0, TermHandle::invalid()],
+            binders: [a.1, b.1, c.1, 0],
+            count: 3,
+        }
+    }
+
+    #[inline]
+    const fn four(
+        a: (TermHandle, u8),
+        b: (TermHandle, u8),
+        c: (TermHandle, u8),
+        d: (TermHandle, u8),
+    ) -> Self {
+        Self {
+            handles: [a.0, b.0, c.0, d.0],
+            binders: [a.1, b.1, c.1, d.1],
+            count: 4,
         }
     }
 
@@ -214,13 +244,28 @@ impl Term {
     }
 }
 
+macro_rules! subterms_tuple {
+    ($a:expr) => {
+        Subterms::one($a)
+    };
+    ($a:expr, $b:expr) => {
+        Subterms::two($a, $b)
+    };
+    ($a:expr, $b:expr, $c:expr) => {
+        Subterms::three($a, $b, $c)
+    };
+    ($a:expr, $b:expr, $c:expr, $d:expr) => {
+        Subterms::four($a, $b, $c, $d)
+    };
+}
+
 macro_rules! term_layout {
 ($($variant:ident { $($field:ident : $binders:expr),* $(,)? })+) => {
     impl Term {
         #[inline]
         pub(crate) fn subterms(&self) -> Subterms {
             match self {
-                $(Term::$variant { $($field),* } => Subterms::from_slice(&[$((*$field, $binders)),*]),)+
+                $(Term::$variant { $($field),* } => subterms_tuple!($((*$field, $binders)),*),)+
                 Term::Dummy
                 | Term::Variable(_)
                 | Term::Sort(_)
@@ -317,17 +362,392 @@ impl BindingSummary {
     };
 }
 
+#[inline]
+fn mix64(acc: u64, value: u64) -> u64 {
+    (acc.rotate_left(5) ^ value).wrapping_mul(0x517cc1b727220a95)
+}
+
+#[inline]
+fn finalize_hash(mut h: u64) -> u64 {
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51afd7ed558ccd);
+    h ^= h >> 33;
+    h
+}
+
+#[inline]
+fn handle_bits(handle: TermHandle) -> u64 {
+    u64::from(handle.arena_index()) | (u64::from(handle.generation()) << 32)
+}
+
+impl Term {
+    #[inline]
+    pub(crate) fn fast_hash(&self) -> u64 {
+        let raw = match self {
+            Term::Apply { function, argument } => {
+                mix64(mix64(5, handle_bits(*function)), handle_bits(*argument))
+            }
+            Term::Pi { domain, codomain } => {
+                mix64(mix64(3, handle_bits(*domain)), handle_bits(*codomain))
+            }
+            Term::Lambda { domain, body } => {
+                mix64(mix64(4, handle_bits(*domain)), handle_bits(*body))
+            }
+            Term::Sigma { domain, codomain } => {
+                mix64(mix64(6, handle_bits(*domain)), handle_bits(*codomain))
+            }
+            Term::Pair { first, second } => {
+                mix64(mix64(7, handle_bits(*first)), handle_bits(*second))
+            }
+            Term::Fst { pair } => mix64(8, handle_bits(*pair)),
+            Term::Snd { pair } => mix64(9, handle_bits(*pair)),
+            Term::Id { ty, left, right } => mix64(
+                mix64(mix64(14, handle_bits(*ty)), handle_bits(*left)),
+                handle_bits(*right),
+            ),
+            Term::Refl { ty, value } => mix64(mix64(15, handle_bits(*ty)), handle_bits(*value)),
+            Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            } => mix64(
+                mix64(
+                    mix64(mix64(16, handle_bits(*motive)), handle_bits(*base)),
+                    handle_bits(*endpoint),
+                ),
+                handle_bits(*proof),
+            ),
+            Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            } => mix64(
+                mix64(
+                    mix64(mix64(13, handle_bits(*motive)), handle_bits(*zero_branch)),
+                    handle_bits(*one_branch),
+                ),
+                handle_bits(*scrutinee),
+            ),
+            Term::EmptyElim { ty, scrutinee } => {
+                mix64(mix64(18, handle_bits(*ty)), handle_bits(*scrutinee))
+            }
+            Term::Squash { ty } => mix64(19, handle_bits(*ty)),
+            Term::SquashIntro { ty, value } => {
+                mix64(mix64(20, handle_bits(*ty)), handle_bits(*value))
+            }
+            Term::SquashElim {
+                proposition,
+                function,
+                scrutinee,
+            } => mix64(
+                mix64(mix64(21, handle_bits(*proposition)), handle_bits(*function)),
+                handle_bits(*scrutinee),
+            ),
+            Term::Box { ty } => mix64(22, handle_bits(*ty)),
+            Term::BoxIntro { ty, value } => mix64(mix64(23, handle_bits(*ty)), handle_bits(*value)),
+            Term::BoxElim {
+                motive,
+                body,
+                scrutinee,
+            } => mix64(
+                mix64(mix64(24, handle_bits(*motive)), handle_bits(*body)),
+                handle_bits(*scrutinee),
+            ),
+            Term::Variable(index) => mix64(1, u64::from(*index)),
+            _ => self.fast_hash_slow(),
+        };
+        finalize_hash(raw)
+    }
+
+    #[inline(never)]
+    fn fast_hash_slow(&self) -> u64 {
+        let mut hasher = FastHasher::default();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[inline]
+    pub(crate) fn fast_eq(&self, other: &Term) -> bool {
+        match (self, other) {
+            (
+                Term::Apply {
+                    function: f1,
+                    argument: a1,
+                },
+                Term::Apply {
+                    function: f2,
+                    argument: a2,
+                },
+            ) => f1 == f2 && a1 == a2,
+            (
+                Term::Pi {
+                    domain: d1,
+                    codomain: c1,
+                },
+                Term::Pi {
+                    domain: d2,
+                    codomain: c2,
+                },
+            ) => d1 == d2 && c1 == c2,
+            (
+                Term::Lambda {
+                    domain: d1,
+                    body: b1,
+                },
+                Term::Lambda {
+                    domain: d2,
+                    body: b2,
+                },
+            ) => d1 == d2 && b1 == b2,
+            (
+                Term::Sigma {
+                    domain: d1,
+                    codomain: c1,
+                },
+                Term::Sigma {
+                    domain: d2,
+                    codomain: c2,
+                },
+            ) => d1 == d2 && c1 == c2,
+            (
+                Term::Pair {
+                    first: f1,
+                    second: s1,
+                },
+                Term::Pair {
+                    first: f2,
+                    second: s2,
+                },
+            ) => f1 == f2 && s1 == s2,
+            (
+                Term::Id {
+                    ty: t1,
+                    left: l1,
+                    right: r1,
+                },
+                Term::Id {
+                    ty: t2,
+                    left: l2,
+                    right: r2,
+                },
+            ) => t1 == t2 && l1 == l2 && r1 == r2,
+            (Term::Refl { ty: t1, value: v1 }, Term::Refl { ty: t2, value: v2 }) => {
+                t1 == t2 && v1 == v2
+            }
+            _ => self == other,
+        }
+    }
+
+    /// True when every child `TermHandle` has `arena_index() <= limit`.
+    /// When `false`, this term cannot exist inside a frozen prefix of length `limit`.
+    #[inline]
+    fn all_children_within(&self, limit: u32) -> bool {
+        match self {
+            Term::Apply { function, argument } => {
+                function.arena_index() <= limit && argument.arena_index() <= limit
+            }
+            Term::Pi { domain, codomain } | Term::Sigma { domain, codomain } => {
+                domain.arena_index() <= limit && codomain.arena_index() <= limit
+            }
+            Term::Lambda { domain, body } => {
+                domain.arena_index() <= limit && body.arena_index() <= limit
+            }
+            Term::Pair { first, second } => {
+                first.arena_index() <= limit && second.arena_index() <= limit
+            }
+            Term::Fst { pair } | Term::Snd { pair } => pair.arena_index() <= limit,
+            Term::Squash { ty } | Term::Box { ty } => ty.arena_index() <= limit,
+            Term::Refl { ty, value }
+            | Term::SquashIntro { ty, value }
+            | Term::BoxIntro { ty, value } => {
+                ty.arena_index() <= limit && value.arena_index() <= limit
+            }
+            Term::EmptyElim { ty, scrutinee } => {
+                ty.arena_index() <= limit && scrutinee.arena_index() <= limit
+            }
+            Term::Id { ty, left, right } => {
+                ty.arena_index() <= limit
+                    && left.arena_index() <= limit
+                    && right.arena_index() <= limit
+            }
+            Term::SquashElim {
+                proposition,
+                function,
+                scrutinee,
+            } => {
+                proposition.arena_index() <= limit
+                    && function.arena_index() <= limit
+                    && scrutinee.arena_index() <= limit
+            }
+            Term::BoxElim {
+                motive,
+                body,
+                scrutinee,
+            } => {
+                motive.arena_index() <= limit
+                    && body.arena_index() <= limit
+                    && scrutinee.arena_index() <= limit
+            }
+            Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            } => {
+                motive.arena_index() <= limit
+                    && zero_branch.arena_index() <= limit
+                    && one_branch.arena_index() <= limit
+                    && scrutinee.arena_index() <= limit
+            }
+            Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            } => {
+                motive.arena_index() <= limit
+                    && base.arena_index() <= limit
+                    && endpoint.arena_index() <= limit
+                    && proof.arena_index() <= limit
+            }
+            Term::Dummy
+            | Term::Variable(_)
+            | Term::Sort(_)
+            | Term::Two
+            | Term::TwoZero
+            | Term::TwoOne
+            | Term::Empty
+            | Term::Constant { .. } => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct InternSlot {
+    /// Non-zero 32-bit hash fingerprint, or 0 when empty.
+    tag: u32,
+    /// 1-based `arena_index` of an append-only interned `TermHandle` (generation 1).
+    index: u32,
+}
+
+impl InternSlot {
+    const EMPTY: Self = Self { tag: 0, index: 0 };
+}
+
+#[inline]
+const fn intern_tag(hash: u64) -> u32 {
+    ((hash >> 32) as u32) | 1
+}
+
+/// Compact open-addressed hash-consing table storing only `(tag, arena_index)`
+/// (8 bytes per slot) instead of duplicating 40-byte `Term` keys.
+#[derive(Clone, Default)]
+struct TermInternTable {
+    slots: Vec<InternSlot>,
+    len: usize,
+}
+
+impl TermInternTable {
+    fn with_capacity(expected_entries: usize) -> Self {
+        if expected_entries == 0 {
+            return Self::default();
+        }
+        let min_slots = expected_entries.saturating_mul(10).div_ceil(7).max(64);
+        let cap = min_slots.next_power_of_two();
+        Self {
+            slots: vec![InternSlot::EMPTY; cap],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn find(&self, hash: u64, mut matches: impl FnMut(u32) -> bool) -> Option<TermHandle> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let tag = intern_tag(hash);
+        let mut pos = (hash as usize) & mask;
+        loop {
+            let slot = self.slots[pos];
+            if slot.tag == 0 {
+                return None;
+            }
+            if slot.tag == tag && matches(slot.index) {
+                return Some(TermHandle::from_parts(slot.index, 1));
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert_unique(&mut self, hash: u64, index: u32, hash_of_index: impl FnMut(u32) -> u64) {
+        if self.slots.is_empty() || (self.len + 1) * 10 > self.slots.len() * 7 {
+            self.grow(hash_of_index);
+        }
+        let mask = self.slots.len() - 1;
+        let tag = intern_tag(hash);
+        let mut pos = (hash as usize) & mask;
+        loop {
+            if self.slots[pos].tag == 0 {
+                self.slots[pos] = InternSlot { tag, index };
+                self.len += 1;
+                return;
+            }
+            pos = (pos + 1) & mask;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self, mut hash_of_index: impl FnMut(u32) -> u64) {
+        let new_cap = if self.slots.is_empty() {
+            64
+        } else {
+            self.slots.len() * 2
+        };
+        let mask = new_cap - 1;
+        let mut next = vec![InternSlot::EMPTY; new_cap];
+        for slot in &self.slots {
+            if slot.tag == 0 {
+                continue;
+            }
+            let hash = hash_of_index(slot.index);
+            let mut pos = (hash as usize) & mask;
+            while next[pos].tag != 0 {
+                pos = (pos + 1) & mask;
+            }
+            next[pos] = *slot;
+        }
+        self.slots = next;
+    }
+
+    fn iter_indices(&self) -> impl Iterator<Item = u32> + '_ {
+        self.slots
+            .iter()
+            .filter(|slot| slot.tag != 0)
+            .map(|slot| slot.index)
+    }
+}
+
 /// Immutable snapshot of a sealed, valid, hash-consed [`TermArena`] prefix.
 ///
 /// Instantiating a [`TermArena`] from an `Arc<FrozenTermPrefix>` shares the
 /// prefix's term storage, binding summaries, and hash-consing table in O(1)
-/// instead of cloning thousands of terms and a `FastHashMap` per certificate.
+/// instead of cloning thousands of terms and a hash map per certificate.
 #[derive(Clone)]
 pub(crate) struct FrozenTermPrefix {
     prefix_id: u64,
     terms: Vec<Term>,
     binding_requirements: Vec<BindingSummary>,
-    intern: FastHashMap<Term, TermHandle>,
+    intern: TermInternTable,
     cached_two: Option<TermHandle>,
     cached_two_zero: Option<TermHandle>,
     cached_two_one: Option<TermHandle>,
@@ -346,16 +766,17 @@ impl FrozenTermPrefix {
 
 #[derive(Clone)]
 pub struct TermArena {
-    /// Optional immutable sealed prefix occupying 1-based handles `1..=base.terms.len()`
-    /// (generation 1). Local slots in `terms` start at `base.terms.len() + 1`.
+    /// Optional immutable sealed prefix occupying 1-based handles `1..=base_len`
+    /// (generation 1). Local slots in `terms` start at `base_len + 1`.
     base: Option<Arc<FrozenTermPrefix>>,
+    base_len: u32,
     terms: Arena<Term>,
     /// Constructor-derived syntax only: `(generation, required_bindings, has_level_params)`.
     /// Indexed by 1-based local slot `(handle.arena_index() - base_len) as usize`.
     /// Missing summaries after decoding, or from unresolved children, retain ordinary remapping traversal.
     binding_requirements: Vec<BindingSummary>,
     /// Hash-consing table for valid, non-dummy terms inserted into the local delta.
-    intern: FastHashMap<Term, TermHandle>,
+    intern: TermInternTable,
     /// True while every slot in `terms` came from inserting a non-dummy term whose
     /// children already resolved to valid earlier handles in this arena. When true,
     /// the arena is acyclic, dummy-free, and canonically hash-consed.
@@ -434,9 +855,10 @@ impl record_storage::Record for TermArena {
             let terms = Arena::<Term>::read(input)?;
             Ok(Self {
                 base: None,
+                base_len: 0,
                 terms,
                 binding_requirements: Vec::new(),
-                intern: FastHashMap::default(),
+                intern: TermInternTable::default(),
                 all_valid_and_interned: false,
                 prefix_id: 0,
                 cached_two: None,
@@ -456,9 +878,10 @@ impl TermArena {
     pub fn new() -> Self {
         Self {
             base: None,
+            base_len: 0,
             terms: Arena::new(),
             binding_requirements: Vec::new(),
-            intern: FastHashMap::default(),
+            intern: TermInternTable::default(),
             all_valid_and_interned: true,
             prefix_id: 0,
             cached_two: None,
@@ -474,7 +897,7 @@ impl TermArena {
 
     #[inline]
     fn base_len(&self) -> usize {
-        self.base.as_ref().map_or(0, |base| base.terms.len())
+        self.base_len as usize
     }
 
     #[inline]
@@ -487,7 +910,8 @@ impl TermArena {
     #[inline]
     fn push_term(&mut self, term: Term) -> TermHandle {
         let local = self.terms.insert(term);
-        let base_len = self.base_len() as u32;
+        debug_assert!(!self.all_valid_and_interned || local.generation() == 1);
+        let base_len = self.base_len;
         if base_len == 0 {
             local
         } else {
@@ -519,18 +943,14 @@ impl TermArena {
         let total_len = base_len + self.terms.len();
         let mut terms = Vec::with_capacity(total_len);
         let mut binding_requirements = vec![BindingSummary::NONE; total_len + 1];
-        let mut intern = FastHashMap::with_capacity_and_hasher(
+        let mut intern = TermInternTable::with_capacity(
             self.base.as_ref().map_or(0, |base| base.intern.len()) + self.intern.len(),
-            Default::default(),
         );
         let mut zero_level_constants = if let Some(base) = &self.base {
             terms.extend_from_slice(&base.terms);
             let copy_len = base.binding_requirements.len().min(base_len + 1);
             binding_requirements[..copy_len]
                 .copy_from_slice(&base.binding_requirements[..copy_len]);
-            for (term, &handle) in &base.intern {
-                intern.insert(term.clone(), handle);
-            }
             let mut zlc = Vec::with_capacity(
                 base.zero_level_constants.len() + self.zero_level_constants.len(),
             );
@@ -547,7 +967,14 @@ impl TermArena {
                 binding_requirements[global_slot] = summary;
             }
         }
-        for (term, &handle) in &self.intern {
+        if let Some(base) = &self.base {
+            for idx in base.intern.iter_indices() {
+                let hash = terms[(idx - 1) as usize].fast_hash();
+                intern.insert_unique(hash, idx, |i| terms[(i - 1) as usize].fast_hash());
+            }
+        }
+        for idx in self.intern.iter_indices() {
+            let term = &terms[(idx - 1) as usize];
             // Promote any zero-level constants that fell through to `self.intern`
             // because their slot was `None` in the base prefix's table.
             if let Term::Constant {
@@ -561,9 +988,10 @@ impl TermArena {
                 if slot >= zero_level_constants.len() {
                     zero_level_constants.resize(slot + 1, None);
                 }
-                zero_level_constants[slot] = Some(handle);
+                zero_level_constants[slot] = Some(TermHandle::from_parts(idx, 1));
             } else {
-                intern.insert(term.clone(), handle);
+                let hash = term.fast_hash();
+                intern.insert_unique(hash, idx, |i| terms[(i - 1) as usize].fast_hash());
             }
         }
         let prefix_id = NEXT_PREFIX_ID.fetch_add(1, Ordering::Relaxed);
@@ -587,6 +1015,7 @@ impl TermArena {
     /// terms, binding summaries, or hash-consing table.
     pub(crate) fn from_frozen_prefix(prefix: Arc<FrozenTermPrefix>) -> Self {
         let prefix_id = prefix.prefix_id;
+        let base_len = prefix.terms.len() as u32;
         let cached_two = prefix.cached_two;
         let cached_two_zero = prefix.cached_two_zero;
         let cached_two_one = prefix.cached_two_one;
@@ -596,9 +1025,10 @@ impl TermArena {
         let cached_vars = prefix.cached_vars;
         Self {
             base: Some(prefix),
+            base_len,
             terms: Arena::with_capacity(64),
             binding_requirements: Vec::with_capacity(65),
-            intern: FastHashMap::default(),
+            intern: TermInternTable::default(),
             all_valid_and_interned: true,
             prefix_id,
             cached_two,
@@ -631,6 +1061,7 @@ impl TermArena {
     }
 
     pub fn insert(&mut self, term: Term) -> TermHandle {
+        let mut precomputed_hash: Option<u64> = None;
         if self.all_valid_and_interned {
             match &term {
                 Term::Two => {
@@ -709,9 +1140,15 @@ impl TermArena {
                         {
                             return handle;
                         }
-                        if let Some(&existing) = self.intern.get(&term) {
+                        let hash = term.fast_hash();
+                        let base_len = self.base_len;
+                        let local_terms = self.terms.storage_slice();
+                        if let Some(existing) = self.intern.find(hash, |idx| {
+                            local_terms[(idx - base_len - 1) as usize].fast_eq(&term)
+                        }) {
                             return existing;
                         }
+                        precomputed_hash = Some(hash);
                     } else {
                         let local_slot = slot - base_zlc_len;
                         if let Some(&Some(handle)) = self.zero_level_constants.get(local_slot) {
@@ -734,14 +1171,23 @@ impl TermArena {
                     return handle;
                 }
                 _ => {
+                    let hash = term.fast_hash();
+                    let base_len = self.base_len;
                     if let Some(base) = &self.base
-                        && let Some(&existing) = base.intern.get(&term)
+                        && term.all_children_within(base_len)
+                        && let Some(existing) = base
+                            .intern
+                            .find(hash, |idx| base.terms[(idx - 1) as usize].fast_eq(&term))
                     {
                         return existing;
                     }
-                    if let Some(&existing) = self.intern.get(&term) {
+                    let local_terms = self.terms.storage_slice();
+                    if let Some(existing) = self.intern.find(hash, |idx| {
+                        local_terms[(idx - base_len - 1) as usize].fast_eq(&term)
+                    }) {
                         return existing;
                     }
+                    precomputed_hash = Some(hash);
                 }
             }
         } else if matches!(term, Term::Dummy) {
@@ -750,52 +1196,24 @@ impl TermArena {
             return handle;
         }
 
-        let slots = term.subterms();
-        let mut all_children_valid = true;
-        let mut required = match &term {
-            Term::Variable(index) => index.checked_add(1),
-            _ => Some(0),
-        };
-        let mut has_level_params = match &term {
-            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => {
-                Some(level.parameter_arity() > 0)
-            }
-            Term::Constant { levels, .. } => {
-                Some(levels.iter().any(|level| level.parameter_arity() > 0))
-            }
-            _ => Some(false),
-        };
-        for (child, binders) in slots.iter() {
-            if self.try_node(child).is_none() {
-                all_children_valid = false;
-                required = None;
-                has_level_params = None;
-                break;
-            }
-            if let Some((child_required, child_has_levels)) = self.raw_binding_summary(child) {
-                if let Some(acc) = required {
-                    required = Some(acc.max(child_required.saturating_sub(binders)));
-                }
-                if let Some(acc) = has_level_params {
-                    has_level_params = Some(acc || child_has_levels);
-                }
-            } else {
-                required = None;
-                has_level_params = None;
-            }
-        }
+        let (all_children_valid, required, has_level_params) =
+            self.inspect_children_for_insert(&term);
         if !all_children_valid {
             self.all_valid_and_interned = false;
             self.prefix_id = 0;
         }
-        let handle = if self.all_valid_and_interned {
-            let key = term.clone();
-            let handle = self.push_term(term);
-            self.intern.insert(key, handle);
-            handle
-        } else {
-            self.push_term(term)
-        };
+        let handle = self.push_term(term);
+        if self.all_valid_and_interned {
+            let base_len = self.base_len;
+            let local_terms = self.terms.storage_slice();
+            let hash = precomputed_hash.unwrap_or_else(|| {
+                local_terms[(handle.arena_index() - base_len - 1) as usize].fast_hash()
+            });
+            self.intern
+                .insert_unique(hash, handle.arena_index(), |idx| {
+                    local_terms[(idx - base_len - 1) as usize].fast_hash()
+                });
+        }
         let summary = match (required, has_level_params) {
             (Some(required), Some(has_level_params)) => {
                 Some((handle.generation(), required, has_level_params))
@@ -807,9 +1225,130 @@ impl TermArena {
     }
 
     #[inline]
+    fn child_summary_for_insert(&self, child: TermHandle) -> Result<Option<(u32, bool)>, ()> {
+        let idx = child.arena_index();
+        if idx == 0 {
+            return Err(());
+        }
+        let base_len = self.base_len;
+        if idx <= base_len {
+            if child.generation() != 1 {
+                return Err(());
+            }
+            let base = self.base.as_ref().ok_or(())?;
+            let entry = base.binding_requirements[idx as usize];
+            return Ok((entry.valid && entry.generation == 1)
+                .then_some((entry.required_bindings, entry.has_level_params)));
+        }
+        let local_idx = (idx - base_len) as usize;
+        if self.all_valid_and_interned {
+            if child.generation() != 1 || local_idx > self.terms.storage_slice().len() {
+                return Err(());
+            }
+            let entry = self
+                .binding_requirements
+                .get(local_idx)
+                .copied()
+                .unwrap_or(BindingSummary::NONE);
+            return Ok((entry.valid && entry.generation == 1)
+                .then_some((entry.required_bindings, entry.has_level_params)));
+        }
+        if self
+            .terms
+            .try_get(TermHandle::from_parts(idx - base_len, child.generation()))
+            .is_none()
+        {
+            return Err(());
+        }
+        Ok(self.raw_binding_summary(child))
+    }
+
+    #[inline]
+    fn inspect_children_for_insert(&self, term: &Term) -> (bool, Option<u32>, Option<bool>) {
+        macro_rules! check_children {
+            ($(($child:expr, $binders:expr)),+ $(,)?) => {{
+                let mut required = Some(0u32);
+                let mut has_level_params = Some(false);
+                $(
+                    match self.child_summary_for_insert($child) {
+                        Err(()) => return (false, None, None),
+                        Ok(Some((child_required, child_has_levels))) => {
+                            if let Some(acc) = required {
+                                required = Some(acc.max(child_required.saturating_sub($binders)));
+                            }
+                            if let Some(acc) = has_level_params {
+                                has_level_params = Some(acc || child_has_levels);
+                            }
+                        }
+                        Ok(None) => {
+                            required = None;
+                            has_level_params = None;
+                        }
+                    }
+                )+
+                (true, required, has_level_params)
+            }};
+        }
+        match term {
+            Term::Apply { function, argument } => check_children!((*function, 0), (*argument, 0)),
+            Term::Pi { domain, codomain } | Term::Sigma { domain, codomain } => {
+                check_children!((*domain, 0), (*codomain, 1))
+            }
+            Term::Lambda { domain, body } => check_children!((*domain, 0), (*body, 1)),
+            Term::Pair { first, second } => check_children!((*first, 0), (*second, 0)),
+            Term::Fst { pair } | Term::Snd { pair } => check_children!((*pair, 0)),
+            Term::Squash { ty } | Term::Box { ty } => check_children!((*ty, 0)),
+            Term::Refl { ty, value }
+            | Term::SquashIntro { ty, value }
+            | Term::BoxIntro { ty, value } => check_children!((*ty, 0), (*value, 0)),
+            Term::EmptyElim { ty, scrutinee } => check_children!((*ty, 0), (*scrutinee, 0)),
+            Term::Id { ty, left, right } => check_children!((*ty, 0), (*left, 0), (*right, 0)),
+            Term::SquashElim {
+                proposition,
+                function,
+                scrutinee,
+            } => check_children!((*proposition, 0), (*function, 0), (*scrutinee, 0)),
+            Term::BoxElim {
+                motive,
+                body,
+                scrutinee,
+            } => check_children!((*motive, 0), (*body, 0), (*scrutinee, 0)),
+            Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            } => check_children!(
+                (*motive, 0),
+                (*zero_branch, 0),
+                (*one_branch, 0),
+                (*scrutinee, 0)
+            ),
+            Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            } => check_children!((*motive, 0), (*base, 0), (*endpoint, 0), (*proof, 0)),
+            Term::Variable(index) => (true, index.checked_add(1), Some(false)),
+            Term::Sort(Sort::Type(level) | Sort::Strict(level)) => {
+                (true, Some(0), Some(level.parameter_arity() > 0))
+            }
+            Term::Constant { levels, .. } => (
+                true,
+                Some(0),
+                Some(levels.iter().any(|level| level.parameter_arity() > 0)),
+            ),
+            Term::Dummy | Term::Two | Term::TwoZero | Term::TwoOne | Term::Empty => {
+                (true, Some(0), Some(false))
+            }
+        }
+    }
+
+    #[inline]
     fn raw_binding_summary(&self, term: TermHandle) -> Option<(u32, bool)> {
         let idx = term.arena_index() as usize;
-        let base_len = self.base_len();
+        let base_len = self.base_len as usize;
         let entry = if idx <= base_len {
             *self.base.as_ref()?.binding_requirements.get(idx)?
         } else {
@@ -821,9 +1360,12 @@ impl TermArena {
 
     #[inline]
     fn binding_summary(&self, term: TermHandle) -> Option<(u32, bool)> {
-        // Authenticate the complete handle before consulting its arena slot.
-        self.try_node(term)?;
-        self.raw_binding_summary(term)
+        // `TermArena` never frees slots, and `binding_requirements[0]` is `NONE`,
+        // so `entry.valid && entry.generation == term.generation()` already
+        // authenticates the complete handle without touching `terms`.
+        let summary = self.raw_binding_summary(term)?;
+        debug_assert!(self.try_node(term).is_some());
+        Some(summary)
     }
 
     #[inline]
@@ -938,45 +1480,73 @@ impl TermArena {
         self.node(handle).clone()
     }
 
+    #[cold]
+    #[inline(never)]
+    fn stale_prefix_handle(handle: TermHandle) -> ! {
+        panic!(
+            "stale TermHandle in frozen prefix: index={}, generation={}",
+            handle.arena_index(),
+            handle.generation()
+        );
+    }
+
     #[inline]
     pub(crate) fn node(&self, handle: TermHandle) -> &Term {
-        if let Some(base) = &self.base {
-            let idx = handle.arena_index();
-            let base_len = base.terms.len() as u32;
-            if idx >= 1 && idx <= base_len {
-                if handle.generation() == 1 {
-                    return &base.terms[(idx - 1) as usize];
-                }
-                panic!(
-                    "stale TermHandle in frozen prefix: index={idx}, generation={}",
-                    handle.generation()
-                );
+        let idx = handle.arena_index();
+        let base_len = self.base_len;
+        if idx >= 1 && idx <= base_len {
+            if handle.generation() == 1
+                && let Some(base) = &self.base
+            {
+                return &base.terms[(idx - 1) as usize];
             }
-            if idx > base_len {
-                return self
-                    .terms
-                    .get(TermHandle::from_parts(idx - base_len, handle.generation()));
+            Self::stale_prefix_handle(handle);
+        }
+        if self.all_valid_and_interned && idx > base_len && handle.generation() == 1 {
+            let local_idx = (idx - base_len - 1) as usize;
+            let slice = self.terms.storage_slice();
+            if let Some(term) = slice.get(local_idx) {
+                return term;
             }
         }
-        self.terms.get(handle)
+        if base_len > 0 && idx > base_len {
+            self.terms
+                .get(TermHandle::from_parts(idx - base_len, handle.generation()))
+        } else {
+            self.terms.get(handle)
+        }
     }
 
     #[inline]
     pub(crate) fn try_node(&self, handle: TermHandle) -> Option<&Term> {
-        if let Some(base) = &self.base {
-            let idx = handle.arena_index();
-            if idx == 0 {
-                return None;
-            }
-            let base_len = base.terms.len() as u32;
-            if idx <= base_len {
-                return (handle.generation() == 1).then(|| &base.terms[(idx - 1) as usize]);
-            }
-            return self
-                .terms
-                .try_get(TermHandle::from_parts(idx - base_len, handle.generation()));
+        let idx = handle.arena_index();
+        if idx == 0 {
+            return None;
         }
-        self.terms.try_get(handle)
+        let base_len = self.base_len;
+        if idx <= base_len {
+            if handle.generation() == 1
+                && let Some(base) = &self.base
+            {
+                return Some(&base.terms[(idx - 1) as usize]);
+            }
+            return None;
+        }
+        if self.all_valid_and_interned {
+            return (handle.generation() == 1)
+                .then(|| {
+                    self.terms
+                        .storage_slice()
+                        .get((idx - base_len - 1) as usize)
+                })
+                .flatten();
+        }
+        if base_len > 0 {
+            self.terms
+                .try_get(TermHandle::from_parts(idx - base_len, handle.generation()))
+        } else {
+            self.terms.try_get(handle)
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -1103,3 +1673,94 @@ impl Default for TermArena {
 
 #[cfg(test)]
 mod shifted_correspondence_tests;
+
+#[cfg(test)]
+mod intern_table_tests {
+    use super::*;
+
+    #[test]
+    fn compact_intern_table_deduplicates_across_growth_and_frozen_prefix() {
+        let mut arena = TermArena::new();
+        let base_var = arena.insert(Term::Variable(0));
+        let mut prefix_chain = base_var;
+        let mut prefix_handles = Vec::with_capacity(256);
+        for i in 0..256u32 {
+            let arg = arena.insert(Term::Constant {
+                declaration: i,
+                levels: Vec::new(),
+            });
+            prefix_chain = arena.insert(Term::Apply {
+                function: prefix_chain,
+                argument: arg,
+            });
+            prefix_handles.push((arg, prefix_chain));
+        }
+
+        // Re-inserting every prefix node deduplicates identically.
+        let mut check_chain = arena.insert(Term::Variable(0));
+        for &(arg, expected) in &prefix_handles {
+            check_chain = arena.insert(Term::Apply {
+                function: check_chain,
+                argument: arg,
+            });
+            assert_eq!(check_chain, expected);
+        }
+
+        // Seal into a FrozenTermPrefix and verify delta-over-prefix behavior:
+        // prefix hits return the exact prefix handle; local-child terms grow
+        // the delta table past multiple resizes and still deduplicate cleanly.
+        let sealed = arena.seal_frozen_prefix();
+        let mut delta = TermArena::from_frozen_prefix(Arc::clone(&sealed));
+        let mut recheck = delta.insert(Term::Variable(0));
+        for &(arg, expected) in &prefix_handles {
+            recheck = delta.insert(Term::Apply {
+                function: recheck,
+                argument: arg,
+            });
+            assert_eq!(recheck, expected);
+        }
+        assert_eq!(delta.terms.len(), 0);
+
+        let local_root = delta.insert(Term::Pi {
+            domain: prefix_chain,
+            codomain: base_var,
+        });
+        let mut local_chain = local_root;
+        let mut local_handles = Vec::with_capacity(256);
+        for i in 0..256u32 {
+            let arg = delta.insert(Term::Constant {
+                declaration: 512 + i,
+                levels: Vec::new(),
+            });
+            local_chain = delta.insert(Term::Apply {
+                function: local_chain,
+                argument: arg,
+            });
+            local_handles.push((arg, local_chain));
+        }
+        let mut recheck_local = delta.insert(Term::Pi {
+            domain: prefix_chain,
+            codomain: base_var,
+        });
+        assert_eq!(recheck_local, local_root);
+        for &(arg, expected) in &local_handles {
+            recheck_local = delta.insert(Term::Apply {
+                function: recheck_local,
+                argument: arg,
+            });
+            assert_eq!(recheck_local, expected);
+        }
+
+        // Invalid children still flip `all_valid_and_interned` off without panicking.
+        let invalid = delta.insert(Term::Fst {
+            pair: TermHandle::invalid(),
+        });
+        assert!(!delta.is_all_valid_and_interned());
+        assert_eq!(
+            delta.try_node(invalid),
+            Some(&Term::Fst {
+                pair: TermHandle::invalid()
+            })
+        );
+    }
+}
