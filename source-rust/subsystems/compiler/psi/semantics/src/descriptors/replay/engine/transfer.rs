@@ -247,12 +247,12 @@ impl<'a> Replay<'a> {
                         "projected captured reference crossing needs its actual prestate")
                         });
                     let origin = account.singular_coordinate()?.origin();
-                    let mut values = self.project(
+                    let values = self.project(
                         machine,
                         Some(OriginSet::singleton(origin)),
                         Some(projection),
                     )?;
-                    let Origin::Backing(origin) = values.pop_first()? else {
+                    let Origin::Backing(origin) = values.into_first()? else {
                         return None;
                     };
                     Some(Origin::CapturedStorage(match reason {

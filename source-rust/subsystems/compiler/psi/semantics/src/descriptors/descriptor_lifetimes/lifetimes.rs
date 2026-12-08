@@ -528,7 +528,7 @@ fn final_view_reborrow(
         return None;
     }
 
-    returns_with_previous_authority(steps, birth, source, result, cutoff)
+    returns_with_previous_authority(steps, predecessors, birth, source, result, cutoff)
 }
 
 /// Another reborrow can demand the same backing while holding a different
@@ -536,49 +536,108 @@ fn final_view_reborrow(
 /// path back to its formation. Initial arrivals have no preceding result.
 fn returns_with_previous_authority(
     steps: &BTreeMap<DescriptorPosition, DescriptorFlowStep>,
+    predecessors: Option<&FlowPredecessors<'_>>,
     birth: DescriptorPosition,
     source: &DescriptorLocation,
     result: &DescriptorLocation,
     cutoff: Option<&DeadTailCutoff>,
 ) -> Option<LocationsByPosition> {
-    let mut visited = BTreeSet::new();
-    let mut pending = vec![birth];
-    while let Some(position) = pending.pop() {
-        if !visited.insert(position) {
-            continue;
-        }
-        let step = steps.get(&position)?;
-        for edge in &step.successors {
-            pending.push(edge.target);
-        }
-    }
-    let positions: Vec<DescriptorPosition> = visited.into_iter().collect();
-    let step_refs: Vec<&DescriptorFlowStep> = positions.iter().map(|p| &steps[p]).collect();
-    let root_masks: Vec<StepRootMasks> = step_refs
-        .iter()
-        .map(|step| StepRootMasks::for_step(step))
-        .collect();
-    let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> = vec![Vec::new(); positions.len()];
-    let mut edge_targets = Vec::with_capacity(positions.len());
-    for (src_idx, step) in step_refs.iter().enumerate() {
-        let mut targets = Vec::with_capacity(step.successors.len());
-        for edge in &step.successors {
-            let target_idx = positions
-                .binary_search(&edge.target)
-                .map_or(u32::MAX, |idx| idx as u32);
-            if target_idx != u32::MAX {
-                pred_edges[target_idx as usize].push((src_idx as u32, edge));
+    let returns = if let Some(index) = predecessors {
+        let birth_global = index.position_index(birth)? as usize;
+        let total = index.positions.len();
+        let mut seen = vec![false; total];
+        let mut pending = vec![birth_global];
+        let mut reachable = Vec::new();
+        while let Some(pos_idx) = pending.pop() {
+            if seen[pos_idx] {
+                continue;
             }
-            targets.push(target_idx);
+            seen[pos_idx] = true;
+            reachable.push(pos_idx);
+            for &target_idx in &index.edge_targets[pos_idx] {
+                if target_idx == u32::MAX {
+                    return None;
+                }
+                let next = target_idx as usize;
+                if !seen[next] {
+                    pending.push(next);
+                }
+            }
         }
-        edge_targets.push(targets);
-    }
-    let returns = FlowPredecessors {
-        positions,
-        steps: step_refs,
-        root_masks,
-        edge_targets,
-        pred_edges,
+        reachable.sort_unstable();
+        let mut remap = vec![u32::MAX; total];
+        for (local_idx, &global_idx) in reachable.iter().enumerate() {
+            remap[global_idx] = local_idx as u32;
+        }
+        let mut positions = Vec::with_capacity(reachable.len());
+        let mut step_refs = Vec::with_capacity(reachable.len());
+        let mut root_masks = Vec::with_capacity(reachable.len());
+        let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> =
+            vec![Vec::new(); reachable.len()];
+        let mut edge_targets = Vec::with_capacity(reachable.len());
+        for (src_local, &global_idx) in reachable.iter().enumerate() {
+            positions.push(index.positions[global_idx]);
+            let step = index.steps[global_idx];
+            step_refs.push(step);
+            root_masks.push(index.root_masks[global_idx]);
+            let mut targets = Vec::with_capacity(step.successors.len());
+            for (edge, &target_global) in step.successors.iter().zip(&index.edge_targets[global_idx])
+            {
+                let target_local = remap[target_global as usize];
+                if target_local != u32::MAX {
+                    pred_edges[target_local as usize].push((src_local as u32, edge));
+                }
+                targets.push(target_local);
+            }
+            edge_targets.push(targets);
+        }
+        FlowPredecessors {
+            positions,
+            steps: step_refs,
+            root_masks,
+            edge_targets,
+            pred_edges,
+        }
+    } else {
+        let mut visited = BTreeSet::new();
+        let mut pending = vec![birth];
+        while let Some(position) = pending.pop() {
+            if !visited.insert(position) {
+                continue;
+            }
+            let step = steps.get(&position)?;
+            for edge in &step.successors {
+                pending.push(edge.target);
+            }
+        }
+        let positions: Vec<DescriptorPosition> = visited.into_iter().collect();
+        let step_refs: Vec<&DescriptorFlowStep> = positions.iter().map(|p| &steps[p]).collect();
+        let root_masks: Vec<StepRootMasks> = step_refs
+            .iter()
+            .map(|step| StepRootMasks::for_step(step))
+            .collect();
+        let mut pred_edges: Vec<Vec<(u32, &DescriptorFlowEdge)>> = vec![Vec::new(); positions.len()];
+        let mut edge_targets = Vec::with_capacity(positions.len());
+        for (src_idx, step) in step_refs.iter().enumerate() {
+            let mut targets = Vec::with_capacity(step.successors.len());
+            for edge in &step.successors {
+                let target_idx = positions
+                    .binary_search(&edge.target)
+                    .map_or(u32::MAX, |idx| idx as u32);
+                if target_idx != u32::MAX {
+                    pred_edges[target_idx as usize].push((src_idx as u32, edge));
+                }
+                targets.push(target_idx);
+            }
+            edge_targets.push(targets);
+        }
+        FlowPredecessors {
+            positions,
+            steps: step_refs,
+            root_masks,
+            edge_targets,
+            pred_edges,
+        }
     };
     let birth_idx = returns.position_index(birth)? as usize;
     let arrivals = &returns.pred_edges[birth_idx];
