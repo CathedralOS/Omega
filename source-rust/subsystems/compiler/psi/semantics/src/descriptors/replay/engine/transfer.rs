@@ -4,49 +4,38 @@ use super::*;
 
 impl<'a> Replay<'a> {
     pub(crate) fn initial(&self, machine: &DescriptorMachine) -> Option<State> {
-        let independent: Arc<[(PlaceId, bool)]> = machine
-            .places
-            .iter()
-            .filter_map(|row| {
-                let ty = *machine.place_types.get(&row.place)?;
-                let definition = machine.place_definition(row.place)?;
-                let direct_fields = self.type_index.find(ty).is_some_and(|decl| {
-                    !matches!(decl.shape, StructuralTypeShape::Reference { .. })
-                        && !self.is_descriptor(ty)
-                });
-                definition
-                    .has_independent_storage()
-                    .then_some((row.place, direct_fields))
-            })
-            .collect();
-        let alias_probe = AliasIndex {
-            independent: Arc::clone(&independent),
-            indirect: Arc::default(),
-        };
+        let mut independent_vec = Vec::with_capacity(machine.places.len());
+        let mut place_independent: Vec<Option<bool>> = Vec::with_capacity(machine.places.len());
+        for row in &machine.places {
+            let ty = *machine.place_types.get(&row.place)?;
+            let definition = machine.place_definition(row.place)?;
+            let direct_fields = self.type_index.find(ty).is_some_and(|decl| {
+                !matches!(decl.shape, StructuralTypeShape::Reference { .. })
+                    && !self.is_descriptor(ty)
+            });
+            if definition.has_independent_storage() {
+                independent_vec.push((row.place, direct_fields));
+                place_independent.push(Some(direct_fields));
+            } else {
+                place_independent.push(None);
+            }
+        }
+        let independent: Arc<[(PlaceId, bool)]> = independent_vec.into();
         let none = shared_none_value();
         let mut root_entries = Vec::with_capacity(machine.places.len());
         let mut indirect = Vec::new();
         let mut unknown_projected_roots = Vec::new();
 
-        for row in &machine.places {
+        for (row, root_indep) in machine.places.iter().zip(place_independent) {
             let template = self.slot_kind.entry_inventory_template_indexed(
                 &self.type_index,
                 machine,
                 row.place,
             )?;
             let mut whole = Arc::clone(&none);
-            let projected_capacity = template
-                .slots
-                .iter()
-                .filter(|path| !path.is_empty())
-                .count()
-                + template
-                    .unknown_contents
-                    .iter()
-                    .filter(|(path, _)| !path.is_empty())
-                    .count();
+            let sorted_non_empty = &template.sorted_non_empty;
             let mut projected: Vec<(DescriptorLocation, Arc<Value>)> =
-                Vec::with_capacity(projected_capacity);
+                Vec::with_capacity(sorted_non_empty.len());
             let mut has_unknown_projected = false;
 
             let is_initialized_parameter = match row.definition {
@@ -60,6 +49,10 @@ impl<'a> Replay<'a> {
                 }
                 _ => false,
             };
+
+            let all_projected_redirect = !matches!(root_indep, Some(true));
+            let check_per_path_redirect =
+                matches!(root_indep, Some(true)) && template.any_path_may_redirect;
 
             if is_initialized_parameter
                 && let DescriptorDefinition::Parameter {
@@ -81,79 +74,63 @@ impl<'a> Replay<'a> {
                 } else {
                     Origin::Storage(DescriptorLocation::whole(row.place))
                 };
-                whole = Arc::new(Some(OriginSet::singleton(origin)));
-                // Non-qualifying unknown contents remain unknown; push them
-                // before known slots/contents so last-write-wins matches the
-                // sequential initialization order if any path overlaps.
-                for (path, kind) in &template.unknown_contents {
-                    let is_known = access != StructuralAccess::WriteOnlyBorrow
-                        && *kind == UnknownContentsKind::Value;
+                whole = if access != StructuralAccess::WriteOnlyBorrow
+                    && template.whole_unknown_value
+                {
+                    Arc::new(Some(OriginSet::singleton(Origin::Incoming(
+                        DescriptorLocation::whole(row.place),
+                    ))))
+                } else {
+                    Arc::new(Some(OriginSet::singleton(origin)))
+                };
+                let allow_unknown_value = access != StructuralAccess::WriteOnlyBorrow;
+                for entry in sorted_non_empty {
                     let location = DescriptorLocation {
                         root: row.place,
-                        path: path.clone(),
+                        path: entry.path.clone(),
                     };
-                    if !is_known {
-                        if alias_probe.may_redirect(&location) {
-                            indirect.push(location.clone());
+                    if all_projected_redirect
+                        || (check_per_path_redirect && entry.path_may_redirect)
+                    {
+                        indirect.push(location.clone());
+                    }
+                    let is_known = match entry.kind {
+                        crate::descriptor_lifetimes::locations::InitialSlotKind::Slot => true,
+                        crate::descriptor_lifetimes::locations::InitialSlotKind::UnknownValue => {
+                            allow_unknown_value
                         }
-                        if location.path.is_empty() {
-                            // Whole parameter origin overrides the initial `None` write.
-                        } else {
-                            has_unknown_projected = true;
-                            projected.push((location, Arc::clone(&none)));
+                        crate::descriptor_lifetimes::locations::InitialSlotKind::UnknownOther => {
+                            false
                         }
-                    } else {
-                        if alias_probe.may_redirect(&location) {
-                            indirect.push(location.clone());
-                        }
+                    };
+                    if is_known {
                         let val = Arc::new(Some(OriginSet::singleton(Origin::Incoming(
                             location.clone(),
                         ))));
-                        if location.path.is_empty() {
-                            whole = val;
-                        } else {
-                            projected.push((location, val));
-                        }
+                        projected.push((location, val));
+                    } else {
+                        has_unknown_projected = true;
+                        projected.push((location, Arc::clone(&none)));
                     }
                 }
-                for path in &template.slots {
-                    if !path.is_empty() {
-                        let slot = DescriptorLocation {
-                            root: row.place,
-                            path: path.clone(),
-                        };
-                        if alias_probe.may_redirect(&slot) {
-                            indirect.push(slot.clone());
-                        }
-                        let val =
-                            Arc::new(Some(OriginSet::singleton(Origin::Incoming(slot.clone()))));
-                        projected.push((slot, val));
-                    }
-                }
-            } else {
-                for path in template
-                    .slots
-                    .iter()
-                    .chain(template.unknown_contents.iter().map(|(path, _)| path))
-                {
-                    if path.is_empty() {
-                        continue;
-                    }
+            } else if !sorted_non_empty.is_empty() {
+                has_unknown_projected = true;
+                for entry in sorted_non_empty {
                     let slot = DescriptorLocation {
                         root: row.place,
-                        path: path.clone(),
+                        path: entry.path.clone(),
                     };
-                    if alias_probe.may_redirect(&slot) {
+                    if all_projected_redirect
+                        || (check_per_path_redirect && entry.path_may_redirect)
+                    {
                         indirect.push(slot.clone());
                     }
-                    has_unknown_projected = true;
                     projected.push((slot, Arc::clone(&none)));
                 }
             }
 
-            let whole_loc = DescriptorLocation::whole(row.place);
-            if alias_probe.may_redirect(&whole_loc) {
-                indirect.push(whole_loc);
+            if root_indep.is_none() {
+                indirect.push(DescriptorLocation::whole(row.place));
             }
             if has_unknown_projected {
                 unknown_projected_roots.push(row.place);
@@ -168,7 +145,7 @@ impl<'a> Replay<'a> {
 
         let state = State {
             slots: Arc::new(super::state::Slots {
-                values: LocationMap::from_root_entries(root_entries),
+                values: LocationMap::from_sorted_root_entries(root_entries),
                 alias_index: Some(AliasIndex {
                     independent,
                     indirect: Arc::new(indirect),

@@ -40,6 +40,24 @@ impl TypeSlot {
     }
 }
 
+/// Classification of a deduplicated non-empty slot in a `SlotInventoryTemplate`
+/// for `Replay::initial`, matching the last-write-wins order of unknown contents
+/// followed by slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InitialSlotKind {
+    Slot,
+    UnknownValue,
+    UnknownOther,
+}
+
+/// Pre-sorted, deduplicated non-empty initial slot entry for `Replay::initial`.
+pub(crate) struct SortedInitialSlot {
+    pub(crate) path: Vec<DescriptorPathSegment>,
+    pub(crate) kind: InitialSlotKind,
+    /// True when `path.contains(&Referent) || path.last() == Some(&UnknownContents)`.
+    pub(crate) path_may_redirect: bool,
+}
+
 /// Root-independent slot inventory template for one `(StructuralTypeId, kind, scope)` tuple.
 pub(crate) struct SlotInventoryTemplate {
     pub(crate) slots: Vec<Vec<DescriptorPathSegment>>,
@@ -47,6 +65,15 @@ pub(crate) struct SlotInventoryTemplate {
         Vec<DescriptorPathSegment>,
         crate::descriptors::replay::UnknownContentsKind,
     )>,
+    /// Strictly sorted, deduplicated non-empty slots across `unknown_contents`
+    /// and `slots`, pre-classified so `Replay::initial` avoids re-sorting and
+    /// per-slot `Referent` scans.
+    pub(crate) sorted_non_empty: Vec<SortedInitialSlot>,
+    /// True when the last empty-path entry in `unknown_contents` (if any) has
+    /// `UnknownContentsKind::Value`.
+    pub(crate) whole_unknown_value: bool,
+    /// True when any entry in `sorted_non_empty` has `path_may_redirect`.
+    pub(crate) any_path_may_redirect: bool,
 }
 
 const SLOT_INVENTORY_KEYS_PER_TYPE: usize = 8;
