@@ -1,0 +1,1125 @@
+use super::Instruction;
+
+impl Instruction {
+    pub(super) fn decode_vex(bytes: &[u8]) -> Option<(Self, &[u8])> {
+        if bytes.starts_with(&[0xc5, 0xf8, 0x77]) {
+            return Some((Self::Vzeroupper, &bytes[3..]));
+        }
+        let (&lead, rest) = bytes.split_first()?;
+        let (map, r_high, b_high, w, is_256, vvvv, pp, after_vex) = match lead {
+            0xc5 => {
+                let (&b1, tail) = rest.split_first()?;
+                let is_256 = (b1 & 0x04) != 0;
+                let r_high = ((b1 >> 7) ^ 1) << 3;
+                let vvvv = (!(b1 >> 3)) & 0x0f;
+                (1_u8, r_high, 0_u8, false, is_256, vvvv, b1 & 3, tail)
+            }
+            0xc4 => {
+                let (&b1, tail) = rest.split_first()?;
+                let (&b2, tail) = tail.split_first()?;
+                if (b1 & 0x40) == 0 {
+                    return None; // X=0 (~X=1) required
+                }
+                let map = b1 & 0x1f;
+                let r_high = ((b1 >> 7) ^ 1) << 3;
+                let b_high = (((b1 >> 5) & 1) ^ 1) << 3;
+                let w = (b2 >> 7) != 0;
+                let is_256 = (b2 & 0x04) != 0;
+                let vvvv = (!(b2 >> 3)) & 0x0f;
+                let pp = b2 & 3;
+                if map == 1 && !w && b_high == 0 {
+                    return None; // Non-canonical 3-byte VEX when 2-byte applies
+                }
+                (map, r_high, b_high, w, is_256, vvvv, pp, tail)
+            }
+            _ => return None,
+        };
+        let (&opcode, after_op) = after_vex.split_first()?;
+        let (&modrm, after_modrm) = after_op.split_first()?;
+        let mode = modrm >> 6;
+        let reg = r_high | ((modrm >> 3) & 7);
+        let rm = b_high | (modrm & 7);
+        let low_rm = rm & 7;
+        if mode == 3 {
+            if is_256 {
+                let (instruction, tail) = match (map, pp, w, opcode) {
+                    (1, 0, false, 0x58) => (
+                        Self::VaddpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x5c) => (
+                        Self::VsubpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x59) => (
+                        Self::VmulpsYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 0, false, 0x28) if vvvv == 0 => (
+                        Self::VmovapsYmmReg {
+                            destination_ymm: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x18) if vvvv == 0 => (
+                        Self::VbroadcastssYmm {
+                            destination_ymm: reg,
+                            source_xmm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0xb8) => (
+                        Self::Vfmadd231psYmm {
+                            destination_ymm: reg,
+                            a_ymm: vvvv,
+                            b_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x98) => (
+                        Self::Vfmadd132psYmm {
+                            destination_ymm: reg,
+                            c_ymm: vvvv,
+                            b_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (3, 1, false, 0x19) if vvvv == 0 => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        if imm != 1 {
+                            return None;
+                        }
+                        (
+                            Self::Vextractf128Hi {
+                                destination_xmm: rm,
+                                source_ymm: reg,
+                            },
+                            tail,
+                        )
+                    }
+                    _ => return None,
+                };
+                return Some((instruction, tail));
+            }
+            let (instruction, tail) = match (map, pp, w, opcode) {
+                (3, 1, false, 0x0f) => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    (
+                        Self::Vpalignr {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (3, 1, false, 0x44) => {
+                    let (&halves, tail) = after_modrm.split_first()?;
+                    let high = match halves {
+                        0x00 => false,
+                        0x11 => true,
+                        _ => return None,
+                    };
+                    (
+                        Self::Vpclmulqdq {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            high,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xef) => (
+                    Self::Vpxor {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfd) => (
+                    Self::Vpaddw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfe) => (
+                    Self::Vpaddd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xd4) => (
+                    Self::Vpaddq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfb) => (
+                    Self::Vpsubq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x58) => (
+                    Self::Vaddps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x5c) => (
+                    Self::Vsubps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x59) => (
+                    Self::Vmulps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x5e) => (
+                    Self::Vdivps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x58) => (
+                    Self::Vaddpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x5c) => (
+                    Self::Vsubpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x59) => (
+                    Self::Vmulpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x5e) => (
+                    Self::Vdivpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0xc2) => {
+                    let (&predicate, tail) = after_modrm.split_first()?;
+                    if predicate >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::Vcmpps {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            predicate,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xc2) => {
+                    let (&predicate, tail) = after_modrm.split_first()?;
+                    if predicate >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::Vcmppd {
+                            destination_xmm: reg,
+                            left_xmm: vvvv,
+                            right_xmm: rm,
+                            predicate,
+                        },
+                        tail,
+                    )
+                }
+                (1, 0, false, 0x51) if vvvv == 0 => (
+                    Self::Vsqrtps {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x51) if vvvv == 0 => (
+                    Self::Vsqrtpd {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x5b) if vvvv == 0 => (
+                    Self::Vcvtdq2ps {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 2, false, 0x5b) if vvvv == 0 => (
+                    Self::Vcvttps2dq {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x28) if vvvv == 0 => (
+                    Self::VmovapsReg {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0xb8) => (
+                    Self::Vfmadd231ps {
+                        destination_xmm: reg,
+                        a_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x98) => (
+                    Self::Vfmadd132ps {
+                        destination_xmm: reg,
+                        c_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, true, 0xb8) => (
+                    Self::Vfmadd231pd {
+                        destination_xmm: reg,
+                        a_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, true, 0x98) => (
+                    Self::Vfmadd132pd {
+                        destination_xmm: reg,
+                        c_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xf9) => (
+                    Self::Vpsubw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xd5) => (
+                    Self::Vpmullw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe5) => (
+                    Self::Vpmulhw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x0b) => (
+                    Self::Vpmulhrsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x75) => (
+                    Self::Vpcmpeqw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfc) => (
+                    Self::Vpaddb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xea) => (
+                    Self::Vpminsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xee) => (
+                    Self::Vpmaxsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xdc) => (
+                    Self::Vpaddusb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xd8) => (
+                    Self::Vpsubusb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xec) => (
+                    Self::Vpaddsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe8) => (
+                    Self::Vpsubsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xed) => (
+                    Self::Vpaddsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe9) => (
+                    Self::Vpsubsw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xdd) => (
+                    Self::Vpaddusw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xd9) => (
+                    Self::Vpsubusw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x38) => (
+                    Self::Vpminsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3c) => (
+                    Self::Vpmaxsb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3a) => (
+                    Self::Vpminuw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3e) => (
+                    Self::Vpmaxuw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x39) => (
+                    Self::Vpminsd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3d) => (
+                    Self::Vpmaxsd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3b) => (
+                    Self::Vpminud {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x3f) => (
+                    Self::Vpmaxud {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe0) => (
+                    Self::Vpavgb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe3) => (
+                    Self::Vpavgw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xe4) => (
+                    Self::Vpmulhuw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x29) => (
+                    Self::Vpcmpeqq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x37) => (
+                    Self::Vpcmpgtq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x65) => (
+                    Self::Vpcmpgtw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x00) => (
+                    Self::Vpshufb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x74) => (
+                    Self::Vpcmpeqb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x64) => (
+                    Self::Vpcmpgtb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xf8) => (
+                    Self::Vpsubb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xda) => (
+                    Self::Vpminub {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xde) => (
+                    Self::Vpmaxub {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x76) => (
+                    Self::Vpcmpeqd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x66) => (
+                    Self::Vpcmpgtd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xdb) => (
+                    Self::Vpand {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xdf) => (
+                    Self::Vpandn {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xeb) => (
+                    Self::Vpor {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x1d) if vvvv == 0 => (
+                    Self::Vpabsw {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x1c) if vvvv == 0 => (
+                    Self::Vpabsb {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x1e) if vvvv == 0 => (
+                    Self::Vpabsd {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x61) => (
+                    Self::Vpunpcklwd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x69) => (
+                    Self::Vpunpckhwd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x62) => (
+                    Self::Vpunpckldq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x6a) => (
+                    Self::Vpunpckhdq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x6c) => (
+                    Self::Vpunpcklqdq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x6d) => (
+                    Self::Vpunpckhqdq {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xf5) => (
+                    Self::Vpmaddwd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x40) => (
+                    Self::Vpmulld {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0xfa) => (
+                    Self::Vpsubd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 3, false, 0x7c) => (
+                    Self::Vhaddps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x02) => (
+                    Self::Vphaddd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x6b) => (
+                    Self::Vpackssdw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x67) => (
+                    Self::Vpackuswb {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x71) if reg == 4 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrawImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x71) if reg == 6 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsllwImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x71) if reg == 2 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrlwImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 6 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 64 {
+                        return None;
+                    }
+                    (
+                        Self::VpsllqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 2 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 64 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrlqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x72) if reg == 6 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::VpslldImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x72) if reg == 4 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::VpsradImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x72) if reg == 2 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 32 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrldImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 7 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpslldqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x73) if reg == 3 => {
+                    let (&count, tail) = after_modrm.split_first()?;
+                    if count >= 16 {
+                        return None;
+                    }
+                    (
+                        Self::VpsrldqImm {
+                            destination_xmm: vvvv,
+                            source_xmm: rm,
+                            count,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xc5) if vvvv == 0 => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 8 {
+                        return None;
+                    }
+                    (
+                        Self::Vpextrw {
+                            destination_gpr: reg,
+                            source_xmm: rm,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0xc4) => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 8 {
+                        return None;
+                    }
+                    (
+                        Self::Vpinsrw {
+                            destination_xmm: reg,
+                            source_xmm: vvvv,
+                            source_gpr: rm,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
+                (1, 1, false, 0x60) => (
+                    Self::Vpunpcklbw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x68) => (
+                    Self::Vpunpckhbw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x23) if vvvv == 0 => (
+                    Self::Vpmovsxwd {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x30) if vvvv == 0 => (
+                    Self::Vpmovzxbw {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, true, 0x6e) if vvvv == 0 => (
+                    Self::VmovqFromGpr {
+                        destination_xmm: reg,
+                        source_gpr: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, true, 0x7e) if vvvv == 0 => (
+                    Self::VmovqToGpr {
+                        destination_gpr: rm,
+                        source_xmm: reg,
+                    },
+                    after_modrm,
+                ),
+                (3, 1, true, 0x16) if vvvv == 0 => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 2 {
+                        return None;
+                    }
+                    (
+                        Self::Vpextrq {
+                            destination_gpr: rm,
+                            source_xmm: reg,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
+                (3, 1, true, 0x22) => {
+                    let (&lane, tail) = after_modrm.split_first()?;
+                    if lane >= 2 {
+                        return None;
+                    }
+                    (
+                        Self::Vpinsrq {
+                            destination_xmm: reg,
+                            source_xmm: vvvv,
+                            source_gpr: rm,
+                            lane,
+                        },
+                        tail,
+                    )
+                }
+                _ => return None,
+            };
+            return Some((instruction, tail));
+        }
+        if vvvv != 0 || w {
+            return None;
+        }
+        let after_sib = if low_rm == 4 {
+            let (&sib, tail) = after_modrm.split_first()?;
+            if sib != 0x24 {
+                return None;
+            }
+            tail
+        } else {
+            after_modrm
+        };
+        let (disp, tail) = match (mode, low_rm) {
+            (0, 5) => return None,
+            (0, _) => (0_i32, after_sib),
+            (1, _) => {
+                let (&d8, tail) = after_sib.split_first()?;
+                let disp = i32::from(d8 as i8);
+                if disp == 0 && low_rm != 5 {
+                    return None; // Must use mod=0 when disp==0 and base!=rbp/r13
+                }
+                (disp, tail)
+            }
+            (2, _) => {
+                let (d_bytes, tail) = after_sib.split_at_checked(4)?;
+                let disp = i32::from_le_bytes([d_bytes[0], d_bytes[1], d_bytes[2], d_bytes[3]]);
+                if i8::try_from(disp).is_ok() {
+                    return None; // Must use mod=0 or mod=1
+                }
+                (disp, tail)
+            }
+            _ => return None,
+        };
+        let instruction = match (is_256, map, pp, opcode) {
+            (true, 1, 0, 0x10) => Self::VmovupsYmmLoad {
+                destination_ymm: reg,
+                base: rm,
+                disp,
+            },
+            (true, 1, 0, 0x11) => Self::VmovupsYmmStore {
+                base: rm,
+                disp,
+                source_ymm: reg,
+            },
+            (false, 1, 2, 0x6f) => Self::VmovdquLoad {
+                destination_xmm: reg,
+                base: rm,
+                disp,
+            },
+            (false, 1, 2, 0x7f) => Self::VmovdquStore {
+                base: rm,
+                disp,
+                source_xmm: reg,
+            },
+            (false, 1, 2, 0x7e) => Self::VmovqLoad {
+                destination_xmm: reg,
+                base: rm,
+                disp,
+            },
+            (false, 1, 1, 0xd6) => Self::VmovqStore {
+                base: rm,
+                disp,
+                source_xmm: reg,
+            },
+            (false, 1, 1, 0x6e) => Self::VmovdLoad {
+                destination_xmm: reg,
+                base: rm,
+                disp,
+            },
+            (false, 1, 1, 0x7e) => Self::VmovdStore {
+                base: rm,
+                disp,
+                source_xmm: reg,
+            },
+            _ => return None,
+        };
+        Some((instruction, tail))
+    }
+}

@@ -1,0 +1,1226 @@
+use super::Instruction;
+
+#[derive(Clone, Copy)]
+pub(super) struct VexSpec {
+    map: u8, // 1 = 0F, 2 = 0F38, 3 = 0F3A
+    pp: u8,  // 0 = none, 1 = 66, 2 = F3, 3 = F2
+    w: bool,
+    vvvv: u8,
+    opcode: u8,
+    reg: u8,
+    rm: u8,
+    mem_disp: Option<i32>,
+    imm8: Option<u8>,
+}
+
+impl Instruction {
+    pub(super) fn vex_spec(self) -> Option<VexSpec> {
+        let reg_bin = |pp: u8, opcode: u8, dst: u8, lhs: u8, rhs: u8| {
+            Some(VexSpec {
+                map: 1,
+                pp,
+                w: false,
+                vvvv: lhs,
+                opcode,
+                reg: dst,
+                rm: rhs,
+                mem_disp: None,
+                imm8: None,
+            })
+        };
+        let mem = |pp: u8, opcode: u8, reg: u8, base: u8, disp: i32| {
+            Some(VexSpec {
+                map: 1,
+                pp,
+                w: false,
+                vvvv: 0,
+                opcode,
+                reg,
+                rm: base,
+                mem_disp: Some(disp),
+                imm8: None,
+            })
+        };
+        match self {
+            Self::VmovdquLoad {
+                destination_xmm,
+                base,
+                disp,
+            } => mem(2, 0x6f, destination_xmm, base, disp),
+            Self::VmovdquStore {
+                base,
+                disp,
+                source_xmm,
+            } => mem(2, 0x7f, source_xmm, base, disp),
+            Self::VmovqLoad {
+                destination_xmm,
+                base,
+                disp,
+            } => mem(2, 0x7e, destination_xmm, base, disp),
+            Self::VmovqStore {
+                base,
+                disp,
+                source_xmm,
+            } => mem(1, 0xd6, source_xmm, base, disp),
+            Self::VmovdLoad {
+                destination_xmm,
+                base,
+                disp,
+            } => mem(1, 0x6e, destination_xmm, base, disp),
+            Self::VmovdStore {
+                base,
+                disp,
+                source_xmm,
+            } => mem(1, 0x7e, source_xmm, base, disp),
+            Self::VmovqFromGpr {
+                destination_xmm,
+                source_gpr,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: true,
+                vvvv: 0,
+                opcode: 0x6e,
+                reg: destination_xmm,
+                rm: source_gpr,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VmovqToGpr {
+                destination_gpr,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: true,
+                vvvv: 0,
+                opcode: 0x7e,
+                reg: source_xmm,
+                rm: destination_gpr,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpextrq {
+                destination_gpr,
+                source_xmm,
+                lane,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: true,
+                vvvv: 0,
+                opcode: 0x16,
+                reg: source_xmm,
+                rm: destination_gpr,
+                mem_disp: None,
+                imm8: Some(lane),
+            }),
+            Self::Vpinsrq {
+                destination_xmm,
+                source_xmm,
+                source_gpr,
+                lane,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: true,
+                vvvv: source_xmm,
+                opcode: 0x22,
+                reg: destination_xmm,
+                rm: source_gpr,
+                mem_disp: None,
+                imm8: Some(lane),
+            }),
+            Self::Vpxor {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xef, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfd, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xf9, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmullw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulhw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulhrsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x0b,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpcmpeqw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x75, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfc, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfe, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd4, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfb, destination_xmm, left_xmm, right_xmm),
+            Self::Vpminsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xea, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmaxsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xee, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddusb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xdc, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubusb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd8, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xec, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe8, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xed, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe9, destination_xmm, left_xmm, right_xmm),
+            Self::Vpaddusw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xdd, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubusw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xd9, destination_xmm, left_xmm, right_xmm),
+            Self::Vpminsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x38,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxsb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3c,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpminuw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3a,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxuw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3e,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpminsd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x39,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxsd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3d,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpminud {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3b,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaxud {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x3f,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpavgb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe0, destination_xmm, left_xmm, right_xmm),
+            Self::Vpavgw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe3, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulhuw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xe4, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpeqq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x29,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpcmpgtq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x37,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpcmpgtw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x65, destination_xmm, left_xmm, right_xmm),
+            Self::Vpshufb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpcmpeqb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x74, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpgtb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x64, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xf8, destination_xmm, left_xmm, right_xmm),
+            Self::Vpminub {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xda, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmaxub {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xde, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpeqd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x76, destination_xmm, left_xmm, right_xmm),
+            Self::Vpcmpgtd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x66, destination_xmm, left_xmm, right_xmm),
+            Self::Vpand {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xdb, destination_xmm, left_xmm, right_xmm),
+            Self::Vpandn {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xdf, destination_xmm, left_xmm, right_xmm),
+            Self::Vpor {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xeb, destination_xmm, left_xmm, right_xmm),
+            Self::Vpabsw {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x1d,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpabsb {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x1c,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpabsd {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x1e,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VpsrawImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x71,
+                reg: 4,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsllwImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x71,
+                reg: 6,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrlwImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x71,
+                reg: 2,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsllqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 6,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrlqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 2,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpslldImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x72,
+                reg: 6,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsradImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x72,
+                reg: 4,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrldImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x72,
+                reg: 2,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpslldqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 7,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::VpsrldqImm {
+                destination_xmm,
+                source_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: destination_xmm,
+                opcode: 0x73,
+                reg: 3,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::Vpextrw {
+                destination_gpr,
+                source_xmm,
+                lane,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0xc5,
+                reg: destination_gpr,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(lane),
+            }),
+            Self::Vpinsrw {
+                destination_xmm,
+                source_xmm,
+                source_gpr,
+                lane,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: source_xmm,
+                opcode: 0xc4,
+                reg: destination_xmm,
+                rm: source_gpr,
+                mem_disp: None,
+                imm8: Some(lane),
+            }),
+            Self::Vpunpcklbw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x60, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpckhbw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x68, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpcklwd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x61, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpckhwd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x69, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpckldq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x62, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpckhdq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x6a, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpcklqdq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x6c, destination_xmm, left_xmm, right_xmm),
+            Self::Vpunpckhqdq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x6d, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmovsxwd {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x23,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmovzxbw {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x30,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpmaddwd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xf5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpsubd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0xfa, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmulld {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x40,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vphaddd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x02,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpackssdw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x6b, destination_xmm, left_xmm, right_xmm),
+            Self::Vpackuswb {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x67, destination_xmm, left_xmm, right_xmm),
+            Self::Vaddps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x58, destination_xmm, left_xmm, right_xmm),
+            Self::Vsubps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x5c, destination_xmm, left_xmm, right_xmm),
+            Self::Vmulps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x59, destination_xmm, left_xmm, right_xmm),
+            Self::Vdivps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x5e, destination_xmm, left_xmm, right_xmm),
+            Self::Vaddpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x58, destination_xmm, left_xmm, right_xmm),
+            Self::Vsubpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x5c, destination_xmm, left_xmm, right_xmm),
+            Self::Vmulpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x59, destination_xmm, left_xmm, right_xmm),
+            Self::Vdivpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x5e, destination_xmm, left_xmm, right_xmm),
+            Self::Vcmpps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                predicate,
+            } => (predicate < 32).then_some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0xc2,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(predicate),
+            }),
+            Self::Vcmppd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                predicate,
+            } => (predicate < 32).then_some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0xc2,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(predicate),
+            }),
+            Self::Vsqrtps {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: 0,
+                opcode: 0x51,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vsqrtpd {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x51,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vcvtdq2ps {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: 0,
+                opcode: 0x5b,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vcvttps2dq {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 2,
+                w: false,
+                vvvv: 0,
+                opcode: 0x5b,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VmovapsReg {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: 0,
+                opcode: 0x28,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpclmulqdq {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                high,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x44,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(if high { 0x11 } else { 0 }),
+            }),
+            Self::Vpalignr {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+                count,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: left_xmm,
+                opcode: 0x0f,
+                reg: destination_xmm,
+                rm: right_xmm,
+                mem_disp: None,
+                imm8: Some(count),
+            }),
+            Self::Vfmadd231ps {
+                destination_xmm,
+                a_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: a_xmm,
+                opcode: 0xb8,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd132ps {
+                destination_xmm,
+                c_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: c_xmm,
+                opcode: 0x98,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd231pd {
+                destination_xmm,
+                a_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: true,
+                vvvv: a_xmm,
+                opcode: 0xb8,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd132pd {
+                destination_xmm,
+                c_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: true,
+                vvvv: c_xmm,
+                opcode: 0x98,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VmovupsYmmLoad {
+                destination_ymm,
+                base,
+                disp,
+            } => mem(0, 0x10, destination_ymm, base, disp),
+            Self::VmovupsYmmStore {
+                base,
+                disp,
+                source_ymm,
+            } => mem(0, 0x11, source_ymm, base, disp),
+            Self::VmovapsYmmReg {
+                destination_ymm,
+                source_ymm,
+            } => reg_bin(0, 0x28, destination_ymm, 0, source_ymm),
+            Self::VbroadcastssYmm {
+                destination_ymm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x18,
+                reg: destination_ymm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VaddpsYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(0, 0x58, destination_ymm, left_ymm, right_ymm),
+            Self::VsubpsYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(0, 0x5c, destination_ymm, left_ymm, right_ymm),
+            Self::VmulpsYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin(0, 0x59, destination_ymm, left_ymm, right_ymm),
+            Self::Vfmadd231psYmm {
+                destination_ymm,
+                a_ymm,
+                b_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: a_ymm,
+                opcode: 0xb8,
+                reg: destination_ymm,
+                rm: b_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd132psYmm {
+                destination_ymm,
+                c_ymm,
+                b_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: c_ymm,
+                opcode: 0x98,
+                reg: destination_ymm,
+                rm: b_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vextractf128Hi {
+                destination_xmm,
+                source_ymm,
+            } => Some(VexSpec {
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x19,
+                reg: source_ymm,
+                rm: destination_xmm,
+                mem_disp: None,
+                imm8: Some(1),
+            }),
+            Self::Vhaddps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(3, 0x7c, destination_xmm, left_xmm, right_xmm),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_vex256(self) -> bool {
+        matches!(
+            self,
+            Self::VmovupsYmmLoad { .. }
+                | Self::VmovupsYmmStore { .. }
+                | Self::VmovapsYmmReg { .. }
+                | Self::VbroadcastssYmm { .. }
+                | Self::VaddpsYmm { .. }
+                | Self::VsubpsYmm { .. }
+                | Self::VmulpsYmm { .. }
+                | Self::Vfmadd231psYmm { .. }
+                | Self::Vfmadd132psYmm { .. }
+                | Self::Vextractf128Hi { .. }
+        )
+    }
+
+    pub(super) fn encode_vex(spec: VexSpec, is_256: bool, output: &mut Vec<u8>) -> Option<()> {
+        if spec.reg >= 16 || spec.rm >= 16 || spec.vvvv >= 16 {
+            return None;
+        }
+        match spec.opcode {
+            0x71 if spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x73 if matches!(spec.reg, 3 | 7) && spec.imm8.is_some_and(|c| c >= 16) => return None,
+            0x73 if matches!(spec.reg, 2 | 6) && spec.imm8.is_some_and(|c| c >= 64) => return None,
+            0x72 if spec.imm8.is_some_and(|c| c >= 32) => return None,
+            0xc4 | 0xc5 if spec.imm8.is_some_and(|l| l >= 8) => return None,
+            0x22 if spec.imm8.is_some_and(|l| l >= 2) => return None,
+            _ => {}
+        }
+        let inv_r = ((spec.reg >> 3) ^ 1) << 7;
+        let inv_vvvv = ((!spec.vvvv) & 0x0f) << 3;
+        let l_bit = u8::from(is_256) << 2;
+        if spec.map == 1 && !spec.w && spec.rm < 8 {
+            output.extend([0xc5, inv_r | inv_vvvv | l_bit | spec.pp]);
+        } else {
+            let inv_b = ((spec.rm >> 3) ^ 1) << 5;
+            let b1 = inv_r | 0x40 | inv_b | spec.map;
+            let b2 = (u8::from(spec.w) << 7) | inv_vvvv | l_bit | spec.pp;
+            output.extend([0xc4, b1, b2]);
+        }
+        output.push(spec.opcode);
+        let low_rm = spec.rm & 7;
+        match spec.mem_disp {
+            None => {
+                output.push(0xc0 | ((spec.reg & 7) << 3) | low_rm);
+            }
+            Some(disp) => {
+                let (mode, disp_len) = if disp == 0 && low_rm != 5 {
+                    (0_u8, 0_usize)
+                } else if i8::try_from(disp).is_ok() {
+                    (1, 1)
+                } else {
+                    (2, 4)
+                };
+                output.push((mode << 6) | ((spec.reg & 7) << 3) | low_rm);
+                if low_rm == 4 {
+                    output.push(0x24);
+                }
+                match disp_len {
+                    0 => {}
+                    1 => output.push((disp as i8) as u8),
+                    4 => output.extend(disp.to_le_bytes()),
+                    _ => unreachable!(),
+                }
+            }
+        }
+        if let Some(imm) = spec.imm8 {
+            output.push(imm);
+        }
+        Some(())
+    }
+}
