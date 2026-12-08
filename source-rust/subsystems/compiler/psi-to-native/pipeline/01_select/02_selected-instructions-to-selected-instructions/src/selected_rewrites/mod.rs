@@ -52,7 +52,7 @@ mod rewrites;
 mod address_and_load_rewrites;
 mod branch_and_compare_rewrites;
 #[path = "call_inlining/call_inlining.rs"]
-mod call_inlining;
+pub(crate) mod call_inlining;
 #[cfg(test)]
 pub(crate) use call_inlining::tests::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;

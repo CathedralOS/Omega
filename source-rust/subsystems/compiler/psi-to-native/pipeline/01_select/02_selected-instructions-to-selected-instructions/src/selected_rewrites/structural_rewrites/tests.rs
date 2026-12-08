@@ -1312,3 +1312,138 @@ fn negative_escape_preserves_slot_when_address_reaches_call_or_unknown_read() {
         "kinds={b0_kinds:?}"
     );
 }
+
+#[test]
+fn baseline_simd_skips_non_simd_programs_with_empty_selections() {
+    let (environment, mut prog) = caller_and_callee_program();
+    let before = Arc::clone(&prog.plan);
+    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+        &mut prog,
+        &environment,
+        &selections(&[]),
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(&before, &prog.plan));
+    assert_eq!(calls(&prog.plan, 0), 1);
+}
+
+#[test]
+fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty_selections() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let add_row = environment
+        .constraint(keys.packed_add_i16x8.unwrap())
+        .unwrap();
+    let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
+    let gp_class = fa_row.operands[0].class;
+
+    let CallerAndCallee {
+        caller, mut callee, ..
+    } = caller_and_callee(&environment);
+    let slot = selected_instructions::LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let slot_ptr = VirtualRegisterId(callee.virtual_registers.len() as u32);
+    let fa_id = SelectedInstructionId(10);
+    let packed_id = SelectedInstructionId(11);
+    let packed_out_id = SelectedInstructionId(12);
+    let arg_reg = VirtualRegisterId(0);
+
+    let callee_contracts = Arc::make_mut(&mut callee.contracts);
+    callee_contracts
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 16,
+        });
+    let u64_type = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap(),
+    );
+    callee_contracts.virtual_registers.push(VirtualRegister {
+        id: slot_ptr,
+        scalar_type: u64_type,
+        class: gp_class,
+        origin: VirtualRegisterOrigin::InstructionScratch {
+            instruction: fa_id,
+            operand: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    });
+    callee.blocks[0].instructions.extend([
+        build_inst(
+            fa_id,
+            SelectedInstructionKind::FrameAddress {
+                slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            fa_row,
+            &[slot_ptr],
+        ),
+        build_inst(
+            packed_id,
+            SelectedInstructionKind::PackedAddI16x8,
+            add_row,
+            &[arg_reg, arg_reg, slot_ptr],
+        ),
+        build_inst(
+            packed_out_id,
+            SelectedInstructionKind::PackedAddI16x8,
+            add_row,
+            &[slot_ptr, arg_reg, arg_reg],
+        ),
+    ]);
+    selected_instructions::compaction::renumber_function(&mut callee);
+
+    let mut prog = program(NativeTarget::linux_x64(), vec![caller, callee]);
+    let raw_functions: Vec<SelectedFunction> = prog.plan.functions.iter().cloned().collect();
+    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+        &mut prog,
+        &environment,
+        &selections(&[]),
+    )
+    .unwrap();
+    assert_eq!(calls(&prog.plan, 0), 0, "expected leaf SIMD callee inlined");
+    let kinds: Vec<_> = prog.plan.functions[0]
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter().map(|i| i.kind))
+        .collect();
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedAddI16x8Reg),
+        "expected baseline vector promotion to emit PackedAddI16x8Reg, got {kinds:?}"
+    );
+    assert!(
+        run_structural_rewrites(
+            &prog,
+            custody(&environment, &prog),
+            &environment,
+            &selections(&[]),
+        )
+        .unwrap()
+        .is_none(),
+        "empty selection must still produce no StructuralRewriteRun"
+    );
+
+    // Selecting optimization flags on the unnormalized program still passes replay validation cleanly.
+    for opt in [
+        Optimization::SelectedAcyclicCallInlining,
+        Optimization::SelectedPackedVectorPromotion,
+    ] {
+        let mut p = program(NativeTarget::linux_x64(), raw_functions.clone());
+        let sel = selections(&[opt]);
+        crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+            &mut p,
+            &environment,
+            &sel,
+        )
+        .unwrap();
+        let run = run_structural_rewrites(&p, custody(&environment, &p), &environment, &sel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(validate_structural_rewrites(&run), Ok(()));
+    }
+}

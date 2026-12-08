@@ -60,12 +60,18 @@ pub fn optimize_selected_instructions(
 ) -> Result<SelectedInstructionOptimizationOutput, SelectedInstructionOptimizationError> {
     let selected_instruction_body::SelectedInstructionParts {
         body,
-        program,
+        mut program,
         custody,
         register_environment,
         selections,
         budget_per_pass,
     } = selected.into_parts();
+    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+        &mut program,
+        &register_environment,
+        &selections,
+    )
+    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
     let (structural, program, record) = if body.retains_stage_inputs() {
         let structural =
             run_structural_rewrites(&program, custody, &register_environment, &selections)
