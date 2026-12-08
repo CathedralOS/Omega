@@ -298,6 +298,49 @@ machine build(builder: @mutable Build) {
 }
 
 #[test]
+fn test_group_registration_marks_requirement_and_adapter_as_product_qualifiers() {
+    use syntax_trees::item::{FileQualifierRole, UseItem};
+    let text = r#"
+use req.omg as req;
+use adapter.omg as adapter;
+use service.omg as svc;
+use other.omg as other;
+machine build(builder: @mutable BuildPlan) {
+    _ = builder.tests.group::<|req|::Tests::run, |adapter|::with_fixture>();
+    _ = builder.tests.service::<|svc|::Svc>();
+    _ = |other|::helper();
+}"#;
+    let mut trees = SyntaxTrees::new(SourceId(1));
+    let tokens = Lexer::new(text).tokenize().unwrap();
+    let roots = parse(&mut trees, SourceId(1), &tokens).unwrap();
+    let imports = roots
+        .items
+        .iter()
+        .filter_map(|root| match trees.root_item(*root) {
+            Item::Use(UseItem {
+                alias, qualifiers, ..
+            }) => Some((
+                alias.as_str(&trees),
+                qualifiers
+                    .iter()
+                    .map(|usage| usage.role)
+                    .collect::<Vec<_>>(),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        imports,
+        [
+            ("req", vec![FileQualifierRole::Product]),
+            ("adapter", vec![FileQualifierRole::Product]),
+            ("svc", vec![FileQualifierRole::Code]),
+            ("other", vec![FileQualifierRole::Code]),
+        ]
+    );
+}
+
+#[test]
 fn a_description_uses_the_file_selected_by_the_query_alias() {
     use syntax_trees::item::{FileQualifierRole::*, UseItem};
     let text = "use {omega}/language/core/types/reflect.omg as describe;

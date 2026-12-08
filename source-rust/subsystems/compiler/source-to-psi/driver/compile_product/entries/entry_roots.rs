@@ -5,11 +5,23 @@ use prepared_source::{EntryApplication, PreparedTypedTrees};
 use std::borrow::Cow;
 use typed_trees::TypedTrees;
 
+pub(crate) enum CohortTestBinding {
+    Direct(RootBinding),
+    Applied {
+        test: RootBinding,
+        application: EntryApplication,
+    },
+}
+
 pub(crate) enum ProductRoots {
     Direct(Vec<RootBinding>),
     Applied {
         test: RootBinding,
         application: EntryApplication,
+    },
+    Cohort {
+        slots: Vec<CohortTestBinding>,
+        applications: Vec<EntryApplication>,
     },
 }
 
@@ -18,6 +30,10 @@ impl ProductRoots {
     pub(in super::super) fn direct(&self) -> &[RootBinding] {
         match self {
             Self::Direct(bindings) => bindings,
+            Self::Cohort { slots, .. } => match slots.first() {
+                Some(CohortTestBinding::Direct(primary)) => std::slice::from_ref(primary),
+                _ => &[],
+            },
             Self::Applied { .. } => &[],
         }
     }
@@ -47,6 +63,35 @@ impl ProductRoots {
                     binding_for(typed, &test.slot, adapter),
                 ]))
             }
+            Self::Cohort { slots, .. } => {
+                let mut origins = Vec::with_capacity(slots.len() + 2);
+                let mut adapters = Vec::new();
+                for slot in slots {
+                    match slot {
+                        CohortTestBinding::Direct(binding) => origins.push(binding.clone()),
+                        CohortTestBinding::Applied { test, application } => {
+                            let handle = application.in_source(typed).ok_or_else(|| {
+                                vec![
+                                    Diagnostic::error(
+                                        "test adapter application does not belong to this Product's typed source",
+                                    )
+                                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                                ]
+                            })?;
+                            let adapter = typed
+                                .expression_table
+                                .static_machine_application(handle)
+                                .registration_operation;
+                            if !adapters.contains(&adapter) {
+                                adapters.push(adapter);
+                                origins.push(binding_for(typed, &test.slot, adapter));
+                            }
+                            origins.push(test.clone());
+                        }
+                    }
+                }
+                Ok(Cow::Owned(origins))
+            }
         }
     }
 
@@ -54,27 +99,75 @@ impl ProductRoots {
         match self {
             Self::Direct(_) => &[],
             Self::Applied { application, .. } => std::slice::from_ref(application),
+            Self::Cohort { applications, .. } => applications,
         }
     }
 
     pub(in super::super) fn specialized(
         &self,
         prepared: &PreparedTypedTrees,
-    ) -> Result<Option<RootBinding>, Vec<Diagnostic>> {
-        let Self::Applied { test, application } = self else {
-            return Ok(None);
-        };
-        let entry = prepared
-            .entry_for_application(*application)
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(
-                        "source preparation lost the selected test adapter specialization",
-                    )
-                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
-                ]
-            })?;
-        Ok(Some(binding_for(prepared.trees(), &test.slot, entry)))
+    ) -> Result<
+        Option<(
+            RootBinding,
+            Vec<(RootBinding, EntryApplication, symbols::SymbolHandle)>,
+            Vec<symbols::SymbolHandle>,
+        )>,
+        Vec<Diagnostic>,
+    > {
+        match self {
+            Self::Direct(_) => Ok(None),
+            Self::Applied { test, application } => {
+                let entry = prepared
+                    .entry_for_application(*application)
+                    .ok_or_else(|| {
+                        vec![
+                            Diagnostic::error(
+                                "source preparation lost the selected test adapter specialization",
+                            )
+                            .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                        ]
+                    })?;
+                let binding = binding_for(prepared.trees(), &test.slot, entry);
+                Ok(Some((
+                    binding,
+                    vec![(test.clone(), *application, entry)],
+                    vec![entry],
+                )))
+            }
+            Self::Cohort { slots, .. } => {
+                let mut primary = None;
+                let mut cohort_entries = Vec::with_capacity(slots.len());
+                let mut applied_checks = Vec::new();
+                for slot in slots {
+                    match slot {
+                        CohortTestBinding::Direct(binding) => {
+                            if primary.is_none() {
+                                primary = Some(binding.clone());
+                            }
+                            cohort_entries.push(binding.implementation_symbol);
+                        }
+                        CohortTestBinding::Applied { test, application } => {
+                            let entry = prepared
+                                .entry_for_application(*application)
+                                .ok_or_else(|| {
+                                    vec![
+                                        Diagnostic::error(
+                                            "source preparation lost the selected test adapter specialization",
+                                        )
+                                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                                    ]
+                                })?;
+                            if primary.is_none() {
+                                primary = Some(binding_for(prepared.trees(), &test.slot, entry));
+                            }
+                            applied_checks.push((test.clone(), *application, entry));
+                            cohort_entries.push(entry);
+                        }
+                    }
+                }
+                Ok(primary.map(|first| (first, applied_checks, cohort_entries)))
+            }
+        }
     }
 }
 
@@ -98,6 +191,39 @@ pub(in super::super) fn check_test_invocation(
     test: &RootBinding,
     application: EntryApplication,
     target: &str,
+) -> Result<(), Vec<Diagnostic>> {
+    let accepted = publication.accepted()?;
+    let module = accepted.module();
+    let entry = module
+        .program_entry_contract(target)
+        .map_err(|why| {
+            vec![Diagnostic::error(why).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)]
+        })?
+        .entry;
+    check_test_invocation_at_entry(publication, test, application, entry)
+}
+
+pub(in super::super) fn check_test_invocation_symbol(
+    publication: &crate::driver::judge_lowered_source::SourcePublication,
+    test: &RootBinding,
+    application: EntryApplication,
+    entry_symbol: symbols::SymbolHandle,
+) -> Result<(), Vec<Diagnostic>> {
+    let accepted = publication.accepted()?;
+    let entry = accepted.machine_of(entry_symbol).ok_or_else(|| {
+        vec![
+            Diagnostic::error("accepted test adapter entry lost its Terminal machine")
+                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+        ]
+    })?;
+    check_test_invocation_at_entry(publication, test, application, entry)
+}
+
+fn check_test_invocation_at_entry(
+    publication: &crate::driver::judge_lowered_source::SourcePublication,
+    test: &RootBinding,
+    application: EntryApplication,
+    entry: semantic_vocabulary::MachineId,
 ) -> Result<(), Vec<Diagnostic>> {
     use terminal_semantics::control_graph::{InvocationOnReturn, invocation_on_return};
     let accepted = publication.accepted()?;
@@ -128,12 +254,6 @@ pub(in super::super) fn check_test_invocation(
         .machine_of(test.implementation_symbol)
         .ok_or_else(|| refuse("does not invoke"))?;
     let module = accepted.module();
-    let entry = module
-        .program_entry_contract(target)
-        .map_err(|why| {
-            vec![Diagnostic::error(why).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)]
-        })?
-        .entry;
     match invocation_on_return(module, entry, selected).map_err(|why| {
         vec![
             Diagnostic::error(format!(

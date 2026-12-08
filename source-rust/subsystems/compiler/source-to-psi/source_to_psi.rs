@@ -46,6 +46,11 @@ use std::sync::Arc;
 
 pub type PublishedPsi = Arc<terminal_codec::CanonicalTerminalArtifact>;
 
+/// Opaque resolved/typed Product checkpoint (`02..03`) retained for reuse across
+/// registered tests and Product checking or publication on the same `ProductStage`.
+#[derive(Clone)]
+pub struct RetainedProductTyping(pub(crate) SourceTypingCheckpoint);
+
 /// Captured files include generated source from earlier stages.
 /// Bindings belong to this compilation's selected packages and source identities.
 pub struct StageSource<'a> {
@@ -67,7 +72,19 @@ pub fn check_with_declaration_usage(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    let (product, resolved) = source.resolve(timings)?;
+    check_with_retained_typing_and_declaration_usage(source, None, declaration_usage, timings)
+}
+
+pub fn check_with_retained_typing_and_declaration_usage(
+    source: StageSource<'_>,
+    retained: Option<RetainedProductTyping>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+    let (product, resolved) = match retained {
+        Some(RetainedProductTyping(checkpoint)) => (source.product, checkpoint),
+        None => source.resolve(timings)?,
+    };
     let checked = product.judge(
         resolved,
         ProductEntry::BuildBindings,
@@ -167,6 +184,22 @@ pub fn publish_product_source(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
+    publish_product_source_with_retained_typing(
+        source,
+        None,
+        advisories,
+        declaration_usage,
+        timings,
+    )
+}
+
+pub fn publish_product_source_with_retained_typing(
+    source: StageSource<'_>,
+    retained: Option<RetainedProductTyping>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    timings: &mut CompileTimings,
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
     let mut calling_targets = Vec::new();
     let mut unavailable = Vec::new();
     for &name in source.product.calling_targets {
@@ -184,7 +217,7 @@ pub fn publish_product_source(
         .copied()
         .filter(|target| calling_targets.contains(target))
         .collect();
-    let mut publication = publish_product(
+    let mut publication = publish_product_with_typing(
         StageSource {
             parsed: source.parsed,
             product: ProductSourceInputs {
@@ -193,6 +226,7 @@ pub fn publish_product_source(
                 ..source.product
             },
         },
+        retained,
         ProductEntry::BuildBindings,
         advisories,
         declaration_usage,
@@ -262,9 +296,30 @@ fn publish_product(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
-    let subject = source.product.subject;
-    let (artifact, checked) = driver::publish_stage(
+    publish_product_with_typing(
         source,
+        None,
+        entry,
+        advisories,
+        declaration_usage,
+        accounting,
+        timings,
+    )
+}
+
+fn publish_product_with_typing(
+    source: StageSource<'_>,
+    retained: Option<RetainedProductTyping>,
+    entry: ProductEntry<'_>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+    timings: &mut CompileTimings,
+) -> Result<PublishedProductSource, Vec<Diagnostic>> {
+    let subject = source.product.subject;
+    let (artifact, checked) = driver::publish_stage_with_typing(
+        source,
+        retained.map(|typing| typing.0),
         entry,
         advisories,
         declaration_usage,

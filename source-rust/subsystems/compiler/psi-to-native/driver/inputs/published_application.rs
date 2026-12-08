@@ -120,6 +120,31 @@ pub fn prepare_source_program_with_timings(
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
+    prepare_source_cohort_program_with_timings(
+        authorization,
+        publication,
+        exclusions,
+        publish,
+        target,
+        &[],
+        timings,
+        receive,
+    )
+}
+
+pub fn prepare_source_cohort_program_with_timings(
+    authorization: psi_authorization::AuthorizedTerminalArtifact,
+    publication: provider_demand::PublishedTargetProviders,
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    publish: impl FnMut(
+        semantic_vocabulary::PackageKeyIdentity,
+        target::TargetProfile,
+    ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
+    target: SourceNativeTarget<'_>,
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
+    timings: &mut CompileTimings,
+    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
+) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
     let packages = publication.independent_packages().map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -139,17 +164,63 @@ pub fn prepare_source_program_with_timings(
         },
     )?;
     let supplied = super::components::verify(packages, target.profile, publish)?;
-    let program = prepare_issued_program(
-        authorization.into(),
-        ProductPolicySource::SourceBuild,
-        issued,
-        supplied,
-        target.settings,
-        exclusions,
-        target.installation_assumptions,
-        target.isolated_execution_grant,
-        timings,
+    let descriptions = supplied
+        .iter()
+        .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))
+        .collect();
+    let psi_bytes = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_bytes().len() as u64);
+    let psi_ops = timings
+        .is_enabled()
+        .then(|| authorization.artifact().semantic_module().operation_count());
+    let (terminal, permissions) = timings.record_result_counted(
+        StageMeta::new("Native 01 binding", "IssuedDemand", "BoundProgram"),
+        || {
+            if cohort_extra_roots.is_empty() {
+                provider_realization::bind(provider_realization::PublishedApplicationBinding {
+                    authorization: authorization.into(),
+                    demand: issued,
+                    settings: target.settings,
+                    components: descriptions,
+                    behavior_exclusions: exclusions,
+                })
+            } else {
+                provider_realization::bind(
+                    provider_realization::PublishedCohortApplicationBinding {
+                        authorization: authorization.into(),
+                        demand: issued,
+                        settings: target.settings,
+                        components: descriptions,
+                        behavior_exclusions: exclusions,
+                        cohort_extra_roots,
+                    },
+                )
+            }
+        },
+        |result| {
+            let input = psi_bytes.unwrap_or(0);
+            match result {
+                Ok(_) => artifacts::compile_timings::BoundaryCounts::new(
+                    input,
+                    "psi_bytes",
+                    psi_ops.unwrap_or(0),
+                    "psi_ops",
+                ),
+                Err(_) => artifacts::compile_timings::BoundaryCounts::input(input, "psi_bytes"),
+            }
+        },
     )?;
+    let program = crate::NativeProgram {
+        terminal,
+        policy_source: ProductPolicySource::SourceBuild,
+        suppliers: supplied,
+        permissions,
+        terminal_authority_policy: None,
+        terminal_authority_permission_policy: None,
+        isolated_execution_grant: target.isolated_execution_grant,
+        installation_assumptions: target.installation_assumptions,
+    };
     receive(&program)?;
     Ok(program)
 }

@@ -45,6 +45,227 @@ impl<'artifact> RetainedNativeProgram<'artifact> {
     }
 }
 
+/// Minimal Psi program and execution provisions extracted from a `CompletedProduct`
+/// so callers can drop native object, executable image, and physical-original payloads.
+#[derive(Debug)]
+pub struct RetainedPsiProgram {
+    artifact: std::sync::Arc<CanonicalTerminalArtifact>,
+    execution_provisions: Option<published_runtime_input::RuntimeExecutionProvisions>,
+}
+
+impl RetainedPsiProgram {
+    pub fn from_cohort_parts(
+        artifact: std::sync::Arc<CanonicalTerminalArtifact>,
+        provisions: Option<TerminalRuntimeProvisions>,
+    ) -> Self {
+        let execution_provisions = provisions.map(|runtime| runtime.execution().clone());
+        Self {
+            artifact,
+            execution_provisions,
+        }
+    }
+
+    pub fn psi_artifact(&self) -> &CanonicalTerminalArtifact {
+        &self.artifact
+    }
+
+    pub const fn execution_provisions(
+        &self,
+    ) -> Option<&published_runtime_input::RuntimeExecutionProvisions> {
+        self.execution_provisions.as_ref()
+    }
+
+    /// Authorize this in-process Psi program directly without spilling to disk
+    /// and re-decoding bytes. Used for an active in-memory cohort so `O(1 cohort)`
+    /// execution avoids redundant wire decoding and sealing.
+    pub fn into_loaded(self) -> Result<LoadedPsiProgram, String> {
+        let producer = psi_authorization::HostProducerTrust::accept(
+            "registered test compilation in this build",
+        );
+        let artifact =
+            psi_authorization::authorize_terminal_artifact(self.artifact, Some(&producer))
+                .map_err(|reason| reason.to_string())?;
+        Ok(LoadedPsiProgram {
+            artifact,
+            execution_provisions: self.execution_provisions,
+        })
+    }
+
+    /// Persist the canonical Psi bytes (and any component Psi bytes) to a private
+    /// temporary directory and drop all in-memory `CanonicalTerminalArtifact` /
+    /// `TerminalModule` tables until one execution reloads them.
+    pub fn spill(self) -> Result<SpilledPsiProgram, String> {
+        let directory =
+            platform_custody::temporary_directory::TemporaryDirectory::create("test-psi", false)
+                .map_err(|error| format!("cannot create temporary Psi directory: {error}"))?;
+        let psi_path = directory.path().join("program.psi");
+        let expected_identity = self.artifact.manifest().identity();
+        let expected_semantic = self.artifact.view().identity();
+        let bytes = self.artifact.to_bytes();
+        std::fs::write(&psi_path, &bytes)
+            .map_err(|error| format!("cannot write temporary Psi artifact: {error}"))?;
+        drop(bytes);
+
+        let provisions = match self.execution_provisions {
+            None => None,
+            Some(execution) => {
+                let (plan, components) = execution.into_parts();
+                let spilled_components = match components {
+                    Err(reason) => Err(reason),
+                    Ok(components) => {
+                        let mut spilled = Vec::with_capacity(components.len());
+                        for (index, component) in components.iter().enumerate() {
+                            let component_path =
+                                directory.path().join(format!("component-{index}.psi"));
+                            let component_bytes = component.artifact().to_bytes();
+                            std::fs::write(&component_path, &component_bytes).map_err(|error| {
+                                format!("cannot write temporary component Psi artifact: {error}")
+                            })?;
+                            drop(component_bytes);
+                            spilled.push((component.to_spilled(), component_path));
+                        }
+                        Ok(spilled)
+                    }
+                };
+                Some(SpilledRuntimeProvisions {
+                    plan,
+                    components: spilled_components,
+                })
+            }
+        };
+
+        Ok(SpilledPsiProgram {
+            _directory: directory,
+            psi_path,
+            expected_identity,
+            expected_semantic,
+            provisions,
+        })
+    }
+}
+
+#[derive(Debug)]
+struct SpilledRuntimeProvisions {
+    plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<
+        published_runtime_input::RuntimeAdapterIdentity,
+    >,
+    components: Result<
+        Vec<(
+            published_runtime_input::SpilledRuntimeComponent,
+            std::path::PathBuf,
+        )>,
+        &'static str,
+    >,
+}
+
+/// Disk-spilled Psi program retaining only lightweight host execution metadata
+/// and temporary `.psi` paths until the test executes.
+pub struct SpilledPsiProgram {
+    _directory: platform_custody::temporary_directory::TemporaryDirectory,
+    psi_path: std::path::PathBuf,
+    expected_identity: terminal_codec::TerminalArtifactIdentity,
+    expected_semantic: terminal_codec::TerminalPsiIdentity,
+    provisions: Option<SpilledRuntimeProvisions>,
+}
+
+/// Host-authorized Psi program reloaded for a single test execution.
+#[derive(Debug)]
+pub struct LoadedPsiProgram {
+    artifact: psi_authorization::AuthorizedTerminalArtifact,
+    execution_provisions: Option<published_runtime_input::RuntimeExecutionProvisions>,
+}
+
+impl LoadedPsiProgram {
+    pub fn authorized_artifact(&self) -> &psi_authorization::AuthorizedTerminalArtifact {
+        &self.artifact
+    }
+
+    pub fn psi_artifact(&self) -> &CanonicalTerminalArtifact {
+        self.artifact.artifact()
+    }
+
+    pub const fn runtime_provisions(
+        &self,
+    ) -> Option<&published_runtime_input::RuntimeExecutionProvisions> {
+        self.execution_provisions.as_ref()
+    }
+}
+
+#[cfg(test)]
+impl SpilledPsiProgram {
+    pub(crate) fn psi_path(&self) -> &Path {
+        &self.psi_path
+    }
+}
+
+fn reload_authorized_psi_artifact(
+    path: &Path,
+    expected_identity: terminal_codec::TerminalArtifactIdentity,
+    expected_semantic: Option<terminal_codec::TerminalPsiIdentity>,
+) -> Result<psi_authorization::AuthorizedTerminalArtifact, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("cannot read temporary Psi artifact: {error}"))?;
+    let decoded = CanonicalTerminalArtifact::from_bytes(&bytes)
+        .map_err(|error| format!("cannot decode temporary Psi artifact: {error}"))?;
+    drop(bytes);
+    if decoded.manifest().identity() != expected_identity
+        || expected_semantic.is_some_and(|semantic| decoded.view().identity() != semantic)
+    {
+        return Err(
+            "temporary Psi artifact manifest differs from the host-compiled test program".into(),
+        );
+    }
+    let producer =
+        psi_authorization::HostProducerTrust::accept("registered test compilation in this build");
+    psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(decoded), Some(&producer))
+        .map_err(|reason| reason.to_string())
+}
+
+impl SpilledPsiProgram {
+    pub fn reload(&self) -> Result<LoadedPsiProgram, String> {
+        let artifact = reload_authorized_psi_artifact(
+            &self.psi_path,
+            self.expected_identity,
+            Some(self.expected_semantic),
+        )?;
+        let execution_provisions = match &self.provisions {
+            None => None,
+            Some(provisions) => {
+                let execution = match &provisions.components {
+                    Err(reason) => {
+                        published_runtime_input::RuntimeExecutionProvisions::with_component_error(
+                            provisions.plan.clone(),
+                            reason,
+                        )
+                    }
+                    Ok(items) => {
+                        let mut components = Vec::with_capacity(items.len());
+                        for (spilled, path) in items {
+                            let component_artifact = reload_authorized_psi_artifact(
+                                path,
+                                spilled.expected_identity(),
+                                None,
+                            )?;
+                            let reloaded =
+                                spilled.reload(&component_artifact).map_err(str::to_owned)?;
+                            components.push(std::sync::Arc::new(reloaded));
+                        }
+                        published_runtime_input::RuntimeExecutionProvisions::from_plan(
+                            provisions.plan.clone(),
+                            components,
+                        )
+                    }
+                };
+                Some(execution)
+            }
+        };
+        Ok(LoadedPsiProgram {
+            artifact,
+            execution_provisions,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileOutputKind {
     TerminalArtifact,
@@ -383,6 +604,70 @@ impl CompletedProduct {
         match self.product {
             CompileProduct::TerminalArtifact(product) => Some(product.artifact),
             _ => None,
+        }
+    }
+
+    pub fn retain_psi_program(&self) -> Option<RetainedPsiProgram> {
+        let artifact = match &self.product {
+            CompileProduct::TerminalArtifact(product) => {
+                std::sync::Arc::clone(product.artifact.shared_artifact())
+            }
+            CompileProduct::PublishedPsi(artifact) => std::sync::Arc::clone(artifact),
+            CompileProduct::RetainedNativeArtifact(product) => {
+                std::sync::Arc::clone(product.artifact.shared_psi_artifact())
+            }
+            CompileProduct::RetainedDynamicElfArtifact(product) => {
+                std::sync::Arc::clone(product.artifact.shared_psi_artifact())
+            }
+            CompileProduct::RetainedWasmArtifact(product) => product.artifact.psi_arc(),
+            CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::WasmExecutable(_) => {
+                return None;
+            }
+        };
+        Some(RetainedPsiProgram {
+            artifact,
+            execution_provisions: self
+                .runtime_provisions()
+                .map(|runtime| runtime.execution().clone()),
+        })
+    }
+
+    pub fn into_retained_psi_program(self) -> Option<RetainedPsiProgram> {
+        match self.product {
+            CompileProduct::TerminalArtifact(product) => Some(RetainedPsiProgram {
+                artifact: std::sync::Arc::clone(product.artifact.shared_artifact()),
+                execution_provisions: Some(product.runtime_provisions.execution().clone()),
+            }),
+            CompileProduct::PublishedPsi(artifact) => Some(RetainedPsiProgram {
+                artifact,
+                execution_provisions: None,
+            }),
+            CompileProduct::RetainedNativeArtifact(product) => Some(RetainedPsiProgram {
+                artifact: std::sync::Arc::clone(product.artifact.shared_psi_artifact()),
+                execution_provisions: product
+                    .runtime_provisions
+                    .as_ref()
+                    .map(|runtime| runtime.execution().clone()),
+            }),
+            CompileProduct::RetainedDynamicElfArtifact(product) => Some(RetainedPsiProgram {
+                artifact: std::sync::Arc::clone(product.artifact.shared_psi_artifact()),
+                execution_provisions: product
+                    .runtime_provisions
+                    .as_ref()
+                    .map(|runtime| runtime.execution().clone()),
+            }),
+            CompileProduct::RetainedWasmArtifact(product) => Some(RetainedPsiProgram {
+                artifact: product.artifact.psi_arc(),
+                execution_provisions: product
+                    .runtime_provisions
+                    .as_ref()
+                    .map(|runtime| runtime.execution().clone()),
+            }),
+            CompileProduct::NativeExecutable(_)
+            | CompileProduct::DynamicElfExecutable(_)
+            | CompileProduct::WasmExecutable(_) => None,
         }
     }
 

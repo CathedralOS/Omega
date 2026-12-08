@@ -154,6 +154,12 @@ impl RetainedDynamicElfArtifact {
         &self.parts.psi_artifact
     }
 
+    pub fn shared_psi_artifact(
+        &self,
+    ) -> &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact> {
+        &self.parts.psi_artifact
+    }
+
     pub const fn object(&self) -> &image_emission::ObjectArtifact {
         &self.parts.object
     }

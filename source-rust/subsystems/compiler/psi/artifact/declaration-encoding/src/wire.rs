@@ -26,6 +26,13 @@ impl Writer {
         }
     }
 
+    pub fn with_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn is_checking_identity(&self) -> bool {
         matches!(self.role, EncodingRole::CheckingIdentity)
     }
@@ -65,6 +72,14 @@ impl Writer {
 
     pub fn finish(self) -> Vec<u8> {
         self.bytes
+    }
+
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
     }
 
     pub fn bytes(&mut self, bytes: &[u8]) {

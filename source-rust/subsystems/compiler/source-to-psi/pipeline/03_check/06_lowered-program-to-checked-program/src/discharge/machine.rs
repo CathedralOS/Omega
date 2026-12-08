@@ -34,6 +34,7 @@ use terminal_psi::{TerminalMachine, TerminalModule, Terminator};
 #[allow(clippy::too_many_arguments)]
 pub(super) fn machine(
     formed: formation::FormedModule<'_>,
+    owned_formed: Option<Checked<crate::FormedMachine>>,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     id: MachineId,
     tables: &mut MachineTables,
@@ -60,6 +61,7 @@ pub(super) fn machine(
     }
     let (prepared, mut discharge) = with_prepared_machine(
         formed,
+        owned_formed,
         None,
         id,
         tables,
@@ -83,7 +85,8 @@ pub(super) fn machine(
         },
     )?;
     if !branches.is_empty() {
-        discharge.branch_warnings = branch_warnings::Deferred::new(prepared.structure);
+        discharge.branch_warnings =
+            branch_warnings::Deferred::new(prepared.structure.branch_inputs.clone());
     }
     Ok(discharge)
 }

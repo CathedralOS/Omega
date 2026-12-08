@@ -52,16 +52,17 @@ mod runtime_provisions;
 pub use component_product::{NativeComponentProduct, NativeComponentPublicationReceipt};
 
 pub use fragment_object_publication::{
-    FragmentObjectProjection, FragmentObjectPublicationRequest, PublishedFragmentObject,
-    emit_fragment_object, publish_fragment_object,
+    CohortFragmentObject, FragmentObjectProjection, FragmentObjectPublicationRequest,
+    PublishedFragmentObject, emit_fragment_object, publish_cohort_fragment_object,
+    publish_fragment_object,
 };
 pub use image_emission::NativeForeignAdapterImage;
 pub use native_artifact::{
-    DynamicElfNativeArtifact, DynamicElfNativeArtifactIdentity, FinishedNativeImage,
-    NativeArtifact, NativeArtifactIdentity, NativeArtifactValidationError, NativeImageProviders,
-    NativePhysicalEvidenceDerivation, ProgramImageInput, RequestedNativeArtifact,
-    RetainedDynamicElfArtifact, RetainedNativeArtifact, RetainedWasmArtifact, WasmArtifactInput,
-    WasmNativeArtifact, WasmNativeArtifactIdentity,
+    CohortImageInput, DynamicElfNativeArtifact, DynamicElfNativeArtifactIdentity,
+    FinishedNativeImage, NativeArtifact, NativeArtifactIdentity, NativeArtifactValidationError,
+    NativeImageProviders, NativePhysicalEvidenceDerivation, ProgramImageInput,
+    RequestedNativeArtifact, RetainedDynamicElfArtifact, RetainedNativeArtifact,
+    RetainedWasmArtifact, WasmArtifactInput, WasmNativeArtifact, WasmNativeArtifactIdentity,
 };
 pub(crate) use native_artifact::{
     NativePhysicalEvidenceScope, NativeProviderExecution, NativeSelectedProviderPlan,

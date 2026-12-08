@@ -33,8 +33,8 @@ use machine::machine;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use preparation::prepare;
 pub(crate) use preparation::{
-    FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures, ModuleReplays,
-    prepare_inhabitation, with_prepared_machine,
+    BranchWarningInputs, FormedMachine, InferenceAnalyses, MachineStructure, MachineStructures,
+    ModuleReplays, prepare_inhabitation, with_prepared_machine,
 };
 #[cfg(test)]
 pub(crate) use substitution::published;
@@ -181,6 +181,9 @@ pub enum Discharged {
     /// Each internal edge comparison has its own kernel certificate; no `Truth`
     /// proposition stands in for well-foundedness.
     FiniteIntegerRanking(FiniteIntegerRanking),
+    /// Proved obligation whose heavyweight `Evidence` / proof tree was already
+    /// sealed (when required) and released eagerly after machine verification.
+    Verified,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -203,7 +206,8 @@ impl Discharged {
             | Self::Preserved
             | Self::Lent
             | Self::RetainedMembership
-            | Self::FiniteIntegerRanking(_) => None,
+            | Self::FiniteIntegerRanking(_)
+            | Self::Verified => None,
         }
     }
 }
@@ -288,6 +292,13 @@ impl MachineDischarge {
 #[derive(Debug, Default)]
 pub struct Discharge {
     pub machines: IdTable<MachineId, MachineDischarge>,
+    pub(crate) seals: Vec<ObligationEvidenceSeal>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DischargeRetention {
+    RetainAll,
+    ReleaseCertificates { seal_operations: bool },
 }
 
 impl Discharge {
@@ -295,6 +306,7 @@ impl Discharge {
     /// counterexamples after acceptance and seal extraction. Keeps only
     /// deferred branch-warning inputs for `AcceptedAdvisories`.
     pub(crate) fn release_accepted_proofs(&mut self) {
+        self.seals = Vec::new();
         for (_, machine) in self.machines.iter_mut() {
             machine.verdicts = IdTable::default();
             machine.uses = Vec::new();
@@ -501,6 +513,131 @@ impl Discharge {
             work.into_par_iter().map(build_seal).collect()
         } else {
             work.into_iter().map(build_seal).collect()
+        }
+    }
+}
+
+fn build_machine_seals(
+    module: &TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    lowered: &TerminalMachine,
+    machine: MachineId,
+    tables: &MachineTables,
+    result: &MachineDischarge,
+) -> Checked<Vec<ObligationEvidenceSeal>> {
+    let mut seals = Vec::new();
+    for (obligation, verdict) in result.verdicts.iter() {
+        let Ok(Discharged::Certificate(evidence)) = verdict else {
+            continue;
+        };
+        let row = terminal_check_tables::row(
+            &tables.obligations,
+            obligation,
+            machine,
+            Construct::Obligation(obligation),
+        )?;
+        let (sealed_goal, mut sealed_certificate) = match row.kind {
+            ObligationKind::OperationSafety { .. } => {
+                (evidence.goal.clone(), evidence.certificate.clone())
+            }
+            ObligationKind::CollectionRequirement { contract, .. } => {
+                let contract_row = terminal_check_tables::row(
+                    &tables.collection_contracts,
+                    contract,
+                    machine,
+                    Construct::Obligation(obligation),
+                )?;
+                if contract_row.terminal_obligation != Some(obligation) {
+                    continue;
+                }
+                let mut types = IdTable::default();
+                for (_, value_row) in tables.values.iter() {
+                    types.push(value_row.scalar_type);
+                }
+                let canonical = canonical_collection_bound(
+                    module,
+                    type_index,
+                    lowered,
+                    &types,
+                    machine,
+                    contract_row.site,
+                    obligation,
+                )?;
+                let proof =
+                    project_proof(&evidence.certificate.proof, &canonical).ok_or_else(|| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine,
+                            Construct::Obligation(obligation),
+                            "collection requirement proof does not cover its terminal bound",
+                        )
+                    })?;
+                let mut certificate = evidence.certificate.clone();
+                certificate.proof = proof;
+                (canonical, certificate)
+            }
+            _ => continue,
+        };
+        let resolve = |rows: &[KnowledgeId]| {
+            rows.iter()
+                .map(|row| {
+                    knowledge_proposition(tables, *row).ok_or_else(|| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine,
+                            Construct::Obligation(obligation),
+                            "evidence cites a knowledge row with no proposition",
+                        )
+                    })
+                })
+                .collect::<Checked<Vec<_>>>()
+        };
+        let mut assumptions = resolve(&evidence.assumptions)?;
+        let mut axioms = resolve(&evidence.axioms)?;
+        verification::compact_premises(&mut sealed_certificate, &mut assumptions, &mut axioms);
+        let axioms = formed_observation_axioms(&sealed_goal, axioms).into_owned();
+        let seal = ObligationEvidenceSeal::seal(
+            machine,
+            obligation,
+            sealed_goal,
+            assumptions,
+            axioms,
+            sealed_certificate,
+        )
+        .map_err(|error| Refusal {
+            reason: RefusalReason::ForeignIdentity,
+            site: terminal_check_tables::RefusalSite::Machine(
+                machine,
+                Construct::Obligation(obligation),
+            ),
+            source_span: None,
+            detail: format!("evidence encoding {error:?}"),
+            obligation: None,
+        })?;
+        seals.push(seal);
+    }
+    Ok(seals)
+}
+
+fn release_machine_certificates(result: &mut MachineDischarge) {
+    for (_, verdict) in result.verdicts.iter_mut() {
+        let replace = matches!(
+            verdict,
+            Ok(Discharged::Certificate(_)
+                | Discharged::MixedConjunction { .. }
+                | Discharged::Law(_)
+                | Discharged::SpecializedIndex { .. }
+                | Discharged::Identity(_)
+                | Discharged::Identities(_)
+                | Discharged::EveryExit(_)
+                | Discharged::Window(_)
+                | Discharged::ConservedContent(_)
+                | Discharged::Preserved
+                | Discharged::Lent
+                | Discharged::RetainedMembership)
+        );
+        if replace {
+            *verdict = Ok(Discharged::Verified);
         }
     }
 }
@@ -857,6 +994,7 @@ pub(crate) fn finish_discharge<'m>(
     carried: &[Carried<'_>],
     verified: Option<&'m VerifiedAffine>,
     analyses: &'m terminal_semantics::ModuleAnalyses<'_>,
+    retention: DischargeRetention,
     activity: &mut ProofSearchActivity,
 ) -> Checked<Discharge> {
     let PreparedDischarge {
@@ -875,8 +1013,7 @@ pub(crate) fn finish_discharge<'m>(
         detail: detail.to_owned(),
         obligation: None,
     })?;
-    let mut formed = formation::FormedModule::new(module, view.nominal_calls, view.schemas);
-    formed.structures = structures.as_ref();
+    let formed = formation::FormedModule::new(module, view.nominal_calls, view.schemas);
     let inputs = machine_inputs::PreparedMachineInputs::new(
         module,
         view.sources,
@@ -915,29 +1052,47 @@ pub(crate) fn finish_discharge<'m>(
         cleanup_catalog: owned_cleanup::Catalog::new(module),
         received_claims: verified.map_or(&[][..], |verified| verified.claims.as_slice()),
     };
-    let machines =
-        machine_batch::check(&mut checking.machines, activity, |id, tables, activity| {
+    let seal_type_index = matches!(
+        retention,
+        DischargeRetention::ReleaseCertificates {
+            seal_operations: true
+        }
+    )
+    .then(|| {
+        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        )
+    });
+    let batches = machine_batch::check_with_formed(
+        &mut checking.machines,
+        structures,
+        activity,
+        |id, tables, owned_formed, activity| {
             // A requirement has no body, so each implementation proves its
             // guarantees. Refuse them here rather than leaving them vacuously valid.
             let inputs = inputs.for_machine(id)?;
             if inputs.requirement {
-                return Ok(MachineDischarge {
-                    verdicts: tables.obligations.map(|obligation, _| {
-                        Err(refusal(
-                            RefusalReason::Unsupported,
-                            id,
-                            Construct::Obligation(obligation),
-                            "a requirement's guarantee is proved by each implementation, not here",
-                        ))
-                    }),
-                    uses: Vec::new(),
-                    windows: Vec::new(),
-                    #[cfg(any(test, feature = "test-support"))]
-                    weakened_joins: Vec::new(),
-                    conflicts: Vec::new(),
-                    counterexamples: Vec::new(),
-                    branch_warnings: branch_warnings::Deferred::default(),
-                });
+                drop(owned_formed);
+                return Ok((
+                    MachineDischarge {
+                        verdicts: tables.obligations.map(|obligation, _| {
+                            Err(refusal(
+                                RefusalReason::Unsupported,
+                                id,
+                                Construct::Obligation(obligation),
+                                "a requirement's guarantee is proved by each implementation, not here",
+                            ))
+                        }),
+                        uses: Vec::new(),
+                        windows: Vec::new(),
+                        #[cfg(any(test, feature = "test-support"))]
+                        weakened_joins: Vec::new(),
+                        conflicts: Vec::new(),
+                        counterexamples: Vec::new(),
+                        branch_warnings: branch_warnings::Deferred::default(),
+                    },
+                    Vec::new(),
+                ));
             }
             let lowered = terminal_machine(&module.machines, id, id)?;
             let beyond = unreached.values(lowered, tables);
@@ -949,8 +1104,9 @@ pub(crate) fn finish_discharge<'m>(
                 ends.binary_search_by_key(&id, |(machine, _)| *machine)
                     .map_or(&[][..], |position| ends[position].1.as_slice())
             });
-            machine(
+            let mut result = machine(
                 formed,
+                owned_formed,
                 &inhabitation,
                 id,
                 tables,
@@ -967,9 +1123,46 @@ pub(crate) fn finish_discharge<'m>(
                 &summaries,
                 borrow_ends,
                 activity,
-            )
-        })?;
-    Ok(Discharge { machines })
+            )?;
+            let mut machine_seals = Vec::new();
+            if let DischargeRetention::ReleaseCertificates { seal_operations } = retention {
+                let all_ok = result.verdicts.values().all(Result::is_ok)
+                    && result.uses.iter().all(|used| used.verdict.is_ok())
+                    && result.windows.iter().all(|window| window.verdict.is_ok())
+                    && result.conflicts.is_empty();
+                if seal_operations && all_ok {
+                    machine_seals = build_machine_seals(
+                        module,
+                        seal_type_index
+                            .as_ref()
+                            .expect("seal type index prepared when sealing operations"),
+                        lowered,
+                        id,
+                        tables,
+                        &result,
+                    )?;
+                }
+                release_machine_certificates(&mut result);
+                if all_ok {
+                    result.uses = Vec::new();
+                    result.windows = Vec::new();
+                    if inputs.branches.is_empty() {
+                        tables.knowledge = Default::default();
+                        tables.propositions = Default::default();
+                    }
+                }
+            }
+            Ok((result, machine_seals))
+        },
+    )?;
+    let mut machine_rows = Vec::with_capacity(batches.len());
+    let mut seals = Vec::new();
+    for (id, (machine, mut machine_seals)) in batches.into_rows() {
+        machine_rows.push((id, machine));
+        seals.append(&mut machine_seals);
+    }
+    let machines = IdTable::from_rows(machine_rows).expect("machine batches keep dense identities");
+    Ok(Discharge { machines, seals })
 }
 
 pub(crate) fn publish_rankings(
@@ -1025,6 +1218,7 @@ pub(crate) fn discharge_inner(
             carried,
             None,
             &analyses,
+            DischargeRetention::RetainAll,
             activity,
         )
     })?;

@@ -112,7 +112,10 @@ pub struct PhysicalStackProgram {
 }
 
 mod demand;
-pub use demand::{StackDemand, StackDemandError, derive_physical_stack_demand};
+pub use demand::{
+    StackDemand, StackDemandError, derive_cohort_physical_stack_demand,
+    derive_physical_stack_demand,
+};
 
 #[cfg(test)]
 mod tests;

@@ -189,6 +189,7 @@ pub fn prepare_object_for_image(
         target: text.target,
         profile,
         entry: text.semantic_entry,
+        cohort_primary_entry: None,
         object,
         relocations,
         text_bytes,

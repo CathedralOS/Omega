@@ -56,6 +56,24 @@ pub fn derive_physical_stack_demand(
             requested: entry,
         });
     }
+    derive_physical_stack_demand_unchecked_entry(program, entry, private_demands)
+}
+
+/// Derive physical stack demand for an alternate entry inside a shared cohort
+/// `PhysicalStackProgram` whose call graph was analyzed across all cohort roots.
+pub fn derive_cohort_physical_stack_demand(
+    program: &PhysicalStackProgram,
+    entry: MachineId,
+    private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
+) -> Result<StackDemand, Error> {
+    derive_physical_stack_demand_unchecked_entry(program, entry, private_demands)
+}
+
+fn derive_physical_stack_demand_unchecked_entry(
+    program: &PhysicalStackProgram,
+    entry: MachineId,
+    private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
+) -> Result<StackDemand, Error> {
     let mut functions: Vec<_> = program.functions.iter().collect();
     functions.sort_unstable_by_key(|function| function.machine);
     if let Some(pair) = functions

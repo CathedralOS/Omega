@@ -19,14 +19,26 @@ pub(super) struct NativeCapture {
     pub(super) files: Vec<Option<Vec<u8>>>,
 }
 
-pub(super) fn execute(
-    report: CompletedProduct,
-    inputs: &TestInvocationInputs,
-    expected: &TestExpectations,
-    target: TargetProfile,
-) -> EngineRun {
-    if target.is_wasm() {
-        return super::wasm::execute(report, inputs, expected, target);
+pub(super) enum StagedNativeTest {
+    Native {
+        directory: platform_custody::temporary_directory::TemporaryDirectory,
+        executable: std::path::PathBuf,
+        can_exit: bool,
+    },
+    Wasm {
+        report: CompletedProduct,
+        entry: Option<semantic_vocabulary::MachineId>,
+    },
+}
+
+pub(super) type PreparedNativeTest = Result<StagedNativeTest, EngineError>;
+
+pub(super) fn stage(report: CompletedProduct) -> PreparedNativeTest {
+    if report.retained_wasm_artifact().is_some() {
+        return Ok(StagedNativeTest::Wasm {
+            report,
+            entry: None,
+        });
     }
     let program = report.retained_native_program().ok_or_else(|| {
         EngineError::Failed("the scheduled native test lost its retained Psi program".into())
@@ -35,6 +47,30 @@ pub(super) fn execute(
         .psi_artifact()
         .semantic_module()
         .can_end_the_process();
+    stage_with_can_exit(report, can_exit)
+}
+
+pub(super) fn stage_cohort_entry(
+    report: CompletedProduct,
+    entry: semantic_vocabulary::MachineId,
+) -> PreparedNativeTest {
+    if report.retained_wasm_artifact().is_some() {
+        return Ok(StagedNativeTest::Wasm {
+            report,
+            entry: Some(entry),
+        });
+    }
+    let program = report.retained_native_program().ok_or_else(|| {
+        EngineError::Failed("the scheduled native test lost its retained Psi program".into())
+    })?;
+    let can_exit = program
+        .psi_artifact()
+        .semantic_module()
+        .can_end_the_process_from(entry);
+    stage_with_can_exit(report, can_exit)
+}
+
+fn stage_with_can_exit(report: CompletedProduct, can_exit: bool) -> PreparedNativeTest {
     let directory =
         platform_custody::temporary_directory::TemporaryDirectory::create("test", false).map_err(
             |error| EngineError::Unavailable(format!("cannot create a test directory: {error}")),
@@ -42,19 +78,50 @@ pub(super) fn execute(
     let published = report
         .publish(directory.path(), directory.path())
         .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}")))?;
-    let executable = published.checked_native_executable_path().ok_or_else(|| {
-        EngineError::Failed("test publication has no checked native executable".into())
-    })?;
+    let executable = published
+        .checked_native_executable_path()
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| {
+            EngineError::Failed("test publication has no checked native executable".into())
+        })?;
     published
-        .validate_component_process_inputs(executable)
+        .validate_component_process_inputs(&executable)
         .map_err(EngineError::Failed)?;
+    Ok(StagedNativeTest::Native {
+        directory,
+        executable,
+        can_exit,
+    })
+}
+
+pub(super) fn execute(
+    staged: Option<PreparedNativeTest>,
+    inputs: &TestInvocationInputs,
+    expected: &TestExpectations,
+    target: TargetProfile,
+) -> EngineRun {
+    let staged = staged.unwrap_or_else(|| {
+        Err(EngineError::Failed(
+            "the scheduled native test lost its retained Psi program".into(),
+        ))
+    })?;
+    let (directory, executable, can_exit) = match staged {
+        StagedNativeTest::Wasm { report, entry } => {
+            return super::wasm::execute(report, entry, inputs, expected, target);
+        }
+        StagedNativeTest::Native {
+            directory,
+            executable,
+            can_exit,
+        } => (directory, executable, can_exit),
+    };
     let working = directory.path().join("fixture");
     std::fs::create_dir(&working).map_err(|error| {
         EngineError::Unavailable(format!(
             "cannot create the test's private working directory: {error}"
         ))
     })?;
-    let mut command = Command::new(executable);
+    let mut command = Command::new(&executable);
     command.env_clear().current_dir(&working);
     let NativeCapture { output, files } = capture(
         command,

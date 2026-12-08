@@ -75,6 +75,11 @@ impl<'r, 'm> ModuleReplays<'r, 'm> {
     }
 }
 
+pub(crate) struct BranchWarningInputs {
+    pub(crate) context: PropositionContext,
+    pub(crate) graph: Graph,
+}
+
 /// What deciding one machine's obligations needs: value types, dominance,
 /// and the proposition context; filling the knowledge table on the way.
 /// Inference publishes contracts and proof rows. The control-flow edges,
@@ -83,8 +88,7 @@ pub(crate) struct MachineStructure {
     rankings: Checked<rankings::Plan>,
     pub(crate) join_plan: joins::JoinPlan,
     pub(crate) types: IdTable<ValueId, ScalarType>,
-    pub(crate) graph: Graph,
-    pub(crate) context: PropositionContext,
+    pub(crate) branch_inputs: std::sync::Arc<BranchWarningInputs>,
     storage_boundaries: Checked<std::sync::Arc<places::StorageBoundaries>>,
 }
 
@@ -144,8 +148,7 @@ impl MachineStructure {
             join_plan: joins::JoinPlan::form(lowered, tables, &graph)?,
             storage_boundaries: places::StorageBoundaries::form(id, lowered, tables, &graph),
             types,
-            graph,
-            context,
+            branch_inputs: std::sync::Arc::new(BranchWarningInputs { context, graph }),
         })
     }
 }
@@ -248,6 +251,7 @@ pub(crate) fn prepare<'module>(
     with_prepared_machine(
         formed,
         None,
+        None,
         id,
         tables,
         &inhabitation,
@@ -285,6 +289,7 @@ pub(crate) type InferenceAnalyses<'a> = Result<
 
 pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     formed: formation::FormedModule<'module>,
+    owned_formed: Option<Checked<FormedMachine>>,
     inference_analyses: Option<&'r InferenceAnalyses<'module>>,
     id: MachineId,
     tables: &mut MachineTables,
@@ -298,30 +303,40 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let lowered = terminal_machine(machines, id, id)?;
     let fill = tables.knowledge.is_empty();
     let local_inputs = std::sync::OnceLock::new();
-    let (structure, inputs) = match formed.structures {
-        Some(rows) => {
-            let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
-                .as_ref()
-                .map_err(Clone::clone)?;
-            (machine.structure.clone(), &machine.inputs)
+    let owned_inputs;
+    let from_owned = owned_formed.is_some();
+    let (structure, inputs) = match owned_formed {
+        Some(row) => {
+            let machine = row?;
+            owned_inputs = machine.inputs;
+            (machine.structure, &owned_inputs)
         }
-        None => (
-            std::sync::Arc::new(MachineStructure::new(
-                lowered,
-                tables,
-                &module.types.structural_types,
-            )?),
-            &local_inputs,
-        ),
+        None => match formed.structures {
+            Some(rows) => {
+                let machine = terminal_check_tables::row(rows, id, id, Construct::Machine)?
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                (machine.structure.clone(), &machine.inputs)
+            }
+            None => (
+                std::sync::Arc::new(MachineStructure::new(
+                    lowered,
+                    tables,
+                    &module.types.structural_types,
+                )?),
+                &local_inputs,
+            ),
+        },
     };
     let MachineStructure {
         rankings,
         join_plan,
         types,
-        graph,
-        context,
+        branch_inputs,
         storage_boundaries,
     } = structure.as_ref();
+    let graph = &branch_inputs.graph;
+    let context = &branch_inputs.context;
     // Before anything is decided: the rows must be the ones the lowered form
     // owes, at its points, or deciding every row proves nothing (`minted`).
     // A consumer re-checking a saved proof decides rows too, so it checks
@@ -458,7 +473,9 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
 
         let result = check(
             PreparedMachine {
-                formed_body_facts: fill && inputs.get().is_some() && formed.structures.is_some(),
+                formed_body_facts: fill
+                    && inputs.get().is_some()
+                    && (from_owned || formed.structures.is_some()),
                 join_plan,
                 module,
                 lowered,

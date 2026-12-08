@@ -9,6 +9,7 @@ use crate::source_state::service_declarations::{
 };
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
+use std::borrow::Cow;
 use std::sync::Arc;
 
 pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::SymbolHandle> {
@@ -154,7 +155,8 @@ pub(super) fn prepare_roster(
         ProductEntry::Inspection(name) => Some(inspection_root(&typed, subject, name)?),
         ProductEntry::BuildBindings
         | ProductEntry::PackageReview
-        | ProductEntry::RegisteredTest { .. } => None,
+        | ProductEntry::RegisteredTest { .. }
+        | ProductEntry::RegisteredTestCohort { .. } => None,
     };
     // Entry policies are executable dependencies of the selected targets.
     // Inactive bindings still identify real slots but need no physical contract.
@@ -316,22 +318,40 @@ pub(super) fn prepare_roster(
         }
     }
     let specialized = pass.roots.specialized(&prepared)?;
-    let root_bindings = if let Some(entry) = &specialized {
-        // Preparation needs both authored bodies' constants and layouts. The
-        // executable closure follows the closed entry's actual calls.
-        roster.selected.clear();
-        roster.selected.extend(claimed_declarations());
-        let bindings = std::slice::from_ref(entry);
-        roster.entries = program_roots(bindings);
-        roster.bindings = crate::compile_product::entry_shapes::bound_program_entry_shapes(
-            program,
-            bindings,
-            build.targets,
-        )?;
-        bindings
-    } else {
-        direct
-    };
+    let (root_bindings, cohort_entries, cohort_applied_checks) =
+        if let Some((entry, applied_checks, all_cohort_entries)) = &specialized {
+            // Preparation needs both authored bodies' constants and layouts. The
+            // executable closure follows the closed entry's actual calls.
+            roster.selected.clear();
+            roster.selected.extend(claimed_declarations());
+            for &sym in all_cohort_entries.iter().skip(1) {
+                if !roster.selected.contains(&sym) {
+                    roster.selected.push(sym);
+                }
+                if !roster.exported_machines.contains(&sym) {
+                    roster.exported_machines.push(sym);
+                }
+            }
+            let bindings = std::slice::from_ref(entry);
+            roster.entries = program_roots(bindings);
+            roster.bindings = crate::compile_product::entry_shapes::bound_program_entry_shapes(
+                program,
+                bindings,
+                build.targets,
+            )?;
+            if !pass.roots.direct().is_empty()
+                && !roster.selected.contains(&entry.implementation_symbol)
+            {
+                roster.selected.push(entry.implementation_symbol);
+            }
+            (
+                Cow::Owned(vec![entry.clone()]),
+                all_cohort_entries.clone(),
+                applied_checks.clone(),
+            )
+        } else {
+            (Cow::Borrowed(direct), program_roots(direct), Vec::new())
+        };
     let provider_defaults = product_provider_defaults(program, &pass.default_provider_selections)?;
     // Keep every available default for settlement. Only actual target choices
     // become normalized provider records and concrete body judgments here;
@@ -384,7 +404,7 @@ pub(super) fn prepare_roster(
         {
             continue;
         }
-        let Some(selected) = selected_program_entry(root_bindings, profile, build.targets)? else {
+        let Some(selected) = selected_program_entry(&root_bindings, profile, build.targets)? else {
             // Checking source permits a declaration-only product. Normalize
             // each actual selection here; executable consumers require its
             // checked entry contract when they prepare execution.
@@ -483,6 +503,8 @@ pub(super) fn prepare_roster(
         provider_defaults,
         dependencies,
         demanded: Some(Arc::new(demanded)),
+        cohort_entries,
+        cohort_applied_checks,
     })
 }
 

@@ -2,15 +2,19 @@
 //! Execution consumes the same checked product used to report its bindings.
 use super::observation::{EngineError, EngineRun};
 use super::{
-    Artifact, CompileRequest, CompletedProduct, Diagnostic, InstallationEnvironmentAssumption,
-    ProductStage, Program, RegisteredTests, TargetProfile, TestExecution, run_test,
+    Artifact, CompileRequest, Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program,
+    RegisteredTests, StageTimingStats, TargetProfile, TestExecution, run_test,
 };
 use provider_admission::IsolatedExecutionGrant;
 use source_compiler::registered_tests::{TestEnginePolicy, TestRoot};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 mod bindings;
 
 pub(super) struct PlannedTest {
+    pub(super) roster_idx: usize,
+    pub(super) cohort_id: Option<usize>,
     root: TestRoot,
     target: TargetProfile,
     request: TestExecution,
@@ -18,11 +22,22 @@ pub(super) struct PlannedTest {
     product: Result<PreparedProduct, Vec<Diagnostic>>,
 }
 
-struct PreparedProduct {
-    report: CompletedProduct,
+pub(super) struct PreparedProduct {
+    pub(super) psi: Option<super::psi::PreparedPsiTest>,
+    pub(super) native: Option<super::native::PreparedNativeTest>,
     bindings: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct CohortKey {
+    providers: Vec<source_declarations::declaration_selection::ExecutedProductSelection>,
+    private_filesystem: bool,
+    finite_input: bool,
+    compile_native: bool,
+    run_psi: bool,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Engines {
     pub(super) psi: Destination,
     pub(super) native: Option<Destination>,
@@ -77,14 +92,11 @@ impl Destination {
 }
 
 impl PlannedTest {
-    pub(super) fn prepare(
-        stage: &ProductStage<'_>,
-        suite: &RegisteredTests<'_>,
-        root: TestRoot,
+    pub(super) fn engines_for(
+        root: &TestRoot,
         target: TargetProfile,
-        assumptions: &[InstallationEnvironmentAssumption],
         request: TestExecution,
-    ) -> Self {
+    ) -> (Engines, bool, bool) {
         let linux = matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64);
         let darwin = matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64);
         let wasm_private_fs = matches!(
@@ -125,7 +137,332 @@ impl PlannedTest {
             }),
         };
         let compile_native = native.is_some_and(Destination::scheduled);
-        let prepare = || {
+        let run_psi = psi.scheduled();
+        (Engines { psi, native }, compile_native, run_psi)
+    }
+
+    pub(super) fn cohort_key(
+        root: &TestRoot,
+        target: TargetProfile,
+        request: TestExecution,
+    ) -> CohortKey {
+        let (_, compile_native, run_psi) = Self::engines_for(root, target, request);
+        CohortKey {
+            providers: root.providers.clone(),
+            private_filesystem: root.inputs.private_filesystem,
+            finite_input: super::standard_input(&root.inputs, target).is_some(),
+            compile_native,
+            run_psi,
+        }
+    }
+
+    pub(super) fn shared_spilled_psi(
+        &self,
+    ) -> Option<&Arc<product_publication::SpilledPsiProgram>> {
+        self.product
+            .as_ref()
+            .ok()
+            .and_then(|product| product.psi.as_ref())
+            .and_then(super::psi::PreparedPsiTest::shared_spilled)
+    }
+
+    pub(super) fn shared_loaded_psi(
+        &self,
+    ) -> Option<&Arc<Result<product_publication::LoadedPsiProgram, String>>> {
+        self.product
+            .as_ref()
+            .ok()
+            .and_then(|product| product.psi.as_ref())
+            .and_then(super::psi::PreparedPsiTest::shared_loaded)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_cohort(
+        stage: &ProductStage<'_>,
+        suite: &RegisteredTests<'_>,
+        cohort_id: usize,
+        items: Vec<(usize, TestRoot)>,
+        target: TargetProfile,
+        assumptions: &[InstallationEnvironmentAssumption],
+        request: TestExecution,
+        keep_in_memory: &mut bool,
+        stats: &mut StageTimingStats,
+    ) -> Vec<Self> {
+        let mut results = Vec::with_capacity(items.len());
+        let mut valid: Vec<(usize, TestRoot, Engines, bool, bool)> = Vec::new();
+        for (roster_idx, root) in items {
+            let (engines, compile_native, run_psi) = Self::engines_for(&root, target, request);
+            if !root.inputs.private_filesystem
+                && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
+            {
+                results.push(Self {
+                    roster_idx,
+                    cohort_id: None,
+                    root,
+                    target,
+                    request,
+                    engines,
+                    product: Err(vec![
+                        Diagnostic::error(
+                            "declared test files need a filesystem backing for this invocation",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                    ]),
+                });
+                continue;
+            }
+            valid.push((roster_idx, root, engines, compile_native, run_psi));
+        }
+        if valid.len() < 2 {
+            for (roster_idx, root, _, _, _) in valid {
+                results.push(Self::prepare_single(
+                    stage,
+                    suite,
+                    roster_idx,
+                    root,
+                    target,
+                    assumptions,
+                    request,
+                    keep_in_memory,
+                    stats,
+                ));
+            }
+            return results;
+        }
+        enum CohortPsiState {
+            Loaded(Arc<Result<product_publication::LoadedPsiProgram, String>>),
+            Spilled(Arc<product_publication::SpilledPsiProgram>),
+        }
+        let engines = valid[0].2;
+        let compile_native = valid[0].3;
+        let run_psi = valid[0].4;
+        if compile_native && target.is_wasm() {
+            for (roster_idx, root, ..) in valid {
+                results.push(Self::prepare_single(
+                    stage,
+                    suite,
+                    roster_idx,
+                    root,
+                    target,
+                    assumptions,
+                    request,
+                    keep_in_memory,
+                    stats,
+                ));
+            }
+            return results;
+        }
+        let valid_roots: Vec<&TestRoot> = valid.iter().map(|(_, r, ..)| r).collect();
+        let retain_loaded = run_psi && *keep_in_memory;
+        let cohort_attempt = (|| -> Result<_, Vec<Diagnostic>> {
+            let mut native_target = stage.native_target(target, assumptions.to_vec())?;
+            native_target.isolated_execution_grant =
+                Some(IsolatedExecutionGrant::captured_process(
+                    target,
+                    super::standard_input(&valid_roots[0].inputs, target).is_some(),
+                    valid_roots[0].inputs.private_filesystem,
+                ));
+            let t_src = Instant::now();
+            let compiled = suite.compile_cohort(&valid_roots)?;
+            stats.cohort_source_to_psi += t_src.elapsed();
+            if compiled.entries.len() != valid_roots.len() {
+                return Err(vec![
+                    Diagnostic::error("cohort compilation returned mismatched entry roster")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]);
+            }
+            let program = Program::CheckedSource {
+                publication: compiled.publication,
+                suppliers: stage.product,
+                runtime_consent: stage.runtime_consent(target)?,
+                target: native_target,
+            };
+            let entries = compiled.entries;
+            if compile_native {
+                let mut staged_natives: Vec<Option<super::native::PreparedNativeTest>> =
+                    (0..entries.len()).map(|_| None).collect();
+                let mut cohort_layouts: Option<
+                    Result<
+                        Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>,
+                        EngineError,
+                    >,
+                > = None;
+                let t_native = Instant::now();
+                let mut native_timings = Default::default();
+                let retained_psi = compiler::compile_native_cohort(
+                    program,
+                    &entries,
+                    &mut native_timings,
+                    |index, product| {
+                        if run_psi && cohort_layouts.is_none() {
+                            cohort_layouts = Some(super::psi::prepare_layouts(&product, target));
+                        }
+                        staged_natives[index] =
+                            Some(super::native::stage_cohort_entry(product, entries[index]));
+                        Ok(())
+                    },
+                )?;
+                stats.cohort_native_compile += t_native.elapsed();
+                let bindings =
+                    bindings::describe_retained(&retained_psi).map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                        )]
+                    })?;
+                let shared_psi = if !run_psi {
+                    drop(retained_psi);
+                    None
+                } else if retain_loaded {
+                    Some(CohortPsiState::Loaded(Arc::new(retained_psi.into_loaded())))
+                } else {
+                    super::psi::spill_psi_program(Some(retained_psi))
+                        .map_err(|err| {
+                            vec![
+                                Diagnostic::error(format!(
+                                    "cannot spill cohort Psi artifact: {err:?}"
+                                ))
+                                .with_refusal_kind(
+                                    diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                                ),
+                            ]
+                        })?
+                        .map(|spilled| CohortPsiState::Spilled(Arc::new(spilled)))
+                };
+                let shared_layouts = Arc::new(cohort_layouts.unwrap_or(Ok(None)));
+                Ok((
+                    bindings,
+                    entries,
+                    staged_natives,
+                    shared_psi,
+                    shared_layouts,
+                ))
+            } else if run_psi {
+                let t_native = Instant::now();
+                let mut native_timings = Default::default();
+                let report =
+                    compiler::compile_runtime_cohort(program, &entries, &mut native_timings)?;
+                stats.cohort_native_compile += t_native.elapsed();
+                let bindings =
+                    bindings::describe(&report).map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                        )]
+                    })?;
+                let shared_layouts = Arc::new(super::psi::prepare_layouts(&report, target));
+                let retained_psi = report.into_retained_psi_program();
+                let shared_psi = if retain_loaded {
+                    retained_psi
+                        .map(|retained| CohortPsiState::Loaded(Arc::new(retained.into_loaded())))
+                } else {
+                    super::psi::spill_psi_program(retained_psi)
+                        .map_err(|err| {
+                            vec![
+                                Diagnostic::error(format!(
+                                    "cannot spill cohort Psi artifact: {err:?}"
+                                ))
+                                .with_refusal_kind(
+                                    diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                                ),
+                            ]
+                        })?
+                        .map(|spilled| CohortPsiState::Spilled(Arc::new(spilled)))
+                };
+                let staged_natives: Vec<Option<super::native::PreparedNativeTest>> =
+                    (0..entries.len()).map(|_| None).collect();
+                Ok((
+                    bindings,
+                    entries,
+                    staged_natives,
+                    shared_psi,
+                    shared_layouts,
+                ))
+            } else {
+                Err(Vec::new())
+            }
+        })();
+        match cohort_attempt {
+            Ok((bindings, entries, staged_natives, shared_psi, shared_layouts)) => {
+                if matches!(shared_psi, Some(CohortPsiState::Loaded(_))) {
+                    *keep_in_memory = false;
+                }
+                for ((roster_idx, root, engines, ..), (entry_id, staged)) in valid
+                    .into_iter()
+                    .zip(entries.into_iter().zip(staged_natives))
+                {
+                    let prepared_psi = shared_psi.as_ref().map(|psi_state| match psi_state {
+                        CohortPsiState::Loaded(loaded) => super::psi::prepare_cohort_loaded_entry(
+                            Arc::clone(loaded),
+                            Arc::clone(&shared_layouts),
+                            entry_id,
+                        ),
+                        CohortPsiState::Spilled(spilled) => super::psi::prepare_cohort_entry(
+                            Arc::clone(spilled),
+                            Arc::clone(&shared_layouts),
+                            entry_id,
+                        ),
+                    });
+                    results.push(Self {
+                        roster_idx,
+                        cohort_id: shared_psi.as_ref().map(|_| cohort_id),
+                        root,
+                        target,
+                        request,
+                        engines,
+                        product: Ok(PreparedProduct {
+                            psi: prepared_psi,
+                            native: staged,
+                            bindings: bindings.clone(),
+                        }),
+                    });
+                }
+            }
+            Err(diagnostics) => {
+                if std::env::var_os("OMEGA_TEST_TIMINGS").is_some() {
+                    let first = diagnostics
+                        .first()
+                        .map(|diag| diag.message.as_str())
+                        .unwrap_or("unknown reason");
+                    eprintln!(
+                        "OMEGA_TEST_TIMINGS cohort_fallback target={} count={} reason={}",
+                        target.target_name(),
+                        valid.len(),
+                        first
+                    );
+                }
+                // Cohort fallback preserves exact per-test diagnostics and source spans.
+                for (roster_idx, root, ..) in valid {
+                    results.push(Self::prepare_single(
+                        stage,
+                        suite,
+                        roster_idx,
+                        root,
+                        target,
+                        assumptions,
+                        request,
+                        keep_in_memory,
+                        stats,
+                    ));
+                }
+            }
+        }
+        let _ = engines;
+        results
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_single(
+        stage: &ProductStage<'_>,
+        suite: &RegisteredTests<'_>,
+        roster_idx: usize,
+        root: TestRoot,
+        target: TargetProfile,
+        assumptions: &[InstallationEnvironmentAssumption],
+        request: TestExecution,
+        keep_in_memory: &mut bool,
+        stats: &mut StageTimingStats,
+    ) -> Self {
+        let (engines, compile_native, run_psi) = Self::engines_for(&root, target, request);
+        let mut prepare = || {
             if !root.inputs.private_filesystem
                 && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
             {
@@ -143,8 +480,11 @@ impl PlannedTest {
                     super::standard_input(&root.inputs, target).is_some(),
                     root.inputs.private_filesystem,
                 ));
+            let t_src = Instant::now();
+            let publication = suite.compile(&root)?;
+            stats.single_source_to_psi += t_src.elapsed();
             let program = Program::CheckedSource {
-                publication: suite.compile(&root)?,
+                publication,
                 suppliers: stage.product,
                 runtime_consent: stage.runtime_consent(target)?,
                 target: native_target,
@@ -159,8 +499,10 @@ impl PlannedTest {
                     entry_memory: &[],
                 },
             };
+            let t_native = Instant::now();
             let result = compiler::compile(request, Default::default())
                 .map_err(compiler::stage_validators::NativeValidationError::into_diagnostics)?;
+            stats.single_native_compile += t_native.elapsed();
             let report = match (compile_native, result.artifact) {
                 (true, Artifact::Native(product)) | (false, Artifact::Runtime(product)) => product,
                 _ => {
@@ -177,14 +519,48 @@ impl PlannedTest {
                         .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
                 ]
             })?;
-            Ok(PreparedProduct { report, bindings })
+            // Release the heavy `CompletedProduct` (`ObjectArtifact`, `ExecutableImage`,
+            // `NativePhysicalOriginals`) immediately so the plan holds only staged native
+            // paths and minimal Psi execution metadata across all tests.
+            let (prepared_psi, prepared_native) = if compile_native {
+                let prepared_psi = if run_psi {
+                    if *keep_in_memory {
+                        *keep_in_memory = false;
+                        Some(super::psi::prepare_loaded(&report, target))
+                    } else {
+                        Some(super::psi::prepare(&report, target))
+                    }
+                } else {
+                    None
+                };
+                let prepared_native = Some(super::native::stage(report));
+                (prepared_psi, prepared_native)
+            } else if run_psi {
+                let prepared_psi = if *keep_in_memory {
+                    *keep_in_memory = false;
+                    super::psi::prepare_owned_loaded(report, target)
+                } else {
+                    super::psi::prepare_owned(report, target)
+                };
+                (Some(prepared_psi), None)
+            } else {
+                drop(report);
+                (None, None)
+            };
+            Ok(PreparedProduct {
+                psi: prepared_psi,
+                native: prepared_native,
+                bindings,
+            })
         };
         let product = prepare();
         Self {
+            roster_idx,
+            cohort_id: None,
             root,
             target,
             request,
-            engines: Engines { psi, native },
+            engines,
             product,
         }
     }
@@ -215,7 +591,10 @@ impl PlannedTest {
         }
     }
 
-    pub(super) fn execute(self) -> Vec<Diagnostic> {
+    pub(super) fn execute(
+        self,
+        shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
+    ) -> (Vec<Diagnostic>, Duration, Duration) {
         let name = format!("test `{}` in group `{}`", self.root.name, self.root.group);
         let target = self.target.target_name();
         let product = match self.product {
@@ -229,17 +608,19 @@ impl PlannedTest {
                         );
                     }
                 }
-                return rows;
+                return (rows, Duration::ZERO, Duration::ZERO);
             }
         };
-        vec![match run_test(
-            product.report,
+        let (outcome, psi_dur, native_dur) = run_test(
+            product,
+            shared_loaded,
             &self.engines,
             &self.root.inputs,
             &self.root.expected,
             self.target,
             self.request,
-        ) {
+        );
+        let row = match outcome {
             Ok(status) => Diagnostic::note(format!(
                 "{name} (target `{}`): {status}",
                 self.target.target_name()
@@ -249,6 +630,7 @@ impl PlannedTest {
                 self.target.target_name()
             ))
             .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-        }]
+        };
+        (vec![row], psi_dur, native_dur)
     }
 }

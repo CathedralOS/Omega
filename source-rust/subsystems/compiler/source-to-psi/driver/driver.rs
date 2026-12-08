@@ -28,7 +28,8 @@ use crate::{
 };
 use artifacts::compile_timings::source as stages;
 use compile_product::{
-    CompletedProductSource, ProductEntry, ProductSourceInputs, prepare_lower_and_check,
+    CompletedProductSource, ProductEntry, ProductSourceInputs, admit_test_discovery,
+    prepare_lower_and_check,
 };
 use diagnostics::Diagnostic;
 
@@ -40,8 +41,30 @@ pub(crate) fn publish_stage(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
-    let (product, continuation) =
-        timings.record_scope(stages::RESOLVE_SOURCE, |timings| source.resolve(timings))?;
+    publish_stage_with_typing(
+        source,
+        None,
+        entry,
+        advisories,
+        declaration_usage,
+        accounting,
+        timings,
+    )
+}
+
+pub(crate) fn publish_stage_with_typing(
+    source: StageSource<'_>,
+    retained: Option<SourceTypingCheckpoint>,
+    entry: ProductEntry<'_>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+    timings: &mut CompileTimings,
+) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
+    let (product, continuation) = match retained {
+        Some(checkpoint) => (source.product, checkpoint),
+        None => timings.record_scope(stages::RESOLVE_SOURCE, |timings| source.resolve(timings))?,
+    };
     let checked = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
         product.judge(continuation, entry, accounting, timings)
     })?;
@@ -64,6 +87,20 @@ pub(crate) fn publish_stage(
 }
 
 impl ProductSourceInputs<'_> {
+    pub(crate) fn admit_tests(
+        &self,
+        continuation: SourceTypingCheckpoint,
+        timings: &mut CompileTimings,
+    ) -> Result<
+        (
+            typed_trees::TypedTrees,
+            Vec<source_declarations::source_selections::TestGroupRegistration>,
+        ),
+        Vec<Diagnostic>,
+    > {
+        admit_test_discovery(continuation, self.clone(), timings)
+    }
+
     pub(crate) fn judge(
         &self,
         continuation: SourceTypingCheckpoint,

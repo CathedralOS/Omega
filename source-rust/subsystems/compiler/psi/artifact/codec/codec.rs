@@ -155,17 +155,16 @@ impl CanonicalTerminalArtifact {
         }
         let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
             .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
-        let (evidence, evidence_bytes) = evidence
-            .map(crate::EncodedOperationEvidence::encode)
-            .transpose()
-            .map_err(CanonicalTerminalArtifactError::Semantic)?
-            .unzip();
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
         encode_section_len(&mut bytes, metadata_bytes.len());
         bytes.extend_from_slice(&metadata_bytes);
-        if let Some(evidence) = evidence_bytes {
-            bytes.extend_from_slice(&evidence);
-        }
+        drop(metadata_bytes);
+        let evidence = evidence
+            .map(|evidence| {
+                crate::EncodedOperationEvidence::encode_into_bytes(evidence, &mut bytes)
+            })
+            .transpose()
+            .map_err(CanonicalTerminalArtifactError::Semantic)?;
         self.manifest = self.manifest.with_publication(&bytes);
         self.publication = Some(PublicationSection {
             metadata,
@@ -334,11 +333,12 @@ impl CanonicalTerminalArtifact {
             } else {
                 let evidence = crate::decode_operation_evidence(fields.take(fields.remaining())?)
                     .map_err(CanonicalTerminalArtifactError::Semantic)?;
-                crate::EvidenceSealValidator::new(artifact.semantic_module(), &evidence.seals)
-                    .validate_all()
-                    .map_err(|error| {
-                        CanonicalTerminalArtifactError::Publication(error.to_string())
-                    })?;
+                crate::EvidenceSealValidator::validate_all_seals(
+                    artifact.semantic_module(),
+                    &evidence.seals,
+                    false,
+                )
+                .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
                 Some(std::sync::Arc::new(evidence))
             };
             artifact = artifact.with_publication(std::sync::Arc::new(metadata), evidence)?;

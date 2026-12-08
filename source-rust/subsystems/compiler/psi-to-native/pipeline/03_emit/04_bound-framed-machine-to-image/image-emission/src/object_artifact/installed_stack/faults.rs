@@ -27,7 +27,9 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         .faults
         .as_ref()
         .map_err(|detail| Error::PhysicalSourceObservation(detail.clone()))?;
-    if origins.psi != body.psi() || origins.entry != body.entry() || origins.target != body.target()
+    if origins.psi != body.psi()
+        || origins.entry != body.compiled_root_entry()
+        || origins.target != body.target()
     {
         return Err(Error::Mismatch(
             "installed fault analysis changed its body or target",

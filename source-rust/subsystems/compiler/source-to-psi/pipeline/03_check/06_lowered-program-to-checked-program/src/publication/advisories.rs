@@ -1,5 +1,4 @@
 //! Warnings about a compilation the checker accepted, computed on first read.
-use super::AcceptedClosure;
 use crate::Discharge;
 use crate::verdict::AcceptedProgram;
 use checked_program::CheckedProgram;
@@ -23,11 +22,11 @@ pub struct AcceptedAdvisories {
 #[derive(Default)]
 struct AdvisoryParts {
     /// The root closure, whose program publication also holds, with the
-    /// discharge that accepted it. Absent when `original` reports instead.
+    /// discharge that accepted it. Absent when `original_advisories` reports instead.
     root: Option<(Arc<CheckedProgram>, Discharge)>,
     // A transformation may expose new constants. Source warnings must still
     // describe the program as written, from its first judgment.
-    original: Option<Box<AcceptedClosure>>,
+    original_advisories: Option<Vec<Diagnostic>>,
     additional: Vec<(Arc<Elaboration>, Discharge)>,
 }
 
@@ -44,13 +43,13 @@ impl AcceptedAdvisories {
     pub(super) fn new(
         root: Arc<CheckedProgram>,
         discharge: Discharge,
-        original: Option<Box<AcceptedClosure>>,
+        original_advisories: Option<Vec<Diagnostic>>,
         additional: Vec<(Arc<Elaboration>, Discharge)>,
     ) -> Self {
         Self {
             pending: Mutex::new(AdvisoryParts {
-                root: original.is_none().then_some((root, discharge)),
-                original,
+                root: original_advisories.is_none().then_some((root, discharge)),
+                original_advisories,
                 additional,
             }),
             cached: OnceLock::new(),
@@ -67,19 +66,20 @@ impl AcceptedAdvisories {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             // Retain the parts if a diagnostic search panics, just as each
             // accepted closure retains its own deferred warning inputs.
-            let first = match (&pending.original, &pending.root) {
-                (Some(original), _) => Some(AcceptedProgram {
-                    elaboration: &original.elaboration,
-                    discharge: &original.discharge,
-                }),
-                (None, Some((program, discharge))) => Some(AcceptedProgram {
-                    elaboration: program.elaboration(),
-                    discharge,
-                }),
-                (None, None) => None,
-            };
             let parts: Vec<_> =
-                first
+                pending
+                    .original_advisories
+                    .is_none()
+                    .then_some(
+                        pending
+                            .root
+                            .as_ref()
+                            .map(|(program, discharge)| AcceptedProgram {
+                                elaboration: program.elaboration(),
+                                discharge,
+                            }),
+                    )
+                    .flatten()
                     .into_iter()
                     .chain(pending.additional.iter().map(|(elaboration, discharge)| {
                         AcceptedProgram {
@@ -88,7 +88,11 @@ impl AcceptedAdvisories {
                         }
                     }))
                     .collect();
-            let result = aggregate(part_advisories(&parts).into_iter());
+            let part_results = part_advisories(&parts);
+            let result = match pending.original_advisories.as_ref() {
+                Some(original) => aggregate(std::iter::once(original.clone()).chain(part_results)),
+                None => aggregate(part_results.into_iter()),
+            };
             *pending = AdvisoryParts::default();
             result
         })

@@ -26,6 +26,7 @@ pub struct ObjectArtifact {
     pub(crate) target: NativeTarget,
     pub(crate) profile: Option<target::TargetProfile>,
     pub(crate) entry: MachineId,
+    pub(crate) cohort_primary_entry: Option<MachineId>,
     pub(crate) object: ObjectPlan,
     pub(crate) relocations: RelocationPlan,
     pub(crate) text_bytes: Vec<u8>,
@@ -218,6 +219,39 @@ impl ObjectArtifact {
         self.entry
     }
 
+    pub(crate) const fn compiled_root_entry(&self) -> MachineId {
+        match self.cohort_primary_entry {
+            Some(entry) => entry,
+            None => self.entry,
+        }
+    }
+
+    pub fn select_hosted_cohort_entry(
+        &mut self,
+        entry: MachineId,
+    ) -> Result<(), diagnostics::Diagnostic> {
+        let invalid = |reason: &str| {
+            diagnostics::Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        };
+        if self.physical_entry.is_some()
+            || self.hosted_entry.is_some()
+            || self.function_on_machine(entry).is_none()
+        {
+            return Err(invalid(
+                "cohort entry selection requires a pre-hosted object containing the requested function",
+            ));
+        }
+        if self.cohort_primary_entry.is_none() && self.entry != entry {
+            self.cohort_primary_entry = Some(self.entry);
+        }
+        self.entry = entry;
+        if !self.has_free_unit_entry()? {
+            return Err(invalid("cohort entry must be a free Unit machine"));
+        }
+        Ok(())
+    }
+
     /// Rejoins the functions selected for native execution with this object.
     /// Objects without retained admission return no scope; their consumers
     /// must validate the full module or refuse, rather than assume no work.
@@ -227,11 +261,11 @@ impl ObjectArtifact {
         selected_provider_closure: [u8; 32],
     ) -> Result<Option<&native_execution_reach::ExecutionReach>, &'static str> {
         let facts = self.emission_facts().admission.entry_facts();
-        facts.selected_terminal_entry(identity, self.entry, self.target)?;
+        facts.selected_terminal_entry(identity, self.compiled_root_entry(), self.target)?;
         facts.native_execution_scope_for(
             identity,
             self.target,
-            self.entry,
+            self.compiled_root_entry(),
             selected_provider_closure,
         )
     }

@@ -151,6 +151,16 @@ impl ProductStage<'_> {
     pub fn check_targets(
         &self,
         requested: &[TargetProfile],
+        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<CheckedProduct, Vec<Diagnostic>> {
+        self.check_targets_with_retained_typing(requested, None, declaration_usage, timings)
+    }
+
+    pub fn check_targets_with_retained_typing(
+        &self,
+        requested: &[TargetProfile],
+        retained_typing: Option<source_compiler::RetainedProductTyping>,
         mut declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
@@ -195,12 +205,14 @@ impl ProductStage<'_> {
         let mut source = self.source();
         source.product.realization_targets = &realization_targets;
         if checked.is_empty() {
+            let source_advisories = compiler::check_with_retained_typing_and_declaration_usage(
+                source,
+                retained_typing,
+                declaration_usage,
+                timings,
+            )?;
             return Ok(CheckedProduct {
-                source_advisories: compiler::check_with_declaration_usage(
-                    source,
-                    declaration_usage,
-                    timings,
-                )?,
+                source_advisories,
                 unrequested_rows: Ok(Vec::new()),
                 deployments: requested
                     .iter()
@@ -234,6 +246,8 @@ impl ProductStage<'_> {
         let multi_partition = partitions.len() > 1;
         let mut source_advisories = Vec::new();
         let mut published_psi = None;
+        let mut retained_typing = retained_typing;
+        let partition_count = partitions.len();
         let mut deployments = Vec::with_capacity(requested.len());
         let mut unrequested_rows = Ok(Vec::new());
         let enabled = timings.is_enabled();
@@ -257,8 +271,14 @@ impl ProductStage<'_> {
             part_source.product.realization_targets = &part_realization_targets;
             part_source.product.calling_targets = &calling_targets;
             let mut part_advisories = Vec::new();
-            let published = source_compiler::publish_product_source(
+            let partition_typing = if partition_index + 1 == partition_count {
+                retained_typing.take()
+            } else {
+                retained_typing.clone()
+            };
+            let published = source_compiler::publish_product_source_with_retained_typing(
                 part_source,
+                partition_typing,
                 Some(&mut part_advisories),
                 declaration_usage.as_deref_mut(),
                 timings,

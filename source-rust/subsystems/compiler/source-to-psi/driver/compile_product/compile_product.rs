@@ -22,7 +22,7 @@ pub use policy::declaration_lookup::ProductDeclarations;
 pub use providers::provider_choices;
 pub use providers::provider_declarations;
 
-pub(super) use entries::entry_roots::ProductRoots;
+pub(super) use entries::entry_roots::{CohortTestBinding, ProductRoots};
 use entries::{entry_contracts, entry_roots, entry_shapes};
 use judge_product_roster::{prepare_roster, product_provider_defaults, program_roots};
 pub(crate) use policy::declaration_lookup;
@@ -110,6 +110,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
     pub(crate) native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
     pub(crate) declaration_usage: crate::DeclarationUsageAdvisories,
+    pub(crate) cohort_entries: Vec<symbols::SymbolHandle>,
 }
 
 impl CompletedProductSource {
@@ -242,25 +243,57 @@ pub(crate) enum ProductEntry<'a> {
         root: &'a crate::registered_tests::TestRoot,
         target: &'a str,
     },
+    RegisteredTestCohort {
+        primary: &'a crate::registered_tests::TestRoot,
+        cohort: &'a [&'a crate::registered_tests::TestRoot],
+        target: &'a str,
+    },
 }
 
-pub(crate) fn prepare_lower_and_check(
+pub(crate) fn admit_test_discovery(
     continuation: crate::SourceTypingCheckpoint,
     inputs: ProductSourceInputs<'_>,
+    timings: &mut crate::CompileTimings,
+) -> Result<
+    (
+        typed_trees::TypedTrees,
+        Vec<source_declarations::source_selections::TestGroupRegistration>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
+    let admitted = admit_product_source(
+        continuation,
+        &inputs,
+        ProductEntry::BuildBindings,
+        None,
+        &mut accounting,
+        timings,
+    )?;
+    Ok((admitted.typed, admitted.admitted.declarations.test_groups))
+}
+
+struct AdmittedProductSource {
+    typed: typed_trees::TypedTrees,
+    activation: Option<symbols::SymbolHandle>,
+    admitted: AdmittedProductPolicy,
+    native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
+}
+
+fn admit_product_source(
+    continuation: crate::SourceTypingCheckpoint,
+    inputs: &ProductSourceInputs<'_>,
     entry: ProductEntry<'_>,
+    test: Option<&crate::registered_tests::TestRoot>,
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut crate::CompileTimings,
-) -> Result<CompletedProductSource, Vec<Diagnostic>> {
-    let test = match entry {
-        ProductEntry::RegisteredTest { root, .. } => Some(root),
-        _ => None,
-    };
+) -> Result<AdmittedProductSource, Vec<Diagnostic>> {
     let (
         resolve_and_type::CompletedSource {
             mut typed,
             accounting: initial_source_charges,
         },
-        (activation, admitted),
+        (activation, mut admitted),
     ) =
         continuation.admit_and_complete(timings, |typed, timings| {
             let (activation, mut admitted) = timings.record_scope(stages::ADMIT_POLICY, |_| {
@@ -289,7 +322,10 @@ pub(crate) fn prepare_lower_and_check(
                         .map(|export| export.symbol),
                 )
                 .collect();
-            if !matches!(entry, ProductEntry::RegisteredTest { .. }) {
+            if !matches!(
+                entry,
+                ProductEntry::RegisteredTest { .. } | ProductEntry::RegisteredTestCohort { .. }
+            ) {
                 let allow_private_callback_slots = !admitted.native_export_machines.is_empty()
                     || !admitted.native_export_constants.is_empty();
                 if let Ok((program_entry_requests, callback_bindings)) =
@@ -321,16 +357,42 @@ pub(crate) fn prepare_lower_and_check(
     let native_supplies = timings.record_scope(stages::RESOLVE_NATIVE, |_| {
         inputs
             .native_bindings
-            .resolve(&mut typed, admitted.native_bindings)
+            .resolve(&mut typed, std::mem::take(&mut admitted.native_bindings))
     })?;
     *accounting = initial_source_charges;
-    accounting.append(admitted.accounting);
+    accounting.append(admitted.accounting.clone());
     accounting.validate_charges().map_err(|reason| {
         vec![
             Diagnostic::error(reason)
                 .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
         ]
     })?;
+    Ok(AdmittedProductSource {
+        typed,
+        activation,
+        admitted,
+        native_supplies,
+    })
+}
+
+pub(crate) fn prepare_lower_and_check(
+    continuation: crate::SourceTypingCheckpoint,
+    inputs: ProductSourceInputs<'_>,
+    entry: ProductEntry<'_>,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+    timings: &mut crate::CompileTimings,
+) -> Result<CompletedProductSource, Vec<Diagnostic>> {
+    let test = match entry {
+        ProductEntry::RegisteredTest { root, .. } => Some(root),
+        ProductEntry::RegisteredTestCohort { primary, .. } => Some(primary),
+        _ => None,
+    };
+    let AdmittedProductSource {
+        mut typed,
+        activation,
+        admitted,
+        native_supplies,
+    } = admit_product_source(continuation, &inputs, entry, test, accounting, timings)?;
     let default_provider_selections =
         crate::compile_product::provider_declarations::rejoin_provider_defaults(
             &mut typed,
@@ -343,6 +405,15 @@ pub(crate) fn prepare_lower_and_check(
     let (roots, callback_bindings) = match entry {
         ProductEntry::RegisteredTest { root, target } => (
             root.bind(&mut typed, &admitted.declarations.test_groups, target)?,
+            Vec::new(),
+        ),
+        ProductEntry::RegisteredTestCohort { cohort, target, .. } => (
+            crate::registered_tests::TestRoot::bind_cohort(
+                cohort,
+                &mut typed,
+                &admitted.declarations.test_groups,
+                target,
+            )?,
             Vec::new(),
         ),
         _ => {
@@ -515,6 +586,8 @@ pub(crate) fn prepare_lower_and_check(
             program: current.program,
             publication,
             provider_defaults: current.provider_defaults,
+            cohort_entries: current.cohort_entries,
+            cohort_applied_checks: current.cohort_applied_checks,
         };
         // Re-verify provider completeness against the checked publication.
         let confirm = pass.timings.record_result(
@@ -553,6 +626,8 @@ pub(crate) fn prepare_lower_and_check(
                     provider_defaults: judged.provider_defaults,
                     dependencies,
                     demanded: Some(demanded),
+                    cohort_entries: judged.cohort_entries,
+                    cohort_applied_checks: judged.cohort_applied_checks,
                 };
             }
             // The lowered-closure loop already finalized layouts and dropped
@@ -579,7 +654,16 @@ pub(crate) fn prepare_lower_and_check(
             &judged.publication.roster()?.exported_data,
         )?;
     }
-    if let (
+    if matches!(pass.entry, ProductEntry::RegisteredTestCohort { .. }) {
+        for (test, application, entry_symbol) in &judged.cohort_applied_checks {
+            entry_roots::check_test_invocation_symbol(
+                &judged.publication,
+                test,
+                *application,
+                *entry_symbol,
+            )?;
+        }
+    } else if let (
         ProductRoots::Applied { test, application },
         ProductEntry::RegisteredTest { target, .. },
     ) = (&pass.roots, pass.entry)
@@ -601,90 +685,28 @@ pub(crate) fn prepare_lower_and_check(
             ]
         })?;
     }
-    let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
-    if matches!(
+    let declaration_usage = if matches!(
         pass.entry,
         ProductEntry::BuildBindings | ProductEntry::PackageReview
     ) {
         let roster = judged.publication.roster()?;
-        let mut usage_roots = roster
-            .entries
-            .iter()
-            .chain(&roster.selected)
-            .copied()
-            .collect::<Vec<_>>();
-        for binding in &roster.bindings {
-            usage_roots.extend([
-                binding.implementation,
-                binding.semantic_schema_symbol,
-                binding.requirement_symbol,
-            ]);
-        }
-        if let Some(activation) = pass.activation {
-            usage_roots.push(activation);
-        }
-        for group in &pass.declarations.test_groups {
-            usage_roots.push(group.requirement);
-            if let Some(adapter) = group.adapter {
-                usage_roots.push(adapter);
-            }
-            for test_machine in crate::registered_tests::satisfiers(&judged.program, group) {
-                usage_roots.push(test_machine.symbol);
-            }
-        }
-        for provider in &pass.explicit_providers {
-            usage_roots.push(provider.provider_type.symbol);
-            usage_roots.extend_from_slice(&provider.record_constants);
-        }
-        for supply in &pass.native_supplies {
-            usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
-        }
-        for export in &pass.native_export_constants {
-            usage_roots.push(export.symbol);
-        }
-        for binding in &pass.callback_bindings {
-            usage_roots.extend([binding.slot_symbol, binding.implementation_symbol]);
-        }
-        for object in &roster.exported_data {
-            for relocation in &object.relocations {
-                usage_roots.push(relocation.target_symbol);
-            }
-        }
-        for exclusion in &pass.exclusions {
-            if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
-                service_symbol,
-                ..
-            } = exclusion.kind
-            {
-                usage_roots.push(service_symbol);
-            }
-        }
-        pass.timings.record_scope(stages::OBSERVE_USAGE, |_| {
-            declaration_usage
-                .observe(
-                    &judged.program,
-                    &[pass.inputs.subject],
-                    source_provenance::DependencyScope::Product,
-                    &usage_roots,
-                    &roster.supplies,
-                )
-                .and_then(|()| {
-                    declaration_usage.observe_claims(
-                        &judged.program,
-                        &[pass.inputs.subject],
-                        source_provenance::DependencyScope::Product,
-                        &admitted.grants,
-                    )
-                })
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason).with_refusal_kind(
-                            DriverRefusalKind::DeclarationUsageObservationFailed,
-                        ),
-                    ]
-                })
-        })?;
-    }
+        observe_product_declaration_usage(
+            &judged.program,
+            pass.inputs.subject,
+            pass.activation,
+            &pass.declarations.test_groups,
+            &pass.explicit_providers,
+            &pass.native_supplies,
+            &pass.exclusions,
+            &admitted.grants,
+            &pass.native_export_constants,
+            &pass.callback_bindings,
+            Some(roster),
+            pass.timings,
+        )?
+    } else {
+        crate::DeclarationUsageAdvisories::default()
+    };
     // Recompute each native supply's service commitment from the final
     // `TypedTrees` so domain `access Policy` plans resolved in `prepare_roster`
     // match Stage 05's boundary declarations.
@@ -728,7 +750,102 @@ pub(crate) fn prepare_lower_and_check(
         exclusions: pass.exclusions,
         native_supplies: pass.native_supplies,
         declaration_usage,
+        cohort_entries: judged.cohort_entries,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn observe_product_declaration_usage(
+    program: &crate::source_state::FrozenTypedTrees,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    activation: Option<symbols::SymbolHandle>,
+    test_groups: &[source_declarations::source_selections::TestGroupRegistration],
+    explicit_providers: &[provider_choice_inputs::ProviderSelection],
+    native_supplies: &[provider_choice_inputs::NativeBuildSupply],
+    exclusions: &[build_model::behavior_exclusions::AuthoredBehaviorExclusion],
+    grants: &[symbols::root_grants::AuthoredRootGrant],
+    native_export_constants: &[bindings::native_export_data::AdmittedNativeExportConstant],
+    callback_bindings: &[bindings::native_export_data::PrivateCallbackSlotBinding],
+    roster: Option<&lowered_source_publication::source_roster::SourceCompilationRoster>,
+    timings: &mut crate::CompileTimings,
+) -> Result<crate::DeclarationUsageAdvisories, Vec<Diagnostic>> {
+    let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
+    let mut usage_roots = Vec::new();
+    if let Some(roster) = roster {
+        usage_roots.extend(roster.entries.iter().chain(&roster.selected).copied());
+        for binding in &roster.bindings {
+            usage_roots.extend([
+                binding.implementation,
+                binding.semantic_schema_symbol,
+                binding.requirement_symbol,
+            ]);
+        }
+        for object in &roster.exported_data {
+            for relocation in &object.relocations {
+                usage_roots.push(relocation.target_symbol);
+            }
+        }
+    }
+    if let Some(activation) = activation {
+        usage_roots.push(activation);
+    }
+    for group in test_groups {
+        usage_roots.push(group.requirement);
+        if let Some(adapter) = group.adapter {
+            usage_roots.push(adapter);
+        }
+        for test_machine in crate::registered_tests::satisfiers(program, group) {
+            usage_roots.push(test_machine.symbol);
+        }
+    }
+    for provider in explicit_providers {
+        usage_roots.push(provider.provider_type.symbol);
+        usage_roots.extend_from_slice(&provider.record_constants);
+    }
+    for supply in native_supplies {
+        usage_roots.extend([supply.selection.subject, supply.selection.requirement]);
+    }
+    for export in native_export_constants {
+        usage_roots.push(export.symbol);
+    }
+    for binding in callback_bindings {
+        usage_roots.extend([binding.slot_symbol, binding.implementation_symbol]);
+    }
+    for exclusion in exclusions {
+        if let build_model::behavior_exclusions::AuthoredBehaviorExclusionKind::Service {
+            service_symbol,
+            ..
+        } = exclusion.kind
+        {
+            usage_roots.push(service_symbol);
+        }
+    }
+    let supplies = roster.map_or(&[][..], |roster| roster.supplies.as_slice());
+    timings.record_scope(stages::OBSERVE_USAGE, |_| {
+        declaration_usage
+            .observe(
+                program,
+                &[subject],
+                source_provenance::DependencyScope::Product,
+                &usage_roots,
+                supplies,
+            )
+            .and_then(|()| {
+                declaration_usage.observe_claims(
+                    program,
+                    &[subject],
+                    source_provenance::DependencyScope::Product,
+                    grants,
+                )
+            })
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::DeclarationUsageObservationFailed),
+                ]
+            })
+    })?;
+    Ok(declaration_usage)
 }
 
 /// Predicts default layouts for the Product's roots from the unprepared source.
@@ -819,6 +936,12 @@ struct PreparedProduct {
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
     dependencies: Arc<crate::source_state::references::ComputationDependencyRows>,
     demanded: Option<Arc<crate::source_state::references::DeclarationSelection>>,
+    cohort_entries: Vec<symbols::SymbolHandle>,
+    cohort_applied_checks: Vec<(
+        crate::RootBinding,
+        prepared_source::EntryApplication,
+        symbols::SymbolHandle,
+    )>,
 }
 
 fn demanded_for_roster(
@@ -917,6 +1040,12 @@ struct JudgedSource {
     program: Arc<crate::source_state::FrozenTypedTrees>,
     publication: Arc<judge_lowered_source::SourcePublication>,
     provider_defaults: Vec<provider_choice_inputs::TargetProviderDefaults>,
+    cohort_entries: Vec<symbols::SymbolHandle>,
+    cohort_applied_checks: Vec<(
+        crate::RootBinding,
+        prepared_source::EntryApplication,
+        symbols::SymbolHandle,
+    )>,
 }
 
 /// The root Build may name a dependency's own service in that dependency's

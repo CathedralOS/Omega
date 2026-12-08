@@ -236,12 +236,13 @@ impl std::error::Error for TerminalRuntimeError {}
 
 /// Run an embedded program with supplies checked by its interpreter instance.
 /// The installed entry and all runtime provisions are checked before guest effects.
-pub(super) fn execute_installed(
+pub fn execute_installed(
     host: HostedTerminalProgram<'_>,
     mut installation: TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let program = host.program().clone();
+    let cohort_entry = host.cohort_entry;
     let request = host.into_request();
     let component_products = request
         .provisions
@@ -258,7 +259,13 @@ pub(super) fn execute_installed(
     let installed_entry = program
         .entry_installed(&installation)
         .map_err(TerminalRuntimeError::Requirements)?;
-    if request
+    if let Some(selected) = cohort_entry {
+        if installed_entry.machine != selected {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "installed cohort entry disagrees with the selected test entry",
+            ));
+        }
+    } else if request
         .provisions
         .is_some_and(|provisions| provisions.entry() != installed_entry.machine)
     {
@@ -465,6 +472,39 @@ fn require_containable(
     Ok(())
 }
 
+/// Host-authorized free-Unit entry selected inside a shared test cohort artifact.
+#[derive(Clone, Copy)]
+pub struct CohortTestEntry {
+    terminal_psi: terminal_psi::TerminalPsiIdentity,
+    entry: semantic_vocabulary::MachineId,
+}
+
+impl CohortTestEntry {
+    pub fn from_authorized(
+        artifact: &psi_authorization::AuthorizedTerminalArtifact,
+        entry: semantic_vocabulary::MachineId,
+    ) -> Result<Self, &'static str> {
+        let module = artifact.artifact().semantic_module();
+        let machine = module
+            .machine(entry)
+            .ok_or("cohort test entry is absent from its Terminal module")?;
+        if !machine.parameters.is_empty()
+            || !machine.structural_parameters.is_empty()
+            || machine.result != terminal_psi::TerminalMachineResult::Unit
+        {
+            return Err("cohort test entry must be a free Unit machine");
+        }
+        Ok(Self {
+            terminal_psi: artifact.artifact().view().identity(),
+            entry,
+        })
+    }
+
+    pub const fn machine(self) -> semantic_vocabulary::MachineId {
+        self.entry
+    }
+}
+
 /// Checked host choices for PSI's explicit low-level installation API.
 pub struct HostedTerminalProgram<'program> {
     request: TerminalRuntimeRequest<'program>,
@@ -474,11 +514,31 @@ pub struct HostedTerminalProgram<'program> {
     host_boundaries: host_imports::HostBoundarySelections,
     target_machines: Option<terminal_interpreter::TerminalTargetContext>,
     target_layouts: Option<terminal_interpreter::AdmittedTargetLayouts>,
+    cohort_entry: Option<semantic_vocabulary::MachineId>,
 }
 
 impl<'program> HostedTerminalProgram<'program> {
     pub fn prepare(
         request: TerminalRuntimeRequest<'program>,
+    ) -> Result<Self, TerminalRuntimeError> {
+        Self::prepare_internal(request, None)
+    }
+
+    pub fn prepare_cohort_entry(
+        request: TerminalRuntimeRequest<'program>,
+        cohort_entry: CohortTestEntry,
+    ) -> Result<Self, TerminalRuntimeError> {
+        if request.containment.is_some() || request.entry.is_some() {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "cohort entry selection requires a host-authorized program without an explicit receipt",
+            ));
+        }
+        Self::prepare_internal(request, Some(cohort_entry))
+    }
+
+    fn prepare_internal(
+        request: TerminalRuntimeRequest<'program>,
+        cohort_entry: Option<CohortTestEntry>,
     ) -> Result<Self, TerminalRuntimeError> {
         let artifact = request.artifact.view();
         // Received Psi executes only after the host authorized its exact
@@ -589,6 +649,21 @@ impl<'program> HostedTerminalProgram<'program> {
         let providers = proposed_installation
             .map(std::borrow::Cow::Owned)
             .or_else(|| retained_installation.map(std::borrow::Cow::Borrowed));
+        let cohort_entry = match cohort_entry {
+            Some(selected) => {
+                if selected.terminal_psi != program.terminal_psi()
+                    || request
+                        .provisions
+                        .is_some_and(|provisions| !provisions.private_entry_ram().is_empty())
+                {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "cohort entry names another Terminal artifact or private entry storage",
+                    ));
+                }
+                Some(selected.entry)
+            }
+            None => None,
+        };
         Ok(Self {
             request,
             program,
@@ -596,6 +671,7 @@ impl<'program> HostedTerminalProgram<'program> {
             host_boundaries,
             target_machines,
             target_layouts,
+            cohort_entry,
         })
     }
 
@@ -617,9 +693,9 @@ impl<'program> HostedTerminalProgram<'program> {
             native_code_layouts: None,
             x86_flags: request.x86_flags,
             memory_ordering: request.memory_ordering,
-            entry: request
-                .entry
-                .map(|entry| entry.terminal_entry())
+            entry: self
+                .cohort_entry
+                .or_else(|| request.entry.map(|entry| entry.terminal_entry()))
                 .or_else(|| request.provisions.map(|provisions| provisions.entry()))
                 .map(terminal_psi::TargetMachineCallable::Machine),
             installation: self.providers.as_deref(),

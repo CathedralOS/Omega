@@ -28,7 +28,7 @@ pub use planning::source::{
     OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,
     PreparedPlanningStage, prepare, rechecks_outlive_caller, with_build_rechecks,
 };
-pub use source_compiler::{AutomaticDischargeMode, SourcePreparation};
+pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping, SourcePreparation};
 
 use planning::source;
 

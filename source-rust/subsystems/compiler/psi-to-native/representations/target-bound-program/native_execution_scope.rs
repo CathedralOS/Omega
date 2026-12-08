@@ -72,6 +72,7 @@ pub struct NativeScopeSource {
     artifact: TerminalArtifactIdentity,
     root: NativeRoot,
     entry_call: Option<crate::SelectedProgramEntryCall>,
+    cohort_extra_roots: Vec<MachineId>,
     selection: Arc<SelectedProviderPlanFacts>,
     adapters: SelectedProviderAdapters,
     callbacks: Arc<[provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal]>,
@@ -144,11 +145,52 @@ impl NativeScopeSource {
             artifact: authorization.identity(),
             root,
             entry_call,
+            cohort_extra_roots: Vec::new(),
             selection,
             adapters,
             callbacks,
             native_bindings,
         })
+    }
+
+    pub fn with_cohort_extra_roots(
+        mut self,
+        authorization: &psi_authorization::AdmittedTerminalArtifact,
+        extra_roots: Vec<MachineId>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        if extra_roots.is_empty() {
+            return Ok(self);
+        }
+        let refuse = |message: &str| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]
+        };
+        if self.artifact != authorization.identity()
+            || !matches!(self.root, NativeRoot::Program(_))
+            || self.entry_call.is_some()
+        {
+            return Err(refuse(
+                "cohort extra entries require an owned free Program root belonging to this artifact",
+            ));
+        }
+        let module = authorization.artifact().semantic_module();
+        for &machine_id in &extra_roots {
+            let Some(machine) = module.machine(machine_id) else {
+                return Err(refuse(
+                    "cohort extra entry is absent from its Terminal module",
+                ));
+            };
+            if !machine.parameters.is_empty()
+                || !machine.structural_parameters.is_empty()
+                || machine.result != terminal_psi::TerminalMachineResult::Unit
+            {
+                return Err(refuse("cohort extra entry must be a free Unit machine"));
+            }
+        }
+        self.cohort_extra_roots = extra_roots;
+        Ok(self)
     }
 
     pub const fn root(&self) -> &NativeRoot {
@@ -242,6 +284,8 @@ impl<'a> NativeScopeBinding<'a> {
     pub fn extra_roots(&self) -> &[MachineId] {
         if self.parent.is_some() {
             &[]
+        } else if !self.source.cohort_extra_roots.is_empty() {
+            &self.source.cohort_extra_roots
         } else {
             self.source.root.extra_roots()
         }

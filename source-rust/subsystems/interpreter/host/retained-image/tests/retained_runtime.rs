@@ -133,14 +133,52 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
     )
     .unwrap();
     let published =
-        terminal_runtime::retained_image::execute(request(profile.target_name()), Some(native)).unwrap();
+        terminal_runtime::retained_image::execute(request(profile.target_name()), Some(native))
+            .unwrap();
     let published_sliced = terminal_runtime::retained_image::execute_sliced(
         request(profile.target_name()),
         Some(native),
         std::num::NonZeroU64::new(1).unwrap(),
     )
     .unwrap();
-    for observed in [&normal, &sliced, &published, &published_sliced] {
+    let prepared =
+        terminal_runtime::retained_image::prepare(native, profile.target_name()).unwrap();
+    let mut prepared_other = request(profile.target_name());
+    prepared_other.artifact = &other;
+    prepared_other.provisions = None;
+    assert!(matches!(
+        terminal_runtime::retained_image::execute_prepared(prepared_other, Some(&prepared)),
+        Err(TerminalRuntimeError::InvalidProvision(
+            "native layout inspection names another artifact or target"
+        ))
+    ));
+    let mut prepared_wrong_target = request(wrong_target);
+    prepared_wrong_target.provisions = None;
+    assert!(matches!(
+        terminal_runtime::retained_image::execute_prepared(prepared_wrong_target, Some(&prepared)),
+        Err(TerminalRuntimeError::InvalidProvision(
+            "native layout inspection names another artifact or target"
+        ))
+    ));
+    let prepared_run = terminal_runtime::retained_image::execute_prepared(
+        request(profile.target_name()),
+        Some(&prepared),
+    )
+    .unwrap();
+    let prepared_sliced = terminal_runtime::retained_image::execute_prepared_sliced(
+        request(profile.target_name()),
+        Some(&prepared),
+        std::num::NonZeroU64::new(1).unwrap(),
+    )
+    .unwrap();
+    for observed in [
+        &normal,
+        &sliced,
+        &published,
+        &published_sliced,
+        &prepared_run,
+        &prepared_sliced,
+    ] {
         assert!(matches!(
             observed.status,
             TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit)
@@ -150,5 +188,6 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
     }
     assert!(sliced.work_suspensions > 0);
     assert_eq!(sliced.work_suspensions, published_sliced.work_suspensions);
+    assert_eq!(sliced.work_suspensions, prepared_sliced.work_suspensions);
     assert_eq!(terminal_codec::module_decode_count(), before);
 }

@@ -24,6 +24,43 @@ pub struct FragmentObjectPublicationRequest<'request> {
     pub hosted_entry: Option<image_emission::EncodedHostedProgramEntry>,
 }
 
+pub struct CohortFragmentObject {
+    pub(crate) base_object: image_emission::ObjectArtifact,
+    pub(crate) runtime: Option<
+        published_runtime_input::runtime_provisions::NativeRuntimePlan<
+            published_object::ForeignAdapterObject,
+        >,
+    >,
+}
+
+pub fn publish_cohort_fragment_object(
+    projection: FragmentObjectProjection,
+    request: FragmentObjectPublicationRequest<'_>,
+) -> Result<CohortFragmentObject, Vec<Diagnostic>> {
+    if request.program_entry.is_some() || request.physical_entry.is_some() {
+        return Err(native_artifact_error(
+            "cohort object publication",
+            "cohort compilation requires free-Unit hosted entries",
+        ));
+    }
+    let FragmentObjectProjection { object, .. } = projection;
+    let base_object =
+        image_emission::compose_private_function_objects(object, request.private_functions)
+            .map_err(|error| native_artifact_error("private object composition", error))?;
+    image_emission::require_installed_root_provision(&base_object)
+        .map_err(|error| native_artifact_error("installed physical stack", error))?;
+    let runtime = request.runtime;
+    if let Some(plan) = &runtime {
+        plan.host_provisions()
+            .require_borrowed_storage_layouts(base_object.borrowed_storage_layouts())
+            .map_err(|error| native_artifact_error("runtime provisions", error))?;
+    }
+    Ok(CohortFragmentObject {
+        base_object,
+        runtime,
+    })
+}
+
 pub struct FragmentObjectProjection {
     object: image_emission::ObjectArtifact,
 }

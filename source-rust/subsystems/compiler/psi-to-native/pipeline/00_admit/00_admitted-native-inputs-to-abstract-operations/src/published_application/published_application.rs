@@ -22,6 +22,7 @@ struct PublishedApplicationInputs<'a, Publisher> {
     behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
     x86_scalar_fma_provider: Option<target::AdmittedX86ScalarFmaProvider>,
     shared_analyses: Option<&'a CallAnalysesAccess<'a, 'a>>,
+    cohort_extra_roots: &'a [semantic_vocabulary::MachineId],
 }
 
 fn prepare_published_application<Publisher>(
@@ -193,6 +194,7 @@ fn prepare_published_application<Publisher>(
                 x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
             },
             inputs.behavior_exclusions,
+            Vec::new(),
         );
     }
     let local_analyses_slot = std::sync::OnceLock::new();
@@ -364,6 +366,18 @@ fn prepare_published_application<Publisher>(
                 })?,
         );
     }
+    for &cohort_machine in inputs.cohort_extra_roots {
+        roots.push(
+            module
+                .scalars
+                .scalar_applications
+                .proof_scope
+                .callable_declaration(terminal_psi::TargetMachineCallable::Machine(cohort_machine))
+                .ok_or_else(|| {
+                    refuse("cohort test root has no actual checked declaration".into())
+                })?,
+        );
+    }
     roots.sort_unstable();
     roots.dedup();
     let plans = entry
@@ -392,6 +406,7 @@ fn prepare_published_application<Publisher>(
             x86_scalar_fma_provider: inputs.x86_scalar_fma_provider,
         },
         inputs.behavior_exclusions,
+        inputs.cohort_extra_roots.to_vec(),
     )
 }
 
@@ -451,6 +466,7 @@ pub fn bind_component_export<Publisher>(
         vec![root],
         settings,
         exclusions,
+        Vec::new(),
     )
 }
 
@@ -461,6 +477,7 @@ fn project_root<Publisher>(
     roots: Vec<terminal_psi::ProofDeclarationId>,
     settings: NativeApplicationSettings<'_>,
     exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    cohort_extra_roots: Vec<semantic_vocabulary::MachineId>,
 ) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
     let refuse = |reason: String| {
         vec![
@@ -628,7 +645,11 @@ fn project_root<Publisher>(
             .map_err(|reason| refuse(reason.to_string()))?
             .into()
     };
-    let terminal = RetainedTerminalArtifact::project(authorized, native)?;
+    let terminal = RetainedTerminalArtifact::project_with_cohort_entries(
+        authorized,
+        native,
+        cohort_extra_roots,
+    )?;
     Ok((terminal, permissions))
 }
 
@@ -650,6 +671,7 @@ pub(crate) fn bind_published_application<Publisher>(
         Arc<component_description::VerifiedComponent>,
     >,
     behavior_exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    cohort_extra_roots: &[semantic_vocabulary::MachineId],
 ) -> Result<
     (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
     crate::TargetPreparationError,
@@ -701,6 +723,7 @@ pub(crate) fn bind_published_application<Publisher>(
         behavior_exclusions,
         x86_scalar_fma_provider: settings.x86_scalar_fma_provider,
         shared_analyses: Some(&shared_analyses),
+        cohort_extra_roots,
     })
     .map_err(Into::into)
 }

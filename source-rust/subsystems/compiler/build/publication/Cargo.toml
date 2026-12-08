@@ -10,6 +10,7 @@ path = "publication.rs"
 [dependencies]
 native-artifact = { path = "../../psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 platform-custody = { path = "../../../../foundation/filesystem" }
+published-runtime-input = { path = "../../psi-to-native/verification/runtime-publication" }
 target = { path = "../../psi-to-native/targets/target" }
 terminal-codec = { path = "../../psi/artifact/codec" }
 psi-authorization = { path = "../../psi/artifact/authorization" }

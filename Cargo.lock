@@ -1266,6 +1266,7 @@ dependencies = [
  "psi-target-layouts",
  "published-object",
  "published-runtime-input",
+ "rayon",
  "runtime-abi",
  "selected-instructions",
  "semantic-vocabulary",
@@ -1281,6 +1282,7 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "wire",
+ "worker-budget",
 ]
 
 [[package]]
@@ -1906,6 +1908,7 @@ dependencies = [
  "native-object",
  "platform-custody",
  "psi-authorization",
+ "published-runtime-input",
  "target",
  "target-bound-proposal",
  "terminal-codec",

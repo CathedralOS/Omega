@@ -800,7 +800,7 @@ fn compile_target(
         profile,
         directory,
         rollback,
-        tests,
+        mut tests,
     } = target;
     let configuration = &planned.evaluated().configuration;
     let mut completed = configuration
@@ -888,10 +888,12 @@ fn compile_target(
             rows = request
                 .stage_validators
                 .stages_not_produced(&[profile.target_name()], |_| reason)?;
+            let retained_typing = tests.take_typing_checkpoint();
             let checked = shared.checked.get_or_init(|| {
                 let result = observer.record_timeline("product_check", || {
-                    shared.stage.check_targets(
+                    shared.stage.check_targets_with_retained_typing(
                         &shared.deployments,
+                        retained_typing,
                         Some(declaration_usage),
                         &mut timings,
                     )

@@ -1541,7 +1541,7 @@ mod tests {
             machine,
             &elaboration.module,
             &[],
-            &prepared_machine.graph,
+            &prepared_machine.branch_inputs.graph,
             tables,
             &prepared_machine.types,
             &type_index,

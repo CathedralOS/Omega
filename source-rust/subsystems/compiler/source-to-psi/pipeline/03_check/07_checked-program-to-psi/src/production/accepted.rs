@@ -24,10 +24,16 @@ pub struct AcceptedTerminalSource {
 #[derive(Debug)]
 pub struct GenericCallableForm {
     declaration: symbols::SymbolHandle,
-    pub module: terminal_psi::TerminalModule,
+    program: Arc<Elaboration>,
     pub entry_owner: Option<symbols::SymbolHandle>,
     pub entry_reach: Result<Option<GenericServiceReach>, &'static str>,
     pub entry_value_parameters: Option<usize>,
+}
+
+impl GenericCallableForm {
+    pub fn module(&self) -> &terminal_psi::TerminalModule {
+        &self.program.module
+    }
 }
 
 /// The fixed services and selected record members in an accepted generic body.
@@ -171,13 +177,9 @@ impl GenericCallableForm {
         let entry_reach = entry.map_or(Ok(None), |entry| {
             GenericServiceReach::from_entry(&program, typed, declaration, entry)
         });
-        let module = match Arc::try_unwrap(program) {
-            Ok(program) => program.module,
-            Err(shared) => shared.module.clone(),
-        };
         Self {
             declaration,
-            module,
+            program,
             entry_owner,
             entry_reach,
             entry_value_parameters,

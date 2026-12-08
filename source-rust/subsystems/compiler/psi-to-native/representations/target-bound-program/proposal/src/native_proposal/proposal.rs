@@ -43,6 +43,14 @@ impl super::RetainedTerminalArtifact {
         authorization: psi_authorization::AdmittedTerminalArtifact,
         request: TerminalNativeProposalRequest<'_>,
     ) -> Result<Self, Vec<Diagnostic>> {
+        Self::project_with_cohort_entries(authorization, request, Vec::new())
+    }
+
+    pub fn project_with_cohort_entries(
+        authorization: psi_authorization::AdmittedTerminalArtifact,
+        request: TerminalNativeProposalRequest<'_>,
+        cohort_extra_roots: Vec<semantic_vocabulary::MachineId>,
+    ) -> Result<Self, Vec<Diagnostic>> {
         let artifact = authorization.shared_artifact();
         let target_profile = request.target_profile;
         let mut body = project_terminal_native_body(artifact, target_profile, &request)?;
@@ -113,7 +121,8 @@ impl super::RetainedTerminalArtifact {
             body.occurrences.callbacks.clone(),
             body.providers.native_bindings.identity_digest(),
             &body.providers.intrinsic_executions,
-        )?;
+        )?
+        .with_cohort_extra_roots(&authorization, cohort_extra_roots)?;
         let mut permissions = request.package_terminal_authority_permissions;
         let identities = request.package_terminal_authority_permission_identities;
         permissions.sort_by(|left, right| {
