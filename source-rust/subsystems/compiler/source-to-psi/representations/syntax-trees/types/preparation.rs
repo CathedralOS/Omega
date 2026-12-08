@@ -7,10 +7,14 @@ use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
 use crate::item::ItemHandle;
 use crate::paged_roster::paged_roster;
-use arena::HandleSpan;
+use arena::{BuildIndexHasher, Handle, HandleKeyMap, HandleSpan};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+type HandleKeySet<T> = HashSet<T, BuildIndexHasher>;
 
 paged_roster! {
-    pub(super) struct TypePreparation => pub(super) TypePreparationAppendCheckpoint {
+    struct TypePreparationArenas => TypePreparationArenasAppendCheckpoint {
         arena generic_application_origins: GenericApplicationOrigin,
         arena const_argument_normalizations: RetainedConstArgumentNormalization,
         arena const_argument_origins: ConstArgumentOrigin,
@@ -19,6 +23,242 @@ paged_roster! {
         arena supplied_operand_owners: SuppliedOperandOwner,
         arena type_alias_applications: TypeAliasApplicationOrigin,
         arena alias_header_references: TypeReferenceHandle,
+    }
+}
+
+/*
+    Derived lookup indices over `TypePreparationArenas`, shared via `Arc` so
+    forest clones stay O(1) while preparation queries and `replace_type_occurrence`
+    avoid scanning entire arenas. Equality and wire encoding ignore this index
+    because it is completely determined by the arenas.
+*/
+#[derive(Debug, Clone, Default)]
+struct TypePreparationIndex {
+    alias_header_references: HandleKeySet<TypeReferenceHandle>,
+    type_alias_applications:
+        HandleKeyMap<TypeReferenceHandle, Vec<Handle<TypeAliasApplicationOrigin>>>,
+    type_alias_application_targets: HandleKeyMap<TypeReferenceHandle, u32>,
+    supplied_operand_owners: HandleKeyMap<TypeReferenceHandle, Handle<SuppliedOperandOwner>>,
+    pending_const_arguments: HandleKeyMap<TypeReferenceHandle, Vec<Handle<PendingConstArgument>>>,
+    const_argument_normalizations:
+        HandleKeyMap<TypeReferenceHandle, Handle<RetainedConstArgumentNormalization>>,
+    generic_application_origins:
+        HandleKeyMap<TypeReferenceHandle, [Handle<GenericApplicationOrigin>; 2]>,
+    generic_application_targets: HandleKeyMap<TypeReferenceHandle, u32>,
+}
+
+impl TypePreparationIndex {
+    fn is_empty(&self) -> bool {
+        self.alias_header_references.is_empty()
+            && self.type_alias_applications.is_empty()
+            && self.supplied_operand_owners.is_empty()
+            && self.pending_const_arguments.is_empty()
+            && self.const_argument_normalizations.is_empty()
+            && self.generic_application_origins.is_empty()
+    }
+
+    fn rebuild(arenas: &TypePreparationArenas) -> Self {
+        let mut index = Self::default();
+        for (_, &reference) in arenas.alias_header_references.iter() {
+            index.alias_header_references.insert(reference);
+        }
+        for (handle, origin) in arenas.type_alias_applications.iter() {
+            index
+                .type_alias_applications
+                .entry(origin.instance)
+                .or_default()
+                .push(handle);
+            increment_target(
+                &mut index.type_alias_application_targets,
+                origin.application,
+            );
+        }
+        for (handle, row) in arenas.supplied_operand_owners.iter() {
+            index
+                .supplied_operand_owners
+                .entry(row.operand)
+                .or_insert(handle);
+        }
+        for (handle, pending) in arenas.pending_const_arguments.iter() {
+            index
+                .pending_const_arguments
+                .entry(pending.position)
+                .or_default()
+                .push(handle);
+        }
+        for (handle, retained) in arenas.const_argument_normalizations.iter() {
+            index
+                .const_argument_normalizations
+                .entry(retained.argument)
+                .or_insert(handle);
+        }
+        for (handle, origin) in arenas.generic_application_origins.iter() {
+            let slot = origin.kind.slot();
+            let entry = index
+                .generic_application_origins
+                .entry(origin.instance)
+                .or_insert([Handle::invalid(), Handle::invalid()]);
+            if !entry[slot].is_valid() {
+                entry[slot] = handle;
+            }
+            increment_target(&mut index.generic_application_targets, origin.application);
+        }
+        index
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.alias_header_references
+            .extend(other.alias_header_references.iter().copied());
+        for (&instance, handles) in &other.type_alias_applications {
+            self.type_alias_applications
+                .entry(instance)
+                .or_default()
+                .extend_from_slice(handles);
+        }
+        for (&target, &count) in &other.type_alias_application_targets {
+            *self
+                .type_alias_application_targets
+                .entry(target)
+                .or_insert(0) += count;
+        }
+        for (&operand, &handle) in &other.supplied_operand_owners {
+            self.supplied_operand_owners
+                .entry(operand)
+                .or_insert(handle);
+        }
+        for (&position, handles) in &other.pending_const_arguments {
+            self.pending_const_arguments
+                .entry(position)
+                .or_default()
+                .extend_from_slice(handles);
+        }
+        for (&argument, &handle) in &other.const_argument_normalizations {
+            self.const_argument_normalizations
+                .entry(argument)
+                .or_insert(handle);
+        }
+        for (&instance, &pair) in &other.generic_application_origins {
+            let entry = self
+                .generic_application_origins
+                .entry(instance)
+                .or_insert([Handle::invalid(), Handle::invalid()]);
+            for slot in 0..2 {
+                if !entry[slot].is_valid() && pair[slot].is_valid() {
+                    entry[slot] = pair[slot];
+                }
+            }
+        }
+        for (&target, &count) in &other.generic_application_targets {
+            *self.generic_application_targets.entry(target).or_insert(0) += count;
+        }
+    }
+}
+
+fn increment_target(
+    targets: &mut HandleKeyMap<TypeReferenceHandle, u32>,
+    target: TypeReferenceHandle,
+) {
+    *targets.entry(target).or_insert(0) += 1;
+}
+
+fn decrement_target(
+    targets: &mut HandleKeyMap<TypeReferenceHandle, u32>,
+    target: TypeReferenceHandle,
+) {
+    if let Some(count) = targets.get_mut(&target) {
+        if *count <= 1 {
+            targets.remove(&target);
+        } else {
+            *count -= 1;
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct TypePreparation {
+    arenas: TypePreparationArenas,
+    index: Arc<TypePreparationIndex>,
+}
+
+pub(super) struct TypePreparationAppendCheckpoint(TypePreparationArenasAppendCheckpoint);
+
+impl crate::SyntaxEquivalent for TypePreparation {
+    fn same_syntax(
+        &self,
+        other: &Self,
+        left_text: &crate::SyntaxTextOwner,
+        right_text: &crate::SyntaxTextOwner,
+    ) -> bool {
+        self.arenas
+            .same_syntax(&other.arenas, left_text, right_text)
+    }
+}
+
+impl record_storage::Record for TypePreparation {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.arenas.write(output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let arenas = TypePreparationArenas::read(input)?;
+        let index = Arc::new(TypePreparationIndex::rebuild(&arenas));
+        Ok(Self { arenas, index })
+    }
+}
+
+impl TypePreparation {
+    pub(crate) fn append_checkpoint(&self) -> TypePreparationAppendCheckpoint {
+        TypePreparationAppendCheckpoint(self.arenas.append_checkpoint())
+    }
+
+    pub(crate) fn rewind_appended(&mut self, checkpoint: TypePreparationAppendCheckpoint) {
+        self.arenas.rewind_appended(checkpoint.0);
+        if !self.index.is_empty() {
+            self.index = Arc::new(TypePreparationIndex::rebuild(&self.arenas));
+        }
+    }
+
+    pub(crate) fn share_pages(&mut self) {
+        self.arenas.share_pages();
+    }
+
+    pub(crate) fn new_with_generation(generation: u32) -> Self {
+        Self {
+            arenas: TypePreparationArenas::new_with_generation(generation),
+            index: Arc::default(),
+        }
+    }
+
+    pub(crate) fn adopt(&mut self, other: Self) {
+        self.arenas.adopt(other.arenas);
+        if other.index.is_empty() {
+            return;
+        }
+        if self.index.is_empty() {
+            self.index = other.index;
+        } else {
+            Arc::make_mut(&mut self.index).merge(&other.index);
+        }
+    }
+
+    pub(crate) fn begin_page(&mut self, generation: u32) {
+        self.arenas.begin_page(generation);
+    }
+
+    pub(crate) fn relocate_page(
+        &mut self,
+        relocation: &crate::PageRelocation,
+    ) -> Result<(), &'static str> {
+        self.arenas.relocate_page(relocation)?;
+        if !self.index.is_empty() {
+            self.index = Arc::new(TypePreparationIndex::rebuild(&self.arenas));
+        }
+        Ok(())
     }
 }
 
@@ -152,18 +392,33 @@ enum ApplicationOriginKind {
     NestedData,
 }
 
+impl ApplicationOriginKind {
+    const fn slot(self) -> usize {
+        match self {
+            Self::ClosedInstance => 0,
+            Self::NestedData => 1,
+        }
+    }
+}
+
 impl TypeReferenceTable {
     pub fn retain_alias_header_reference(&mut self, reference: TypeReferenceHandle) {
         if !self.is_alias_header_reference(reference) {
-            self.preparation.alias_header_references.insert(reference);
+            self.preparation
+                .arenas
+                .alias_header_references
+                .insert(reference);
+            Arc::make_mut(&mut self.preparation.index)
+                .alias_header_references
+                .insert(reference);
         }
     }
 
     pub fn is_alias_header_reference(&self, reference: TypeReferenceHandle) -> bool {
         self.preparation
+            .index
             .alias_header_references
-            .iter()
-            .any(|(_, candidate)| *candidate == reference)
+            .contains(&reference)
     }
 
     pub fn type_alias_applications(
@@ -171,9 +426,13 @@ impl TypeReferenceTable {
         reference: TypeReferenceHandle,
     ) -> impl Iterator<Item = &TypeAliasApplicationOrigin> {
         self.preparation
+            .index
             .type_alias_applications
+            .get(&reference)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
             .iter()
-            .filter_map(move |(_, origin)| (origin.instance == reference).then_some(origin))
+            .map(|&handle| self.preparation.arenas.type_alias_applications.get(handle))
     }
 
     pub fn retain_type_alias_application(&mut self, origin: TypeAliasApplicationOrigin) {
@@ -183,12 +442,23 @@ impl TypeReferenceTable {
                 && origin.instance != origin.application
         );
         if !self
-            .preparation
-            .type_alias_applications
-            .iter()
-            .any(|(_, row)| row == &origin)
+            .type_alias_applications(origin.instance)
+            .any(|row| row == &origin)
         {
-            self.preparation.type_alias_applications.insert(origin);
+            let instance = origin.instance;
+            let application = origin.application;
+            let handle = self
+                .preparation
+                .arenas
+                .type_alias_applications
+                .insert(origin);
+            let index = Arc::make_mut(&mut self.preparation.index);
+            index
+                .type_alias_applications
+                .entry(instance)
+                .or_default()
+                .push(handle);
+            increment_target(&mut index.type_alias_application_targets, application);
         }
     }
 
@@ -196,19 +466,15 @@ impl TypeReferenceTable {
         &self,
         operand: TypeReferenceHandle,
     ) -> Result<ItemHandle, &'static str> {
-        self.preparation
-            .supplied_operand_owners
-            .iter()
-            .find_map(|(_, row)| {
-                (row.operand == operand).then(|| {
-                    if row.declaration.is_valid() {
-                        Ok(row.declaration)
-                    } else {
-                        Err("supplied operand lost its declaration during syntax copying")
-                    }
-                })
-            })
-            .unwrap_or(Ok(ItemHandle::invalid()))
+        let Some(&handle) = self.preparation.index.supplied_operand_owners.get(&operand) else {
+            return Ok(ItemHandle::invalid());
+        };
+        let row = self.preparation.arenas.supplied_operand_owners.get(handle);
+        if row.declaration.is_valid() {
+            Ok(row.declaration)
+        } else {
+            Err("supplied operand lost its declaration during syntax copying")
+        }
     }
 
     pub fn retain_supplied_operand_owner(
@@ -217,24 +483,28 @@ impl TypeReferenceTable {
         declaration: ItemHandle,
     ) {
         if operand.is_valid() && declaration.is_valid() {
-            let existing = self
-                .preparation
-                .supplied_operand_owners
-                .iter()
-                .find_map(|(handle, row)| (row.operand == operand).then_some(handle));
-            if let Some(handle) = existing {
-                let row = self.preparation.supplied_operand_owners.get_mut(handle);
+            if let Some(&handle) = self.preparation.index.supplied_operand_owners.get(&operand) {
+                let row = self
+                    .preparation
+                    .arenas
+                    .supplied_operand_owners
+                    .get_mut(handle);
                 if row.declaration != declaration {
                     row.declaration = ItemHandle::invalid();
                 }
                 return;
             }
-            self.preparation
+            let handle =
+                self.preparation
+                    .arenas
+                    .supplied_operand_owners
+                    .insert(SuppliedOperandOwner {
+                        operand,
+                        declaration,
+                    });
+            Arc::make_mut(&mut self.preparation.index)
                 .supplied_operand_owners
-                .insert(SuppliedOperandOwner {
-                    operand,
-                    declaration,
-                });
+                .insert(operand, handle);
         }
     }
 
@@ -253,28 +523,33 @@ impl TypeReferenceTable {
         &mut self,
         operand: TypeReferenceHandle,
     ) {
-        let existing = self
-            .preparation
-            .supplied_operand_owners
-            .iter()
-            .find_map(|(handle, row)| (row.operand == operand).then_some(handle));
-        if let Some(handle) = existing {
+        if let Some(&handle) = self.preparation.index.supplied_operand_owners.get(&operand) {
             self.preparation
+                .arenas
                 .supplied_operand_owners
                 .get_mut(handle)
                 .declaration = ItemHandle::invalid();
             return;
         }
-        self.preparation
+        let handle = self
+            .preparation
+            .arenas
             .supplied_operand_owners
             .insert(SuppliedOperandOwner {
                 operand,
                 declaration: ItemHandle::invalid(),
             });
+        Arc::make_mut(&mut self.preparation.index)
+            .supplied_operand_owners
+            .insert(operand, handle);
     }
 
     pub(crate) fn supplied_operand_owner_frontier(&self) -> usize {
-        self.preparation.supplied_operand_owners.iter().count()
+        self.preparation
+            .arenas
+            .supplied_operand_owners
+            .iter()
+            .count()
     }
 
     pub(crate) fn remap_supplied_operand_owners(
@@ -284,13 +559,18 @@ impl TypeReferenceTable {
     ) {
         let rows = self
             .preparation
+            .arenas
             .supplied_operand_owners
             .iter()
             .skip(frontier)
             .map(|(handle, _)| handle)
             .collect::<Vec<_>>();
         for handle in rows {
-            let row = self.preparation.supplied_operand_owners.get_mut(handle);
+            let row = self
+                .preparation
+                .arenas
+                .supplied_operand_owners
+                .get_mut(handle);
             row.declaration = declarations
                 .iter()
                 .find(|(source, _)| *source == row.declaration)
@@ -308,9 +588,16 @@ impl TypeReferenceTable {
             .pending_const_arguments(position)
             .any(|pending| pending == original)
         {
-            self.preparation
+            let handle = self
+                .preparation
+                .arenas
                 .pending_const_arguments
                 .insert(PendingConstArgument { position, original });
+            Arc::make_mut(&mut self.preparation.index)
+                .pending_const_arguments
+                .entry(position)
+                .or_default()
+                .push(handle);
         }
     }
 
@@ -319,11 +606,15 @@ impl TypeReferenceTable {
         position: TypeReferenceHandle,
     ) -> impl Iterator<Item = TypeReferenceHandle> + '_ {
         self.preparation
+            .index
             .pending_const_arguments
+            .get(&position)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
             .iter()
-            .filter_map(move |(_, pending)| {
-                (pending.position == position && pending.original.is_valid())
-                    .then_some(pending.original)
+            .filter_map(|&handle| {
+                let pending = self.preparation.arenas.pending_const_arguments.get(handle);
+                pending.original.is_valid().then_some(pending.original)
             })
     }
 
@@ -331,12 +622,19 @@ impl TypeReferenceTable {
         &self,
         argument: TypeReferenceHandle,
     ) -> Option<&ConstArgumentNormalization> {
-        self.preparation
+        let &handle = self
+            .preparation
+            .index
             .const_argument_normalizations
-            .iter()
-            .find_map(|(_, retained)| {
-                (retained.argument == argument).then_some(&retained.normalization)
-            })
+            .get(&argument)?;
+        Some(
+            &self
+                .preparation
+                .arenas
+                .const_argument_normalizations
+                .get(handle)
+                .normalization,
+        )
     }
 
     pub fn const_argument_origins(
@@ -344,6 +642,7 @@ impl TypeReferenceTable {
         selections: HandleSpan<ConstArgumentOrigin>,
     ) -> &[ConstArgumentOrigin] {
         self.preparation
+            .arenas
             .const_argument_origins
             .span_or_empty(selections)
     }
@@ -358,12 +657,19 @@ impl TypeReferenceTable {
     ) {
         assert!(argument.is_valid());
         assert!(self.const_argument_normalization(argument).is_none());
-        let selections = self.preparation.const_argument_origins.insert_many(origins);
+        let selections = self
+            .preparation
+            .arenas
+            .const_argument_origins
+            .insert_many(origins);
         let builtin_operators = self
             .preparation
+            .arenas
             .const_argument_builtin_operators
             .insert_many(builtin_operators);
-        self.preparation
+        let handle = self
+            .preparation
+            .arenas
             .const_argument_normalizations
             .insert(RetainedConstArgumentNormalization {
                 argument,
@@ -376,6 +682,9 @@ impl TypeReferenceTable {
                     builtin_operators,
                 },
             });
+        Arc::make_mut(&mut self.preparation.index)
+            .const_argument_normalizations
+            .insert(argument, handle);
     }
 
     pub fn retain_const_argument_expression(
@@ -383,14 +692,15 @@ impl TypeReferenceTable {
         argument: TypeReferenceHandle,
         expression: ExpressionHandle,
     ) {
-        let handle = self
+        let handle = *self
             .preparation
+            .index
             .const_argument_normalizations
-            .iter()
-            .find_map(|(handle, retained)| (retained.argument == argument).then_some(handle))
+            .get(&argument)
             .expect("structural expression belongs to a retained normalization");
         let normalization = &mut self
             .preparation
+            .arenas
             .const_argument_normalizations
             .get_mut(handle)
             .normalization;
@@ -403,14 +713,15 @@ impl TypeReferenceTable {
         argument: TypeReferenceHandle,
         expression: ExpressionHandle,
     ) {
-        let handle = self
+        let handle = *self
             .preparation
+            .index
             .const_argument_normalizations
-            .iter()
-            .find_map(|(handle, retained)| (retained.argument == argument).then_some(handle))
+            .get(&argument)
             .expect("materialized value belongs to a retained normalization");
         let normalization = &mut self
             .preparation
+            .arenas
             .const_argument_normalizations
             .get_mut(handle)
             .normalization;
@@ -423,6 +734,7 @@ impl TypeReferenceTable {
         operators: HandleSpan<source_text::SourceSpan>,
     ) -> &[source_text::SourceSpan] {
         self.preparation
+            .arenas
             .const_argument_builtin_operators
             .span_or_empty(operators)
     }
@@ -444,13 +756,24 @@ impl TypeReferenceTable {
         instance: TypeReferenceHandle,
         kind: ApplicationOriginKind,
     ) -> TypeReferenceHandle {
-        self.preparation
+        let Some(pair) = self
+            .preparation
+            .index
             .generic_application_origins
-            .iter()
-            .find_map(|(_, origin)| {
-                (origin.instance == instance && origin.kind == kind).then_some(origin.application)
-            })
-            .unwrap_or_default()
+            .get(&instance)
+        else {
+            return TypeReferenceHandle::invalid();
+        };
+        let handle = pair[kind.slot()];
+        if handle.is_valid() {
+            self.preparation
+                .arenas
+                .generic_application_origins
+                .get(handle)
+                .application
+        } else {
+            TypeReferenceHandle::invalid()
+        }
     }
 
     pub fn retain_generic_application_origin(
@@ -481,35 +804,34 @@ impl TypeReferenceTable {
     ) {
         assert!(instance.is_valid() && application.is_valid() && instance != application);
         assert!(!self.application_origin(instance, kind).is_valid());
-        self.preparation
+        let handle =
+            self.preparation
+                .arenas
+                .generic_application_origins
+                .insert(GenericApplicationOrigin {
+                    kind,
+                    instance,
+                    application,
+                });
+        let index = Arc::make_mut(&mut self.preparation.index);
+        let entry = index
             .generic_application_origins
-            .insert(GenericApplicationOrigin {
-                kind,
-                instance,
-                application,
-            });
+            .entry(instance)
+            .or_insert([Handle::invalid(), Handle::invalid()]);
+        entry[kind.slot()] = handle;
+        increment_target(&mut index.generic_application_targets, application);
     }
 
     pub fn generic_nodes(&self) -> Vec<TypeReferenceHandle> {
+        let index = &self.preparation.index;
         self.type_references
             .iter()
-            .filter(|(handle, _)| !self.is_alias_header_reference(*handle))
-            .filter(|(handle, _)| {
-                !self
-                    .preparation
-                    .generic_application_origins
-                    .iter()
-                    .any(|(_, origin)| origin.application == *handle)
-            })
-            .filter(|(handle, _)| {
-                !self
-                    .preparation
-                    .type_alias_applications
-                    .iter()
-                    .any(|(_, origin)| origin.application == *handle)
-            })
             .filter_map(|(handle, node)| {
-                matches!(node, TypeReferenceNode::Generic { .. }).then_some(handle)
+                (matches!(node, TypeReferenceNode::Generic { .. })
+                    && !index.alias_header_references.contains(&handle)
+                    && !index.generic_application_targets.contains_key(&handle)
+                    && !index.type_alias_application_targets.contains_key(&handle))
+                .then_some(handle)
             })
             .collect()
     }
@@ -546,18 +868,26 @@ impl TypeReferenceTable {
         let instance = self.fresh_type_occurrence(source);
         let row = self
             .preparation
+            .index
             .type_alias_applications
+            .get(&instance)?
             .iter()
-            .find_map(|(handle, row)| {
-                (row.instance == instance
-                    && row.declaration == declaration
-                    && row.application == original.application)
-                    .then_some(handle)
+            .copied()
+            .find(|&handle| {
+                let row = self.preparation.arenas.type_alias_applications.get(handle);
+                row.declaration == declaration && row.application == original.application
             })?;
         self.preparation
+            .arenas
             .type_alias_applications
             .get_mut(row)
             .application = application;
+        let index = Arc::make_mut(&mut self.preparation.index);
+        decrement_target(
+            &mut index.type_alias_application_targets,
+            original.application,
+        );
+        increment_target(&mut index.type_alias_application_targets, application);
         Some(instance)
     }
 
@@ -567,35 +897,247 @@ impl TypeReferenceTable {
         source: TypeReferenceHandle,
     ) {
         assert!(destination != source);
-        macro_rules! transfer {
-            ($table:ident, $field:ident) => {{
-                let rows = self
-                    .preparation
-                    .$table
-                    .iter()
-                    .filter_map(|(_, row)| (row.$field == source).then_some(row.clone()))
-                    .collect::<Vec<_>>();
-                let previous = self
-                    .preparation
-                    .$table
-                    .iter()
-                    .filter_map(|(handle, row)| (row.$field == destination).then_some(handle))
-                    .collect::<Vec<_>>();
-                for handle in previous {
-                    self.preparation.$table.free(handle);
-                }
-                for mut row in rows {
-                    row.$field = destination;
-                    self.preparation.$table.insert(row);
-                }
-            }};
-        }
         let node = self.type_reference(source).clone();
         self.replace_type_reference(destination, node);
-        transfer!(supplied_operand_owners, operand);
-        transfer!(generic_application_origins, instance);
-        transfer!(const_argument_normalizations, argument);
-        transfer!(pending_const_arguments, position);
-        transfer!(type_alias_applications, instance);
+
+        // Transfer single-row maps (`supplied_operand_owners`, `const_argument_normalizations`).
+        if self
+            .preparation
+            .index
+            .supplied_operand_owners
+            .contains_key(&source)
+            || self
+                .preparation
+                .index
+                .supplied_operand_owners
+                .contains_key(&destination)
+        {
+            let source_row = self
+                .preparation
+                .index
+                .supplied_operand_owners
+                .get(&source)
+                .map(|&handle| {
+                    self.preparation
+                        .arenas
+                        .supplied_operand_owners
+                        .get(handle)
+                        .clone()
+                });
+            let index = Arc::make_mut(&mut self.preparation.index);
+            if let Some(old) = index.supplied_operand_owners.remove(&destination) {
+                self.preparation.arenas.supplied_operand_owners.free(old);
+            }
+            if let Some(mut row) = source_row {
+                row.operand = destination;
+                let handle = self.preparation.arenas.supplied_operand_owners.insert(row);
+                index.supplied_operand_owners.insert(destination, handle);
+            }
+        }
+
+        if self
+            .preparation
+            .index
+            .generic_application_origins
+            .contains_key(&source)
+            || self
+                .preparation
+                .index
+                .generic_application_origins
+                .contains_key(&destination)
+        {
+            let source_rows: Vec<GenericApplicationOrigin> = self
+                .preparation
+                .index
+                .generic_application_origins
+                .get(&source)
+                .into_iter()
+                .flat_map(|pair| pair.iter().copied())
+                .filter(|handle| handle.is_valid())
+                .map(|handle| {
+                    self.preparation
+                        .arenas
+                        .generic_application_origins
+                        .get(handle)
+                        .clone()
+                })
+                .collect();
+            let index = Arc::make_mut(&mut self.preparation.index);
+            if let Some(old_pair) = index.generic_application_origins.remove(&destination) {
+                for handle in old_pair.into_iter().filter(|h| h.is_valid()) {
+                    let target = self
+                        .preparation
+                        .arenas
+                        .generic_application_origins
+                        .get(handle)
+                        .application;
+                    decrement_target(&mut index.generic_application_targets, target);
+                    self.preparation
+                        .arenas
+                        .generic_application_origins
+                        .free(handle);
+                }
+            }
+            if !source_rows.is_empty() {
+                let mut new_pair = [Handle::invalid(), Handle::invalid()];
+                for mut row in source_rows {
+                    let slot = row.kind.slot();
+                    let target = row.application;
+                    row.instance = destination;
+                    let handle = self
+                        .preparation
+                        .arenas
+                        .generic_application_origins
+                        .insert(row);
+                    new_pair[slot] = handle;
+                    increment_target(&mut index.generic_application_targets, target);
+                }
+                index
+                    .generic_application_origins
+                    .insert(destination, new_pair);
+            }
+        }
+
+        if self
+            .preparation
+            .index
+            .const_argument_normalizations
+            .contains_key(&source)
+            || self
+                .preparation
+                .index
+                .const_argument_normalizations
+                .contains_key(&destination)
+        {
+            let source_row = self
+                .preparation
+                .index
+                .const_argument_normalizations
+                .get(&source)
+                .map(|&handle| {
+                    self.preparation
+                        .arenas
+                        .const_argument_normalizations
+                        .get(handle)
+                        .clone()
+                });
+            let index = Arc::make_mut(&mut self.preparation.index);
+            if let Some(old) = index.const_argument_normalizations.remove(&destination) {
+                self.preparation
+                    .arenas
+                    .const_argument_normalizations
+                    .free(old);
+            }
+            if let Some(mut row) = source_row {
+                row.argument = destination;
+                let handle = self
+                    .preparation
+                    .arenas
+                    .const_argument_normalizations
+                    .insert(row);
+                index
+                    .const_argument_normalizations
+                    .insert(destination, handle);
+            }
+        }
+
+        if self
+            .preparation
+            .index
+            .pending_const_arguments
+            .contains_key(&source)
+            || self
+                .preparation
+                .index
+                .pending_const_arguments
+                .contains_key(&destination)
+        {
+            let source_rows: Vec<PendingConstArgument> = self
+                .preparation
+                .index
+                .pending_const_arguments
+                .get(&source)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+                .iter()
+                .map(|&handle| {
+                    self.preparation
+                        .arenas
+                        .pending_const_arguments
+                        .get(handle)
+                        .clone()
+                })
+                .collect();
+            let index = Arc::make_mut(&mut self.preparation.index);
+            if let Some(old_handles) = index.pending_const_arguments.remove(&destination) {
+                for handle in old_handles {
+                    self.preparation.arenas.pending_const_arguments.free(handle);
+                }
+            }
+            if !source_rows.is_empty() {
+                let mut new_handles = Vec::with_capacity(source_rows.len());
+                for mut row in source_rows {
+                    row.position = destination;
+                    new_handles.push(self.preparation.arenas.pending_const_arguments.insert(row));
+                }
+                index
+                    .pending_const_arguments
+                    .insert(destination, new_handles);
+            }
+        }
+
+        if self
+            .preparation
+            .index
+            .type_alias_applications
+            .contains_key(&source)
+            || self
+                .preparation
+                .index
+                .type_alias_applications
+                .contains_key(&destination)
+        {
+            let source_rows: Vec<TypeAliasApplicationOrigin> = self
+                .preparation
+                .index
+                .type_alias_applications
+                .get(&source)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+                .iter()
+                .map(|&handle| {
+                    self.preparation
+                        .arenas
+                        .type_alias_applications
+                        .get(handle)
+                        .clone()
+                })
+                .collect();
+            let index = Arc::make_mut(&mut self.preparation.index);
+            if let Some(old_handles) = index.type_alias_applications.remove(&destination) {
+                for handle in old_handles {
+                    let target = self
+                        .preparation
+                        .arenas
+                        .type_alias_applications
+                        .get(handle)
+                        .application;
+                    decrement_target(&mut index.type_alias_application_targets, target);
+                    self.preparation.arenas.type_alias_applications.free(handle);
+                }
+            }
+            if !source_rows.is_empty() {
+                let mut new_handles = Vec::with_capacity(source_rows.len());
+                for mut row in source_rows {
+                    let target = row.application;
+                    row.instance = destination;
+                    new_handles.push(self.preparation.arenas.type_alias_applications.insert(row));
+                    increment_target(&mut index.type_alias_application_targets, target);
+                }
+                index
+                    .type_alias_applications
+                    .insert(destination, new_handles);
+            }
+        }
     }
 }
