@@ -627,6 +627,20 @@ impl OperatorDeclarationTable {
             .map(|offset| offset as usize)
     }
 
+    pub(crate) fn definitions_in_roster_by_symbol(
+        &self,
+        roster: HandleSpan<OperatorDefinition>,
+        symbol: SymbolHandle,
+    ) -> impl Iterator<Item = &OperatorDefinition> + '_ {
+        let live_len = self.arena.span_or_empty(roster).len() as u32;
+        self.handles_for_symbol(symbol)
+            .iter()
+            .filter_map(move |&handle| {
+                roster_offset(roster, live_len, handle)?;
+                Some(self.arena.get(handle))
+            })
+    }
+
     fn reindex_spelling_change(
         &mut self,
         handle: Handle<OperatorDefinition>,

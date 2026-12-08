@@ -538,10 +538,12 @@ pub(super) fn visit_call_expression(
         visit_callable_symbol(program, retained, call.target_symbol);
     }
     if retained.collects_symbols() {
-        for operator in
-            crate::source_state::operator::named_expression_call_candidates(program, call)
-        {
-            visit_symbol(retained, operator.symbol);
+        if !call.target_symbol.is_valid() {
+            for operator in
+                crate::source_state::operator::named_expression_call_candidates(program, call)
+            {
+                visit_symbol(retained, operator.symbol);
+            }
         }
         // Overload selection runs after the walk, so the walk keeps every
         // member of a named machine family the call may select.
@@ -680,10 +682,12 @@ pub(super) fn visit_statement(
                 visit_callable_symbol(program, retained, call.target_symbol);
             }
             if retained.collects_symbols() {
-                for operator in
-                    crate::source_state::operator::named_statement_call_candidates(program, call)
-                {
-                    visit_symbol(retained, operator.symbol);
+                if !call.target_symbol.is_valid() {
+                    for operator in crate::source_state::operator::named_statement_call_candidates(
+                        program, call,
+                    ) {
+                        visit_symbol(retained, operator.symbol);
+                    }
                 }
                 if let Some(path) =
                     crate::source_state::operator::named_statement_call_family_path(program, call)
