@@ -12,6 +12,7 @@
 //   kept alive inside a `pre_exec` closure across fork/exec while all other
 //   ambient descriptors above stderr are marked `CLOEXEC`.
 
+#[cfg(not(target_os = "linux"))]
 use crate::process_child::limits;
 use std::ffi::OsStr;
 use std::io;
@@ -29,11 +30,17 @@ pub struct BoundedProcessPrepared {
     boundary: &'static str,
     observe_resources: bool,
     observe_abnormal_exit: bool,
+    #[cfg(target_os = "linux")]
+    create_private_files: bool,
+    #[cfg(target_os = "linux")]
+    env_cleared: bool,
     private_root: Option<crate::private_root::Setup>,
     stdin: Option<BoundedStandardStreamDisposition>,
     stdout: Option<BoundedStandardStreamDisposition>,
     stderr: Option<BoundedStandardStreamDisposition>,
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
+    retained_descriptors: Vec<(std::os::fd::RawFd, std::os::fd::OwnedFd)>,
+    #[cfg(all(unix, not(target_os = "linux")))]
     retained_descriptors: Vec<std::os::fd::RawFd>, // Parent descriptors (>= 3) kept open across exec.
 }
 
@@ -95,12 +102,16 @@ macro_rules! standard_stream_disposition {
 }
 
 impl BoundedProcessPrepared {
+    #[cfg_attr(target_os = "linux", allow(unused_mut))]
     pub fn new(
         mut command: Command,
         limits: BoundedProcessLimits,
         boundary: &'static str,
     ) -> io::Result<Self> {
         validate_limits(limits)?;
+        #[cfg(target_os = "linux")]
+        let env_cleared = is_env_cleared(&command);
+        #[cfg(not(target_os = "linux"))]
         limits::configure_child_resource_limits(&mut command, limits)?;
         Ok(Self {
             command,
@@ -108,6 +119,10 @@ impl BoundedProcessPrepared {
             boundary,
             observe_resources: false,
             observe_abnormal_exit: false,
+            #[cfg(target_os = "linux")]
+            create_private_files: false,
+            #[cfg(target_os = "linux")]
+            env_cleared,
             private_root: None,
             stdin: None,
             stdout: None,
@@ -145,7 +160,6 @@ impl BoundedProcessPrepared {
         descriptor: std::os::fd::OwnedFd,
     ) -> io::Result<std::os::fd::RawFd> {
         use std::os::fd::AsRawFd;
-        use std::os::unix::process::CommandExt;
         let raw = descriptor.as_raw_fd();
         if raw < 3 {
             return Err(io::Error::new(
@@ -153,14 +167,22 @@ impl BoundedProcessPrepared {
                 "retained private descriptors must be separate from standard streams",
             ));
         }
-        self.retained_descriptors.push(raw);
-        // SAFETY: the pre_exec closure only borrows `descriptor` to keep its
-        // OwnedFd alive inside Command until fork/exec completes.
-        unsafe {
-            self.command.pre_exec(move || {
-                let _keep_alive = &descriptor;
-                Ok(())
-            });
+        #[cfg(target_os = "linux")]
+        {
+            self.retained_descriptors.push((raw, descriptor));
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            use std::os::unix::process::CommandExt;
+            self.retained_descriptors.push(raw);
+            // SAFETY: the pre_exec closure only borrows `descriptor` to keep its
+            // OwnedFd alive inside Command until fork/exec completes.
+            unsafe {
+                self.command.pre_exec(move || {
+                    let _keep_alive = &descriptor;
+                    Ok(())
+                });
+            }
         }
         Ok(raw)
     }
@@ -171,7 +193,11 @@ impl BoundedProcessPrepared {
     /// this: under the common umask 002 its children would otherwise create
     /// entries the next check refuses.
     pub fn create_private_files(&mut self) -> &mut Self {
-        #[cfg(unix)]
+        #[cfg(target_os = "linux")]
+        {
+            self.create_private_files = true;
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
         {
             use std::os::unix::process::CommandExt;
             // SAFETY: the pre-exec closure makes one async-signal-safe
@@ -246,6 +272,60 @@ impl BoundedProcessPrepared {
         Ok(capture)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn into_linux_launch_spec(
+        self,
+    ) -> io::Result<crate::process_child::linux_spawn::LinuxLaunchSpec> {
+        use crate::process_child::limits;
+        use crate::process_child::linux_spawn::{LinuxLaunchSpec, LinuxStreamDisposition};
+
+        self.validate()?;
+        if self.private_root.is_some() && !self.retained_descriptors.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a retained descriptor has no grant in the private test filesystem",
+            ));
+        }
+
+        let to_disposition = |d: Option<BoundedStandardStreamDisposition>| match d {
+            Some(BoundedStandardStreamDisposition::Null) => LinuxStreamDisposition::Null,
+            Some(BoundedStandardStreamDisposition::Piped) => LinuxStreamDisposition::Piped,
+            None => unreachable!("validated standard streams"),
+        };
+
+        let private_root = self
+            .private_root
+            .map(|setup| crate::private_root::prepare_linux(self.command.get_program(), setup))
+            .transpose()?;
+
+        let args = self
+            .command
+            .get_args()
+            .map(|a| a.to_os_string())
+            .collect::<Vec<_>>();
+        let env_entries = self
+            .command
+            .get_envs()
+            .map(|(k, v)| (k.to_os_string(), v.map(|val| val.to_os_string())))
+            .collect::<Vec<_>>();
+
+        LinuxLaunchSpec::build(
+            self.command.get_program(),
+            args,
+            env_entries,
+            self.env_cleared,
+            self.command.get_current_dir(),
+            to_disposition(self.stdin),
+            to_disposition(self.stdout),
+            to_disposition(self.stderr),
+            self.create_private_files,
+            limits::linux_rlimits(self.limits),
+            self.retained_descriptors,
+            private_root,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
     pub(crate) fn into_command(self) -> io::Result<(Command, BoundedProcessLimits)> {
         self.validate()?;
         let mut command = self.command;
@@ -322,6 +402,18 @@ impl BoundedProcessPrepared {
         }
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn is_env_cleared(command: &Command) -> bool {
+    let rendered = format!("{command:?}");
+    let rest = if let Some(dir) = command.get_current_dir() {
+        let prefix = format!("cd {dir:?} && ");
+        rendered.strip_prefix(&prefix).unwrap_or(&rendered)
+    } else {
+        &rendered
+    };
+    rest.starts_with("env -i ")
 }
 
 fn charge_bytes(observed: usize, additional: usize, boundary: &str) -> io::Result<usize> {

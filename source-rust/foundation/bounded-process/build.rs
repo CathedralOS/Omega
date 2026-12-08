@@ -1,0 +1,65 @@
+// Build script for `bounded-process`.
+//
+// On Linux targets, compiles the tiny standalone spawn trampoline binary
+// (`src/linux_trampoline/main.rs`) into `OUT_DIR/bounded-process-trampoline`
+// using `$RUSTC` so `BoundedProcessPrepared` spawns never `fork()` directly
+// from a high-RSS parent process.
+
+use std::env;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/linux_trampoline/main.rs");
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+        return;
+    }
+
+    println!("cargo:rerun-if-env-changed=RUSTC");
+    println!("cargo:rerun-if-env-changed=TARGET");
+
+    let rustc = env::var_os("RUSTC").expect("Cargo must provide RUSTC");
+    let target = env::var("TARGET").expect("Cargo must provide TARGET");
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"));
+    let output = out_dir.join("bounded-process-trampoline");
+
+    let linker_env = format!(
+        "CARGO_TARGET_{}_LINKER",
+        target.to_ascii_uppercase().replace('-', "_")
+    );
+    println!("cargo:rerun-if-env-changed={linker_env}");
+
+    let mut command = Command::new(rustc);
+    command
+        .arg("--edition")
+        .arg("2024")
+        .arg("--target")
+        .arg(&target)
+        .arg("-C")
+        .arg("opt-level=z")
+        .arg("-C")
+        .arg("strip=symbols")
+        .arg("-C")
+        .arg("panic=abort")
+        .arg("-C")
+        .arg("debuginfo=0")
+        .arg("-o")
+        .arg(&output)
+        .arg("src/linux_trampoline/main.rs");
+
+    if let Some(linker) = env::var_os(&linker_env) {
+        let mut arg = std::ffi::OsString::from("linker=");
+        arg.push(linker);
+        command.arg("-C").arg(arg);
+    }
+
+    let status = command
+        .status()
+        .expect("invoke rustc to compile Linux spawn trampoline");
+    assert!(
+        status.success(),
+        "compiling bounded-process Linux spawn trampoline failed with {status}"
+    );
+}

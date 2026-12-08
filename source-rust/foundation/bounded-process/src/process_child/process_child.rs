@@ -3,23 +3,25 @@ Native process-container lifecycle (`BoundedProcessChild`) from spawn through
 container termination, reaping, and completion.
 
 We place every spawned child inside an OS process container before any child
-instruction runs (a Unix process group via `command-group` or a suspended-start
-Windows Job Object via `windows::WindowsJobChild`). `finish` refuses to return a
+instruction runs (a Unix process group via `process_group(0)` / `setpgid(0, 0)`
+or a suspended-start Windows Job Object via `windows::WindowsJobChild`). On
+Linux, `BoundedProcessChild::spawn` routes through a lightweight sealed `memfd`
+spawn trampoline so `wait4` `ru_maxrss` measures the child's own RSS rather than
+inheriting the parent's `mm->hiwater_rss`. `finish` refuses to return a
 `BoundedProcessCompletion` until both `terminate` (`container_closed == true`)
 and `try_wait` (`status.is_some()`) have succeeded; dropping an unfinished
 `BoundedProcessChild` kills and reaps the container as a fallback.
 
-Why does `terminate` reap and retry once when `self.child.kill()` returns POSIX
-`EPERM` (`group_signal_refused`)?
+Why does `terminate` reap and retry once when `kill_group` returns POSIX `EPERM`
+(`group_signal_refused`)?
 - POSIX `ESRCH` (errno 3) alone proves that no process group exists
   (`native_container_already_absent`).
 - On macOS, `killpg` returns `EPERM` (errno 1) instead of `ESRCH` when every
   remaining member of the process group is an unreaped zombie. When the primary
   child exits before `terminate` is called, reaping it with `self.try_wait()?`
-  and retrying `self.child.kill()` once either signals any surviving
-  descendants (`Ok(())`), sees an empty group (`ESRCH` -> `Ok(())`), or
-  preserves `EPERM` if a primary is still mid-exit so the caller's cleanup loop
-  can poll and retry.
+  and retrying `kill_group()` once either signals any surviving descendants
+  (`Ok(())`), sees an empty group (`ESRCH` -> `Ok(())`), or preserves `EPERM` if
+  a primary is still mid-exit so the caller's cleanup loop can poll and retry.
 */
 
 mod completion;
@@ -28,6 +30,8 @@ pub use resource_usage::ProcessResourceUsage;
 #[cfg(unix)]
 pub(crate) mod descriptors;
 pub(crate) mod limits;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux_spawn;
 #[cfg(windows)]
 #[path = "windows/windows.rs"]
 pub(crate) mod windows;
@@ -38,11 +42,88 @@ use std::io;
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 
 #[cfg(unix)]
-use command_group::CommandGroup;
+struct UnixGroupChild(std::process::Child);
+
+#[cfg(unix)]
+impl UnixGroupChild {
+    fn spawn_direct(command: &mut Command) -> io::Result<Self> {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+        Ok(Self(command.spawn()?))
+    }
+
+    fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    fn kill_group(&self) -> io::Result<()> {
+        let pgid = i32::try_from(self.0.id()).map_err(io::Error::other)?;
+        // SAFETY: the child was placed in its own process group (`pgid == pid`).
+        if unsafe { libc::killpg(pgid, libc::SIGKILL) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        self.0.wait()
+    }
+}
+
+#[cfg(target_os = "linux")]
+enum LinuxContainer {
+    Trampoline(linux_spawn::LinuxTrampolineChild),
+    DirectGroup(UnixGroupChild),
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxContainer {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Trampoline(child) => child.id(),
+            Self::DirectGroup(child) => child.id(),
+        }
+    }
+
+    fn kill_group(&self) -> io::Result<()> {
+        match self {
+            Self::Trampoline(child) => child.kill_group(),
+            Self::DirectGroup(child) => child.kill_group(),
+        }
+    }
+
+    fn take_stdin(&mut self) -> Option<ChildStdin> {
+        match self {
+            Self::Trampoline(child) => child.take_stdin(),
+            Self::DirectGroup(child) => child.0.stdin.take(),
+        }
+    }
+
+    fn take_stdout(&mut self) -> Option<ChildStdout> {
+        match self {
+            Self::Trampoline(child) => child.take_stdout(),
+            Self::DirectGroup(child) => child.0.stdout.take(),
+        }
+    }
+
+    fn take_stderr(&mut self) -> Option<ChildStderr> {
+        match self {
+            Self::Trampoline(child) => child.take_stderr(),
+            Self::DirectGroup(child) => child.0.stderr.take(),
+        }
+    }
+}
 
 pub struct BoundedProcessChild {
-    #[cfg(unix)]
-    child: command_group::GroupChild,
+    #[cfg(target_os = "linux")]
+    child: LinuxContainer,
+    #[cfg(all(unix, not(target_os = "linux")))]
+    child: UnixGroupChild,
     #[cfg(windows)]
     child: windows::WindowsJobChild,
     #[cfg(not(any(unix, windows)))]
@@ -67,8 +148,10 @@ pub struct ToolCommandChild(BoundedProcessChild);
 
 impl ToolCommandChild {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        #[cfg(unix)]
-        let child = command.group_spawn()?;
+        #[cfg(target_os = "linux")]
+        let child = LinuxContainer::DirectGroup(UnixGroupChild::spawn_direct(command)?);
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let child = UnixGroupChild::spawn_direct(command)?;
         #[cfg(windows)]
         let child = windows::WindowsJobChild::spawn_for_tool(command)?;
         #[cfg(not(any(unix, windows)))]
@@ -123,29 +206,42 @@ impl ToolCommandChild {
 
 impl BoundedProcessChild {
     pub fn id(&mut self) -> u32 {
-        #[cfg(windows)]
+        #[cfg(any(unix, windows))]
         {
             self.child.id()
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(unix, windows)))]
         {
-            self.inner().id()
+            self.child.id()
         }
     }
 
     pub fn spawn(prepared: BoundedProcessPrepared) -> io::Result<Self> {
         let observe_resources = prepared.should_observe_resources();
         let observe_abnormal_exit = prepared.should_observe_abnormal_exit();
-        #[cfg_attr(windows, allow(unused_mut))]
-        let (mut command, limits) = prepared.into_command()?;
-        #[cfg(not(windows))]
-        let _ = (limits, observe_abnormal_exit);
+        #[cfg(target_os = "linux")]
+        let child = {
+            let _ = observe_abnormal_exit;
+            let spec = prepared.into_linux_launch_spec()?;
+            LinuxContainer::Trampoline(linux_spawn::LinuxTrampolineChild::spawn(spec)?)
+        };
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let child = {
+            let (mut command, _limits) = prepared.into_command()?;
+            let _ = observe_abnormal_exit;
+            UnixGroupChild::spawn_direct(&mut command)?
+        };
         #[cfg(windows)]
-        let child = windows::WindowsJobChild::spawn(command, limits, observe_abnormal_exit)?;
-        #[cfg(unix)]
-        let child = command.group_spawn()?;
+        let child = {
+            let (command, limits) = prepared.into_command()?;
+            windows::WindowsJobChild::spawn(command, limits, observe_abnormal_exit)?
+        };
         #[cfg(not(any(unix, windows)))]
-        let child = command.spawn()?;
+        let child = {
+            let (mut command, _limits) = prepared.into_command()?;
+            let _ = observe_abnormal_exit;
+            command.spawn()?
+        };
         Ok(Self {
             child,
             container_closed: false,
@@ -157,28 +253,63 @@ impl BoundedProcessChild {
     }
 
     pub fn take_stdout(&mut self) -> Option<ChildStdout> {
-        #[cfg(windows)]
-        return self.child.take_stdout();
-        #[cfg(not(windows))]
-        self.inner().stdout.take()
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            self.child.take_stdout()
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            self.child.0.stdout.take()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.child.stdout.take()
+        }
     }
 
     pub(crate) fn take_stdin(&mut self) -> Option<ChildStdin> {
-        #[cfg(windows)]
-        return self.child.take_stdin();
-        #[cfg(not(windows))]
-        self.inner().stdin.take()
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            self.child.take_stdin()
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            self.child.0.stdin.take()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.child.stdin.take()
+        }
     }
 
     pub(crate) fn take_stderr(&mut self) -> Option<ChildStderr> {
-        #[cfg(windows)]
-        return self.child.take_stderr();
-        #[cfg(not(windows))]
-        self.inner().stderr.take()
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            self.child.take_stderr()
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            self.child.0.stderr.take()
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            self.child.stderr.take()
+        }
+    }
+
+    fn kill_native_container(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.child.kill_group()
+        }
+        #[cfg(not(unix))]
+        {
+            self.child.kill()
+        }
     }
 
     pub fn terminate(&mut self) -> io::Result<()> {
-        match self.child.kill() {
+        match self.kill_native_container() {
             Ok(()) => {
                 self.container_closed = true;
                 Ok(())
@@ -189,7 +320,7 @@ impl BoundedProcessChild {
             }
             Err(error) if Self::group_signal_refused(&error) => {
                 self.try_wait()?;
-                match self.child.kill() {
+                match self.kill_native_container() {
                     Ok(()) => {
                         self.container_closed = true;
                         Ok(())
@@ -236,16 +367,35 @@ impl BoundedProcessChild {
     }
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        if self.observe_resources {
-            if let Some(status) = self.status {
-                #[cfg(windows)]
-                if self.resource_usage.is_none() {
-                    self.resource_usage = Some(self.child.resource_usage());
-                }
-                return Ok(Some(status));
+        if let Some(status) = self.status {
+            #[cfg(windows)]
+            if self.observe_resources && self.resource_usage.is_none() {
+                self.resource_usage = Some(self.child.resource_usage());
             }
-            #[cfg(unix)]
-            {
+            return Ok(Some(status));
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let status = match &mut self.child {
+                LinuxContainer::Trampoline(child) => {
+                    let status = child.try_wait(self.observe_resources)?;
+                    if status.is_some() && self.observe_resources {
+                        self.resource_usage = child.take_resource_usage();
+                    }
+                    status
+                }
+                LinuxContainer::DirectGroup(child) => child.try_wait()?,
+            };
+            if let Some(status) = status {
+                self.status = Some(status);
+            }
+            Ok(status)
+        }
+
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            if self.observe_resources {
                 if let Some((status, usage)) = resource_usage::try_wait_with_usage(self.id())? {
                     self.status = Some(status);
                     self.resource_usage = Some(usage);
@@ -253,24 +403,33 @@ impl BoundedProcessChild {
                 }
                 return Ok(None);
             }
+            let status = self.child.try_wait()?;
+            if let Some(status) = status {
+                self.status = Some(status);
+            }
+            Ok(status)
         }
-        let status = self.child.try_wait()?;
-        if let Some(status) = status {
-            self.status = Some(status);
-            if self.observe_resources {
-                #[cfg(windows)]
-                {
-                    self.resource_usage = Some(self.child.resource_usage());
-                }
-                #[cfg(not(any(unix, windows)))]
-                {
-                    self.resource_usage = Some(ProcessResourceUsage::unavailable(
-                        "resource observations unsupported on this platform",
-                    ));
+
+        #[cfg(not(unix))]
+        {
+            let status = self.child.try_wait()?;
+            if let Some(status) = status {
+                self.status = Some(status);
+                if self.observe_resources {
+                    #[cfg(windows)]
+                    {
+                        self.resource_usage = Some(self.child.resource_usage());
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        self.resource_usage = Some(ProcessResourceUsage::unavailable(
+                            "resource observations unsupported on this platform",
+                        ));
+                    }
                 }
             }
+            Ok(status)
         }
-        Ok(status)
     }
 
     pub fn finish(mut self) -> io::Result<BoundedProcessCompletion> {
@@ -301,16 +460,6 @@ impl BoundedProcessChild {
             limits_reached,
         ))
     }
-
-    #[cfg(unix)]
-    fn inner(&mut self) -> &mut std::process::Child {
-        self.child.inner()
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    fn inner(&mut self) -> &mut std::process::Child {
-        &mut self.child
-    }
 }
 
 impl Drop for BoundedProcessChild {
@@ -318,9 +467,22 @@ impl Drop for BoundedProcessChild {
         if self.finished {
             return;
         }
+        #[cfg(target_os = "linux")]
+        match &mut self.child {
+            LinuxContainer::Trampoline(child) => child.terminate_and_reap_on_drop(),
+            LinuxContainer::DirectGroup(child) => {
+                let _ = child.kill_group();
+                let _ = child.wait();
+            }
+        }
+        #[cfg(all(unix, not(target_os = "linux")))]
+        {
+            let _ = self.child.kill_group();
+            let _ = self.child.wait();
+        }
         #[cfg(windows)]
         let _ = self.child.kill();
-        #[cfg(not(windows))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = self.child.kill();
             let _ = self.child.wait();

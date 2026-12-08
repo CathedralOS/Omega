@@ -7,7 +7,7 @@
 
 use super::{
     BoundedCaptureBudget, BoundedCaptureLimits, BoundedProcessInput, BoundedProcessRunError,
-    BoundedProcessStream, run_bounded_process,
+    BoundedProcessStream, run_bounded_process, run_bounded_process_truncating,
 };
 use crate::{BoundedProcessLimits, BoundedProcessPrepared};
 use std::path::Path;
@@ -222,4 +222,210 @@ fn output_overflow_of_an_already_exited_child_reports_the_overflow() {
         ),
         "unexpected error: {error:?}"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn child_peak_rss_does_not_inherit_large_parent_rss() {
+    // Allocate and touch >= 128 MiB across every 4 KiB page in the test parent
+    // so `mm->hiwater_rss` is at least 128 MiB across the child's full run.
+    let mut parent_pages = vec![0u8; 128 * 1024 * 1024];
+    for (page, byte) in parent_pages.iter_mut().step_by(4096).enumerate() {
+        *byte = (page as u8).wrapping_add(1);
+    }
+    std::hint::black_box(&parent_pages);
+
+    let executable = Path::new("/bin/true")
+        .canonicalize()
+        .expect("canonical true executable");
+    let command = Command::new(executable);
+    let prepared = BoundedProcessPrepared::new(command, process_limits(), "rss isolation test")
+        .expect("prepare tiny child");
+    let output = run_bounded_process_truncating(
+        prepared,
+        BoundedProcessInput::Null,
+        capture_limits(64, 64, Duration::from_secs(5)),
+        BoundedCaptureBudget::new(128),
+    )
+    .expect("tiny child succeeds");
+    assert!(output.status.success());
+
+    let usage = output
+        .resource_usage
+        .as_ref()
+        .expect("resource usage observed");
+    let peak_rss_bytes = usage
+        .peak_resident_bytes
+        .expect("peak_resident_bytes collected on Linux");
+    assert!(
+        peak_rss_bytes > 0 && peak_rss_bytes < 32 * 1024 * 1024,
+        "child peak_rss_bytes={peak_rss_bytes} inherited parent RSS"
+    );
+    assert_eq!(parent_pages[0], 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, OwnedFd};
+
+    let (mut keep_read, keep_write) = std::os::unix::net::UnixStream::pair().unwrap();
+    let keep_raw = keep_write.as_raw_fd();
+    let keep_owned: OwnedFd = keep_write.into();
+
+    // Open an unretained non-CLOEXEC ambient descriptor that must be closed across exec.
+    let (amb_read, amb_write) = std::os::unix::net::UnixStream::pair().unwrap();
+    let amb_raw = amb_write.as_raw_fd();
+    let amb_owned: OwnedFd = amb_write.into();
+    // SAFETY: clearing FD_CLOEXEC on a valid descriptor we own.
+    assert_eq!(
+        unsafe { libc::fcntl(amb_owned.as_raw_fd(), libc::F_SETFD, 0) },
+        0
+    );
+
+    let script = format!(
+        "if [ -e /proc/self/fd/{amb_raw} ]; then echo ambient_leaked; exit 1; fi; \
+         printf retained >&{keep_raw}"
+    );
+    let mut prepared = shell(&script);
+    let assigned = prepared.retain_descriptor(keep_owned).unwrap();
+    assert_eq!(assigned, keep_raw);
+
+    let output = run_bounded_process(
+        prepared,
+        BoundedProcessInput::Null,
+        capture_limits(64, 64, Duration::from_secs(5)),
+        BoundedCaptureBudget::new(128),
+    )
+    .expect("descriptor retention test succeeds");
+    assert!(
+        output.status.success(),
+        "stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    drop(amb_owned);
+    drop(amb_read);
+
+    let mut buf = Vec::new();
+    keep_read.read_to_end(&mut buf).unwrap();
+    assert_eq!(buf, b"retained");
+}
+
+#[test]
+fn env_clear_does_not_leak_parent_environment() {
+    assert!(std::env::var_os("PATH").is_some());
+    let env_bin = Path::new("/usr/bin/env")
+        .canonicalize()
+        .expect("canonical env");
+    let mut cmd = Command::new(&env_bin);
+    cmd.env_clear().env("OMEGA_EXPLICIT_ENV", "1");
+    let prepared = BoundedProcessPrepared::new(cmd, process_limits(), "env_clear test").unwrap();
+    let output = run_bounded_process(
+        prepared,
+        BoundedProcessInput::Null,
+        capture_limits(256, 64, Duration::from_secs(5)),
+        BoundedCaptureBudget::new(512),
+    )
+    .expect("env_clear execution succeeds");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"OMEGA_EXPLICIT_ENV=1\n");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_filesystem_admission_probe_succeeds_and_reports_low_peak_rss() {
+    let mut parent_pages = vec![0u8; 128 * 1024 * 1024];
+    for (page, byte) in parent_pages.iter_mut().step_by(4096).enumerate() {
+        *byte = (page as u8).wrapping_add(3);
+    }
+    std::hint::black_box(&parent_pages);
+
+    let scratch =
+        std::env::temp_dir().join(format!("omega-private-probe-rss-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir(&scratch).unwrap();
+    let image = scratch.join("probe-image");
+    std::fs::write(&image, b"stub").unwrap();
+    let mut prepared =
+        BoundedProcessPrepared::new(Command::new(&image), process_limits(), "private probe")
+            .unwrap();
+    prepared
+        .use_private_filesystem(
+            &scratch,
+            Default::default(),
+            crate::PrivateFilesystemPurpose::ProgramAdmissionProbe,
+        )
+        .unwrap();
+    let result = run_bounded_process_truncating(
+        prepared,
+        BoundedProcessInput::Null,
+        capture_limits(64, 64, Duration::from_secs(5)),
+        BoundedCaptureBudget::new(128),
+    );
+    std::fs::remove_dir_all(&scratch).unwrap();
+    let output = result.expect("private admission probe succeeds");
+    assert!(output.status.success());
+    let peak_rss_bytes = output
+        .resource_usage
+        .as_ref()
+        .and_then(|u| u.peak_resident_bytes)
+        .expect("peak_resident_bytes collected");
+    assert!(
+        peak_rss_bytes > 0 && peak_rss_bytes < 32 * 1024 * 1024,
+        "private probe peak_rss_bytes={peak_rss_bytes} inherited parent RSS"
+    );
+    assert_eq!(parent_pages[0], 3);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fresh_process_with_fd3_free_spawns_via_trampoline() {
+    const PROBE_ENV: &str = "OMEGA_BOUNDED_PROCESS_FD3_PROBE";
+    if std::env::var_os(PROBE_ENV).is_some() {
+        // Ensure fd 3.. are closed so `memfd_create` inside `trampoline_memfd()`
+        // initially allocates fd 3 and must relocate it above 0..=3.
+        // SAFETY: single-test subprocess with `--nocapture`; only fds 0..=2 are needed.
+        let rc = unsafe { libc::syscall(libc::SYS_close_range, 3_u32, u32::MAX, 0_u32) };
+        assert_eq!(
+            rc,
+            0,
+            "close_range failed: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: checking descriptor 3 is closed before `trampoline_memfd()` runs.
+        assert_eq!(unsafe { libc::fcntl(3, libc::F_GETFD) }, -1);
+
+        let executable = Path::new("/bin/true")
+            .canonicalize()
+            .expect("canonical true executable");
+        let prepared = BoundedProcessPrepared::new(
+            Command::new(executable),
+            process_limits(),
+            "fd3 relocation test",
+        )
+        .expect("prepare child");
+        let output = run_bounded_process_truncating(
+            prepared,
+            BoundedProcessInput::Null,
+            capture_limits(64, 64, Duration::from_secs(5)),
+            BoundedCaptureBudget::new(128),
+        )
+        .expect("spawn succeeds when fd 3 was initially free");
+        assert!(output.status.success());
+        return;
+    }
+
+    let exe = std::env::current_exe().expect("current test binary");
+    let status = Command::new(exe)
+        .args([
+            "--exact",
+            "bounded_process::tests::fresh_process_with_fd3_free_spawns_via_trampoline",
+            "--nocapture",
+        ])
+        .env(PROBE_ENV, "1")
+        .status()
+        .expect("run fd3 probe subprocess");
+    assert!(status.success(), "fd3 probe subprocess failed: {status}");
 }
