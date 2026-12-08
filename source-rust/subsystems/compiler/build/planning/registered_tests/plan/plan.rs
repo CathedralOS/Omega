@@ -595,8 +595,15 @@ impl PlannedTest {
         self,
         shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
     ) -> (Vec<Diagnostic>, Duration, Duration) {
+        let report_timings = std::env::var_os("OMEGA_TEST_TIMINGS").is_some();
         let name = format!("test `{}` in group `{}`", self.root.name, self.root.group);
         let target = self.target.target_name();
+        if report_timings {
+            eprintln!(
+                "OMEGA_TEST_TIMINGS test_start target={target} group={} name={}",
+                self.root.group, self.root.name
+            );
+        }
         let product = match self.product {
             Ok(product) => product,
             Err(mut rows) => {
@@ -607,6 +614,12 @@ impl PlannedTest {
                             row.message
                         );
                     }
+                }
+                if report_timings {
+                    eprintln!(
+                        "OMEGA_TEST_TIMINGS test_done target={target} group={} name={} psi_ms=0.0 native_ms=0.0 ok=false",
+                        self.root.group, self.root.name
+                    );
                 }
                 return (rows, Duration::ZERO, Duration::ZERO);
             }
@@ -620,6 +633,16 @@ impl PlannedTest {
             self.target,
             self.request,
         );
+        if report_timings {
+            eprintln!(
+                "OMEGA_TEST_TIMINGS test_done target={target} group={} name={} psi_ms={:.1} native_ms={:.1} ok={}",
+                self.root.group,
+                self.root.name,
+                psi_dur.as_secs_f64() * 1000.0,
+                native_dur.as_secs_f64() * 1000.0,
+                outcome.is_ok()
+            );
+        }
         let row = match outcome {
             Ok(status) => Diagnostic::note(format!(
                 "{name} (target `{}`): {status}",

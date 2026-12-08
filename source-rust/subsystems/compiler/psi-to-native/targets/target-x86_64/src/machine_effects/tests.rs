@@ -887,3 +887,13 @@ fn tail_call_instantiation_sets_five_byte_jump_without_stack_push() {
         MachineEncodedControlEffect::DirectRelativeTailCallV1
     );
 }
+
+#[test]
+fn scan_byte_sequence_declares_compact_low_gpr_minimum_bytes() {
+    let constraints = constraints();
+    let catalog = x86_64_machine_effect_catalog(NativeTarget::windows_x64(), &constraints).unwrap();
+    let decl = catalog
+        .declaration_by_semantic(Semantic::ScanByteSequence)
+        .expect("ScanByteSequence declaration present");
+    assert_eq!(decl.alternatives[0].size, crate::encoder_resolved(13, None));
+}
