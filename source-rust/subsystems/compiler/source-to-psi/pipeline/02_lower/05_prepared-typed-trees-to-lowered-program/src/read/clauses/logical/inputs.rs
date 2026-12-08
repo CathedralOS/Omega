@@ -302,24 +302,6 @@ impl Inputs {
                 let declaration = typed
                     .data_application_definition(reference)
                     .expect("closed generic data application checked above");
-                if let Some(template) = typed.data_definition_by_symbol(declaration.symbol)
-                    && typed
-                        .data_type_parameters(template)
-                        .iter()
-                        .any(|parameter| {
-                            !matches!(
-                                parameter.kind,
-                                crate::source_state::data::TypeParameterKind::Type
-                                    | crate::source_state::data::TypeParameterKind::Const { .. }
-                                    | crate::source_state::data::TypeParameterKind::Value { .. }
-                            )
-                        })
-                {
-                    return Err(refuse_at(
-                        machine,
-                        Unserved::Type("recursive, open or quotient logical input"),
-                    ));
-                }
                 self.expand_data_fields(
                     typed,
                     machine,
@@ -368,7 +350,21 @@ impl Inputs {
                 "prepared generic logical data application retains unapplied type parameters",
             ));
         }
-        if expanding.contains(&declaration.symbol)
+        let has_unsupported_template_param = generic_instance.is_some()
+            && typed
+                .data_definition_by_symbol(declaration.symbol)
+                .is_some_and(|template| {
+                    typed.data_type_parameters(template).iter().any(|parameter| {
+                        !matches!(
+                            parameter.kind,
+                            crate::source_state::data::TypeParameterKind::Type
+                                | crate::source_state::data::TypeParameterKind::Const { .. }
+                                | crate::source_state::data::TypeParameterKind::Value { .. }
+                        )
+                    })
+                });
+        if has_unsupported_template_param
+            || expanding.contains(&declaration.symbol)
             || declaration.quotient.is_some()
             || !declaration.type_parameters.is_empty()
             || !declaration.conformance_bounds.is_empty()
@@ -490,6 +486,12 @@ impl Inputs {
                 format!("domain cycle through `{}`", definition.name),
             ));
         }
+        if !definition.index_arguments.is_empty() {
+            return Err(refuse_at(
+                machine,
+                Unserved::Contract("applied or aliased logical domain theory"),
+            ));
+        }
         if let Some(alias) = &definition.alias {
             if !definition.type_parameters.is_empty() {
                 return Err(identity(
@@ -507,17 +509,16 @@ impl Inputs {
                     ),
                 ));
             }
-            if !definition.index_arguments.is_empty()
-                || !definition.facts.is_empty()
+            if !definition.facts.is_empty()
                 || definition.access_policy.is_some()
                 || definition.classification.is_some()
                 || !definition.semantic_roles.is_empty()
                 || definition.cleanup_selection.is_some()
                 || !definition.operators.is_empty()
             {
-                return Err(refuse_at(
+                return Err(identity(
                     machine,
-                    Unserved::Contract("applied or aliased logical domain theory"),
+                    "prepared logical domain alias carries non-alias theory",
                 ));
             }
             expanding_domains.push(key);
@@ -563,12 +564,6 @@ impl Inputs {
             return Err(identity(
                 machine,
                 "prepared logical domain theory retains unapplied type parameters",
-            ));
-        }
-        if !definition.index_arguments.is_empty() {
-            return Err(refuse_at(
-                machine,
-                Unserved::Contract("applied or aliased logical domain theory"),
             ));
         }
         if definition.semantic_id == semantic_vocabulary::SemanticDomainId::NULL
