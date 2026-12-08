@@ -1203,9 +1203,11 @@ fn unwrap_local_spill_reload(
     else {
         return register;
     };
-    let Some(load64_key) = environment.selected_keys().load64 else {
+    let load64_key = environment.selected_keys().load64;
+    let load64_frame_key = environment.selected_keys().load64_frame;
+    if load64_key.is_none() && load64_frame_key.is_none() {
         return register;
-    };
+    }
     let instructions = &function.blocks[block_index].instructions;
     let mut upper_bound = instructions.len();
     loop {
@@ -1213,55 +1215,82 @@ fn unwrap_local_spill_reload(
             return register;
         };
         let load = &instructions[load_pos];
-        let [ptr_op, def_op] = load.operands.as_slice() else {
-            return register;
-        };
-        if load.kind != (SelectedInstructionKind::Load64 { byte_offset: 0 })
-            || load.constraint != load64_key
-            || !load.provenance.edges.is_empty()
-            || !load.implicit_uses.is_empty()
-            || !load.implicit_defs.is_empty()
-            || !load.clobbers.is_empty()
-            || ptr_op.operand != 0
-            || ptr_op.access != RegisterOperandAccess::Use
-            || def_op.operand != 1
-            || def_op.access != RegisterOperandAccess::Def
-            || def_op.virtual_register != register
-            || function
-                .memory_accesses
-                .iter()
-                .any(|row| row.instruction == load.id)
-        {
-            return register;
-        }
-        let Some(addr_pos) =
-            last_definition_before(instructions, load_pos, ptr_op.virtual_register)
-        else {
-            return register;
-        };
-        let addr = &instructions[addr_pos];
-        let SelectedInstructionKind::FrameAddress {
+        let (addr_pos, spill_slot) = if let SelectedInstructionKind::Load64Frame {
             slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
             byte_offset: 0,
-        } = addr.kind
-        else {
-            return register;
-        };
-        let [addr_res] = addr.operands.as_slice() else {
-            return register;
-        };
-        if !addr.provenance.edges.is_empty()
-            || addr.constraint != frame_address.key
-            || addr.implicit_uses != frame_address.implicit_uses
-            || addr.implicit_defs != frame_address.implicit_defs
-            || addr.clobbers != frame_address.clobbers
-            || !frame_address.implicit_defs.is_empty()
-            || addr_res.operand != 0
-            || addr_res.access != RegisterOperandAccess::Def
-            || addr_res.virtual_register != ptr_op.virtual_register
+        } = load.kind
         {
-            return register;
-        }
+            let [def_op] = load.operands.as_slice() else {
+                return register;
+            };
+            if load64_frame_key != Some(load.constraint)
+                || !load.provenance.edges.is_empty()
+                || load.implicit_uses != frame_address.implicit_uses
+                || !load.implicit_defs.is_empty()
+                || !load.clobbers.is_empty()
+                || def_op.operand != 0
+                || def_op.access != RegisterOperandAccess::Def
+                || def_op.virtual_register != register
+                || function
+                    .memory_accesses
+                    .iter()
+                    .any(|row| row.instruction == load.id)
+            {
+                return register;
+            }
+            (load_pos, spill_slot)
+        } else {
+            let [ptr_op, def_op] = load.operands.as_slice() else {
+                return register;
+            };
+            if load.kind != (SelectedInstructionKind::Load64 { byte_offset: 0 })
+                || load64_key != Some(load.constraint)
+                || !load.provenance.edges.is_empty()
+                || !load.implicit_uses.is_empty()
+                || !load.implicit_defs.is_empty()
+                || !load.clobbers.is_empty()
+                || ptr_op.operand != 0
+                || ptr_op.access != RegisterOperandAccess::Use
+                || def_op.operand != 1
+                || def_op.access != RegisterOperandAccess::Def
+                || def_op.virtual_register != register
+                || function
+                    .memory_accesses
+                    .iter()
+                    .any(|row| row.instruction == load.id)
+            {
+                return register;
+            }
+            let Some(addr_pos) =
+                last_definition_before(instructions, load_pos, ptr_op.virtual_register)
+            else {
+                return register;
+            };
+            let addr = &instructions[addr_pos];
+            let SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(spill_slot @ LocalStorageSlotId::Spill { .. }),
+                byte_offset: 0,
+            } = addr.kind
+            else {
+                return register;
+            };
+            let [addr_res] = addr.operands.as_slice() else {
+                return register;
+            };
+            if !addr.provenance.edges.is_empty()
+                || addr.constraint != frame_address.key
+                || addr.implicit_uses != frame_address.implicit_uses
+                || addr.implicit_defs != frame_address.implicit_defs
+                || addr.clobbers != frame_address.clobbers
+                || !frame_address.implicit_defs.is_empty()
+                || addr_res.operand != 0
+                || addr_res.access != RegisterOperandAccess::Def
+                || addr_res.virtual_register != ptr_op.virtual_register
+            {
+                return register;
+            }
+            (addr_pos, spill_slot)
+        };
         let preserves_spill_slot = |candidate: &selected_instructions::SelectedInstruction| {
             matches!(
                 candidate.kind,
@@ -1269,6 +1298,11 @@ fn unwrap_local_spill_reload(
                     | SelectedInstructionKind::Load16 { .. }
                     | SelectedInstructionKind::Load32 { .. }
                     | SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load8Frame { .. }
+                    | SelectedInstructionKind::Load16Frame { .. }
+                    | SelectedInstructionKind::Load32Frame { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+                    | SelectedInstructionKind::PackedLoad128Frame { .. }
                     | SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::CopyI64
                     | SelectedInstructionKind::CopyFloat64
@@ -1283,12 +1317,25 @@ fn unwrap_local_spill_reload(
                 } | SelectedInstructionKind::Store64 {
                     slot: FrameStorageSlotId::Local(other),
                     ..
+                } | SelectedInstructionKind::Store8Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::Store16Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::Store32Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
+                } | SelectedInstructionKind::PackedStore128Frame {
+                    slot: FrameStorageSlotId::Local(other),
+                    ..
                 } if other != spill_slot
             )
         };
-        if !instructions[addr_pos + 1..load_pos]
-            .iter()
-            .all(preserves_spill_slot)
+        if addr_pos < load_pos
+            && !instructions[addr_pos + 1..load_pos]
+                .iter()
+                .all(preserves_spill_slot)
         {
             return register;
         }

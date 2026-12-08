@@ -43,6 +43,61 @@ fn mem_footprint(
     }
 }
 
+fn resolve_vec_reg(
+    physical: &ValidatedPhysicalRegisterModel,
+    id: RegisterViewId,
+) -> Result<u8, Error> {
+    let view = physical
+        .model()
+        .view(id)
+        .ok_or(Error::EncodedFormMismatch)?;
+    view.name
+        .strip_prefix('q')
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&i| i <= 31 && view.bits == 128 && view.allocatable)
+        .ok_or(Error::EncodedFormMismatch)
+}
+
+fn encode_frame_ldst_words(
+    scaled_op: u32,
+    unscaled_op: u32,
+    scale: u32,
+    rt: u8,
+    addr_reg: u8,
+    displacement: u32,
+    alignment_bytes: u16,
+    byte_offset: u32,
+) -> Result<Vec<u32>, Error> {
+    if alignment_bytes != 1 {
+        let mut w =
+            aligned_frame_address_words(addr_reg, displacement, alignment_bytes, byte_offset)
+                .ok_or(Error::EncodedFormMismatch)?;
+        w.push(enc::ldst_imm(scaled_op, rt, addr_reg, 0));
+        Ok(w)
+    } else if displacement.is_multiple_of(scale) && displacement / scale <= 4095 {
+        Ok(vec![enc::ldst_imm(scaled_op, rt, 31, displacement / scale)])
+    } else if displacement <= 255 {
+        Ok(vec![
+            unscaled_op | (displacement << 12) | (31 << 5) | u32::from(rt),
+        ])
+    } else if displacement.is_multiple_of(scale) {
+        let pages = u64::from(displacement >> 12);
+        let mut w = Vec::new();
+        append_page_steps(&mut w, ADD_IMMEDIATE, addr_reg, 31, pages);
+        w.push(enc::ldst_imm(
+            scaled_op,
+            rt,
+            addr_reg,
+            (displacement & 4095) / scale,
+        ));
+        Ok(w)
+    } else {
+        let mut w = address_words(addr_reg, 31, u64::from(displacement));
+        w.push(enc::ldst_imm(scaled_op, rt, addr_reg, 0));
+        Ok(w)
+    }
+}
+
 pub fn encode_aarch64_selected_frame_form(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -51,6 +106,178 @@ pub fn encode_aarch64_selected_frame_form(
     displacement: u32,
     alignment_bytes: u16,
 ) -> Result<Encoded, Error> {
+    if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
+        return Err(Error::EncodedFormMismatch);
+    }
+    match kind {
+        Kind::Load8Frame { slot, byte_offset }
+        | Kind::Load16Frame { slot, byte_offset }
+        | Kind::Load32Frame { slot, byte_offset }
+        | Kind::Load64Frame { slot, byte_offset } => {
+            if matches!(slot, FrameStorageSlotId::ActivationBase) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, scale, scaled_op, unscaled_op) = match kind {
+                Kind::Load8Frame { .. } => {
+                    (Fam::Load8Frame, 1_u32, 0x3940_0000_u32, 0x3840_0000_u32)
+                }
+                Kind::Load16Frame { .. } => (Fam::Load16Frame, 2, 0x7940_0000, 0x7840_0000),
+                Kind::Load32Frame { .. } => (Fam::Load32Frame, 4, 0xb940_0000, 0xb840_0000),
+                Kind::Load64Frame { .. } => (Fam::Load64Frame, 8, 0xf940_0000, 0xf840_0000),
+                _ => unreachable!(),
+            };
+            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let [dst]: [u8; 1] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::EncodedFormMismatch)?;
+            let words = encode_frame_ldst_words(
+                scaled_op,
+                unscaled_op,
+                scale,
+                dst,
+                dst,
+                displacement,
+                alignment_bytes,
+                byte_offset,
+            )?;
+            let sp = physical.model().view_named("sp").expect("canonical sp");
+            return Ok(Encoded {
+                bytes: enc::to_bytes(&words),
+                footprint: mem_footprint(
+                    operands,
+                    vec![],
+                    vec![0],
+                    sp.units.clone(),
+                    MemEff::ReadFrameStorageV1 {
+                        stack_pointer: sp.id,
+                        byte_count: scale as u16,
+                    },
+                    Trap::MayArchitecturalFaultV1,
+                ),
+            });
+        }
+        Kind::Store8Frame { slot, byte_offset }
+        | Kind::Store16Frame { slot, byte_offset }
+        | Kind::Store32Frame { slot, byte_offset } => {
+            if matches!(
+                slot,
+                FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
+            ) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, scale, scaled_op, unscaled_op) = match kind {
+                Kind::Store8Frame { .. } => {
+                    (Fam::Store8Frame, 1_u32, 0x3900_0000_u32, 0x3800_0000_u32)
+                }
+                Kind::Store16Frame { .. } => (Fam::Store16Frame, 2, 0x7900_0000, 0x7800_0000),
+                Kind::Store32Frame { .. } => (Fam::Store32Frame, 4, 0xb900_0000, 0xb800_0000),
+                _ => unreachable!(),
+            };
+            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let regs = resolve_registers(physical, operands)?;
+            let [val, scratch] = regs.as_slice() else {
+                return Err(Error::EncodedFormMismatch);
+            };
+            if val == scratch {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let words = encode_frame_ldst_words(
+                scaled_op,
+                unscaled_op,
+                scale,
+                *val,
+                *scratch,
+                displacement,
+                alignment_bytes,
+                byte_offset,
+            )?;
+            let sp = physical.model().view_named("sp").expect("canonical sp");
+            return Ok(Encoded {
+                bytes: enc::to_bytes(&words),
+                footprint: mem_footprint(
+                    operands,
+                    vec![0],
+                    vec![1],
+                    sp.units.clone(),
+                    MemEff::WriteFrameStorageV1 {
+                        stack_pointer: sp.id,
+                        byte_count: scale as u16,
+                    },
+                    Trap::MayArchitecturalFaultV1,
+                ),
+            });
+        }
+        Kind::PackedLoad128Frame { slot, byte_offset }
+        | Kind::PackedStore128Frame { slot, byte_offset } => {
+            let is_load = matches!(kind, Kind::PackedLoad128Frame { .. });
+            if matches!(slot, FrameStorageSlotId::ActivationBase)
+                || (!is_load && matches!(slot, FrameStorageSlotId::Incoming { .. }))
+            {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let (family, scaled_op, unscaled_op) = if is_load {
+                (Fam::PackedLoad128Frame, 0x3dc0_0000_u32, 0x3cc0_0000_u32)
+            } else {
+                (Fam::PackedStore128Frame, 0x3d80_0000_u32, 0x3c80_0000_u32)
+            };
+            if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let &[vec_id, scratch_id] = operands else {
+                return Err(Error::EncodedFormMismatch);
+            };
+            let vec_reg = resolve_vec_reg(physical, vec_id)?;
+            let [scratch]: [u8; 1] = resolve_registers(physical, &[scratch_id])?
+                .try_into()
+                .map_err(|_| Error::EncodedFormMismatch)?;
+            let words = encode_frame_ldst_words(
+                scaled_op,
+                unscaled_op,
+                16,
+                vec_reg,
+                scratch,
+                displacement,
+                alignment_bytes,
+                byte_offset,
+            )?;
+            let sp = physical.model().view_named("sp").expect("canonical sp");
+            let (reads, writes, mem) = if is_load {
+                (
+                    vec![],
+                    vec![0, 1],
+                    MemEff::ReadFrameStorageV1 {
+                        stack_pointer: sp.id,
+                        byte_count: 16,
+                    },
+                )
+            } else {
+                (
+                    vec![0],
+                    vec![1],
+                    MemEff::WriteFrameStorageV1 {
+                        stack_pointer: sp.id,
+                        byte_count: 16,
+                    },
+                )
+            };
+            return Ok(Encoded {
+                bytes: enc::to_bytes(&words),
+                footprint: mem_footprint(
+                    operands,
+                    reads,
+                    writes,
+                    sp.units.clone(),
+                    mem,
+                    Trap::MayArchitecturalFaultV1,
+                ),
+            });
+        }
+        _ => {}
+    }
     let store = matches!(kind, Kind::Store64 { .. });
     let family = if store {
         Fam::Store64
@@ -206,7 +433,17 @@ pub fn encode_aarch64_selected_memory_form(
     }
     let disp = u32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
     match kind {
-        Kind::Store64 { .. } | Kind::FrameAddress { .. } => {
+        Kind::Store64 { .. }
+        | Kind::FrameAddress { .. }
+        | Kind::Load8Frame { .. }
+        | Kind::Load16Frame { .. }
+        | Kind::Load32Frame { .. }
+        | Kind::Load64Frame { .. }
+        | Kind::Store8Frame { .. }
+        | Kind::Store16Frame { .. }
+        | Kind::Store32Frame { .. }
+        | Kind::PackedLoad128Frame { .. }
+        | Kind::PackedStore128Frame { .. } => {
             encode_aarch64_selected_frame_form(physical, kind, alternative, operands, disp, 1)
         }
         Kind::Load8Indexed | Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed => {

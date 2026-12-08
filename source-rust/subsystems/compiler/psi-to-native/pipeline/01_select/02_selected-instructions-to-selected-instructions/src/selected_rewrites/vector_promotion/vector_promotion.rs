@@ -2096,6 +2096,33 @@ fn promote_function(
         renumber_function(function);
     }
 
+    // Fold FrameAddress, AddressOffset, and scaled-index address arithmetic
+    // directly into target Load/Store addressing modes, then DCE the dead
+    // address producers.
+    let post_addr_multi_def = collect_multi_def_vregs(function);
+    if address_mode_fold::fold_load_store_addressing_modes(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        &post_addr_multi_def,
+    ) {
+        let post_fold_multi_def = collect_multi_def_vregs(function);
+        let empty_non_escaping = HashSet::new();
+        let empty_edge_reads = HashMap::new();
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &empty_non_escaping,
+            &empty_edge_reads,
+            &post_fold_multi_def,
+            &folded_ext_load_ids,
+        );
+        reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+        prune_dead_metadata(function);
+        renumber_function(function);
+    }
+
     // Late vzeroupper placement (x86-64 only): if any surviving VirtualRegister uses VECTOR256,
     // clear upper YMM halves immediately before every call and every Return terminator.
     if insert_late_vzeroupper(function, environment, keys) {
@@ -2190,6 +2217,7 @@ fn insert_late_vzeroupper(
     inserted
 }
 
+mod address_mode_fold;
 mod block_promotion;
 mod block_state;
 mod cleanup;

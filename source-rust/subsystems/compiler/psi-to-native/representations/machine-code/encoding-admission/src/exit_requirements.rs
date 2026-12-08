@@ -1507,6 +1507,114 @@ fn validate_non_return_effects(
             address.symbolic
                 == post_allocation_machine::PhysicalAddressOperation::Store64 { slot, byte_offset }
         }
+        (
+            SelectedInstructionKind::Load8Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 1, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 1,
+                }
+        }
+        (
+            SelectedInstructionKind::Load16Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 2, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 2,
+                }
+        }
+        (
+            SelectedInstructionKind::Load32Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 4, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 4,
+                }
+        }
+        (
+            SelectedInstructionKind::Load64Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 8, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 8,
+                }
+        }
+        (
+            SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 16, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 16,
+                }
+        }
+        (
+            SelectedInstructionKind::Store8Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 1, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 1,
+                }
+        }
+        (
+            SelectedInstructionKind::Store16Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 2, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 2,
+                }
+        }
+        (
+            SelectedInstructionKind::Store32Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 4, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 4,
+                }
+        }
+        (
+            SelectedInstructionKind::PackedStore128Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 16, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 16,
+                }
+        }
         (_, MachineEncodedMemoryEffect::NoneV1, _) => !matches!(
             kind,
             SelectedInstructionKind::CopyBytes

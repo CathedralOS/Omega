@@ -35,7 +35,9 @@ pub(super) fn verify_spill_constraints<'source>(
         .ok_or(RuntimeSpillError::ConstraintMismatch)?;
     let (load_key, store_key) = match width {
         SpillWidth::Word => (
-            keys.load64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
+            keys.load64_frame
+                .or(keys.load64)
+                .ok_or(RuntimeSpillError::ConstraintMismatch)?,
             keys.store64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
         ),
         // A target without 128-bit packed moves cannot spill a 128-bit packed vector.
@@ -55,7 +57,12 @@ pub(super) fn verify_spill_constraints<'source>(
     let store = environment
         .constraint(store_key)
         .ok_or(RuntimeSpillError::ConstraintMismatch)?;
-    if !load.implicit_uses.is_empty() {
+    let direct_frame_load = !packed && load.operands.len() == 1;
+    if direct_frame_load {
+        if load.implicit_uses != address.implicit_uses {
+            return Err(RuntimeSpillError::ConstraintMismatch);
+        }
+    } else if !load.implicit_uses.is_empty() {
         return Err(RuntimeSpillError::ConstraintMismatch);
     }
     let carrier_class = address
@@ -90,7 +97,11 @@ pub(super) fn verify_spill_constraints<'source>(
         (address, &[RegisterOperandAccess::Def][..]),
         (
             load,
-            &[RegisterOperandAccess::Use, RegisterOperandAccess::Def][..],
+            if direct_frame_load {
+                &[RegisterOperandAccess::Def][..]
+            } else {
+                &[RegisterOperandAccess::Use, RegisterOperandAccess::Def][..]
+            },
         ),
         (
             store,
@@ -143,12 +154,16 @@ pub(super) fn verify_spill_constraints<'source>(
     };
     // A packed store takes the slot address first, so it writes what
     // `FrameAddress` writes too.
-    let reload_clobbers: Vec<RegisterUnitId> = address
-        .clobbers
-        .iter()
-        .chain(&load.clobbers)
-        .copied()
-        .collect();
+    let reload_clobbers: Vec<RegisterUnitId> = if direct_frame_load {
+        load.clobbers.clone()
+    } else {
+        address
+            .clobbers
+            .iter()
+            .chain(&load.clobbers)
+            .copied()
+            .collect()
+    };
     let store_clobbers: Vec<RegisterUnitId> = if packed {
         address
             .clobbers

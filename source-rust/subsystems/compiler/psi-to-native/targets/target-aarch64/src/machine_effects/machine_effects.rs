@@ -225,8 +225,24 @@ fn declaration(
         ) || packed_load_width(semantic).is_some()
         {
             MachineMemoryEffect::ReadPointerV1
-        } else if semantic == MachineSemanticKind::Store64 {
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::Store64
+                | MachineSemanticKind::Store8Frame
+                | MachineSemanticKind::Store16Frame
+                | MachineSemanticKind::Store32Frame
+                | MachineSemanticKind::PackedStore128Frame
+        ) {
             MachineMemoryEffect::WriteFrameStorageV1
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::Load8Frame
+                | MachineSemanticKind::Load16Frame
+                | MachineSemanticKind::Load32Frame
+                | MachineSemanticKind::Load64Frame
+                | MachineSemanticKind::PackedLoad128Frame
+        ) {
+            MachineMemoryEffect::ReadFrameStorageV1
         } else if matches!(
             semantic,
             MachineSemanticKind::PackedAddI16x8
@@ -409,6 +425,15 @@ fn declaration(
                 | MachineSemanticKind::Load32Indexed
                 | MachineSemanticKind::Load64Indexed
                 | MachineSemanticKind::Store64
+                | MachineSemanticKind::Load8Frame
+                | MachineSemanticKind::Load16Frame
+                | MachineSemanticKind::Load32Frame
+                | MachineSemanticKind::Load64Frame
+                | MachineSemanticKind::Store8Frame
+                | MachineSemanticKind::Store16Frame
+                | MachineSemanticKind::Store32Frame
+                | MachineSemanticKind::PackedLoad128Frame
+                | MachineSemanticKind::PackedStore128Frame
                 | MachineSemanticKind::Store
                 | MachineSemanticKind::LoadPacked3
                 | MachineSemanticKind::LoadPacked5
@@ -736,13 +761,49 @@ fn encoded_effects(
             vec![2],
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
         ),
-        S::Store64 => {
+        S::Store64
+        | S::Store8Frame
+        | S::Store16Frame
+        | S::Store32Frame
+        | S::PackedStore128Frame => {
+            let byte_count = match semantic {
+                S::Store8Frame => 1,
+                S::Store16Frame => 2,
+                S::Store32Frame => 4,
+                S::Store64 => 8,
+                S::PackedStore128Frame => 16,
+                _ => unreachable!(),
+            };
             let mut effects = memory(
                 vec![0],
                 vec![1],
                 MachineEncodedMemoryEffect::WriteFrameStorageV1 {
                     stack_pointer: view("sp")?,
-                    byte_count: 8,
+                    byte_count,
+                },
+            );
+            effects.implicit_unit_uses = units("sp")?;
+            effects
+        }
+        S::Load8Frame
+        | S::Load16Frame
+        | S::Load32Frame
+        | S::Load64Frame
+        | S::PackedLoad128Frame => {
+            let (byte_count, writes) = match semantic {
+                S::Load8Frame => (1, vec![0]),
+                S::Load16Frame => (2, vec![0]),
+                S::Load32Frame => (4, vec![0]),
+                S::Load64Frame => (8, vec![0]),
+                S::PackedLoad128Frame => (16, vec![0, 1]),
+                _ => unreachable!(),
+            };
+            let mut effects = memory(
+                vec![],
+                writes,
+                MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                    stack_pointer: view("sp")?,
+                    byte_count,
                 },
             );
             effects.implicit_unit_uses = units("sp")?;
@@ -1506,7 +1567,16 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             unreachable!("AArch64 has no privileged termination key")
         }
         MachineSemanticKind::Crash => MachineSizeKnowledge::ExactBytes(4),
-        MachineSemanticKind::Store64 => MachineSizeKnowledge::EncoderResolved {
+        MachineSemanticKind::Store64
+        | MachineSemanticKind::Load8Frame
+        | MachineSemanticKind::Load16Frame
+        | MachineSemanticKind::Load32Frame
+        | MachineSemanticKind::Load64Frame
+        | MachineSemanticKind::Store8Frame
+        | MachineSemanticKind::Store16Frame
+        | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::PackedLoad128Frame
+        | MachineSemanticKind::PackedStore128Frame => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,
             maximum_bytes: Some(
                 crate::form_effects::MAX_STORE64_BYTES + crate::form_effects::MAX_ADDRESS_BYTES + 8,

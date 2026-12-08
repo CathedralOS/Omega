@@ -193,6 +193,15 @@ pub fn validate_row(
         | SelectedInstructionKind::SaveFloatingControl { .. }
         | SelectedInstructionKind::RestoreFloatingControl { .. }
         | SelectedInstructionKind::Store64 { .. }
+        | SelectedInstructionKind::Load8Frame { .. }
+        | SelectedInstructionKind::Load16Frame { .. }
+        | SelectedInstructionKind::Load32Frame { .. }
+        | SelectedInstructionKind::Load64Frame { .. }
+        | SelectedInstructionKind::Store8Frame { .. }
+        | SelectedInstructionKind::Store16Frame { .. }
+        | SelectedInstructionKind::Store32Frame { .. }
+        | SelectedInstructionKind::PackedLoad128Frame { .. }
+        | SelectedInstructionKind::PackedStore128Frame { .. }
         | SelectedInstructionKind::FrameAddress { .. }) => {
             let address = row.address().ok_or(Error::ArtifactMismatch)?;
             if !admits_address_operation(kind, address.symbolic) {
@@ -225,6 +234,15 @@ pub fn validate_row(
                     kind,
                     SelectedInstructionKind::FrameAddress { .. }
                         | SelectedInstructionKind::Store64 { .. }
+                        | SelectedInstructionKind::Load8Frame { .. }
+                        | SelectedInstructionKind::Load16Frame { .. }
+                        | SelectedInstructionKind::Load32Frame { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                        | SelectedInstructionKind::Store8Frame { .. }
+                        | SelectedInstructionKind::Store16Frame { .. }
+                        | SelectedInstructionKind::Store32Frame { .. }
+                        | SelectedInstructionKind::PackedLoad128Frame { .. }
+                        | SelectedInstructionKind::PackedStore128Frame { .. }
                 ) {
                     isa_aarch64::validate_aarch64_selected_frame_form(
                         physical,
@@ -463,6 +481,42 @@ pub fn admits_address_operation(
                 Operation::RestoreFloatingControl { .. }
             )
             | (Kind::Store64 { .. }, Operation::Store64 { .. })
+            | (
+                Kind::Load8Frame { .. },
+                Operation::LoadFrame { byte_size: 1, .. }
+            )
+            | (
+                Kind::Load16Frame { .. },
+                Operation::LoadFrame { byte_size: 2, .. }
+            )
+            | (
+                Kind::Load32Frame { .. },
+                Operation::LoadFrame { byte_size: 4, .. }
+            )
+            | (
+                Kind::Load64Frame { .. },
+                Operation::LoadFrame { byte_size: 8, .. }
+            )
+            | (
+                Kind::PackedLoad128Frame { .. },
+                Operation::LoadFrame { byte_size: 16, .. }
+            )
+            | (
+                Kind::Store8Frame { .. },
+                Operation::StoreFrame { byte_size: 1, .. }
+            )
+            | (
+                Kind::Store16Frame { .. },
+                Operation::StoreFrame { byte_size: 2, .. }
+            )
+            | (
+                Kind::Store32Frame { .. },
+                Operation::StoreFrame { byte_size: 4, .. }
+            )
+            | (
+                Kind::PackedStore128Frame { .. },
+                Operation::StoreFrame { byte_size: 16, .. }
+            )
             | (Kind::FrameAddress { .. }, Operation::FrameAddress { .. })
     )
 }

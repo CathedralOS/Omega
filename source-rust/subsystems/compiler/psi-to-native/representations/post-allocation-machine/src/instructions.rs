@@ -106,6 +106,16 @@ pub enum PhysicalAddressOperation {
         slot: selected_instructions::FrameStorageSlotId,
         byte_offset: u32,
     },
+    LoadFrame {
+        slot: selected_instructions::FrameStorageSlotId,
+        byte_offset: u32,
+        byte_size: u8,
+    },
+    StoreFrame {
+        slot: selected_instructions::FrameStorageSlotId,
+        byte_offset: u32,
+        byte_size: u8,
+    },
     FrameAddress {
         slot: selected_instructions::FrameStorageSlotId,
         byte_offset: u32,

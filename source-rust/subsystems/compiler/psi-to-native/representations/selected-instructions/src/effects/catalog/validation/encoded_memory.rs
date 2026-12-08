@@ -357,11 +357,29 @@ pub(super) fn validate_encoded_memory_and_stack(
             )
             && encoded.external_operand_reads.contains(&pointer_operand) => {}
         (
-            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 8, .. },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count, .. },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::Store64
-            && declaration.memory == crate::MachineMemoryEffect::WriteFrameStorageV1 => {}
+        ) if matches!(
+            (declaration.semantic, byte_count),
+            (MachineSemanticKind::Store8Frame, 1)
+                | (MachineSemanticKind::Store16Frame, 2)
+                | (MachineSemanticKind::Store32Frame, 4)
+                | (MachineSemanticKind::Store64, 8)
+                | (MachineSemanticKind::PackedStore128Frame, 16)
+        ) && declaration.memory == crate::MachineMemoryEffect::WriteFrameStorageV1 => {}
+        (
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count, .. },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if matches!(
+            (declaration.semantic, byte_count),
+            (MachineSemanticKind::Load8Frame, 1)
+                | (MachineSemanticKind::Load16Frame, 2)
+                | (MachineSemanticKind::Load32Frame, 4)
+                | (MachineSemanticKind::Load64Frame, 8)
+                | (MachineSemanticKind::PackedLoad128Frame, 16)
+        ) && declaration.memory == ReadFrameStorageV1 => {}
         (
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
             MachineEncodedStackEffect::UnchangedV1,

@@ -122,6 +122,15 @@ fn keys() -> SelectedConstraintKeys {
             scalar_float_compare_flags: Some(instruction(1061)),
             select_i64: Some(instruction(1218)),
             branch_if_zero: Some(instruction(1219)),
+            load8_frame: Some(instruction(1220)),
+            load16_frame: Some(instruction(1221)),
+            load32_frame: Some(instruction(1222)),
+            load64_frame: Some(instruction(1223)),
+            store8_frame: Some(instruction(1224)),
+            store16_frame: Some(instruction(1225)),
+            store32_frame: Some(instruction(1226)),
+            packed_load_128_frame: Some(instruction(1227)),
+            packed_store_128_frame: Some(instruction(1228)),
             packed_from_gpr64_pair: Some(instruction(938)),
             packed_add_i16x8_reg: Some(instruction(939)),
             packed_sub_i16x8_reg: Some(instruction(940)),
@@ -1044,7 +1053,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 439] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 448] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1506,6 +1515,15 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 439] = [
     (MachineAlternativeFamily::SignExtendI32, 40),
     (MachineAlternativeFamily::Load64, 16),
     (MachineAlternativeFamily::Store64, 17),
+    (MachineAlternativeFamily::Load8Frame, 568),
+    (MachineAlternativeFamily::Load16Frame, 569),
+    (MachineAlternativeFamily::Load32Frame, 570),
+    (MachineAlternativeFamily::Load64Frame, 571),
+    (MachineAlternativeFamily::Store8Frame, 572),
+    (MachineAlternativeFamily::Store16Frame, 573),
+    (MachineAlternativeFamily::Store32Frame, 574),
+    (MachineAlternativeFamily::PackedLoad128Frame, 575),
+    (MachineAlternativeFamily::PackedStore128Frame, 576),
     (MachineAlternativeFamily::FrameAddress, 18),
     (MachineAlternativeFamily::ImageAddress, 232),
     (MachineAlternativeFamily::ScanByteSequence, 233),

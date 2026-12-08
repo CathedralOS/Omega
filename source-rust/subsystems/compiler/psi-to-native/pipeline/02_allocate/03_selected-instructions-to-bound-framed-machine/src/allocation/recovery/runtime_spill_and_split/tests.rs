@@ -1129,7 +1129,7 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
         .filter(|inst| {
             matches!(
                 inst.kind,
-                SelectedInstructionKind::FrameAddress {
+                SelectedInstructionKind::Load64Frame {
                     slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }),
                     ..
                 } if register == victim

@@ -246,7 +246,11 @@ fn frame_address_alignment(
     geometry: Option<&FunctionTargetFrameLayout>,
     symbolic: Address,
 ) -> Result<u16, Error> {
-    let (Address::FrameAddress { slot, .. } | Address::Store64 { slot, .. }) = symbolic else {
+    let (Address::FrameAddress { slot, .. }
+    | Address::Store64 { slot, .. }
+    | Address::LoadFrame { slot, .. }
+    | Address::StoreFrame { slot, .. }) = symbolic
+    else {
         return Ok(1);
     };
     let geometry = require_geometry(function, geometry)?;
@@ -392,6 +396,8 @@ fn needs_frame_geometry(symbolic: Address) -> bool {
         symbolic,
         Address::FrameAddress { .. }
             | Address::Store64 { .. }
+            | Address::LoadFrame { .. }
+            | Address::StoreFrame { .. }
             | Address::SaveFloatingControl { .. }
             | Address::RestoreFloatingControl { .. }
             | Address::HostedWriteByteI32 { .. }
@@ -456,17 +462,26 @@ pub fn resolve_with_geometry(
             }
             i64::from(byte_offset)
         }
-        Address::Store64 { slot, byte_offset } | Address::FrameAddress { slot, byte_offset } => {
+        Address::Store64 { slot, byte_offset }
+        | Address::FrameAddress { slot, byte_offset }
+        | Address::LoadFrame {
+            slot, byte_offset, ..
+        }
+        | Address::StoreFrame {
+            slot, byte_offset, ..
+        } => {
             let geometry = require_geometry(function, geometry)?;
             if let (Address::FrameAddress { .. }, FrameStorageSlotId::Local(id)) = (symbolic, slot)
             {
                 check_address_loan(geometry, id)?;
             }
             let (start, size, limit, local) = slot_region(function, geometry, slot)?;
-            let width = if matches!(symbolic, Address::Store64 { .. }) {
-                8
-            } else {
-                0
+            let width = match symbolic {
+                Address::Store64 { .. } => 8,
+                Address::LoadFrame { byte_size, .. } | Address::StoreFrame { byte_size, .. } => {
+                    u32::from(byte_size)
+                }
+                _ => 0,
             };
             if (!local && byte_offset >= size)
                 || byte_offset.checked_add(width).is_none_or(|end| end > size)
@@ -632,17 +647,26 @@ pub fn validate_address_with_geometry(
             base_operand: 0,
             byte_offset,
         } if candidate.displacement == i64::from(byte_offset) => Ok(()),
-        Address::Store64 { slot, byte_offset } | Address::FrameAddress { slot, byte_offset } => {
+        Address::Store64 { slot, byte_offset }
+        | Address::FrameAddress { slot, byte_offset }
+        | Address::LoadFrame {
+            slot, byte_offset, ..
+        }
+        | Address::StoreFrame {
+            slot, byte_offset, ..
+        } => {
             let geometry = require_geometry(function, geometry)?;
             if let (Address::FrameAddress { .. }, FrameStorageSlotId::Local(id)) = (symbolic, slot)
             {
                 check_address_loan(geometry, id)?;
             }
             let (start, size, limit, local) = slot_region(function, geometry, slot)?;
-            let width = if matches!(symbolic, Address::Store64 { .. }) {
-                8_u64
-            } else {
-                0
+            let width = match symbolic {
+                Address::Store64 { .. } => 8_u64,
+                Address::LoadFrame { byte_size, .. } | Address::StoreFrame { byte_size, .. } => {
+                    u64::from(byte_size)
+                }
+                _ => 0,
             };
             let resident = i64::try_from(geometry.red_zone_resident_bytes)
                 .map_err(|_| Error::ArtifactMismatch)?;

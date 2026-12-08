@@ -648,7 +648,43 @@ impl BlockEntry {
                             }
                         }
                     }
-                    crate::SelectedInstructionKind::HostedReadByte { slot: target }
+                    crate::SelectedInstructionKind::Load8Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::Load16Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::Load32Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::Load64Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::Store8Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::Store16Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::Store32Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::PackedLoad128Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::PackedStore128Frame {
+                        slot: crate::FrameStorageSlotId::Local(target),
+                        ..
+                    }
+                    | crate::SelectedInstructionKind::HostedReadByte { slot: target }
                     | crate::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
                         slot_summary.invalidate(target);
                         for operand in &instruction.operands {
@@ -675,6 +711,42 @@ impl BlockEntry {
             let terminator = crate::terminator_instruction(&self.block.terminator);
             match terminator.kind {
                 crate::SelectedInstructionKind::Store64 {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Load8Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Load16Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Load32Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Load64Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Store8Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Store16Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::Store32Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::PackedLoad128Frame {
+                    slot: crate::FrameStorageSlotId::Local(target),
+                    ..
+                }
+                | crate::SelectedInstructionKind::PackedStore128Frame {
                     slot: crate::FrameStorageSlotId::Local(target),
                     ..
                 }

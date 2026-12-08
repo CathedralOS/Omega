@@ -170,6 +170,15 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         | Kind::SaveFloatingControl { .. }
         | Kind::RestoreFloatingControl { .. }
         | Kind::Store64 { .. }
+        | Kind::Load8Frame { .. }
+        | Kind::Load16Frame { .. }
+        | Kind::Load32Frame { .. }
+        | Kind::Load64Frame { .. }
+        | Kind::Store8Frame { .. }
+        | Kind::Store16Frame { .. }
+        | Kind::Store32Frame { .. }
+        | Kind::PackedLoad128Frame { .. }
+        | Kind::PackedStore128Frame { .. }
         | Kind::FrameAddress { .. } => RowRoute::ResolvedAddress {
             channel: HostedChannel::None,
         },
