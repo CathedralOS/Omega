@@ -790,7 +790,6 @@ impl<'t> Program<'t> {
                 "applied requirement call carries conflicting call metadata",
             ));
         }
-        let unserved = |what| refuse_at(id, Unserved::Call(what));
         if !expression.evidence_arguments.is_empty()
             || !method.lifetime_parameters.is_empty()
             || self
@@ -799,8 +798,11 @@ impl<'t> Program<'t> {
                 .iter()
                 .any(|parameter| parameter.kind != TypeParameterKind::Type)
         {
-            return Err(unserved(
-                "applied requirement call with its own non-type static arguments or evidence",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "applied requirement call with its own non-type static arguments or evidence",
+                ),
             ));
         }
         if !self
@@ -1990,7 +1992,6 @@ impl<'t> Program<'t> {
             return Ok(None);
         }
         let foreign = |reason| identity(id, reason);
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         if self.theorem_parameters.len() != self.theorem_parameter_sources.len() {
             return Err(foreign(
                 "logical application lost its complete header correspondence",
@@ -2139,8 +2140,11 @@ impl<'t> Program<'t> {
                                 | ExpressionKind::Slot(_)
                         )
                     {
-                        return Err(unavailable(
-                            "logical subject is not a plain literal or owned scalar input",
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Call(
+                                "logical subject is not a plain literal or owned scalar input",
+                            ),
                         ));
                     }
                     arguments.push(expression);
@@ -2162,16 +2166,13 @@ impl<'t> Program<'t> {
                             "logical sum subject differs from its declared sum type",
                         ));
                     }
-                    let named = matches!(
+                    require_plain_theorem_slot(
+                        id,
+                        slots,
                         expression.result,
-                        Some(ValueType::Record(_, Qualification::NONE, _))
-                    ) && matches!(expression.kind, ExpressionKind::Slot(slot)
-                            if slots.get(slot).is_some_and(|held| !held.erased && held.borrowed.is_none()));
-                    if !named {
-                        return Err(unavailable(
-                            "logical sum subject is not a named sum of the applying machine",
-                        ));
-                    }
+                        &expression,
+                        "logical sum subject is not a named sum of the applying machine",
+                    )?;
                     sums.push(expression);
                 }
                 TheoremInput::Record { record, leaves } => {
@@ -2187,30 +2188,17 @@ impl<'t> Program<'t> {
                             "logical data subject differs from its declared record type",
                         ));
                     }
-                    if !matches!(
-                        expression.result,
-                        Some(ValueType::Record(_, Qualification::NONE, _))
-                    ) {
-                        return Err(unavailable(
-                            "logical data subject is not a plain record formal",
-                        ));
-                    }
                     // `p.inner` names the record stored at that path of the
                     // record formal `p`: each subject is read beneath it.
+                    let subject_result = expression.result;
                     let (root, prefix) = self.record_formal_path(id, expression)?;
-                    let ExpressionKind::Slot(slot) = root.kind else {
-                        return Err(unavailable(
-                            "logical data subject is not a named record formal",
-                        ));
-                    };
-                    if slots
-                        .get(slot)
-                        .is_none_or(|held| held.erased || held.borrowed.is_some())
-                    {
-                        return Err(unavailable(
-                            "logical data subject is not a named record formal",
-                        ));
-                    }
+                    require_plain_theorem_slot(
+                        id,
+                        slots,
+                        subject_result,
+                        &root,
+                        "logical data subject is not a named record formal",
+                    )?;
                     for (path, _) in leaves {
                         arguments.push(root.clone());
                         fields.push(prefix.iter().copied().chain(path).collect());
@@ -2268,6 +2256,25 @@ impl<'t> Program<'t> {
         path.reverse();
         Ok((expression, path))
     }
+}
+
+fn require_plain_theorem_slot(
+    id: MachineId,
+    slots: &[Slot],
+    subject_result: Option<ValueType>,
+    root: &Expression,
+    what: &'static str,
+) -> Checked<()> {
+    let plain = matches!(
+        subject_result,
+        Some(ValueType::Record(_, Qualification::NONE, _))
+    );
+    let named = matches!(root.kind, ExpressionKind::Slot(slot)
+        if slots.get(slot).is_some_and(|held| !held.erased && held.borrowed.is_none()));
+    if !(plain && named) {
+        return Err(refuse_at(id, Unserved::Call(what)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

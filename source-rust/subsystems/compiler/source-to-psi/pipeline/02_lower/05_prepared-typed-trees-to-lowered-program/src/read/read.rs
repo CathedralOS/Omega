@@ -846,7 +846,7 @@ impl<'t> Program<'t> {
     /// Deduplicates call headers by sorting complete selected identities once,
     /// keeping distinct requirement applications separate.
     pub fn finish_declarations(&mut self, diagnostic: MachineId) -> Checked<()> {
-        let unavailable = |reason| crate::publication::identity(diagnostic, reason);
+        let foreign = |reason| crate::publication::identity(diagnostic, reason);
         let mut ordered = Vec::with_capacity(self.declarations.len());
         for (coordinate, contract) in self.declarations.iter() {
             let source = contract.source;
@@ -858,9 +858,7 @@ impl<'t> Program<'t> {
                     .nodes()
                     .is_valid(selection.owner)
                 {
-                    return Err(unavailable(
-                        "selected contract lost its actual operand owner",
-                    ));
+                    return Err(foreign("selected contract lost its actual operand owner"));
                 }
                 let application_identity = self
                     .typed
@@ -876,21 +874,21 @@ impl<'t> Program<'t> {
                             exact_toolchain_sources: self
                                 .shared
                                 .exact_toolchain_sources(self.typed)
-                                .map_err(|reason| self::unavailable(diagnostic, reason))?,
+                                .map_err(foreign)?,
                         },
                     )
                     .ok_or_else(|| {
-                        unavailable("selected contract has unresolved static argument identity")
+                        foreign("selected contract has unresolved static argument identity")
                     })?;
                 let (declaring, _) = self
                     .typed
                     .trait_machine_signature(source.symbol)
-                    .ok_or_else(|| unavailable("selected contract lost its declaring trait"))?;
+                    .ok_or_else(|| foreign("selected contract lost its declaring trait"))?;
                 let requirement_identity = self
                     .typed
                     .trait_requirement_callable_identity(declaring, source);
                 if !requirement_identity.is_valid() {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "selected contract has no complete public signature identity",
                     ));
                 }
@@ -918,16 +916,17 @@ impl<'t> Program<'t> {
             let same = key.is_some() && previous.as_ref() == key.as_ref();
             let canonical = if same {
                 let (canonical, original) = representative
-                    .ok_or_else(|| unavailable("selected contract lost its representative"))?;
+                    .ok_or_else(|| foreign("selected contract lost its representative"))?;
                 let first = self
                     .declarations
                     .get(original)
-                    .ok_or_else(|| unavailable("selected contract lost its representative"))?;
-                let current = self.declarations.get(source).ok_or_else(|| {
-                    unavailable("selected contract lost its construction coordinate")
-                })?;
+                    .ok_or_else(|| foreign("selected contract lost its representative"))?;
+                let current = self
+                    .declarations
+                    .get(source)
+                    .ok_or_else(|| foreign("selected contract lost its construction coordinate"))?;
                 if first.signature != current.signature || first.envelope != current.envelope {
-                    return Err(unavailable(
+                    return Err(foreign(
                         "one selected application produced different public signatures or envelopes",
                     ));
                 }
@@ -940,17 +939,14 @@ impl<'t> Program<'t> {
             let slot = usize::try_from(source.get() - 1)
                 .ok()
                 .and_then(|position| aliases.get_mut(position))
-                .ok_or_else(|| {
-                    unavailable("public contract construction coordinate is unavailable")
-                })?;
+                .ok_or_else(|| foreign("public contract construction coordinate is unavailable"))?;
             *slot = Some(canonical);
             previous = key;
         }
         let mut declared_aliases = IdTable::default();
         for alias in aliases {
-            declared_aliases.push(
-                alias.ok_or_else(|| unavailable("public contract lost its emitted coordinate"))?,
-            );
+            declared_aliases
+                .push(alias.ok_or_else(|| foreign("public contract lost its emitted coordinate"))?);
         }
         self.declaration_aliases = declared_aliases;
         self.declaration_representatives = representatives;

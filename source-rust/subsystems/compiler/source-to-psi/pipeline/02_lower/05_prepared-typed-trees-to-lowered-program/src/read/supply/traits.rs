@@ -1169,11 +1169,8 @@ impl<'program> Program<'program> {
                     "implementation argument lost its implementation declaration",
                 ));
             }
-        } else if !typed.conformance_type_parameters(selected).is_empty() {
-            return Err(crate::read::unavailable(
-                context,
-                "generic implementation argument needs closed source preparation",
-            ));
+        } else {
+            require_prepared_implementation_argument(typed, context, selected, true)?;
         }
         self.selected_record_bound(context, selected, &bound)
     }
@@ -1471,15 +1468,7 @@ impl<'program> Program<'program> {
                 // A record with no binders of its own is closed even when it
                 // applies its trait (`Write satisfies TryFrom<Pair, Frame,
                 // Failure>`): its declaration is its only instance.
-                if !selected_impl.trait_lifetime_arguments.is_empty()
-                    || !selected_impl.lifetime_parameters.is_empty()
-                    || !typed.conformance_type_parameters(selected_impl).is_empty()
-                {
-                    return Err(crate::read::unavailable(
-                        context,
-                        "generic implementation argument needs closed source preparation",
-                    ));
-                }
+                require_prepared_implementation_argument(typed, context, selected_impl, false)?;
                 self.conformance_declaration(context, selected_impl.symbol)?
             };
             let bound = application
@@ -1868,6 +1857,24 @@ impl<'program> Program<'program> {
     }
 }
 
+fn require_prepared_implementation_argument(
+    typed: &crate::source_state::TypedTrees,
+    context: MachineId,
+    selected: &Conformance,
+    allow_lifetime_family: bool,
+) -> Checked<()> {
+    let unprepared_lifetimes = !allow_lifetime_family
+        && (!selected.trait_lifetime_arguments.is_empty()
+            || !selected.lifetime_parameters.is_empty());
+    if unprepared_lifetimes || !typed.conformance_type_parameters(selected).is_empty() {
+        return Err(crate::read::unavailable(
+            context,
+            "generic implementation argument needs closed source preparation",
+        ));
+    }
+    Ok(())
+}
+
 fn schema_shape(
     typed: &crate::source_state::TypedTrees,
     context: MachineId,
@@ -1890,31 +1897,10 @@ fn schema_local_shape(
             ),
         ));
     }
+    // `served_trait_header` already refuses boundary lifetime parameters and
+    // non-default parameter property bounds (`DataProperties::default()`).
     crate::read::subjects::served_trait_header(typed, schema)
         .map_err(|reason| crate::read::unavailable(context, reason))?;
-    if schema.is_boundary && !schema.lifetime_parameters.is_empty() {
-        let declaration = typed.symbols.display_path(schema.symbol, "::");
-        let source = typed
-            .symbols
-            .symbol_provenance_source_span(schema.symbol)
-            .and_then(|span| {
-                typed
-                    .symbols
-                    .source_file(span)
-                    .map(|file| (&file.path, span))
-            });
-        return Err(crate::read::unavailable(
-            context,
-            format!(
-                "trait `{declaration}` cannot be lowered: resolved declaration=true, lifetime parameters={}, conformance bounds={}, required traits={}, inheritance={}, refinements={}; source {source:?}",
-                schema.lifetime_parameters.len(),
-                schema.conformance_bounds.len(),
-                schema.requires.len(),
-                schema.refines.is_some(),
-                schema.refinement_clauses.len(),
-            ),
-        ));
-    }
     let parameters = typed
         .data_type_parameters
         .span(schema.type_parameters)
@@ -1928,12 +1914,6 @@ fn schema_local_shape(
             return Err(foreign(
                 context,
                 "trait type telescope has a stale, duplicate, or foreign binder",
-            ));
-        }
-        if parameter.bounds.multiplicity != language_core::Multiplicity::Affine {
-            return Err(crate::read::unavailable(
-                context,
-                "trait type telescope has an unsupported multiplicity bound",
             ));
         }
         seen.push(parameter.symbol);

@@ -146,7 +146,7 @@ pub(super) fn checked_source_application(
     executable_storage: bool,
 ) -> Checked<SourceTypeApplication> {
     use crate::source_state::data::TypeParameterKind;
-    let unavailable = |detail| refuse_at(machine, Unserved::Type(detail));
+    use crate::source_state::static_operand_binding::Stop;
     if !typed
         .type_reference_table
         .contains_type_reference(reference)
@@ -167,8 +167,9 @@ pub(super) fn checked_source_application(
     // an occurrence names are declared is judged where its type is read
     // (`lifetime_application`); the storage correspondence has nothing to keep.
     if !data.type_parameters.is_empty() {
-        return Err(unavailable(
-            "record application with unresolved type binders",
+        return Err(refuse_at(
+            machine,
+            Unserved::Type("record application with unresolved type binders"),
         ));
     }
     let selected = typed
@@ -224,8 +225,9 @@ pub(super) fn checked_source_application(
             ));
         }
         if template.quotient.is_some() || data.quotient.is_some() {
-            return Err(unavailable(
-                "record application with unlowered quotient premises",
+            return Err(refuse_at(
+                machine,
+                Unserved::Type("record application with unlowered quotient premises"),
             ));
         }
         if template.cleanup_selection.is_some() != data.cleanup_selection.is_some() {
@@ -294,10 +296,22 @@ pub(super) fn checked_source_application(
                         .unwrap_or_default(),
                 )
             };
+            let map_stop = |stop| match stop {
+                Stop::Rejected(reason) => crate::reject(machine, parameter_origin(), reason),
+                Stop::Unserved(reason) => crate::read::unavailable(machine, reason),
+                Stop::Defect(reason) => malformed(machine, reason),
+            };
+            let unserved_for_parameter = |what, actual| {
+                let mut refusal = refuse_at(machine, Unserved::Type(what));
+                refusal.detail.push_str(&format!(
+                    " `{}` for parameter `{}` of `{}`",
+                    typed.display_type_reference_with_constraints(actual),
+                    parameter.name.as_str(),
+                    template.name.as_str(),
+                ));
+                refusal
+            };
             if parameter.bounds != crate::source_state::data::DataProperties::default() {
-                use crate::source_state::static_operand_binding::{
-                    Stop, type_argument_meets_bounds,
-                };
                 if parameter.kind != TypeParameterKind::Type {
                     return Err(crate::reject(
                         machine,
@@ -308,21 +322,12 @@ pub(super) fn checked_source_application(
                 let supplied = scope
                     .supplied_type_reference(typed, *argument)
                     .map_err(|reason| malformed(machine, reason))?;
-                type_argument_meets_bounds(typed, parameter, supplied.reference).map_err(
-                    |stop| match stop {
-                        Stop::Rejected(reason) => {
-                            let at = crate::SourceOrigin::of(
-                                typed
-                                    .symbols
-                                    .symbol_source_span(parameter.symbol)
-                                    .unwrap_or_default(),
-                            );
-                            crate::reject(machine, at, reason)
-                        }
-                        Stop::Unserved(reason) => crate::read::unavailable(machine, reason),
-                        Stop::Defect(reason) => malformed(machine, reason),
-                    },
-                )?;
+                crate::source_state::static_operand_binding::type_argument_meets_bounds(
+                    typed,
+                    parameter,
+                    supplied.reference,
+                )
+                .map_err(map_stop)?;
             }
             let mut runtime_value_argument = false;
             match &parameter.kind {
@@ -356,27 +361,11 @@ pub(super) fn checked_source_application(
                     selected_sampler(typed, required, supplied.reference, &signature_scope())
                         .map_err(|stop| match stop {
                             SelectedMachine::Unserved(what) => {
-                                let mut refusal = unavailable(what);
-                                refusal.detail.push_str(&format!(
-                                    " `{}` for parameter `{}` of `{}`",
-                                    typed.display_type_reference_with_constraints(
-                                        supplied.reference
-                                    ),
-                                    parameter.name.as_str(),
-                                    template.name.as_str(),
-                                ));
-                                refusal
+                                unserved_for_parameter(what, supplied.reference)
                             }
-                            SelectedMachine::Rejected(rule) => crate::reject(
-                                machine,
-                                crate::SourceOrigin::of(
-                                    typed
-                                        .symbols
-                                        .symbol_source_span(parameter.symbol)
-                                        .unwrap_or_default(),
-                                ),
-                                rule,
-                            ),
+                            SelectedMachine::Rejected(rule) => {
+                                crate::reject(machine, parameter_origin(), rule)
+                            }
                             SelectedMachine::Malformed(what) => malformed(machine, what),
                         })?;
                     binders.push(parameter.symbol);
@@ -392,22 +381,8 @@ pub(super) fn checked_source_application(
                         let supplied = scope
                             .supplied_type_reference(typed, *argument)
                             .map_err(|why| malformed(machine, why))?;
-                        use crate::source_state::static_operand_binding::Stop;
                         check_record_operations(typed, required, &signature_scope(), &supplied)
-                            .map_err(|stop| match stop {
-                                Stop::Rejected(reason) => crate::reject(
-                                    machine,
-                                    crate::SourceOrigin::of(
-                                        typed
-                                            .symbols
-                                            .symbol_source_span(parameter.symbol)
-                                            .unwrap_or_default(),
-                                    ),
-                                    reason,
-                                ),
-                                Stop::Unserved(reason) => crate::read::unavailable(machine, reason),
-                                Stop::Defect(reason) => malformed(machine, reason),
-                            })?;
+                            .map_err(map_stop)?;
                         binders.push(parameter.symbol);
                         substitutions.push((parameter.symbol, *argument));
                         continue;
@@ -464,8 +439,11 @@ pub(super) fn checked_source_application(
                                     "record const argument does not inhabit its declared carrier",
                                 ));
                             } else {
-                                return Err(unavailable(
-                                    "record const argument does not inhabit its declared carrier",
+                                return Err(refuse_at(
+                                    machine,
+                                    Unserved::Type(
+                                        "record const argument does not inhabit its declared carrier",
+                                    ),
                                 ));
                             }
                         }
@@ -476,8 +454,11 @@ pub(super) fn checked_source_application(
                             typed,
                             resolved_type,
                         ) {
-                            return Err(unavailable(
-                                "record const argument with an unsupported canonical carrier",
+                            return Err(refuse_at(
+                                machine,
+                                Unserved::Type(
+                                    "record const argument with an unsupported canonical carrier",
+                                ),
                             ));
                         }
                         let supplied = scope
@@ -535,8 +516,9 @@ pub(super) fn checked_source_application(
                                 ));
                             }
                         } else {
-                            return Err(unavailable(
-                                "record const argument has no canonical value",
+                            return Err(refuse_at(
+                                machine,
+                                Unserved::Type("record const argument has no canonical value"),
                             ));
                         }
                     }
@@ -553,8 +535,11 @@ pub(super) fn checked_source_application(
                         ));
                     };
                     if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
-                        return Err(unavailable(
-                            "record application implementation parameter bounded by an applied trait",
+                        return Err(refuse_at(
+                            machine,
+                            Unserved::Type(
+                                "record application implementation parameter bounded by an applied trait",
+                            ),
                         ));
                     }
                     let supplied = scope
@@ -570,8 +555,11 @@ pub(super) fn checked_source_application(
                                 .type_reference(supplied.reference),
                             TypeReferenceNode::Generic { .. }
                         ) {
-                            return Err(unavailable(
-                                "record application implementation argument is an applied conformance",
+                            return Err(refuse_at(
+                                machine,
+                                Unserved::Type(
+                                    "record application implementation argument is an applied conformance",
+                                ),
                             ));
                         }
                         return Err(crate::reject(
@@ -615,8 +603,9 @@ pub(super) fn checked_source_application(
                     continue;
                 }
                 _ => {
-                    return Err(unavailable(
-                        "record application with unsupported parameter kinds",
+                    return Err(refuse_at(
+                        machine,
+                        Unserved::Type("record application with unsupported parameter kinds"),
                     ));
                 }
             }
@@ -624,21 +613,18 @@ pub(super) fn checked_source_application(
                 && !crate::source_state::domain::index_argument_is_closed(typed, *argument)
                 && !scope.admits_argument(typed, *argument)
             {
-                let mut refusal = unavailable("record application with an unresolved argument");
-                refusal.detail.push_str(&format!(
-                    " `{}` for parameter `{}` of `{}`",
-                    typed.display_type_reference_with_constraints(*argument),
-                    parameter.name.as_str(),
-                    template.name.as_str(),
+                return Err(unserved_for_parameter(
+                    "record application with an unresolved argument",
+                    *argument,
                 ));
-                return Err(refusal);
             }
             if !runtime_value_argument
                 && scope.region_free_type_identity(typed, *argument).is_none()
                 && !(borrowed_storage && retained_regions(typed, &scope, *argument).is_some())
             {
-                return Err(unavailable(
-                    "record application whose reference regions are not retained",
+                return Err(refuse_at(
+                    machine,
+                    Unserved::Type("record application whose reference regions are not retained"),
                 ));
             }
             binders.push(parameter.symbol);
