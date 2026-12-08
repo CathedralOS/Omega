@@ -879,11 +879,11 @@ public machine same_leaf_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: 
     }
     machine same_read_ver(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, pid: u64, a1: u64, a2: u64) -> bool
     requires a1 < |fir|::MAX_VALS, a2 < 1024 terminates? {
+        let _ir: @|fir|::FlatIR = ir;
+        let _p: u64 = pid;
         let k1: u16 = cs.val_key[a1];
         let k2: u16 = cs.val_key[a2];
-        let same_k: bool = k1 != 0 && k1 == k2;
-        let immut: bool = pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].mutable_flag == 0;
-        same_k || (immut && k1 == 0 && k2 == 0)
+        k1 != 0 && k1 == k2
     }
     machine cmp_insts(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, a1: u64, a2: u64, d1: u64, d2: u64) -> bool
     requires a1 < |fir|::MAX_VALS, a2 < 1024, d1 < 1024, d2 < 1024 terminates? {
@@ -891,6 +891,7 @@ public machine same_leaf_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: 
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
             i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            i1.op == |fir|::OP_DEREF_READ && i2.op == |fir|::OP_DEREF_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
             (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
@@ -920,6 +921,7 @@ public machine same_leaf_source(ir: @|fir|::FlatIR, cs: @|cst|::CheckState, v1: 
         let i2: |fir|::Inst = ir.insts[d2];
         transition {
             i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
+            i1.op == |fir|::OP_DEREF_READ && i2.op == |fir|::OP_DEREF_READ -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0 && same_read_ver(ir, cs, i1.arg0, a1, a2)),
             i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
             (i1.op == |fir|::OP_FIELD_READ || i1.op == |fir|::OP_DEREF_FIELD_READ) && i1.op == i2.op -> (i1.arg0 == i2.arg0 && i1.arg1 == i2.arg1 && same_read_ver(ir, cs, i1.arg0, a1, a2)),

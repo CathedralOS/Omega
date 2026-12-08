@@ -117,12 +117,12 @@ public data ProjectPool {
 
     // Recorded `Build::select_provider::<Slot, Provider>(builder, target_or_mode)` entries
     select_provider_count: u64;
-    select_slot_start: [u64; 8];
-    select_slot_len: [u64; 8];
-    select_prov_start: [u64; 8];
-    select_prov_len: [u64; 8];
-    select_target: [u8; 8];
-    select_mode: [u8; 8];
+    select_slot_start: [u64; 32];
+    select_slot_len: [u64; 32];
+    select_prov_start: [u64; 32];
+    select_prov_len: [u64; 32];
+    select_target: [u8; 32];
+    select_mode: [u8; 32];
 
     // Error state
     err_stage: u8;
@@ -182,12 +182,12 @@ public data BuildParseInfo [copy] {
     has_bad_build_pkg_use: bool;
     bound_targets: u8;
     sp_count: u64;
-    sp_slot_s: [u64; 8];
-    sp_slot_l: [u64; 8];
-    sp_prov_s: [u64; 8];
-    sp_prov_l: [u64; 8];
-    sp_tgt: [u8; 8];
-    sp_mode: [u8; 8];
+    sp_slot_s: [u64; 32];
+    sp_slot_l: [u64; 32];
+    sp_prov_s: [u64; 32];
+    sp_prov_l: [u64; 32];
+    sp_tgt: [u8; 32];
+    sp_mode: [u8; 32];
 }
 
 // --- Pool Lifecycle & Extent Conservation ---

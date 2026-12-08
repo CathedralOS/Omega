@@ -33,6 +33,71 @@ requires p < |fir|::MAX_PLACES terminates? {
     }
 }
 
+public machine emit_atomic_rmw_checks_for_res(src: @[u8], prog: @|pops|::ProgramArena, res: |lcor|::ExprResult, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+    let di: u64 = match res.val_id > 0 && res.val_id < |fir|::MAX_VALS { true -> ir.vals[res.val_id].def_inst, _ -> 0 };
+    let ins: |fir|::Inst = match di > 0 && di < |fir|::MAX_INSTS {
+        true -> ir.insts[di],
+        _ -> |fir|::Inst { op: 0, type_id: 0, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }
+    };
+    let is_rmw: bool = ins.op == |fir|::OP_ATOMIC_RMW;
+    let is_ls: bool = ins.op == |fir|::OP_ATOMIC_LOAD || ins.op == |fir|::OP_ATOMIC_SWAP;
+    let mask: u64 = match is_rmw || is_ls { true -> |fir|::type_domain_mask(prog, ins.type_id), _ -> 0 };
+    transition (mask & (~7u64)) != 0 && mask_has_preds(prog, mask, 4) {
+        true -> match is_rmw {
+            true -> emit_checks(src, prog, res, ins, mask, pos, ir),
+            _ -> emit_ls_assumes(src, prog, res, mask, pos, ir)
+        },
+        _ -> res
+    }
+    machine emit_ls_assumes(src: @[u8], prog: @|pops|::ProgramArena, res: |lcor|::ExprResult, mask: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let old_em: u8 = ir.erased_mode;
+        ir.erased_mode = |fir|::INST_ERASED;
+        let ok_a: bool = |lcon|::emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, res.val_id, pos, ir);
+        ir.erased_mode = old_em;
+        transition ok_a {
+            true -> res,
+            _ -> |lcor|::err_expr_d(ir, 158, pos)
+        }
+    }
+    machine mask_has_preds(prog: @|pops|::ProgramArena, mask: u64, bit: u64) -> bool terminates? {
+        transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
+            true -> match (mask & |arena|::bit_u64(bit as u8)) != 0 && prog.domains[bit].pred_len > 0 {
+                true -> true,
+                _ -> mask_has_preds(prog, mask, bit + 1)
+            },
+            _ -> false
+        }
+    }
+    machine emit_checks(src: @[u8], prog: @|pops|::ProgramArena, res: |lcor|::ExprResult, ins: |fir|::Inst, mask: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let old_em: u8 = ir.erased_mode;
+        ir.erased_mode = |fir|::INST_ERASED;
+        let ok_a: bool = |lcon|::emit_mask_domain_preds(src, prog, mask, |fir|::OP_ASSUME, res.val_id, pos, ir);
+        let rmw_op: u64 = (ins.imm >> 4) & 15;
+        let bin_op: u8 = match rmw_op {
+            0 -> |fir|::OP_ADD_TRAP,
+            1 -> |fir|::OP_SUB_TRAP,
+            2 -> |fir|::OP_BIT_AND,
+            3 -> |fir|::OP_BIT_OR,
+            4 -> |fir|::OP_BIT_XOR,
+            _ -> 0
+        };
+        let bin_imm: u64 = match bin_op == |fir|::OP_ADD_TRAP || bin_op == |fir|::OP_SUB_TRAP {
+            true -> |fir|::policy_mode_from_mask(mask),
+            _ -> 0
+        };
+        let inst_v: u64 = match ok_a && bin_op != 0 {
+            true -> |lcor|::emit_val_inst(bin_op, ins.type_id, res.val_id, ins.arg1, bin_imm, pos, ir),
+            _ -> 0
+        };
+        let ok_p: bool = inst_v > 0 && |lcon|::emit_mask_domain_preds(src, prog, mask, |fir|::OP_DOMAIN_ASSERT, inst_v, pos, ir);
+        ir.erased_mode = old_em;
+        transition ok_a && ok_p {
+            true -> res,
+            _ -> |lcor|::err_expr_d(ir, 212, pos)
+        }
+    }
+}
+
 // Seed erased OP_ASSUME domain predicates for every domain-qualified PLACE_PARAM on machine entry.
 public machine emit_param_domain_assumes(src: @[u8], prog: @|pops|::ProgramArena, err_pos: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     transition prog.domain_count <= 3 {
@@ -1647,7 +1712,16 @@ requires i < 4093 terminates? {
                 -> emit_slen(next_i, pos, cur_ic + 1, pid, ir),
             p_base == |fir|::TY_ARRAY && |lcor|::span_eq(src, f_pos, f_len, @len_kw[..]) && (expected_ty == |fir|::TY_NONE || expected_ty == |fir|::TY_U64) && cur_ic < 1023
                 -> emit_alen(next_i, pos, arr_fc, ir),
+            |fir|::is_atomic_type(rec_ty) && !force_move -> member_direct(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, base, ir),
             |fir|::is_data_type(rec_ty) || |fir|::is_layout_storage_type(rec_ty) -> lookup_chain(src, prog, ts, dot_i, pos, pid, rec_ty, is_deref, expected_ty, force_move, base, ir),
+            _ -> |lcor|::err_expr_d(ir, 202, pos)
+        }
+    }
+    machine member_direct(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, dot_i: u64, pos: u64, pid: u64, rec_ty: u16, is_deref: bool, expected_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let carrier: u16 = |fir|::atomic_resident_ty(prog, rec_ty);
+        let fp: |lcor|::FieldPathResult = |lcor|::FieldPathResult { ok: true, next_tok: dot_i, leaf_slot: 0, byte_off: 0, type_id: rec_ty, owner_did: 0, member_slot: 0 };
+        transition carrier != 0 {
+            true -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 202, pos)
         }
     }
@@ -1701,7 +1775,7 @@ requires i < 4093 terminates? {
         let ltid: u64 = |fir|::layout_storage_tid(rec_ty);
         let plan_id: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES { true -> prog.types[ltid].decl_id, _ -> 0 };
         transition {
-            carrier != 0 && !force_move -> member(src, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
+            carrier != 0 && !force_move -> member(src, prog, ts, base, pid, fp, is_deref, carrier, expected_ty, pos, ir),
             is_arr_len && fp.member_slot < |arena|::MAX_MEMBERS && fp.next_tok < 4093 -> lower_field_arr_len(prog, fp.member_slot, fp.next_tok + 2, pos, ir),
             is_dyn_arr -> lower_dyn_arr_read(src, prog, ts, fp.next_tok + 1, pos, pid, fp.byte_off, fp.member_slot, expected_ty, base, ir),
             is_bits && plan_id < 64 && (expected_ty == |fir|::TY_NONE || |fir|::strip_domains(prog, fp.type_id) == |fir|::strip_domains(prog, expected_ty)) -> {
@@ -1774,9 +1848,10 @@ requires i < 4093 terminates? {
             }
         }
     }
-    machine member(src: @[u8], ts: @|lex|::TokenStream, base: u64, pid: u64, fp: |lcor|::FieldPathResult, deref: bool, carrier: u16, expected: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
-        let res: |lcor|::ExprResult = |llfp|::lower_atomic_member(src, ts, base, pid, fp, deref, carrier, ir);
-        transition expected == |fir|::TY_NONE || expected == res.type_id { true -> res, _ -> |lcor|::err_expr_d(ir, 203, pos) }
+    machine member(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, base: u64, pid: u64, fp: |lcor|::FieldPathResult, deref: bool, carrier: u16, expected: u16, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult terminates? {
+        let res0: |lcor|::ExprResult = |llfp|::lower_atomic_member(src, ts, base, pid, fp, deref, carrier, ir);
+        let res: |lcor|::ExprResult = emit_atomic_rmw_checks_for_res(src, prog, res0, pos, ir);
+        transition res.val_id == 0 || expected == |fir|::TY_NONE || expected == res.type_id { true -> res, _ -> |lcor|::err_expr_d(ir, 203, pos) }
     }
     machine lower_dyn_arr_read(src: @[u8], prog: @|pops|::ProgramArena, ts: @|lex|::TokenStream, idx_i: u64, pos: u64, pid: u64, arr_off: u64, mslot: u64, expected_ty: u16, base: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::ExprResult
     requires mslot < |arena|::MAX_MEMBERS terminates? {
@@ -1833,7 +1908,7 @@ requires i < 4093 terminates? {
             type_id: sub.type_id, owner_did: sub.owner_did, member_slot: sub.member_slot
         };
         transition {
-            carrier != 0 && arr_off <= 16777215 && sub.byte_off <= 16777215 -> member(src, ts, base, pid, sub_fp, is_deref, carrier, expected_ty, pos, ir),
+            carrier != 0 && arr_off <= 16777215 && sub.byte_off <= 16777215 -> member(src, prog, ts, base, pid, sub_fp, is_deref, carrier, expected_ty, pos, ir),
             sub.ok && arr_off <= 16777215 && sub.byte_off <= 16777215 -> |llfp|::emit_array_field_read(sub.next_tok, pos, pid, idx_v, arr_off + sub.byte_off, stride, arr_len, sub.type_id, expected_ty, ir),
             _ -> |lcor|::err_expr_d(ir, 207, pos)
         }
@@ -2374,12 +2449,12 @@ public machine pratt_after_atom(
             _ -> 0
         };
         transition bit >= |arena|::DOM_FIRST_USER_BIT && bit < 64 {
-            true -> test_domain(src, prog, subject, carrier, prog.domains[bit as u64], scope, external, prog.access_policies.has_policy[bit as u64] == 0, next, pos, ir),
+            true -> test_domain(src, prog, subject, carrier, prog.domains[bit as u64], bit as u64, scope, external, prog.access_policies.has_policy[bit as u64] == 0, next, pos, ir),
             _ -> fail_st(ir, pos)
         }
     }
 
-    machine test_domain(src: @[u8], prog: @|pops|::ProgramArena, subject: |lcor|::PrattState, carrier: u16, de: |ptab|::DomainEntry, scope: u64, external: bool, plain_access: bool, next: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine test_domain(src: @[u8], prog: @|pops|::ProgramArena, subject: |lcor|::PrattState, carrier: u16, de: |ptab|::DomainEntry, bit: u64, scope: u64, external: bool, plain_access: bool, next: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
         let did: u64 = de.decl_id;
         let visible: bool = did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].file_id == scope
             && (!external || (prog.decls[did].flags & |arena|::FLAG_PUBLIC) != 0);
@@ -2390,7 +2465,7 @@ public machine pratt_after_atom(
                 |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
             },
             de.pred_len > 0 && de.parent_bit == 0 && de.is_alias == 0 && plain_access -> {
-                let result: |lcor|::ExprResult = |lcon|::lower_predicate_membership(src, prog, de, subject.val_id, subject.type_id, 0, pos, ir);
+                let result: |lcor|::ExprResult = |lcon|::lower_predicate_membership(src, prog, de, bit, subject.val_id, subject.type_id, 0, pos, ir);
                 match result.val_id > 0 && result.type_id == |fir|::TY_BOOL {
                     true -> |lcor|::PrattState { mode: 1, tok: next, val_id: result.val_id, type_id: result.type_id },
                     _ -> fail_st(ir, pos)
@@ -2785,6 +2860,124 @@ public machine lower_indirect_val_call(
         transition ens_ok {
             true -> |lcor|::ExprResult { val_id: vid, type_id: rty, next_tok: next_i },
             _ -> |lcor|::err_expr_d(ir, 149, pos)
+        }
+    }
+}
+
+public machine capture_ensures_old_snaps(
+    src: @[u8], prog: @|pops|::ProgramArena, did: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> walk_c(src, prog, prog.decls[did].first_contract, prog.decls[did].contract_count, 0, subst_did, subst_ca, ir),
+        _ -> true
+    }
+    machine walk_c(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+        transition k < cc && fc < |arena|::MAX_CONTRACTS && cc <= 32 && fc + k < |arena|::MAX_CONTRACTS {
+            true -> step_c(src, prog, fc, cc, k, fc + k, subst_did, subst_ca, ir),
+            _ -> true
+        }
+    }
+    machine step_c(src: @[u8], prog: @|pops|::ProgramArena, fc: u64, cc: u64, k: u64, slot: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR) -> bool
+    requires fc < |arena|::MAX_CONTRACTS, cc <= 32, k < 32, slot < |arena|::MAX_CONTRACTS terminates? {
+        let c: |ptab|::ContractSpan = prog.contracts[slot];
+        let has_old: bool = c.kind == |arena|::CONTRACT_ENSURES && c.len >= 5 && c.start <= src.length && c.len <= src.length - c.start
+            && span_has_old_kw(src, c.start, c.start + c.len);
+        match has_old && c.start <= src.length && c.len <= src.length - c.start {
+            true -> scan_contract(src, prog, c, subst_did, subst_ca, ir),
+            _ -> {}
+        };
+        walk_c(src, prog, fc, cc, k + 1, subst_did, subst_ca, ir)
+    }
+    machine span_has_old_kw(src: @[u8], i: u64, e: u64) -> bool
+    requires e <= src.length terminates? {
+        transition e >= 4 && i <= e - 4 {
+            true -> match src[i] == 111 && src[i + 1] == 108 && src[i + 2] == 100 && src[i + 3] == 40 {
+                true -> true,
+                _ -> span_has_old_kw(src, i + 1, e)
+            },
+            _ -> false
+        }
+    }
+    machine scan_contract(src: @[u8], prog: @|pops|::ProgramArena, c: |ptab|::ContractSpan, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR)
+    requires c.start <= src.length, c.len <= src.length - c.start terminates? {
+        mutable cts: |lex|::SmallTokenStream;
+        let lex_ok: bool = |lex|::lex_slice_small(@src[c.start .. c.start + c.len], @mutable cts);
+        match lex_ok && cts.count > 0 && cts.count < 128 {
+            true -> scan_toks(src, prog, @mutable cts, 1, c.start, subst_did, subst_ca, ir),
+            _ -> {}
+        };
+    }
+    machine scan_toks(src: @[u8], prog: @|pops|::ProgramArena, cts: @mutable |lex|::SmallTokenStream, t: u64, base: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR) terminates? {
+        let lim: u64 = cts.count;
+        transition t <= lim && t < 125 && lim < 128 && ir.old_snap_count < 16 {
+            true -> check_t(src, prog, cts, t, lim, base, subst_did, subst_ca, ir),
+            _ -> {}
+        }
+    }
+    machine check_t(src: @[u8], prog: @|pops|::ProgramArena, cts: @mutable |lex|::SmallTokenStream, t: u64, lim: u64, base: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR)
+    requires t <= lim, t < 125, lim < 128, ir.old_snap_count < 16 terminates? {
+        let kw_old: [u8; 3] = "old";
+        let tk: u16 = |lcor|::ctok_kind(cts, t);
+        let tpos: u64 = |lcor|::ctok_abs_start(cts, t, base);
+        let tlen: u64 = |lcor|::ctok_len(cts, t);
+        let is_old: bool = tk == |lex|::TOK_IDENT && |lcor|::span_eq(src, tpos, tlen, @kw_old[..]) && |lcor|::ctok_kind(cts, t + 1) == |lex|::TOK_LPAREN;
+        let nxt: u64 = match is_old {
+            true -> eval_old_arg(src, prog, cts, t + 2, lim, tpos, base, subst_did, subst_ca, ir),
+            _ -> t + 1
+        };
+        transition nxt > t {
+            true -> scan_toks(src, prog, cts, nxt, base, subst_did, subst_ca, ir),
+            _ -> scan_toks(src, prog, cts, t + 1, base, subst_did, subst_ca, ir)
+        }
+    }
+    machine find_rp(cts: @|lex|::SmallTokenStream, cur: u64, lim: u64, d: u64) -> u64 terminates? {
+        transition cur <= lim && cur < 128 && d > 0 {
+            true -> step_frp(cts, cur, lim, d),
+            _ -> 0
+        }
+        machine step_frp(cts: @|lex|::SmallTokenStream, cur: u64, lim: u64, d: u64) -> u64
+        requires cur <= lim, cur < 128, d > 0 terminates? {
+            let k: u16 = |lcor|::ctok_kind(cts, cur);
+            transition {
+                k == |lex|::TOK_LPAREN && d < 32 -> find_rp(cts, cur + 1, lim, d + 1),
+                k == |lex|::TOK_RPAREN && d == 1 -> cur,
+                k == |lex|::TOK_RPAREN -> find_rp(cts, cur + 1, lim, d - 1),
+                _ -> find_rp(cts, cur + 1, lim, d)
+            }
+        }
+    }
+    machine eval_old_arg(src: @[u8], prog: @|pops|::ProgramArena, cts: @mutable |lex|::SmallTokenStream, arg_i: u64, lim: u64, old_pos: u64, base: u64, subst_did: u64, subst_ca: u64, ir: @mutable |fir|::FlatIR) -> u64
+    requires lim < 128, ir.old_snap_count < 16 terminates? {
+        let rp: u64 = find_rp(cts, arg_i, lim, 1);
+        match rp > arg_i && rp <= lim {
+            true -> {
+                let s_em: u8 = ir.erased_mode;
+                let s_ok: bool = ir.ok;
+                let s_ep: u64 = ir.err_pos;
+                let s_ek: u8 = ir.err_kind;
+                let s_ed: u8 = ir.err_diag;
+                cts.count = rp - 1;
+                ir.erased_mode = |fir|::INST_ERASED | |fir|::INST_CONTRACT_OBSERVATION;
+                let res: |lcor|::ExprResult = |lcon|::lower_contract_arith(src, prog, cts, arg_i, base, |fir|::TY_NONE, subst_did, subst_ca, 0, ir);
+                cts.count = lim;
+                ir.erased_mode = s_em;
+                match res.val_id > 0 && res.val_id < |fir|::MAX_VALS && res.next_tok == rp && ir.old_snap_count < 16 {
+                    true -> {
+                        let slot: u64 = ir.old_snap_count;
+                        ir.old_snap_pos[slot] = old_pos;
+                        ir.old_snap_val[slot] = res.val_id;
+                        ir.old_snap_count = slot + 1;
+                    },
+                    _ -> {
+                        ir.ok = s_ok;
+                        ir.err_pos = s_ep;
+                        ir.err_kind = s_ek;
+                        ir.err_diag = s_ed;
+                    }
+                };
+                rp + 1
+            },
+            _ -> arg_i
         }
     }
 }

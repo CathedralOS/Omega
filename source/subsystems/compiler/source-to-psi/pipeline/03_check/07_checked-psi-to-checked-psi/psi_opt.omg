@@ -1727,7 +1727,7 @@ public machine opt_pass_proof_elision(ir: @mutable |fir|::FlatIR, cs: @|cst|::Ch
     machine try_elide(ir: @mutable |fir|::FlatIR, cs: @|cst|::CheckState, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         transition {
-            (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS || ins.op == |fir|::OP_DOMAIN_ASSERT) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> elide_assert(ir, cs, stats, idx, ins.arg0),
+            (ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> elide_assert(ir, cs, stats, idx, ins.arg0),
             ins.op == |fir|::OP_CRASH && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> elide_crash(ir, cs, stats, idx, ins.arg1),
             _ -> {}
         }

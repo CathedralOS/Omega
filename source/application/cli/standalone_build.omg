@@ -1189,11 +1189,27 @@ machine pol_sidx_file_matches_use(bsrc: @[u8], u: |sa_cor|::BuildUseEntry, spkg:
     }
 }
 
+machine pol_has_unqual_matching_sidx(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, spkg: u16, sfh: u32, k: u64) -> bool terminates? {
+    transition k < (cfg.use_count as u64) && k < 16 {
+        true -> step_uq(bsrc, cfg, spkg, sfh, k),
+        _ -> false
+    }
+    machine step_uq(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, spkg: u16, sfh: u32, k: u64) -> bool
+    requires k < 16 terminates? {
+        let u: |sa_cor|::BuildUseEntry = cfg.uses[k];
+        transition u.alias_len == 0 && pol_sidx_file_matches_use(bsrc, u, spkg, sfh) {
+            true -> true,
+            _ -> pol_has_unqual_matching_sidx(bsrc, cfg, spkg, sfh, k + 1)
+        }
+    }
+}
+
 machine pol_sidx_decl_in_ref_scope(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, spkg: u16, sfh: u32) -> bool terminates? {
     transition {
         al0 > 0 -> (use_idx < 16 && pol_sidx_file_matches_use(bsrc, cfg.uses[use_idx], spkg, sfh)),
         cfg.use_count == 0 -> true,
-        _ -> (spkg != |arena|::PKG_OMEGA && sfh == |arena|::fnv1a_span32("build.omg", 0, 9))
+        _ -> ((spkg != |arena|::PKG_OMEGA && sfh == |arena|::fnv1a_span32("build.omg", 0, 9))
+            || pol_has_unqual_matching_sidx(bsrc, cfg, spkg, sfh, 0))
     }
 }
 
@@ -1731,6 +1747,32 @@ public machine rec_const_sys_call_reach(psrc: @[u8], prog: @|pops|::ProgramArena
     }
 }
 
+machine rec_path_seg_suffix_eq(full: @[u8], fs: u64, fl: u64, suf: @[u8], ss: u64, sl: u64) -> bool terminates? {
+    transition fl >= sl && sl > 0 && fs <= 1000000000 && fl <= 1000000000 && fs <= full.length && fl <= full.length - fs && ss <= suf.length && sl <= suf.length - ss {
+        true -> step(full, fs, fl, suf, ss, sl),
+        _ -> false
+    }
+    machine step(full: @[u8], fs: u64, fl: u64, suf: @[u8], ss: u64, sl: u64) -> bool
+    requires fl >= sl, sl > 0, fs <= 1000000000, fl <= 1000000000, fs <= full.length, fl <= full.length - fs, ss <= suf.length, sl <= suf.length - ss terminates? {
+        let eq: bool = |sa_cor|::spans_eq2(full, fs + (fl - sl), sl, suf, ss, sl);
+        let diff: u64 = fl - sl;
+        let idx: u64 = fs + diff;
+        let bnd: bool = match diff == 0 {
+            true -> true,
+            _ -> match idx > 0 && idx <= full.length {
+                true -> chk_prev(full, idx),
+                _ -> false
+            }
+        };
+        eq && bnd
+    }
+    machine chk_prev(full: @[u8], idx: u64) -> bool
+    requires idx > 0, idx <= full.length terminates? {
+        let prev: u8 = full[idx - 1];
+        prev == 47 || prev == 92
+    }
+}
+
 machine rec_match_fid_for_path(psrc: @[u8], prog: @|pops|::ProgramArena, ps: u64, pl: u64, fid: u64) -> u64 terminates? {
     transition fid <= prog.file_count && fid < |arena|::MAX_FILES {
         true -> step_mf(psrc, prog, ps, pl, fid),
@@ -1742,6 +1784,7 @@ machine rec_match_fid_for_path(psrc: @[u8], prog: @|pops|::ProgramArena, ps: u64
         let is_om: bool = prog.mods.file_pkg_id[fid] == |arena|::PKG_OMEGA;
         let ok_ps: bool = ps <= 1000000000 && ps <= psrc.length && pl <= psrc.length - ps;
         let hit: bool = |sa_cor|::rec_path_suffix_eq(psrc, ps, pl, psrc, sf.path_start, sf.path_len)
+            || rec_path_seg_suffix_eq(psrc, sf.path_start, sf.path_len, psrc, ps, pl)
             || (is_om && ok_ps && pl >= 8 && |sa_cor|::span_eq(psrc, ps, 8, "{omega}/")
                 && |sa_cor|::pol_norm_paths_eq(psrc, ps + 8, pl - 8, psrc, sf.path_start, sf.path_len))
             || (is_om && ok_ps && pl >= 9 && |sa_cor|::span_eq(psrc, ps, 9, "{system}/")

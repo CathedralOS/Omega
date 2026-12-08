@@ -267,8 +267,15 @@ public machine emit_make_case_a64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatI
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
         let is_agg: bool = |fir|::is_data_type(bty) || bty == |fir|::TY_ARRAY || bty == |fir|::TY_SLICE;
         let sz: u64 = |fir|::scalar_byte_size(bty);
-        transition !is_agg && sz <= 8 && f_off + sz <= pspan {
-            true -> emit_and_next(prog, ir, plan, pc, poff, pspan, first_a, k, fc, vid, f_off, bty, out),
+        let did: u64 = |fir|::data_decl_id(bty);
+        let agg_sz: u64 = match {
+            bty == |fir|::TY_SLICE -> 16,
+            |fir|::is_data_type(bty) && did > 0 && did < |arena|::MAX_DECLS -> prog.decls[did].byte_size,
+            _ -> 0
+        };
+        transition {
+            is_agg && agg_sz > 0 && agg_sz <= 4096 && f_off + agg_sz <= pspan -> emit_agg_and_next(prog, ir, plan, pc, poff, pspan, first_a, k, fc, vid, f_off, agg_sz, out),
+            !is_agg && sz <= 8 && f_off + sz <= pspan -> emit_and_next(prog, ir, plan, pc, poff, pspan, first_a, k, fc, vid, f_off, bty, out),
             _ -> false
         }
         machine emit_and_next(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, poff: u64, pspan: u64, first_a: u64, k: u64, fc: u64, vid: u64, f_off: u64, bty: u16, out: @mutable |obuf|::OutputBuffer) -> bool
@@ -277,6 +284,38 @@ public machine emit_make_case_a64(prog: @|pops|::ProgramArena, ir: @|fir|::FlatI
                 && |enc|::a64_str_uimm_typed(|enc|::REG_X16, |enc|::REG_SP, poff + f_off, bty, out) {
                 true -> walk(prog, ir, plan, pc, poff, pspan, first_a, k + 1, fc, out),
                 _ -> false
+            }
+        }
+        machine emit_agg_and_next(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, poff: u64, pspan: u64, first_a: u64, k: u64, fc: u64, vid: u64, f_off: u64, agg_sz: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+        requires poff <= 24576, pspan <= 24576, k < 128, f_off <= pspan, agg_sz <= 4096 terminates? {
+            transition |enc|::a64_load_val_gpr(ir, plan, pc, vid, |enc|::REG_X9, out)
+                && copy_bytes(0, agg_sz, poff + f_off, out) {
+                true -> walk(prog, ir, plan, pc, poff, pspan, first_a, k + 1, fc, out),
+                _ -> false
+            }
+        }
+        machine copy_bytes(off: u64, total: u64, dst_sp: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+        requires total <= 4096, dst_sp <= 67108864 terminates? {
+            transition off < total && off < 4096 && dst_sp + off <= 67108864 {
+                true -> step_copy(off, total, dst_sp, out),
+                _ -> (off >= total)
+            }
+            machine step_copy(off: u64, total: u64, dst_sp: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+            requires total <= 4096, off < total, off < 4096, dst_sp <= 67108864, dst_sp + off <= 67108864 terminates? {
+                let rem: u64 = total - off;
+                let cty: u16 = match {
+                    rem >= 8 -> |fir|::TY_U64,
+                    rem >= 4 -> |fir|::TY_U32,
+                    rem >= 2 -> |fir|::TY_U16,
+                    _ -> |fir|::TY_U8
+                };
+                let step_sz: u64 = match { rem >= 8 -> 8, rem >= 4 -> 4, rem >= 2 -> 2, _ -> 1 };
+                let ok: bool = |enc|::a64_ldr_uimm_typed(|enc|::REG_X16, |enc|::REG_X9, off, cty, out)
+                    && |enc|::a64_str_uimm_typed(|enc|::REG_X16, |enc|::REG_SP, dst_sp + off, cty, out);
+                transition ok {
+                    true -> copy_bytes(off + step_sz, total, dst_sp, out),
+                    _ -> false
+                }
             }
         }
     }

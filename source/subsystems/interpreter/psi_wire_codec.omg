@@ -7,7 +7,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/arena_slab.omg as slab;
 
 public const PSI_MAX_BYTES: u64      = 131072;
-public const PSI_MAX_MEM: u64        = 131072;
+public const PSI_MAX_MEM: u64        = 262144;
 public const PSI_MAX_SLOTS: u64      = 12288;
 const PSI_PLACE_BYTES: u64           = 64;
 public const PSI_MAX_FRAMES: u64     = 1024;
@@ -245,11 +245,12 @@ public data PsiExecState {
     place_sizes: [u32; 12288];
     val_is_ptr: [u8; 12288];
     place_is_ptr: [u8; 12288];
-    mem: [u8; 131072]; // Byte-addressed arena for dynamic per-place allocations
+    mem: [u8; 262144]; // Byte-addressed arena for dynamic per-place allocations
     task_count: u64;
     task_state: [u8; 16]; // 0=empty, 1=active, 2=cancelled, 3=finished
     task_mid: [u64; 16];
     task_result: [u64; 16];
+    act_pool: PsiActivationPool;
     work_budget: u64;
     steps: u64;
 }
@@ -825,10 +826,10 @@ public machine ir_unqual_scalar_ty(prog: @|pops|::ProgramArena, ir: @|fir|::Flat
                             let pt: u16 = strip_ir_domains(prog, ir.places[ins.arg0].type_id);
                             match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) { true -> pt, _ -> fallback_ty }
                         },
-                        _ -> match ins.op == |fir|::OP_INDEX_READ && ins.arg0 > 0 && ins.arg0 < 128 {
+                        _ -> match ins.op == |fir|::OP_INDEX_READ && ins.arg0 > 0 && ins.arg0 < 128 && (ins.imm & 1048575) == 0 {
                             true -> {
                                 let et: u16 = strip_ir_domains(prog, ir.places[ins.arg0].elem_type);
-                                match et > 0 && (et < |fir|::TY_QUAL_BASE || et >= |fir|::TY_LAYOUT_BASE) { true -> et, _ -> fallback_ty }
+                                match et > 0 && (et < |fir|::TY_QUAL_BASE || et >= |fir|::TY_LAYOUT_BASE) && !|fir|::is_data_type(et) && !|fir|::is_borrow_type(et) { true -> et, _ -> fallback_ty }
                             },
                             _ -> fallback_ty
                         }

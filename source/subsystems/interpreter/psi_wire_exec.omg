@@ -210,8 +210,8 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         16 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0 ^ v1)),
         9  -> do_set(st, f, dst, match v0 == 0 { true -> 1, _ -> 0 }),
         19 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, ~v0)),
-        20 -> do_int_cast_widen(st, f, dst, rty, a0, v0, imm),
-        21 -> do_int_cast_widen(st, f, dst, rty, a0, v0, imm),
+        20 -> do_int_cast_widen(m, st, f, dst, rty, a0, v0, imm),
+        21 -> do_int_cast_widen(m, st, f, dst, rty, a0, v0, imm),
         22 -> do_shr(st, f, dst, rty, v0, v1),
         23 -> do_shl(st, f, dst, rty, v0, v1),
         _  -> false
@@ -349,8 +349,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
                 true -> |pw_cod|::mem_write_le(st, addr, width, des),
                 _ -> {}
             };
-            let ret_v: u64 = match eq { true -> 1, _ -> 0 };
-            do_set(st, f, dst, ret_v)
+            do_set(st, f, dst, match event == 6 { true -> match eq { true -> 1u64, _ -> 0u64 }, _ -> |pw_cod|::mask_carrier(rty, prior) })
         }
     }
     machine do_select_machine(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, mid: u64) -> bool
@@ -476,22 +475,26 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         };
         transition { _ -> copy_fields(m, st, f, base, first_ca, fc, k + 1) }
     }
-    machine do_int_cast_widen(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, v0: u64, imm: u64) -> bool
+    machine do_int_cast_widen(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, v0: u64, imm: u64) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
         let is_sig: bool = (imm & 256) != 0;
         let src_w: u64 = imm & 255;
         let is_id: bool = !is_sig || src_w == 0 || src_w >= 64;
-        let agg_f: u8 = match is_id { true -> |pw_cod|::get_val_agg(st, f, a0), _ -> 0 };
-        let agg_sz: u64 = match agg_f != 0 { true -> |pw_cod|::get_val_agg_size(st, f, a0), _ -> 0 };
-        let ptr_f: u8 = match is_id && agg_f == 0 { true -> |pw_cod|::get_val_ptr(st, f, a0), _ -> 0 };
+        let agg_f: bool = |pw_cod|::get_val_agg(st, f, a0) != 0 || |pw_cod|::is_agg_ir_type_id(rty);
+        let ptr_f: u8 = |pw_cod|::get_val_ptr(st, f, a0);
         transition {
-            agg_f != 0 -> {
+            agg_f -> {
+                let vsz: u64 = |pw_cod|::get_val_agg_size(st, f, a0);
+                let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
+                let agg_sz: u64 = match vsz > 0 { true -> vsz, _ -> tsz };
                 |pw_cod|::set_val(st, f, dst, v0);
                 |pw_cod|::set_val_agg(st, f, dst, 1);
                 |pw_cod|::set_val_agg_size(st, f, dst, agg_sz);
+                |pw_cod|::set_val_ptr(st, f, dst, ptr_f);
                 true
             },
-            ptr_f != 0 -> do_set_ptr(st, f, dst, v0, ptr_f),
+            imm == 0 && ptr_f != 0 && (|fir|::is_borrow_type(rty) || rty == |fir|::TY_ADDRESS) ->
+                do_set_ptr(st, f, dst, v0, ptr_f),
             is_id -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, v0)),
             _ -> {
                 let sbit: u64 = |pw_cod|::shl_w(1u64, |pw_cod|::sub_w(src_w, 1));
@@ -505,6 +508,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
     machine do_field_write(m: @|pw_cod|::PsiModule, st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, rty: u16, a0: u64, v: u64, foff_imm: u64) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
         let is_idx_stride: bool = (foff_imm & 9223372036854775808u64) != 0;
+        let is_slice: bool = rty == |fir|::TY_SLICE;
         let is_agg: bool = |pw_cod|::get_val_agg(st, f, a0) != 0 || |pw_cod|::is_agg_ir_type_id(rty);
         let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let imm_sz: u64 = match !is_idx_stride && (foff_imm & 4611686018427387904u64) == 0 {
@@ -512,9 +516,12 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             _ -> 0
         };
         let vsz: u64 = |pw_cod|::get_val_agg_size(st, f, a0);
-        let exact_sz: u64 = match is_agg {
-            true -> match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> vsz } },
-            _ -> |fir|::scalar_byte_size(rty)
+        let exact_sz: u64 = match is_slice {
+            true -> 16,
+            _ -> match is_agg {
+                true -> match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> vsz } },
+                _ -> |fir|::scalar_byte_size(rty)
+            }
         };
         let raw_off: u64 = foff_imm & 4294967295u64;
         let foff: u64 = match is_idx_stride {
@@ -522,8 +529,18 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             _ -> raw_off
         };
         let addr: u64 = |pw_cod|::add_addr(|pw_cod|::place_addr(st, f, dst), foff);
-        transition is_agg {
-            true -> match exact_sz > 0 && addr <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - addr {
+        transition {
+            is_slice -> match addr <= |pw_cod|::PSI_MAX_MEM && 16 <= |pw_cod|::PSI_MAX_MEM - addr {
+                true -> match v >= 64 && v <= |pw_cod|::PSI_MAX_MEM - 16 {
+                    true -> { |pw_cod|::mem_copy_n(st, addr, v, 16); true },
+                    _ -> match v == 0 {
+                        true -> { |pw_cod|::mem_write_le(st, addr, 8, 0); |pw_cod|::mem_write_le(st, |pw_cod|::add_addr(addr, 8), 8, 0); true },
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+            is_agg -> match exact_sz > 0 && addr <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - addr {
                 true -> { |pw_cod|::mem_copy_n(st, addr, v, exact_sz); true },
                 _ -> false
             },
@@ -541,8 +558,9 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             _ -> 0
         };
         let addr: u64 = |pw_cod|::add_addr(|pw_cod|::place_addr(st, f, src_p), foff);
-        transition |pw_cod|::is_agg_ir_type_id(rty) {
-            true -> {
+        transition {
+            rty == |fir|::TY_SLICE -> do_set(st, f, dst, addr),
+            |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> 16 } };
                 |pw_cod|::set_val(st, f, dst, addr);
@@ -564,8 +582,9 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             _ -> 0
         };
         let addr: u64 = |pw_cod|::add_addr(ptr, foff);
-        transition |pw_cod|::is_agg_ir_type_id(rty) {
-            true -> {
+        transition {
+            rty == |fir|::TY_SLICE -> do_set(st, f, dst, addr),
+            |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> 16 } };
                 |pw_cod|::set_val(st, f, dst, addr);
@@ -588,21 +607,35 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         };
         let ptr: u64 = |pw_evl|::get_place(st, f, borrow_p);
         let addr: u64 = |pw_cod|::add_addr(ptr, foff);
+        let is_slice: bool = rty == |fir|::TY_SLICE && extent == 0;
         let val_agg: bool = |pw_cod|::get_val_agg(st, f, a0) != 0;
         let is_agg: bool = val_agg || |pw_cod|::is_agg_ir_type_id(rty);
         let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
         let vsz: u64 = |pw_cod|::get_val_agg_size(st, f, a0);
         let exact_sz: u64 = match extent > 0 {
             true -> extent - 1,
-            _ -> match is_agg {
-                true -> match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> vsz } },
-                _ -> |fir|::scalar_byte_size(rty)
+            _ -> match is_slice {
+                true -> 16,
+                _ -> match is_agg {
+                    true -> match tsz > 0 { true -> tsz, _ -> match imm_sz > 0 { true -> imm_sz, _ -> vsz } },
+                    _ -> |fir|::scalar_byte_size(rty)
+                }
             }
         };
         transition {
             extent > 0 && !val_agg -> false,
             extent > 0 -> match addr <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - addr && v <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - v {
                 true -> { |pw_evl|::mem_copy_safe(st, addr, v, exact_sz); true },
+                _ -> false
+            },
+            is_slice -> match addr <= |pw_cod|::PSI_MAX_MEM && 16 <= |pw_cod|::PSI_MAX_MEM - addr {
+                true -> match v >= 64 && v <= |pw_cod|::PSI_MAX_MEM - 16 {
+                    true -> { |pw_evl|::mem_copy_safe(st, addr, v, 16); true },
+                    _ -> match v == 0 {
+                        true -> { |pw_cod|::mem_write_le(st, addr, 8, 0); |pw_cod|::mem_write_le(st, |pw_cod|::add_addr(addr, 8), 8, 0); true },
+                        _ -> false
+                    }
+                },
                 _ -> false
             },
             is_agg -> match exact_sz > 0 && addr <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - addr && v <= |pw_cod|::PSI_MAX_MEM && exact_sz <= |pw_cod|::PSI_MAX_MEM - v {
@@ -1148,8 +1181,12 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
         let is_deref: bool = (a1 & 2147483648u64) != 0;
         let base: u64 = match is_deref { true -> |pw_evl|::get_place(st, f, sum_p), _ -> |pw_cod|::place_addr(st, f, sum_p) };
         let addr: u64 = |pw_cod|::add_addr(base, foff);
-        transition |pw_cod|::is_agg_ir_type_id(rty) {
-            true -> {
+        transition {
+            rty == |fir|::TY_SLICE -> {
+                let sv: u64 = |pw_cod|::mem_read_le(st, addr, 8);
+                do_set(st, f, dst, sv)
+            },
+            |pw_cod|::is_agg_ir_type_id(rty) -> {
                 let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
                 let agg_sz: u64 = match tsz > 0 { true -> tsz, _ -> 64 };
                 |pw_cod|::set_val(st, f, dst, addr);

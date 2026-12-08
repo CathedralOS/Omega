@@ -68,7 +68,11 @@ public machine seed_places(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, cs: 
         cs.place_agg_key[pid] = pid as u16;
         cs.place_state[pid] = |cst|::PSTATE_INIT;
         cs.place_init_mask[pid] = |cown|::all_fields_mask(ir, pid);
-        cs.place_linear_mask[pid] = |cown|::linear_fields_mask(prog, ir, pid);
+        let raw_lin_m: u64 = |cown|::linear_fields_mask(prog, ir, pid);
+        cs.place_linear_mask[pid] = match raw_lin_m != 0 && |cint|::has_sum_cases(prog, ty) {
+            true -> 9223372036854775808u64,
+            _ -> raw_lin_m
+        };
         cs.place_rest_mask[pid] = 0;
         let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ty), _ -> ty };
         let ety: u16 = ir.places[pid].elem_type;

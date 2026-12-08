@@ -1836,6 +1836,8 @@ public machine resolve_one_eff_name(src: @[u8], prog: @mutable |pops|::ProgramAr
         let k_wed: [u8; 19] = "WindowEventDispatch";
         let k_gio: [u8; 22] = "GlobalInputObservation";
         let k_tl: [u8; 13] = "TaskLifecycle";
+        let k_tr: [u8; 11] = "TaskRuntime";
+        let k_trai: [u8; 26] = "TaskRuntimeAuthorityIssuer";
         let k_mc: [u8; 14] = "MachineControl";
         let k_th: [u8; 8] = "TimeHost";
         match true {
@@ -1844,6 +1846,8 @@ public machine resolve_one_eff_name(src: @[u8], prog: @mutable |pops|::ProgramAr
             _ if span_eq_lit(src, ns, nl, @k_se[..])  -> |arena|::bit_u64(63),
             _ if span_eq_lit(src, ns, nl, @k_ww[..])  -> |arena|::bit_u64(39),
             _ if span_eq_lit(src, ns, nl, @k_tl[..])  -> |arena|::bit_u64(38),
+            _ if span_eq_lit(src, ns, nl, @k_tr[..])  -> |arena|::bit_u64(34),
+            _ if span_eq_lit(src, ns, nl, @k_trai[..]) -> |arena|::bit_u64(35),
             _ if span_eq_lit(src, ns, nl, @k_mc[..])  -> |arena|::bit_u64(37),
             _ if span_eq_lit(src, ns, nl, @k_th[..])  -> |arena|::bit_u64(36),
             _ if span_eq_lit(src, ns, nl, @k_fcr[..]) -> |arena|::bit_u64(42),

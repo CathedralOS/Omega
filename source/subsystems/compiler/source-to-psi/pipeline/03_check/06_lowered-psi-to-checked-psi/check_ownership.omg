@@ -192,6 +192,65 @@ requires pid < |fir|::MAX_PLACES terminates? {
     };
 }
 
+public machine sum_var_linear_mask(prog: @|pops|::ProgramArena, ty: u16, tag: u64) -> u64 terminates? {
+    let bty: u16 = |fir|::strip_domains(prog, ty);
+    let did: u64 = match |fir|::is_data_type(bty) { true -> |fir|::data_decl_id(bty), _ -> 0 };
+    transition did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
+        true -> read_var(prog, prog.decls[did], tag),
+        _ -> 0
+    }
+    machine read_var(prog: @|pops|::ProgramArena, d: |ptab|::Decl, tag: u64) -> u64 terminates? {
+        transition tag < d.member_count && d.first_member < |arena|::MAX_VARIANTS && tag < |arena|::MAX_VARIANTS - d.first_member {
+            true -> walk_f(prog, prog.variants[d.first_member + tag].first_field, prog.variants[d.first_member + tag].field_count, 0, 0),
+            _ -> 0
+        }
+    }
+    machine walk_f(prog: @|pops|::ProgramArena, ff: u64, fc: u64, j: u64, acc: u64) -> u64 terminates? {
+        transition j < fc && j < 32 && ff > 0 && ff < |arena|::MAX_MEMBERS && j < |arena|::MAX_MEMBERS - ff {
+            true -> step_f(prog, ff, fc, j, acc),
+            _ -> acc
+        }
+    }
+    machine step_f(prog: @|pops|::ProgramArena, ff: u64, fc: u64, j: u64, acc: u64) -> u64
+    requires j < 32, ff < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - ff terminates? {
+        let m: |ptab|::Member = prog.members[ff + j];
+        let is_er: bool = (prog.member_flags[ff + j] & |arena|::MEMBER_ERASED) != 0;
+        let nacc: u64 = match !is_er && type_is_linear(prog, m.type_id) {
+            true -> (acc | (1u64 << j)),
+            _ -> acc
+        };
+        walk_f(prog, ff, fc, j + 1, nacc)
+    }
+}
+
+public machine sum_var_field_idx_by_off(prog: @|pops|::ProgramArena, ty: u16, tag: u64, off: u64) -> u64 terminates? {
+    let bty: u16 = |fir|::strip_domains(prog, ty);
+    let did: u64 = match |fir|::is_data_type(bty) { true -> |fir|::data_decl_id(bty), _ -> 0 };
+    transition did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
+        true -> read_var(prog, prog.decls[did], tag, off),
+        _ -> 64
+    }
+    machine read_var(prog: @|pops|::ProgramArena, d: |ptab|::Decl, tag: u64, off: u64) -> u64 terminates? {
+        transition tag < d.member_count && d.first_member < |arena|::MAX_VARIANTS && tag < |arena|::MAX_VARIANTS - d.first_member {
+            true -> walk_f(prog, prog.variants[d.first_member + tag].first_field, prog.variants[d.first_member + tag].field_count, off, 0),
+            _ -> 64
+        }
+    }
+    machine walk_f(prog: @|pops|::ProgramArena, ff: u64, fc: u64, off: u64, j: u64) -> u64 terminates? {
+        transition j < fc && j < 32 && ff > 0 && ff < |arena|::MAX_MEMBERS && j < |arena|::MAX_MEMBERS - ff {
+            true -> step_f(prog, ff, fc, off, j),
+            _ -> 64
+        }
+    }
+    machine step_f(prog: @|pops|::ProgramArena, ff: u64, fc: u64, off: u64, j: u64) -> u64
+    requires j < 32, ff < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - ff terminates? {
+        transition prog.members[ff + j].byte_offset == off {
+            true -> j,
+            _ -> walk_f(prog, ff, fc, off, j + 1)
+        }
+    }
+}
+
 public machine type_is_linear(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
     transition ty < 100 {
         true -> false,
@@ -443,6 +502,10 @@ public machine invalidate_place_keys(ir: @|fir|::FlatIR, pid: u64, cs: @mutable 
     machine do_inv_k(ir: @|fir|::FlatIR, pid: u64, cs: @mutable |cst|::CheckState)
     requires pid < |fir|::MAX_PLACES terminates? {
         cs.place_agg_key[pid] = fresh_val_key(cs);
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
@@ -826,6 +889,10 @@ machine invalidate_root_facts(ir: @|fir|::FlatIR, pid: u64, cs: @mutable |cst|::
         |cint|::forget_borrowed_cases(pid, cs);
         |crel|::invalidate_rel_place(ir, pid, cs);
         cs.place_agg_key[pid] = fresh_val_key(cs);
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
@@ -864,6 +931,10 @@ public machine invalidate_root_facts_p(prog: @|pops|::ProgramArena, ir: @|fir|::
         |cint|::forget_borrowed_cases(pid, cs);
         |crel|::invalidate_rel_place(ir, pid, cs);
         cs.place_agg_key[pid] = fresh_val_key(cs);
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
@@ -909,6 +980,10 @@ machine invalidate_root_field_facts(ir: @|fir|::FlatIR, pid: u64, f_idx: u64, cs
     requires pid < |fir|::MAX_PLACES terminates? {
         |crel|::invalidate_rel_place_field(ir, pid, f_idx, cs);
         cs.place_agg_key[pid] = fresh_val_key(cs);
+        match pid < 128 && cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
@@ -938,18 +1013,25 @@ public machine invalidate_root_field_facts_p(prog: @|pops|::ProgramArena, ir: @|
     machine do_inv_f(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, f_idx: u64, cs: @mutable |cst|::CheckState)
     requires pid < 128 terminates? {
         |crel|::invalidate_rel_place_field(ir, pid, f_idx, cs);
+        cs.place_agg_key[pid] = fresh_val_key(cs);
+        match cs.place_ver[pid] < 65535 {
+            true -> { cs.place_ver[pid] = cs.place_ver[pid] + 1; },
+            _ -> {}
+        };
         let base: u64 = |cint|::place_slot(ir, pid);
         let raw_fc: u64 = ir.places[pid].field_count;
         let pty: u16 = ir.places[pid].type_id;
         let pb: u16 = |fir|::strip_domains(prog, pty);
-        let fc: u64 = match pb == |fir|::TY_ARRAY || pb == |fir|::TY_SLICE || raw_fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 { true -> 1, _ -> raw_fc };
+        let collapsed: bool = pb == |fir|::TY_ARRAY || pb == |fir|::TY_SLICE || raw_fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0;
+        let fc: u64 = match collapsed { true -> 1, _ -> raw_fc };
+        let eff_idx: u64 = match collapsed { true -> 0, _ -> f_idx };
         let fty: u16 = field_type_of_place(prog, ir, pid, f_idx);
         let fb: u16 = |fir|::strip_domains(prog, fty);
-        let use_scalar: bool = fty != |fir|::TY_NONE && !|fir|::is_data_type(fb) && !|fir|::is_layout_storage_type(fb) && fb != |fir|::TY_ARRAY && fb != |fir|::TY_SLICE;
+        let use_scalar: bool = !collapsed && fty != |fir|::TY_NONE && !|fir|::is_data_type(fb) && !|fir|::is_layout_storage_type(fb) && fb != |fir|::TY_ARRAY && fb != |fir|::TY_SLICE;
         let wlo: |cint|::SmInt = match use_scalar { true -> |cint|::carrier_min_p(prog, fty), _ -> |cint|::SmInt { neg: 0, mag: 0 } };
         let whi: |cint|::SmInt = match use_scalar { true -> |cint|::carrier_max_sm_p(prog, fty), _ -> |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX } };
-        match base > 0 && base < 128 && f_idx < fc && f_idx < 64 && base + f_idx < 128 {
-            true -> zero_one(base + f_idx, wlo, whi, cs),
+        match base > 0 && base < 128 && eff_idx < fc && eff_idx < 64 && base + eff_idx < 128 {
+            true -> zero_one(base + eff_idx, wlo, whi, cs),
             _ -> {}
         };
     }
@@ -960,6 +1042,7 @@ public machine invalidate_root_field_facts_p(prog: @|pops|::ProgramArena, ir: @|
         cs.place_hi[slot] = whi.mag;
         cs.place_lo_neg[slot] = wlo.neg;
         cs.place_hi_neg[slot] = whi.neg;
+        cs.place_key[slot] = fresh_val_key(cs);
     }
 }
 
@@ -1510,7 +1593,9 @@ public machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable |cst|::NllUse
     machine propagate_rev(ir: @|fir|::FlatIR, ins: |fir|::Inst, uses: @mutable |cst|::NllUses) terminates? {
         let op: u8 = ins.op;
         let is_br_rd: bool = op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && |fir|::is_borrow_type(ir.places[ins.arg0].type_id);
-        let is_sl_src: bool = op == |fir|::OP_REBORROW || op == |fir|::OP_MOVE || is_br_rd
+        let is_br_dr: bool = op == |fir|::OP_DEREF_READ && (ins.type_id == |fir|::TY_SLICE || |fir|::is_borrow_type(ins.type_id))
+            && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && |fir|::is_borrow_type(ir.places[ins.arg0].type_id);
+        let is_sl_src: bool = op == |fir|::OP_REBORROW || op == |fir|::OP_MOVE || is_br_rd || is_br_dr
             || op == |fir|::OP_MAKE_SLICE || op == |fir|::OP_MAKE_SUBSLICE || op == |fir|::OP_BYTE_VIEW_EST;
         transition {
             op == |fir|::OP_STORE && ins.dst < |fir|::MAX_PLACES && ins.arg0 < |fir|::MAX_VALS -> prop_store(ins.dst, ins.arg0, uses),
@@ -1711,8 +1796,55 @@ public machine check_issuance_policy(prog: @|pops|::ProgramArena, caller_did: u6
     }
     machine check_sat_op(prog: @|pops|::ProgramArena, first: u64, cnt: u64, did: u64) -> bool
     requires did < |arena|::MAX_DECLS terminates? {
-        let req_did: u64 = prog.decls[did].const_val;
-        req_did > 0 && |arena|::route_list_contains(@prog.access_policies, first, cnt, req_did)
+        let orig: u64 = match prog.decls[did].mono_origin_decl > 0 && prog.decls[did].mono_origin_decl < |arena|::MAX_DECLS {
+            true -> prog.decls[did].mono_origin_decl,
+            _ -> did
+        };
+        let req_did: u64 = prog.decls[orig].const_val;
+        let direct_ok: bool = req_did > 0 && |arena|::route_list_contains(@prog.access_policies, first, cnt, req_did);
+        transition direct_ok {
+            true -> true,
+            _ -> match_sat_rows(prog, first, cnt, orig, 1)
+        }
+
+        machine match_sat_rows(prog: @|pops|::ProgramArena, first: u64, cnt: u64, impl_d: u64, i: u64) -> bool terminates? {
+            transition i <= prog.sat_row_count && i < 256 {
+                true -> step_sr(prog, first, cnt, impl_d, i),
+                _ -> false
+            }
+        }
+        machine step_sr(prog: @|pops|::ProgramArena, first: u64, cnt: u64, impl_d: u64, i: u64) -> bool
+        requires i < 256 terminates? {
+            let row: |ptab|::SatisfiesRow = prog.sat_rows[i];
+            let hit: bool = row.impl_decl == impl_d && row_matches_route(prog, first, cnt, row);
+            transition hit {
+                true -> true,
+                _ -> match_sat_rows(prog, first, cnt, impl_d, i + 1)
+            }
+        }
+        machine row_matches_route(prog: @|pops|::ProgramArena, first: u64, cnt: u64, row: |ptab|::SatisfiesRow) -> bool terminates? {
+            let top_ok: bool = row.trait_op_decl > 0 && |arena|::route_list_contains(@prog.access_policies, first, cnt, row.trait_op_decl);
+            let sd: u64 = row.sat_decl;
+            let bnd_did: u64 = match sd > 0 && sd < |arena|::MAX_DECLS { true -> prog.decls[sd].const_val, _ -> 0 };
+            top_ok || (bnd_did > 0 && bnd_did < |arena|::MAX_DECLS && match_bnd_op(prog, first, cnt, bnd_did, row.op_name_start, row.op_name_len, 1))
+        }
+        machine match_bnd_op(prog: @|pops|::ProgramArena, first: u64, cnt: u64, bnd_did: u64, os: u64, ol: u64, j: u64) -> bool terminates? {
+            transition j <= prog.decl_count && j < |arena|::MAX_DECLS {
+                true -> step_bo(prog, first, cnt, bnd_did, os, ol, j),
+                _ -> false
+            }
+        }
+        machine step_bo(prog: @|pops|::ProgramArena, first: u64, cnt: u64, bnd_did: u64, os: u64, ol: u64, j: u64) -> bool
+        requires j < |arena|::MAX_DECLS terminates? {
+            let d: |ptab|::Decl = prog.decls[j];
+            let ok: bool = d.kind == |arena|::DECL_MACHINE && d.parent_decl == bnd_did
+                && d.name_start == os && d.name_len == ol
+                && |arena|::route_list_contains(@prog.access_policies, first, cnt, j);
+            transition ok {
+                true -> true,
+                _ -> match_bnd_op(prog, first, cnt, bnd_did, os, ol, j + 1)
+            }
+        }
     }
 }
 
