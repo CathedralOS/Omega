@@ -689,8 +689,9 @@ public machine record_refusal(
     err_inst: u64,
     err_pos: u64
 ) terminates? {
-    transition log.count < MAX_REFUSALS {
-        true -> store(log, decl_id, err_kind, err_inst, err_pos, log.count),
+    let idx: u64 = log.count;
+    transition idx < MAX_REFUSALS {
+        true -> store(log, decl_id, err_kind, err_inst, err_pos, idx),
         _ -> {
             log.overflow = match log.overflow < 18446744073709551615u64 {
                 true -> log.overflow + 1,
