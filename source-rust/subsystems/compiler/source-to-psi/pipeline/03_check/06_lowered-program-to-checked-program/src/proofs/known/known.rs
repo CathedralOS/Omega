@@ -769,10 +769,7 @@ impl<'source> Known<'source> {
                 let mut new_implications = Vec::new();
                 next_pending.clear();
                 for &implication in &pending_implications {
-                    let Proposition::Implication {
-                        premise,
-                        conclusion,
-                    } = facts[implication].proposition()
+                    let Proposition::Implication { premise, .. } = facts[implication].proposition()
                     else {
                         continue;
                     };
@@ -786,7 +783,6 @@ impl<'source> Known<'source> {
                             .position(|candidate| candidate.proposition() == premise.as_ref()),
                         None => None,
                     };
-                    let conclusion = conclusion.as_ref().clone();
                     let premise_index = match premise_index {
                         Some(index) => index,
                         // A clause that calls a helper machine arrives as
@@ -824,6 +820,10 @@ impl<'source> Known<'source> {
                                 continue;
                             }
                         }
+                    };
+                    let conclusion = match facts[implication].proposition() {
+                        Proposition::Implication { conclusion, .. } => conclusion.as_ref().clone(),
+                        _ => unreachable!("pending implication remained an implication"),
                     };
                     let before = facts.len();
                     flatten(
@@ -892,12 +892,14 @@ impl<'source> Known<'source> {
             });
         }
         let mut deferred_storage_aliases = Vec::new();
-        let equations: Vec<_> = facts
-            .iter()
-            .enumerate()
-            .filter(|(index, fact)| match fact.proposition() {
+        let mut equations = Vec::with_capacity(facts.len() / 2);
+        // An application's equation is selected only after the value
+        // definitions are known, so it cannot close a cycle through them.
+        let mut application_equations = Vec::new();
+        for (index, fact) in facts.iter().enumerate() {
+            match fact.proposition() {
                 Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition) => {
-                    match definition {
+                    let keep = match definition {
                         ScalarTerm::Boolean(_) => fact.axiom.is_some(),
                         semantic_vocabulary::scalar_integer_literal!()
                         | ScalarTerm::IeeeFloatLiteral(_) => true,
@@ -915,7 +917,7 @@ impl<'source> Known<'source> {
                                 && values.is_storage_content(*left)
                                 && !values.is_storage_content(*right)
                             {
-                                deferred_storage_aliases.push(*index);
+                                deferred_storage_aliases.push(index);
                                 false
                             } else {
                                 true
@@ -929,26 +931,19 @@ impl<'source> Known<'source> {
                                 || (fact.axiom.is_some()
                                     && matches!(subject.scalar_type(), ScalarType::Integer(_)))
                         }
+                    };
+                    if keep {
+                        equations.push(index);
                     }
                 }
-                _ => false,
-            })
-            .map(|(index, _)| index)
-            .collect();
-        // An application's equation is selected only after the value
-        // definitions are known, so it cannot close a cycle through them.
-        let application_equations: Vec<_> = facts
-            .iter()
-            .enumerate()
-            .filter(|(_, fact)| {
-                matches!(
-                    fact.proposition(),
-                    Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition)
-                        if subject != definition
-                )
-            })
-            .map(|(index, _)| index)
-            .collect();
+                Proposition::Equal(subject @ ScalarTerm::Application { .. }, definition)
+                    if subject != definition =>
+                {
+                    application_equations.push(index);
+                }
+                _ => {}
+            }
+        }
         let mut result = Self {
             #[cfg(test)]
             normalization_checks: 0,
