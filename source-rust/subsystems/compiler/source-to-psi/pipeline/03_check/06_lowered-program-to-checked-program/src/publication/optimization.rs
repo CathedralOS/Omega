@@ -650,10 +650,13 @@ fn block_index(id: BlockId) -> usize {
     usize::try_from(id.get() - 1).expect("checked block ordinal")
 }
 
-/// Folds conditionals with a constant condition or identical arms when the
-/// dropped edge has no proof check and its target stays reachable elsewhere.
+/// Simplifies conditionals with negated conditions (swapping arms), constant
+/// conditions, or identical arms when any dropped edge has no proof check and
+/// its target stays reachable elsewhere.
 fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
     let mut boolean_constants: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
+    let mut boolean_unwraps: IdTable<ValueId, Option<(ValueId, bool)>> =
+        tables.values.map(|_, _| None);
     let mut incoming_count = vec![0usize; machine.blocks.len()];
     if !machine.blocks.is_empty() {
         incoming_count[block_index(machine.entry)] += 1;
@@ -671,8 +674,55 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
             incoming_count[block_index(target)] += 1;
         }
     }
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            let Some(result) = operation.result.scalar() else {
+                continue;
+            };
+            let unwrap = match operation.kind {
+                OperationKind::BooleanNot { operand } => Some((operand, true)),
+                OperationKind::BooleanEqual { left, right } => {
+                    if let Some(Some(value)) = boolean_constants.get(right).copied() {
+                        Some((left, !value))
+                    } else if let Some(Some(value)) = boolean_constants.get(left).copied() {
+                        Some((right, !value))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let (Some(unwrap), Some(slot)) = (unwrap, boolean_unwraps.get_mut(result.id)) {
+                *slot = Some(unwrap);
+            }
+        }
+    }
     let owed_edges = obligation_edges(machine, tables);
     for block in &mut machine.blocks {
+        if let Terminator::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &mut block.terminator
+        {
+            let mut unwrapped = *condition;
+            let mut flipped = false;
+            let mut steps = 0usize;
+            while let Some(Some((inner, flips))) = boolean_unwraps.get(unwrapped).copied() {
+                if inner == unwrapped || steps >= 16 {
+                    break;
+                }
+                unwrapped = inner;
+                flipped ^= flips;
+                steps += 1;
+            }
+            if unwrapped != *condition {
+                *condition = unwrapped;
+                if flipped {
+                    std::mem::swap(when_true, when_false);
+                }
+            }
+        }
         let take_true = match &block.terminator {
             Terminator::Conditional {
                 condition,
@@ -805,6 +855,7 @@ fn propagate_copies(
         tables.values.map(|_, _| None);
     let mut involutions: IdTable<ValueId, Option<InvolutionDef>> = tables.values.map(|_, _| None);
     let mut int_consts: IdTable<ValueId, Option<IntegerValue>> = tables.values.map(|_, _| None);
+    let mut bool_consts: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
     let mut machine_parameters = IdSet::default();
     for parameter in &machine.parameters {
         machine_parameters.insert(parameter.id);
@@ -823,10 +874,18 @@ fn propagate_copies(
                 if let Some(slot) = value_types.get_mut(result.id) {
                     *slot = Some(result.value_type());
                 }
-                if let OperationKind::IntegerConstant { value } = operation.kind
-                    && let Some(slot) = int_consts.get_mut(result.id)
-                {
-                    *slot = Some(value);
+                match operation.kind {
+                    OperationKind::IntegerConstant { value } => {
+                        if let Some(slot) = int_consts.get_mut(result.id) {
+                            *slot = Some(value);
+                        }
+                    }
+                    OperationKind::BooleanConstant { value } => {
+                        if let Some(slot) = bool_consts.get_mut(result.id) {
+                            *slot = Some(value);
+                        }
+                    }
+                    _ => {}
                 }
                 let def = match operation.kind {
                     OperationKind::BooleanNot { operand } => {
@@ -863,6 +922,19 @@ fn propagate_copies(
                     operand,
                     landing_obligation: None,
                 } => Some(operand),
+                OperationKind::BooleanEqual { left, right }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(left, &aliases);
+                    let rhs = resolve_alias(right, &aliases);
+                    if bool_consts.get(rhs).copied().flatten() == Some(true) {
+                        Some(lhs)
+                    } else if bool_consts.get(lhs).copied().flatten() == Some(true) {
+                        Some(rhs)
+                    } else {
+                        None
+                    }
+                }
                 OperationKind::BooleanNot { operand }
                     if result.qualifications == ScalarQualificationSetId::ZERO =>
                 {
@@ -1339,6 +1411,7 @@ fn elide_proof_checks(
                     }
                 }
                 OperationKind::WrappingIntegerSubtract { left, right }
+                | OperationKind::SaturatingIntegerSubtract { left, right }
                 | OperationKind::IntegerBitwiseXor { left, right }
                     if left == right =>
                 {

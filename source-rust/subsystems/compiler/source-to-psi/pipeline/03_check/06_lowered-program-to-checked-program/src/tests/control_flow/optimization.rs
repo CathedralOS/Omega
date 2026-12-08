@@ -692,3 +692,97 @@ fn proof_check_elision_rewrites_negated_integer_ordering_and_preserves_equality(
     )));
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn control_flow_cleanup_swaps_negated_conditional_and_preserves_proofs() {
+    let source = "machine entry(a: u64, b: u64, flag: bool) -> u64 {
+        let not_eq: bool = !(a == b);
+        match not_eq {
+            true -> match !!flag {
+                true -> a +% 1u64,
+                _ -> b +% 2u64
+            },
+            // Proof obligation in the false arm: `a == b` implies `a - b` cannot underflow.
+            _ -> a - b
+        }
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::ControlFlowCleanup,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count_nots = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| matches!(operation.kind, OperationKind::BooleanNot { .. }))
+            .count()
+    };
+
+    // Original has 3 BooleanNot ops: `!(a == b)` and `!!flag`.
+    assert_eq!(count_nots(&original.artifact), 3);
+    // Swapping conditional arms removes all 3 BooleanNot ops while post-opt recheck proves `a - b`.
+    assert_eq!(count_nots(&selected.artifact), 0);
+
+    // Negative twin: when the negated boolean is also returned, BooleanNot stays alive.
+    let shared_source = "machine entry(a: u64, b: u64) -> bool {
+        let not_eq: bool = !(a == b);
+        match not_eq {
+            true -> not_eq,
+            _ -> false
+        }
+    }";
+    let shared_selected = publish(shared_source, selection.clone()).unwrap();
+    assert_eq!(count_nots(&shared_selected.artifact), 1);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
+
+#[test]
+fn copy_propagation_simplifies_boolean_true_equality_only() {
+    let source = "machine entry(a: bool, b: bool) -> bool {
+        let t: bool = true;
+        let x: bool = a == t;
+        let y: bool = true == b;
+        // Negative twin: `b == false` is negation, not identity, so it must not collapse to `b`.
+        let z: bool = b == false;
+        (x == y) == z
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count_bool_eq = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| matches!(operation.kind, OperationKind::BooleanEqual { .. }))
+            .count()
+    };
+
+    // Original has 5 BooleanEqual ops: `a == t`, `true == b`, `b == false`, `x == y`, `.. == z`.
+    assert_eq!(count_bool_eq(&original.artifact), 5);
+    // `a == t` and `true == b` both forward directly to `a` and `b`; `b == false`, `a == b`, and `.. == z` remain.
+    assert_eq!(count_bool_eq(&selected.artifact), 3);
+
+    let machine = &selected.artifact.view().module().machines[0];
+    let a = machine.parameters[0].id;
+    let b = machine.parameters[1].id;
+    assert!(machine.operations().any(|op| matches!(
+        op.kind,
+        OperationKind::BooleanEqual { left, right } if left == a && right == b
+    )));
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
