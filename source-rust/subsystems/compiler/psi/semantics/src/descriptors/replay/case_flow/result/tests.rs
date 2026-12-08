@@ -132,11 +132,12 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
     let graph = vec![body];
     let replay = Replay::with_slot_kind(&types, &graph, DescriptorSlotKind::References);
     assert!(validate_graph(&replay, &graph[0]).is_some());
+    let storage = Storage::new(&replay, &graph[0]);
     let mut state = State::default();
     let before = state.cases.clone();
     for truth in [false, true] {
         assert_eq!(
-            select(&replay, &graph[0], &mut state, &predicate, truth),
+            select(&replay, &graph[0], &mut state, &predicate, truth, &storage),
             Some(true)
         );
         assert!(
@@ -160,7 +161,10 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
     };
     *element = array;
     assert!(valid_subject(&replay, &graph[0], &forged).is_none());
-    assert_eq!(select(&replay, &graph[0], &mut state, &forged, true), None);
+    assert_eq!(
+        select(&replay, &graph[0], &mut state, &forged, true, &storage),
+        None
+    );
     let mut malformed = vec![machine(1, 1, &[vec![1], vec![]])];
     malformed[0].place_types.insert(place(1).root, array);
     malformed[0]

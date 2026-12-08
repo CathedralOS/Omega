@@ -260,6 +260,7 @@ impl<'a> Replay<'a> {
                         machine,
                         &mut after,
                         constructors,
+                        &case_storage,
                     )?;
                 }
                 if has_zeroed_case_roots
@@ -442,6 +443,7 @@ impl<'a> Replay<'a> {
                         &mut selected,
                         predicate,
                         *truth,
+                        &case_storage,
                     )?
                 {
                     if self.call_inputs.is_none() {
@@ -593,8 +595,15 @@ impl<'a> Replay<'a> {
                     .case_successors
                     .get(&position)
                     .and_then(|cases| cases.get(ordinal))
-                && super::super::case_flow::assume(self, machine, &mut selected, predicate, *truth)
-                    .is_none()
+                && super::super::case_flow::assume(
+                    self,
+                    machine,
+                    &mut selected,
+                    predicate,
+                    *truth,
+                    case_storage,
+                )
+                .is_none()
             {
                 continue;
             }
@@ -718,6 +727,7 @@ impl<'a> Replay<'a> {
                         machine,
                         &mut after,
                         constructors,
+                        case_storage,
                     )?;
                 }
                 if has_zeroed_case_roots
@@ -864,6 +874,7 @@ impl<'a> Replay<'a> {
                         &mut selected,
                         predicate,
                         *truth,
+                        case_storage,
                     ) {
                         Some(true) => {}
                         Some(false) => {
@@ -873,6 +884,7 @@ impl<'a> Replay<'a> {
                                 &mut selected,
                                 predicate,
                                 *truth,
+                                case_storage,
                             )
                             .is_none()
                             {

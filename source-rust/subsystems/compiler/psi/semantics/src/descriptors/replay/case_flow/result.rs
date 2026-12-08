@@ -164,6 +164,7 @@ impl ResultCases {
         machine: &DescriptorMachine,
         state: &mut State,
         result: &DescriptorLocation,
+        case_storage: &Storage,
     ) -> Option<()> {
         if self.facts.is_empty() && self.zeroed.is_empty() {
             return Some(());
@@ -224,7 +225,15 @@ impl ResultCases {
                 }
                 entries = deduped;
             }
-            Arc::make_mut(&mut state.cases).facts.extend_sorted(entries);
+            let cases = Arc::make_mut(&mut state.cases);
+            if !cases.may_have_unowned_facts
+                && entries
+                    .iter()
+                    .any(|(target, _)| !case_storage.owns_location(target))
+            {
+                cases.may_have_unowned_facts = true;
+            }
+            cases.facts.extend_sorted(entries);
         }
         Some(())
     }
