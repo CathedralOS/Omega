@@ -197,8 +197,8 @@ pub(crate) fn prepare(
                     .cleanup_actions
                     .clear();
             }
-            let mut snapshots = Vec::new();
-            let mut transfers = Vec::new();
+            let mut snapshots = Vec::with_capacity(active.len());
+            let mut transfers = Vec::with_capacity(active.len());
             let mut descriptors = Vec::new();
             let direct_descriptors = cleanup.is_empty()
                 && super::descriptors::sources_are_disjoint(
@@ -206,87 +206,96 @@ pub(crate) fn prepare(
                     &contracts.memory_accesses,
                     &successor.structural_bindings,
                 );
-            let mut scalar_references = Vec::new();
-            for phase in 0..2 {
-                if phase == 1 {
-                    let mut emission = Emission {
-                        function: function_index,
-                        registers: &mut contracts.virtual_registers,
-                        memory: &mut contracts.memory_accesses,
-                        instructions: &mut instructions,
-                        next_instruction: &mut next_instruction,
-                        edge: psi_edge,
-                        environment,
-                        constraints,
-                        catalog,
-                    };
-                    if !direct_descriptors {
-                        descriptors = super::descriptors::snapshot(
-                            &mut emission,
-                            &mut contracts.local_storage_slots,
-                            &successor.structural_bindings,
-                        )?;
+            let emit_scalar_copies =
+                |inputs: &[VirtualRegisterId],
+                 outputs: &mut Vec<VirtualRegisterId>,
+                 instructions: &mut Vec<selected_instructions::SelectedInstruction>,
+                 contracts: &mut selected_instructions::SelectedFunctionContracts,
+                 next_instruction: &mut usize|
+                 -> Result<(), SelectedInstructionError> {
+                    for (position, (semantic, argument, _)) in active.iter().enumerate() {
+                        let input = inputs[position];
+                        let source_register = contracts
+                            .virtual_registers
+                            .get(argument.0 as usize)
+                            .cloned()
+                            .ok_or_else(|| invalid(function_index))?;
+                        let output = VirtualRegisterId(
+                            u32::try_from(contracts.virtual_registers.len())
+                                .map_err(|_| invalid(function_index))?,
+                        );
+                        let instruction_id = SelectedInstructionId(
+                            u32::try_from(*next_instruction)
+                                .map_err(|_| invalid(function_index))?,
+                        );
+                        *next_instruction += 1;
+                        contracts.virtual_registers.push(VirtualRegister {
+                            id: output,
+                            scalar_type: source_register.scalar_type,
+                            class: source_register.class,
+                            origin: VirtualRegisterOrigin::InstructionResult {
+                                instruction: instruction_id,
+                                source_value: semantic.argument,
+                            },
+                            definition_site: source_register.definition_site,
+                            entry_fixed_view: None,
+                        });
+                        let (copy_kind, copy_key) = if let Some((key, float_class)) = copy_float64
+                            && source_register.class == float_class
+                        {
+                            (SelectedInstructionKind::CopyFloat64, key)
+                        } else {
+                            (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                        };
+                        instructions.push(
+                            crate::instruction_selection::selection::constraints::instruction(
+                                instruction_id,
+                                copy_kind,
+                                copy_key,
+                                &[input, output],
+                                value_provenance(semantic.argument),
+                                catalog,
+                            )?,
+                        );
+                        outputs.push(output);
                     }
-                    scalar_references = super::scalar_references::snapshot(
+                    Ok(())
+                };
+            let initial_inputs: Vec<VirtualRegisterId> =
+                active.iter().map(|(_, argument, _)| *argument).collect();
+            emit_scalar_copies(
+                &initial_inputs,
+                &mut snapshots,
+                &mut instructions,
+                contracts,
+                &mut next_instruction,
+            )?;
+            let scalar_references = {
+                let mut emission = Emission {
+                    function: function_index,
+                    registers: &mut contracts.virtual_registers,
+                    memory: &mut contracts.memory_accesses,
+                    instructions: &mut instructions,
+                    next_instruction: &mut next_instruction,
+                    edge: psi_edge,
+                    environment,
+                    constraints,
+                    catalog,
+                };
+                if !direct_descriptors {
+                    descriptors = super::descriptors::snapshot(
                         &mut emission,
+                        &mut contracts.local_storage_slots,
                         &successor.structural_bindings,
                     )?;
-                    instructions.append(&mut cleanup);
                 }
-                for (position, (semantic, argument, _)) in active.iter().enumerate() {
-                    let input = if phase == 0 {
-                        *argument
-                    } else {
-                        snapshots[position]
-                    };
-                    let source_register = contracts
-                        .virtual_registers
-                        .get(argument.0 as usize)
-                        .cloned()
-                        .ok_or_else(|| invalid(function_index))?;
-                    let output = VirtualRegisterId(
-                        u32::try_from(contracts.virtual_registers.len())
-                            .map_err(|_| invalid(function_index))?,
-                    );
-                    let instruction_id = SelectedInstructionId(
-                        u32::try_from(next_instruction).map_err(|_| invalid(function_index))?,
-                    );
-                    next_instruction += 1;
-                    contracts.virtual_registers.push(VirtualRegister {
-                        id: output,
-                        scalar_type: source_register.scalar_type,
-                        class: source_register.class,
-                        origin: VirtualRegisterOrigin::InstructionResult {
-                            instruction: instruction_id,
-                            source_value: semantic.argument,
-                        },
-                        definition_site: source_register.definition_site,
-                        entry_fixed_view: None,
-                    });
-                    let (copy_kind, copy_key) = if let Some((key, float_class)) = copy_float64
-                        && source_register.class == float_class
-                    {
-                        (SelectedInstructionKind::CopyFloat64, key)
-                    } else {
-                        (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
-                    };
-                    instructions.push(
-                        crate::instruction_selection::selection::constraints::instruction(
-                            instruction_id,
-                            copy_kind,
-                            copy_key,
-                            &[input, output],
-                            value_provenance(semantic.argument),
-                            catalog,
-                        )?,
-                    );
-                    if phase == 0 {
-                        snapshots.push(output);
-                    } else {
-                        transfers.push(output);
-                    }
-                }
-            }
+                let scalar_references = super::scalar_references::snapshot(
+                    &mut emission,
+                    &successor.structural_bindings,
+                )?;
+                instructions.append(&mut cleanup);
+                scalar_references
+            };
             {
                 let mut emission = Emission {
                     function: function_index,
@@ -314,6 +323,17 @@ pub(crate) fn prepare(
                 super::scalar_references::store(&mut emission, &scalar_references)?;
                 super::addresses::store(&mut emission, &successor.structural_bindings)?;
             }
+            // Emit the final edge-transfer register definitions after all
+            // descriptor, scalar-reference, and address stores so no store
+            // instruction can read a target block parameter while its
+            // incoming edge-transfer argument is already live.
+            emit_scalar_copies(
+                &snapshots,
+                &mut transfers,
+                &mut instructions,
+                contracts,
+                &mut next_instruction,
+            )?;
             let mut position = 0;
             for binding in &mut continuation.bindings {
                 if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport {
@@ -1180,5 +1200,220 @@ mod tests {
                 ..
             } if when_less.block == SelectedBlockId(1) && when_not_less.block == SelectedBlockId(3)
         ));
+    }
+
+    #[test]
+    fn scalar_edge_transfers_follow_structural_stores_without_parameter_overlap() {
+        use operation_operands::values::{AbstractStructuralBinding, ValueBinding};
+        use selected_instructions::{
+            LocalStorageSlotId, SelectedAddressBase, SelectedFunction, SelectedFunctionContracts,
+            SelectedLocalStorageSlot, SelectedSelectionConstraints, SelectedStructuralBinding,
+            SelectedStructuralTransport, SelectedValueBinding, SelectedValueTransport,
+            VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, ValueId,
+        };
+        use target::NativeTarget;
+        use target_operations::TerminalPsiProvenance;
+        use terminal_psi::{StructuralAccess, StructuralArgument};
+
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let environment =
+                register_environment::baseline_target_register_environment(target).unwrap();
+            let constraints = SelectedSelectionConstraints {
+                keys: environment.selected_keys(),
+                fixed_inputs: Vec::new(),
+            };
+            let catalog = environment.constraints();
+            let gpr = crate::instruction_selection::selection::constraints::row(
+                catalog,
+                constraints.keys.copy_i64,
+            )
+            .unwrap()
+            .operands[0]
+                .class;
+
+            let param_reg = VirtualRegisterId(0);
+            let arg_reg = VirtualRegisterId(1);
+            let target_block = BlockId::new(2).unwrap();
+            let edge_id = EdgeId::new(1).unwrap();
+            let addr_param_place = PlaceId::new(10).unwrap();
+            let addr_arg_place = PlaceId::new(11).unwrap();
+            let dest_slot = LocalStorageSlotId::StructuralBlockParameter {
+                block: target_block,
+                place: addr_param_place,
+            };
+
+            let jump_inst = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(0),
+                SelectedInstructionKind::Jump,
+                constraints.keys.jump,
+                &[],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .unwrap();
+            let ret_inst = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(1),
+                SelectedInstructionKind::ReturnUnit,
+                constraints.keys.return_unit,
+                &[],
+                SelectedInstructionProvenance::default(),
+                catalog,
+            )
+            .unwrap();
+
+            let mut function = SelectedFunction {
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Jump {
+                            instruction: jump_inst,
+                            successor: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(edge_id),
+                                block: SelectedBlockId(1),
+                                source_target: target_block,
+                                bindings: vec![SelectedValueBinding {
+                                    semantic: ValueBinding {
+                                        parameter: ValueId::new(1).unwrap(),
+                                        argument: ValueId::new(2).unwrap(),
+                                        scalar_type: u64_ty,
+                                    },
+                                    transport: SelectedValueTransport::Registers {
+                                        argument: arg_reg,
+                                        parameter: param_reg,
+                                    },
+                                }],
+                                structural_bindings: vec![SelectedStructuralBinding {
+                                    semantic: AbstractStructuralBinding {
+                                        parameter: addr_param_place,
+                                        argument: StructuralArgument::whole(
+                                            addr_arg_place,
+                                            StructuralAccess::Owned,
+                                        ),
+                                    },
+                                    transport: SelectedStructuralTransport::Address {
+                                        base: SelectedAddressBase::Register(param_reg),
+                                        byte_offset: 0,
+                                        byte_count: 8,
+                                        destination: dest_slot,
+                                    },
+                                    source_indices: Vec::new(),
+                                }],
+                                structural_case: None,
+                                work: Vec::new(),
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(target_block),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: ret_inst,
+                            psi_return_edge: EdgeId::new(2).unwrap(),
+                        },
+                    },
+                ]),
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance::default(),
+                    structural: None,
+                    structural_block_parameters: Vec::new(),
+                    local_storage_slots: vec![SelectedLocalStorageSlot {
+                        id: dest_slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    }],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: param_reg,
+                            scalar_type: u64_ty,
+                            class: gpr,
+                            origin: VirtualRegisterOrigin::BlockParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                block: SelectedBlockId(1),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: arg_reg,
+                            scalar_type: u64_ty,
+                            class: gpr,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+            };
+
+            super::prepare(
+                0,
+                &mut function,
+                &constraints,
+                catalog,
+                &environment,
+                Vec::new(),
+            )
+            .expect("edge transfer preparation succeeds");
+
+            let bridge = function
+                .blocks
+                .iter()
+                .find(|block| matches!(block.origin, SelectedBlockOrigin::EdgeTransfer { .. }))
+                .expect("bridge block created");
+            let SelectedTerminator::Jump { successor, .. } = &bridge.terminator else {
+                panic!("bridge block ends with Jump");
+            };
+            let SelectedValueTransport::Registers {
+                argument: transfer_reg,
+                parameter,
+            } = successor.bindings[0].transport
+            else {
+                panic!("scalar binding retains register transport");
+            };
+            assert_eq!(parameter, param_reg);
+
+            let last_param_use = bridge
+                .instructions
+                .iter()
+                .rposition(|inst| {
+                    inst.operands
+                        .iter()
+                        .any(|op| op.virtual_register == param_reg)
+                })
+                .expect("structural address store reads target parameter");
+            let transfer_def = bridge
+                .instructions
+                .iter()
+                .position(|inst| {
+                    inst.operands
+                        .iter()
+                        .any(|op| op.virtual_register == transfer_reg)
+                })
+                .expect("bridge defines transfer register");
+            assert!(
+                transfer_def > last_param_use,
+                "target {target:?}: transfer_reg def at {transfer_def} must follow last param_reg use at {last_param_use} so they do not interfere"
+            );
+        }
     }
 }
