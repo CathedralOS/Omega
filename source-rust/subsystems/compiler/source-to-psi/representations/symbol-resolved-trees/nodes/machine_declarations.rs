@@ -4,13 +4,14 @@ use crate::source_resolved::machine::Machine;
 use arena::{Handle, HandleKeyMap, OrderedRootArena};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use std::ops::Deref;
+use std::sync::Arc;
 use symbols::SymbolHandle;
 
 #[derive(Clone, Default)]
 pub struct MachineDeclarations {
     arena: OrderedRootArena<Machine>,
     // Maps each valid machine symbol to `(first_position, has_duplicate)`.
-    positions: HandleKeyMap<SymbolHandle, (usize, bool)>,
+    positions: Arc<HandleKeyMap<SymbolHandle, (usize, bool)>>,
 }
 
 impl PartialEq for MachineDeclarations {
@@ -35,7 +36,7 @@ impl From<OrderedRootArena<Machine>> for MachineDeclarations {
     fn from(arena: OrderedRootArena<Machine>) -> Self {
         let mut declarations = Self {
             arena,
-            positions: HandleKeyMap::default(),
+            positions: Arc::default(),
         };
         declarations.rebuild_positions();
         declarations
@@ -70,7 +71,9 @@ impl MachineDeclarations {
         let position = self.arena.len();
         let symbol = machine.symbol;
         let handle = self.arena.push(machine);
-        Self::record_position(&mut self.positions, symbol, position);
+        if symbol.is_valid() {
+            Self::record_position(Arc::make_mut(&mut self.positions), symbol, position);
+        }
         handle
     }
 
@@ -158,9 +161,17 @@ impl MachineDeclarations {
     }
 
     fn rebuild_positions(&mut self) {
-        self.positions.clear();
-        for (position, machine) in self.arena.iter().enumerate() {
-            Self::record_position(&mut self.positions, machine.symbol, position);
+        if let Some(positions) = Arc::get_mut(&mut self.positions) {
+            positions.clear();
+            for (position, machine) in self.arena.iter().enumerate() {
+                Self::record_position(positions, machine.symbol, position);
+            }
+        } else {
+            let mut positions = HandleKeyMap::default();
+            for (position, machine) in self.arena.iter().enumerate() {
+                Self::record_position(&mut positions, machine.symbol, position);
+            }
+            self.positions = Arc::new(positions);
         }
     }
 
@@ -171,7 +182,7 @@ impl MachineDeclarations {
         if before.is_valid() {
             let needs_rebuild = match self.positions.get(&before).copied() {
                 Some((recorded, false)) if recorded == position => {
-                    self.positions.remove(&before);
+                    Arc::make_mut(&mut self.positions).remove(&before);
                     false
                 }
                 Some(_) => true,
@@ -182,7 +193,9 @@ impl MachineDeclarations {
                 return;
             }
         }
-        Self::record_position(&mut self.positions, after, position);
+        if after.is_valid() {
+            Self::record_position(Arc::make_mut(&mut self.positions), after, position);
+        }
     }
 }
 
