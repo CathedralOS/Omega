@@ -684,7 +684,8 @@ pub(crate) fn encode_unchecked(
         Kind::ExactAddI64Immediate { immediate, .. } => {
             append_lea_imm(&mut bytes, regs[0], regs[1], u12(immediate)? as i32);
         }
-        Kind::ExactSubtractI64Immediate { immediate, .. } => {
+        Kind::ExactSubtractI64Immediate { immediate, .. }
+        | Kind::WrappingSubtractI64Immediate { immediate } => {
             append_lea_imm(&mut bytes, regs[0], regs[1], -(u12(immediate)? as i32));
         }
         Kind::ShiftLeftI64Immediate { shift }
@@ -865,6 +866,7 @@ pub(crate) fn footprint(
         | Kind::SwapBytesU64
         | Kind::SwapBytesU32
         | exact_add_or_sub_pair_pattern!(..)
+        | Kind::WrappingSubtractI64Immediate { .. }
         | Kind::ShiftLeftI64Immediate { .. }
         | Kind::ShiftRightU64Immediate { .. }
         | Kind::ShiftRightI64Immediate { .. }

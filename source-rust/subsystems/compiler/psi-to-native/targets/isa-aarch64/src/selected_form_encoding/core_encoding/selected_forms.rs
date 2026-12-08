@@ -246,6 +246,7 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::CompareI64 => (Fam::CompareI64, S::CmpReg),
         Kind::ExactAddI64Immediate { immediate, .. } => (Fam::ExactAddI64Immediate, S::Rri12(0x9100_0000, immediate)),
         Kind::ExactSubtractI64Immediate { immediate, .. } => (Fam::ExactSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
+        Kind::WrappingSubtractI64Immediate { immediate } => (Fam::WrappingSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
         Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
             let immr = u32::from(64 - shift);
             let imms = u32::from(63 - shift);

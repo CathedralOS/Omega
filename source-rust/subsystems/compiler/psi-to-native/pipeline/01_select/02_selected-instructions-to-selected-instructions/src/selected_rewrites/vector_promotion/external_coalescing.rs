@@ -758,6 +758,7 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ExactAddI64Immediate { .. }
         | SelectedInstructionKind::ExactSubtractI64 { .. }
         | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+        | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
         | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
         | SelectedInstructionKind::ShiftRightU64Immediate { .. }
         | SelectedInstructionKind::ShiftRightI64Immediate { .. }

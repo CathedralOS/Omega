@@ -558,7 +558,10 @@ impl SelectedInstructionPairRule {
     ) -> Option<RegisterConstraintKey> {
         match self.rewritten {
             MachineSemanticKind::ExactAddI64Immediate => Some(keys.add_i64_immediate),
-            MachineSemanticKind::ExactSubtractI64Immediate => Some(keys.subtract_i64_immediate),
+            MachineSemanticKind::ExactSubtractI64Immediate
+            | MachineSemanticKind::WrappingSubtractI64Immediate => {
+                Some(keys.subtract_i64_immediate)
+            }
             MachineSemanticKind::CompareI64Immediate => Some(keys.compare_i64_immediate),
             MachineSemanticKind::CompareI64Zero => Some(keys.compare_i64_zero),
             MachineSemanticKind::MaterializeI64 => Some(keys.materialize_i64),
@@ -599,6 +602,10 @@ impl SelectedInstructionPairRule {
                 obligation,
                 accepted_fact,
             }),
+            (
+                MachineSemanticKind::WrappingSubtractI64Immediate,
+                SelectedInstructionKind::WrappingSubtractI64,
+            ) => Some(SelectedInstructionKind::WrappingSubtractI64Immediate { immediate: literal }),
             (MachineSemanticKind::CompareI64Immediate, SelectedInstructionKind::CompareI64) => {
                 Some(SelectedInstructionKind::CompareI64Immediate { immediate: literal })
             }

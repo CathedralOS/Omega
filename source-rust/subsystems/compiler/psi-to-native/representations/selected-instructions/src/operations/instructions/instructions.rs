@@ -922,6 +922,9 @@ pub enum SelectedInstructionKind {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
+    WrappingSubtractI64Immediate {
+        immediate: IntegerValue,
+    },
     ShiftLeftI64Immediate {
         shift: u8,
     },

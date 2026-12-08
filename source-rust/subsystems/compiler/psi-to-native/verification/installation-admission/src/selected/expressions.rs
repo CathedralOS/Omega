@@ -398,6 +398,17 @@ impl<'a> Expressions<'a> {
                 ),
             ),
             Kind::WrappingSubtractI64 => self.binary(row, Binary::Subtract)?,
+            Kind::WrappingSubtractI64Immediate { immediate } => {
+                let imm = match immediate {
+                    IntegerValue::Unsigned(value) => u64::try_from(*value).map_err(|_| {
+                        Error::Mismatch("installation immediate exceeds machine word")
+                    })?,
+                    IntegerValue::Signed(value) => i64::try_from(*value).map_err(|_| {
+                        Error::Mismatch("installation signed immediate exceeds machine word")
+                    })? as u64,
+                };
+                Expr::binary(Binary::Subtract, self.input(row, 0)?, Expr::constant(imm))
+            }
             Kind::WrappingMultiplyI64 => self.binary(row, Binary::Multiply)?,
             Kind::MultiplyAddI64 => Expr::binary(
                 Binary::Add,

@@ -966,7 +966,8 @@ impl SelectedConstraintKeys {
                 | TrappingOperation::Subtract
                 | TrappingOperation::Multiply => self.rows.trapping_binary,
             },
-            MachineSemanticKind::ExactSubtractI64Immediate => self.rows.subtract_i64_immediate,
+            MachineSemanticKind::ExactSubtractI64Immediate
+            | MachineSemanticKind::WrappingSubtractI64Immediate => self.rows.subtract_i64_immediate,
             MachineSemanticKind::ConditionalBranchNonZero
             | MachineSemanticKind::ConditionalBranchZero => self.rows.conditional_branch,
             MachineSemanticKind::ReturnScalar => self.rows.return_i64,

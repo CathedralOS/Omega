@@ -48,6 +48,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | ExactMultiplyI64 { .. }
         | ExactAddI64Immediate { .. }
         | ExactSubtractI64Immediate { .. }
+        | WrappingSubtractI64Immediate { .. }
         | ShiftLeftI64Immediate { .. }
         | ShiftRightU64Immediate { .. }
         | ShiftRightI64Immediate { .. }

@@ -1077,7 +1077,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 478] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 479] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1538,6 +1538,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 478] = [
     (MachineAlternativeFamily::ExactSubtractI64, 5),
     (MachineAlternativeFamily::ExactDivideU64, 56),
     (MachineAlternativeFamily::ExactSubtractI64Immediate, 8),
+    (MachineAlternativeFamily::WrappingSubtractI64Immediate, 607),
     (MachineAlternativeFamily::ConditionalBranchNonZero, 6),
     (MachineAlternativeFamily::ConditionalBranchZero, 429),
     (MachineAlternativeFamily::BranchIfNonZeroI64, 566),
