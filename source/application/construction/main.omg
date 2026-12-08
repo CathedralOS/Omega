@@ -63,6 +63,40 @@ terminates?
     }
 }
 
+machine collect_authored_units(
+    packet: @|input_packet|::ConstructionInput,
+    st: @mutable |alpha|::CompilerState,
+    unit: u32
+)
+reaches |process_exit|::ProcessExit
+terminates?
+{
+    transition unit < packet.unit_count {
+        true -> collect_one(packet, st, unit),
+        _ -> {}
+    }
+
+    machine collect_one(
+        packet: @|input_packet|::ConstructionInput,
+        st: @mutable |alpha|::CompilerState,
+        unit: u32
+    )
+    requires unit < packet.unit_count
+    terminates?
+    {
+        let role: u32 = |build_sources|::unit_owner_role(packet, unit);
+        match role == 0 {
+            true -> {
+                let us: u64 = |build_sources|::unit_source_start(packet, unit);
+                let ue: u64 = |build_sources|::unit_source_end(packet, unit);
+                |alpha|::add_src_unit(st, us, ue);
+            },
+            _ -> {}
+        };
+        transition { _ -> collect_authored_units(packet, st, unit + 1) }
+    }
+}
+
 machine entry_start()
 reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
 blocks?
@@ -77,6 +111,7 @@ terminates?
     st.pkt_len = packet.buffer_length as u64;
     st.src_start = |build_sources|::entry_source_start(@packet);
     st.src_end = |build_sources|::entry_source_end(@packet);
+    collect_authored_units(@packet, @mutable st, 0);
     st.entry_start = packet.entry_name_start as u64;
     st.entry_end = packet.entry_name_end as u64;
     match packet.has_build_sources {

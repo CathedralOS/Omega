@@ -343,6 +343,65 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
         trail_res = subprocess.run([str(gen2_exe)], input=trailing_pkt, capture_output=True)
         assert trail_res.returncode == 253 and trail_res.stdout == b""
 
+        # Exercise multi-unit, multi-package, multi-record compilation with
+        # colliding field names at distinct offsets and qualified |alias|:: paths
+        # (entry unit 0 references types/consts/machines declared in unit 1).
+        multi_main = b"""
+use {lib}/types.omg as lib;
+public machine main() -> u8 {
+    mutable a: |lib|::First;
+    mutable b: |lib|::Second;
+    a.pad = 99;
+    a.val = 20;
+    b.val = 7;
+    b.extra = 5;
+    let total: u64 = |lib|::combine(@a, @mutable b) + |lib|::BIAS;
+    total as u8
+}
+"""
+        multi_lib = b"""
+public const BIAS: u64 = 10;
+public data First [copy] {
+    pad: u64;
+    val: u64;
+}
+public data Second {
+    val: u64;
+    extra: u64;
+}
+public machine combine(a: @First, b: @mutable Second) -> u64 {
+    b.val = b.val + b.extra;
+    a.val + b.val
+}
+"""
+        multi_pkt = encode_packet(
+            packages=[("app", 0), ("lib", 0)],
+            edges=[(0, 1, "lib")],
+            units=[(0, "main.omg", multi_main), (1, "types.omg", multi_lib)],
+            entry_unit=0,
+            entry_name="main",
+        )
+        m_nat = subprocess.run([str(binary)], input=multi_pkt, capture_output=True)
+        m_gen2 = subprocess.run([str(gen2_exe)], input=multi_pkt, capture_output=True)
+        assert m_nat.returncode == 0 and m_gen2.returncode == 0 and m_nat.stdout == m_gen2.stdout
+        ref_code, ref_out = alpha_observe(m_gen2.stdout, b"")
+        assert (ref_code & 0xFF) == 42 and ref_out == b""
+        nat_code, nat_out = run_alpha_native(m_gen2.stdout, b"")
+        assert nat_code == 42 and nat_out == b""
+
+        # Negative twin: accessing a field owned by Second on a First variable
+        # must fail resolution (exit 248) with zero stdout bytes.
+        bad_field_pkt = encode_packet(
+            packages=[("app", 0), ("lib", 0)],
+            edges=[(0, 1, "lib")],
+            units=[(0, "main.omg", multi_main.replace(b"a.val = 20;", b"a.extra = 20;")),
+                   (1, "types.omg", multi_lib)],
+            entry_unit=0,
+            entry_name="main",
+        )
+        bf_res = subprocess.run([str(gen2_exe)], input=bad_field_pkt, capture_output=True)
+        assert bf_res.returncode == 248 and bf_res.stdout == b""
+
     print(
         f"PASS: Gen1 == Gen2 == Gen3 self-rebuild fixed point verified "
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)}) with bit-for-bit repeat identity"
