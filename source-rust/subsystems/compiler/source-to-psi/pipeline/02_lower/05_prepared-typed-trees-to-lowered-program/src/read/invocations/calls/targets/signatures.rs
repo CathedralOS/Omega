@@ -599,12 +599,15 @@ impl<'t> Program<'t> {
                 names
                     .callee_requires
                     .extend(requires.map(|(formals, requires)| (span, formals, requires)));
-                let shown = arguments
-                    .iter()
-                    .map(|argument| typed.expression_table.display_name(*argument))
-                    .collect();
-                names.calls.push((span, shown));
-                names.callees.extend(callee.map(|name| (span, name)));
+                names.push_call(
+                    span,
+                    arguments
+                        .iter()
+                        .map(|argument| typed.expression_table.display_name(*argument)),
+                );
+                if let Some(name) = callee {
+                    names.push_callee(span, &name);
+                }
             }
         }
         let mut read = Vec::with_capacity(arguments.len());
@@ -717,7 +720,7 @@ impl<'t> Program<'t> {
             && let Some(names) = self.machine_names_mut(id)
         {
             for (position, lender) in lenders {
-                names.loans.push((span, position, lender));
+                names.push_loan(span, position, &lender);
             }
         }
         if formals.len() != read.len() {

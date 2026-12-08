@@ -79,10 +79,10 @@ impl Program<'_> {
             _ => None,
         };
         if let (Some(label), Some(names)) = (label, self.machine_names_mut(id)) {
-            names.arms.push((
+            names.push_arm(
                 transition.source_span,
-                format!("the `{label}` arm of a transition"),
-            ));
+                &format!("the `{label}` arm of a transition"),
+            );
         }
         Ok((guard, target))
     }

@@ -489,7 +489,7 @@ impl<'t> Program<'t> {
         }
         if let Some(names) = self.machine_names_mut(id) {
             for statement in &body {
-                bindings(statement, &slot_names, &mut names.bindings);
+                bindings(statement, &slot_names, names);
                 value_exits(statement, &mut names.exits);
             }
         }
@@ -630,20 +630,21 @@ fn branch_on_conjunction_subjects(body: &mut Vec<Statement>, slot_names: &[Strin
 /// its expression into the slot's name, and an arm's value is the return
 /// value. A guard, a store and an expression evaluated for effect have no
 /// binder.
-fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceSpan, Binder)>) {
+fn bindings(statement: &Statement, slot_names: &[String], names: &mut crate::MachineNames) {
     match statement {
         Statement::Observe { slot, value, .. } | Statement::Bind { slot, value } => {
             if let Some(name) = slot_names.get(*slot) {
-                spans(value, &Binder::Local(name.clone()), out);
+                let binder = names.intern_local_binder(name);
+                spans(value, binder, names);
             }
         }
-        Statement::Arm { target, .. } => target_spans(target, out),
+        Statement::Arm { target, .. } => target_spans(target, names),
         Statement::Dispatch { arms, default, .. } => {
             for (_, target, _) in arms {
-                target_spans(target, out);
+                target_spans(target, names);
             }
             if let Some((target, _)) = default {
-                target_spans(target, out);
+                target_spans(target, names);
             }
         }
         Statement::AssemblyRegister { .. }
@@ -710,15 +711,23 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
     }
 }
 
-fn target_spans(target: &Target, out: &mut Vec<(SourceSpan, Binder)>) {
+fn target_spans(target: &Target, names: &mut crate::MachineNames) {
     if let Target::Value(value) | Target::AssemblyReturn(_, value) = target {
-        spans(value, &Binder::ReturnValue, out);
+        spans(
+            value,
+            terminal_check_tables::names::BinderRef::ReturnValue,
+            names,
+        );
     }
 }
 
-fn spans(expression: &Expression, binder: &Binder, out: &mut Vec<(SourceSpan, Binder)>) {
+fn spans(
+    expression: &Expression,
+    binder: terminal_check_tables::names::BinderRef,
+    out: &mut crate::MachineNames,
+) {
     if let Some(span) = expression.source.span() {
-        out.push((span, binder.clone()));
+        out.push_binding(span, binder);
     }
     match &expression.kind {
         ExpressionKind::TheoremApplication { arguments, .. }

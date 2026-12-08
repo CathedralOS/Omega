@@ -22,6 +22,35 @@ impl<Id, T> Default for CheckingRows<Id, T> {
     }
 }
 
+impl<Id, T> From<IdTable<Id, T>> for CheckingRows<Id, T> {
+    fn from(table: IdTable<Id, T>) -> Self {
+        Self(Arc::new(table))
+    }
+}
+
+impl<Id, T> CheckingRows<Id, T> {
+    /// Returns mutable access only when this table is not shared with another
+    /// machine, allowing in-place compaction without triggering copy-on-write.
+    pub fn get_mut_if_unique(&mut self) -> Option<&mut IdTable<Id, T>> {
+        Arc::get_mut(&mut self.0)
+    }
+
+    /// Reclaims excess backing-vector capacity when this table is uniquely
+    /// owned and carries at least 12.5% spare capacity.
+    pub fn compact(&mut self)
+    where
+        Id: arena::NumericId,
+    {
+        if let Some(table) = Arc::get_mut(&mut self.0) {
+            let len = table.len();
+            let cap = table.capacity();
+            if cap >= 16 && cap > len + len / 8 {
+                table.shrink_to_fit();
+            }
+        }
+    }
+}
+
 impl<Id, T> Deref for CheckingRows<Id, T> {
     type Target = IdTable<Id, T>;
 
@@ -75,7 +104,7 @@ mod tests {
         });
         tables.places.push(PlaceRow {
             origin: PlaceOrigin::Root(PlaceId::new(1).unwrap()),
-            children: Vec::new(),
+            children: crate::bindings::Children::Empty,
         });
         tables
     }

@@ -85,6 +85,18 @@ impl MachineValues {
             .expect("issued value IDs are dense")
     }
 
+    pub fn compact(&mut self) {
+        for section in [&mut self.produced, &mut self.observation_tail] {
+            if let Some(rows) = Arc::get_mut(section) {
+                let len = rows.len();
+                let cap = rows.capacity();
+                if cap >= 16 && cap > len + len / 8 {
+                    rows.shrink_to_fit();
+                }
+            }
+        }
+    }
+
     pub(super) fn share(
         &mut self,
         sections: &mut HashSet<Arc<Vec<ValueRow>>, arena::BuildIndexHasher>,

@@ -159,17 +159,24 @@ fn with_content(source: &str) -> crate::source_state::TypedTrees {
         include_str!("../../../../../../../../../../source/library/core/memory/access.omg");
     const CONTENT: &str =
         include_str!("../../../../../../../../../../source/library/core/memory/content.omg");
-    const DEVICE: &str = include_str!("../../../../../../../../../../source/library/core/hardware/device.omg");
-    const DROP: &str = include_str!("../../../../../../../../../../source/library/core/types/drop.omg");
-    const EXTENT: &str = include_str!("../../../../../../../../../../source/library/core/memory/extent.omg");
+    const DEVICE: &str =
+        include_str!("../../../../../../../../../../source/library/core/hardware/device.omg");
+    const DROP: &str =
+        include_str!("../../../../../../../../../../source/library/core/types/drop.omg");
+    const EXTENT: &str =
+        include_str!("../../../../../../../../../../source/library/core/memory/extent.omg");
     const FOUNDATION: &str =
         include_str!("../../../../../../../../../../source/library/core/proof/foundation.omg");
-    const LAYOUT: &str = include_str!("../../../../../../../../../../source/library/core/memory/layout.omg");
-    const NAT: &str = include_str!("../../../../../../../../../../source/library/core/math/nat.omg");
-    const OPTION: &str = include_str!("../../../../../../../../../../source/library/core/types/option.omg");
+    const LAYOUT: &str =
+        include_str!("../../../../../../../../../../source/library/core/memory/layout.omg");
+    const NAT: &str =
+        include_str!("../../../../../../../../../../source/library/core/math/nat.omg");
+    const OPTION: &str =
+        include_str!("../../../../../../../../../../source/library/core/types/option.omg");
     const REFLECT: &str =
         include_str!("../../../../../../../../../../source/library/core/types/reflect.omg");
-    const RUN: &str = include_str!("../../../../../../../../../../source/library/core/memory/run.omg");
+    const RUN: &str =
+        include_str!("../../../../../../../../../../source/library/core/memory/run.omg");
     const ALGEBRA: &str =
         include_str!("../../../../../../../../../../source/library/core/proof/algebra.omg");
     let mut typed = frontier_with_core(

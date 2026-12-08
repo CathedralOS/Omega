@@ -721,7 +721,7 @@ fn expand_displaced_stores(
                     });
                     let exact = machine_tables.places.push(PlaceRow {
                         origin: PlaceOrigin::Root(next_place),
-                        children: Vec::new(),
+                        children: terminal_check_tables::bindings::Children::Empty,
                     });
                     let pushed_root = machine_tables.roots.push(exact);
                     debug_assert_eq!(pushed_root, next_place);

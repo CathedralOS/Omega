@@ -25,6 +25,98 @@ use semantic_vocabulary::{MachineId, PlaceId, ValueId};
 
 use crate::ExactPlaceId;
 
+/// Compact child list for one projected place: zero heap allocations for leaf
+/// places (0 children) and single-field places (1 child), falling back to a
+/// boxed sorted `Vec` only when a place has 2+ projected children.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub enum Children {
+    #[default]
+    Empty,
+    One(ExactPlaceId),
+    Many(Box<Vec<ExactPlaceId>>),
+}
+
+impl Children {
+    pub const fn new() -> Self {
+        Self::Empty
+    }
+
+    pub fn as_slice(&self) -> &[ExactPlaceId] {
+        match self {
+            Self::Empty => &[],
+            Self::One(child) => std::slice::from_ref(child),
+            Self::Many(children) => children.as_slice(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    pub fn insert(&mut self, index: usize, child: ExactPlaceId) {
+        match self {
+            Self::Empty => {
+                assert_eq!(index, 0, "insert index out of bounds for empty Children");
+                *self = Self::One(child);
+            }
+            Self::One(existing) => {
+                let existing = *existing;
+                let mut vec = Vec::with_capacity(2);
+                if index == 0 {
+                    vec.push(child);
+                    vec.push(existing);
+                } else {
+                    assert_eq!(
+                        index, 1,
+                        "insert index out of bounds for single-child Children"
+                    );
+                    vec.push(existing);
+                    vec.push(child);
+                }
+                *self = Self::Many(Box::new(vec));
+            }
+            Self::Many(children) => children.insert(index, child),
+        }
+    }
+
+    pub fn compact(&mut self) {
+        if let Self::Many(children) = self {
+            let len = children.len();
+            let cap = children.capacity();
+            if cap >= 8 && cap > len + len / 8 {
+                children.shrink_to_fit();
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Children {
+    type Target = [ExactPlaceId];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl<'a> IntoIterator for &'a Children {
+    type Item = &'a ExactPlaceId;
+    type IntoIter = std::slice::Iter<'a, ExactPlaceId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl<const N: usize> PartialEq<[ExactPlaceId; N]> for Children {
+    fn eq(&self, other: &[ExactPlaceId; N]) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
 /// One exact place. `AGENTS.md` framing rule 3: "Track facts, loans, and
 /// restoration obligations at the exact projected place (`root.field` or case
 /// variant payload)".
@@ -32,7 +124,7 @@ use crate::ExactPlaceId;
 pub struct PlaceRow {
     pub origin: PlaceOrigin,
     /// Child identities, ordered by the segment in each child's origin.
-    pub children: Vec<ExactPlaceId>,
+    pub children: Children,
 }
 
 impl PlaceRow {
@@ -157,14 +249,9 @@ pub fn intern_projection(
         Err(position) => {
             let child = places.push(PlaceRow {
                 origin: PlaceOrigin::Projection { parent, segment },
-                children: Vec::new(),
+                children: Children::Empty,
             });
             let children = &mut places.get_mut(parent).ok_or_else(missing)?.children;
-            // A projected array element often has a single observed field.
-            // Allocate one ID on first insertion and grow branching parents normally.
-            if children.is_empty() {
-                children.reserve_exact(1);
-            }
             children.insert(position, child);
             Ok(child)
         }
@@ -172,24 +259,13 @@ pub fn intern_projection(
 }
 
 /// Release the spare capacity of a freshly grown table before the checker retains it.
-/// Move the child lists in identity order so their buffers and all parent links survive.
 pub fn compact_projection_storage(places: &mut super::CheckingRows<ExactPlaceId, PlaceRow>) {
-    // A full array plus its root can just cross a doubling of the dense table.
-    // Avoid copying small tables or those with less than one eighth to recover.
-    let count = places.len();
-    if count < 4096 || count.next_power_of_two() - count < count / 8 {
-        return;
+    places.compact();
+    if let Some(table) = places.get_mut_if_unique() {
+        for (_, row) in table.iter_mut() {
+            row.children.compact();
+        }
     }
-    let rows = places.iter_mut().map(|(id, row)| {
-        (
-            id,
-            PlaceRow {
-                origin: row.origin,
-                children: std::mem::take(&mut row.children),
-            },
-        )
-    });
-    **places = IdTable::from_rows(rows).expect("existing place identities are dense");
 }
 
 #[cfg(test)]
@@ -204,7 +280,7 @@ mod tests {
         let mut places = crate::CheckingRows::default();
         let root = places.push(PlaceRow {
             origin: PlaceOrigin::Root(PlaceId::new(1).unwrap()),
-            children: Vec::new(),
+            children: Children::Empty,
         });
         let machine = MachineId::new(1).unwrap();
         let field = Segment::Field(StructuralFieldId::new(1).unwrap());
@@ -221,7 +297,10 @@ mod tests {
             let leaf = intern_projection(machine, &mut places, element, field).unwrap();
             assert_eq!((element.get(), leaf.get()), (2 + index * 2, 3 + index * 2));
             assert_eq!(places.get(root).unwrap().children[index as usize], element);
-            assert_eq!(places.get(element).unwrap().children.capacity(), 1);
+            assert!(matches!(
+                places.get(element).unwrap().children,
+                Children::One(only) if only == leaf
+            ));
         }
         let additional = intern_projection(machine, &mut places, root, Segment::Extent).unwrap();
         assert_eq!(additional.get(), 8194);
@@ -233,7 +312,7 @@ mod tests {
         let mut places = crate::CheckingRows::default();
         let root = places.push(PlaceRow {
             origin: PlaceOrigin::Root(PlaceId::new(1).unwrap()),
-            children: Vec::new(),
+            children: Children::Empty,
         });
         let machine = MachineId::new(1).unwrap();
         let children =

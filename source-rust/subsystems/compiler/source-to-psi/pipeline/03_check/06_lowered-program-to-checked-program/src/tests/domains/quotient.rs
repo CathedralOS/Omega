@@ -1423,7 +1423,8 @@ ensures |proof|::Identity::<|classes|::Q>(a as |classes|::Q, b as |classes|::Q) 
 
 #[test]
 fn the_equivalence_of_a_quotient_can_use_its_carriers_arithmetic_laws() {
-    const NAT: &str = include_str!("../../../../../../../../../../source/library/core/math/nat.omg");
+    const NAT: &str =
+        include_str!("../../../../../../../../../../source/library/core/math/nat.omg");
     const ALGEBRA: &str =
         include_str!("../../../../../../../../../../source/library/core/proof/algebra.omg");
     // Transitivity needs commutativity for the two outer values. Its two

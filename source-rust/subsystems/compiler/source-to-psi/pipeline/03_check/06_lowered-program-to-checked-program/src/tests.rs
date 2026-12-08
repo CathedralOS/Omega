@@ -2530,7 +2530,7 @@ fn sibling_fields_are_disjoint_and_ancestors_overlap() {
     let mut places: IdTable<ExactPlaceId, PlaceRow> = IdTable::default();
     let row = |origin| PlaceRow {
         origin,
-        children: Vec::new(),
+        children: terminal_check_tables::bindings::Children::Empty,
     };
     let root = places.push(row(PlaceOrigin::Root(id(1))));
     let mut child = |segment| {
@@ -3651,7 +3651,7 @@ fn payloads_of_two_cases_under_one_sum_overlap() {
     let mut places: IdTable<ExactPlaceId, PlaceRow> = IdTable::default();
     let row = |origin| PlaceRow {
         origin,
-        children: Vec::new(),
+        children: terminal_check_tables::bindings::Children::Empty,
     };
     let root = places.push(row(PlaceOrigin::Root(id(1))));
     let mut child = |parent, segment| places.push(row(PlaceOrigin::Projection { parent, segment }));

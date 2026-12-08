@@ -156,6 +156,14 @@ impl<Id: NumericId, T> IdTable<Id, T> {
         self.values.len()
     }
 
+    pub fn capacity(&self) -> usize {
+        self.values.capacity()
+    }
+
+    pub fn shrink_to_fit(&mut self) {
+        self.values.shrink_to_fit();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }

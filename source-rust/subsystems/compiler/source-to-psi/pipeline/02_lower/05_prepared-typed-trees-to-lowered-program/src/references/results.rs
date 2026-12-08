@@ -1842,7 +1842,7 @@ mod tests {
                 origin: terminal_check_tables::bindings::PlaceOrigin::Root(
                     semantic_vocabulary::PlaceId::new(1).unwrap(),
                 ),
-                children: Vec::new(),
+                children: terminal_check_tables::bindings::Children::Empty,
             });
         let dangling = terminal_check_tables::ExactPlaceId::new(2).unwrap();
         tables.obligations.push(ObligationRow {
