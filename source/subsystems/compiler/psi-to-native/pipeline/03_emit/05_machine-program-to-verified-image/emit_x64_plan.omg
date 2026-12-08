@@ -2592,6 +2592,8 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             135 -> emit_pk_x64_float_minmax(out, false, true),                // vminpd: IEEE-754 minNum f64x2
             136 -> emit_pk_x64_float_minmax(out, true, true),                 // vmaxpd: IEEE-754 maxNum f64x2
             137 -> emit_pk_x64_tbl2(out),                                     // vtbl2_u8x16: exact 2-table SSSE3/SSE2 lookup
+            138 -> (|xops|::emit_sse2_rr(out, 118, 201) && |xops|::emit_sse2_sh_imm(out, 114, 241, 31) && |xops|::emit_sse2_rr(out, 239, 193)), // vnegps: pcmpeqd xmm1; pslld xmm1, 31; pxor xmm0, xmm1
+            139 -> (|xops|::emit_sse2_rr(out, 219, 200) && |xops|::emit_sse2_rr(out, 223, 194) && |xops|::emit_sse2_rr(out, 235, 193)), // vbslps: (m&a)|(~m&b)
             _ -> false
         }
     }

@@ -378,6 +378,8 @@ pub enum SelectedInstructionKind {
     PackedMaxF32x4,
     PackedMinF64x2,
     PackedMaxF64x2,
+    PackedNegF32x4,
+    PackedBitSelectF32x4,
     PackedCmpEqF32x4,
     PackedCmpLtF32x4,
     PackedCmpLeF32x4,
@@ -437,6 +439,8 @@ pub enum SelectedInstructionKind {
     PackedStore32 {
         byte_offset: u32,
     },
+    PackedLoad32ZeroExtendIndexed,
+    PackedStore32Indexed,
     PackedMaterializeZero,
     PackedFromGpr64ZeroExtend,
     PackedToGpr64,
@@ -545,6 +549,8 @@ pub enum SelectedInstructionKind {
     PackedMaxF32x4Reg,
     PackedMinF64x2Reg,
     PackedMaxF64x2Reg,
+    PackedNegF32x4Reg,
+    PackedBitSelectF32x4Reg,
     PackedCmpEqF32x4Reg,
     PackedCmpLtF32x4Reg,
     PackedCmpLeF32x4Reg,
@@ -1076,6 +1082,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMaxF32x4
             | $crate::SelectedInstructionKind::PackedMinF64x2
             | $crate::SelectedInstructionKind::PackedMaxF64x2
+            | $crate::SelectedInstructionKind::PackedNegF32x4
+            | $crate::SelectedInstructionKind::PackedBitSelectF32x4
             | $crate::SelectedInstructionKind::PackedCmpEqF32x4
             | $crate::SelectedInstructionKind::PackedCmpLtF32x4
             | $crate::SelectedInstructionKind::PackedCmpLeF32x4
@@ -1140,6 +1148,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedStore64 { .. }
             | $crate::SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
             | $crate::SelectedInstructionKind::PackedStore32 { .. }
+            | $crate::SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            | $crate::SelectedInstructionKind::PackedStore32Indexed
             | $crate::SelectedInstructionKind::PackedMaterializeZero
             | $crate::SelectedInstructionKind::PackedFromGpr64ZeroExtend
             | $crate::SelectedInstructionKind::PackedToGpr64
@@ -1209,6 +1219,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMaxF32x4Reg
             | $crate::SelectedInstructionKind::PackedMinF64x2Reg
             | $crate::SelectedInstructionKind::PackedMaxF64x2Reg
+            | $crate::SelectedInstructionKind::PackedNegF32x4Reg
+            | $crate::SelectedInstructionKind::PackedBitSelectF32x4Reg
             | $crate::SelectedInstructionKind::PackedCmpEqF32x4Reg
             | $crate::SelectedInstructionKind::PackedCmpLtF32x4Reg
             | $crate::SelectedInstructionKind::PackedCmpLeF32x4Reg

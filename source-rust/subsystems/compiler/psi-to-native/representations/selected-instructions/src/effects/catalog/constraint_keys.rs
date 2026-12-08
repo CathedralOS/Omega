@@ -394,6 +394,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMaxF32x4 => return self.rows.packed_max_f32x4,
             MachineSemanticKind::PackedMinF64x2 => return self.rows.packed_min_f64x2,
             MachineSemanticKind::PackedMaxF64x2 => return self.rows.packed_max_f64x2,
+            MachineSemanticKind::PackedNegF32x4 => return self.rows.packed_neg_f32x4,
+            MachineSemanticKind::PackedBitSelectF32x4 => return self.rows.packed_bit_select_f32x4,
             MachineSemanticKind::PackedCmpEqF32x4 => return self.rows.packed_cmpeq_f32x4,
             MachineSemanticKind::PackedCmpLtF32x4 => return self.rows.packed_cmplt_f32x4,
             MachineSemanticKind::PackedCmpLeF32x4 => return self.rows.packed_cmple_f32x4,
@@ -503,6 +505,12 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_load_32_zero_extend;
             }
             MachineSemanticKind::PackedStore32 => return self.rows.packed_store_32,
+            MachineSemanticKind::PackedLoad32ZeroExtendIndexed => {
+                return self.rows.packed_load32_indexed;
+            }
+            MachineSemanticKind::PackedStore32Indexed => {
+                return self.rows.packed_store32_indexed;
+            }
             MachineSemanticKind::PackedMaterializeZero => {
                 return self.rows.packed_materialize_zero;
             }
@@ -669,6 +677,10 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMaxF32x4Reg => return self.rows.packed_max_f32x4_reg,
             MachineSemanticKind::PackedMinF64x2Reg => return self.rows.packed_min_f64x2_reg,
             MachineSemanticKind::PackedMaxF64x2Reg => return self.rows.packed_max_f64x2_reg,
+            MachineSemanticKind::PackedNegF32x4Reg => return self.rows.packed_neg_f32x4_reg,
+            MachineSemanticKind::PackedBitSelectF32x4Reg => {
+                return self.rows.packed_bit_select_f32x4_reg;
+            }
             MachineSemanticKind::PackedCmpEqF32x4Reg => return self.rows.packed_cmpeq_f32x4_reg,
             MachineSemanticKind::PackedCmpLtF32x4Reg => return self.rows.packed_cmplt_f32x4_reg,
             MachineSemanticKind::PackedCmpLeF32x4Reg => return self.rows.packed_cmple_f32x4_reg,

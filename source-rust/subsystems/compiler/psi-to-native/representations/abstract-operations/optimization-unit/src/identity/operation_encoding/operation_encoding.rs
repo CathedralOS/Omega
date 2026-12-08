@@ -371,6 +371,7 @@ field!(
         semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => {
             bytes.u8(5)
         }
+        semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4 => bytes.u8(6),
     }
 );
 field!(
@@ -411,6 +412,7 @@ field!(
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => bytes.u8(0),
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => bytes.u8(3),
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => bytes.u8(5),
+        semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => bytes.u8(6),
     }
 );
 field!(

@@ -2514,6 +2514,7 @@ impl<'a> BlockCtx<'a> {
             }
             SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedFmaF64x2
+            | SelectedInstructionKind::PackedBitSelectF32x4
             | SelectedInstructionKind::PackedTableLookup2U8x16 => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedFmaF32x4 => (
@@ -2526,6 +2527,12 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedFmaF64x2Reg,
                         self.packed_keys
                             .fma_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitSelectF32x4 => (
+                        SelectedInstructionKind::PackedBitSelectF32x4Reg,
+                        self.packed_keys
+                            .bit_select_f32x4_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedTableLookup2U8x16 => (
@@ -2581,6 +2588,7 @@ impl<'a> BlockCtx<'a> {
                 (Some(id), v)
             }
             SelectedInstructionKind::PackedSqrtF32x4
+            | SelectedInstructionKind::PackedNegF32x4
             | SelectedInstructionKind::PackedSqrtF64x2
             | SelectedInstructionKind::PackedConvertI32x4ToF32x4
             | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating => {
@@ -2589,6 +2597,12 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedSqrtF32x4Reg,
                         self.packed_keys
                             .sqrt_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedNegF32x4 => (
+                        SelectedInstructionKind::PackedNegF32x4Reg,
+                        self.packed_keys
+                            .neg_f32x4_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedSqrtF64x2 => (

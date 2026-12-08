@@ -131,6 +131,8 @@ fn keys() -> SelectedConstraintKeys {
             store32_frame: Some(instruction(1226)),
             packed_load_128_frame: Some(instruction(1227)),
             packed_store_128_frame: Some(instruction(1228)),
+            packed_load32_indexed: Some(instruction(1235)),
+            packed_store32_indexed: Some(instruction(1236)),
             multiply_add_i64: Some(instruction(1229)),
             packed_from_gpr64_pair: Some(instruction(938)),
             packed_add_i16x8_reg: Some(instruction(939)),
@@ -369,10 +371,14 @@ fn keys() -> SelectedConstraintKeys {
             packed_max_f32x4: Some(instruction(1220)),
             packed_min_f64x2: Some(instruction(1221)),
             packed_max_f64x2: Some(instruction(1222)),
+            packed_neg_f32x4: Some(instruction(1231)),
+            packed_bit_select_f32x4: Some(instruction(1232)),
             packed_min_f32x4_reg: Some(instruction(1223)),
             packed_max_f32x4_reg: Some(instruction(1224)),
             packed_min_f64x2_reg: Some(instruction(1225)),
             packed_max_f64x2_reg: Some(instruction(1226)),
+            packed_neg_f32x4_reg: Some(instruction(1233)),
+            packed_bit_select_f32x4_reg: Some(instruction(1234)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -1069,7 +1075,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 469] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 475] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1492,6 +1498,12 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 469] = [
     (MachineAlternativeFamily::PackedMaxF32x4Reg, 582),
     (MachineAlternativeFamily::PackedMinF64x2Reg, 583),
     (MachineAlternativeFamily::PackedMaxF64x2Reg, 584),
+    (MachineAlternativeFamily::PackedNegF32x4, 598),
+    (MachineAlternativeFamily::PackedNegF32x4Reg, 599),
+    (MachineAlternativeFamily::PackedBitSelectF32x4, 600),
+    (MachineAlternativeFamily::PackedBitSelectF32x4Reg, 601),
+    (MachineAlternativeFamily::PackedLoad32ZeroExtendIndexed, 602),
+    (MachineAlternativeFamily::PackedStore32Indexed, 603),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

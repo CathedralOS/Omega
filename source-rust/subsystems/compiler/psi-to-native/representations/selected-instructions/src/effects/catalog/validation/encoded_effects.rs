@@ -362,6 +362,7 @@ pub(super) fn validate_encoded_effects(
         declaration.semantic,
         MachineSemanticKind::PackedFmaF32x4
             | MachineSemanticKind::PackedFmaF64x2
+            | MachineSemanticKind::PackedBitSelectF32x4
             | MachineSemanticKind::PackedTableLookup2U8x16
     ) && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
         || !matches!(
@@ -392,6 +393,7 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedAbsI8x16
         | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedNegF32x4
         | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedConvertI32x4ToF32x4
         | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -443,6 +445,7 @@ pub(super) fn validate_encoded_effects(
                     | MachineSemanticKind::PackedAbsI8x16
                     | MachineSemanticKind::PackedAbsI32x4
                     | MachineSemanticKind::PackedSqrtF32x4
+                    | MachineSemanticKind::PackedNegF32x4
                     | MachineSemanticKind::PackedSqrtF64x2
                     | MachineSemanticKind::PackedConvertI32x4ToF32x4
                     | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -502,7 +505,8 @@ pub(super) fn validate_encoded_effects(
             8,
             true,
         )),
-        MachineSemanticKind::PackedLoad32ZeroExtend => Some((
+        MachineSemanticKind::PackedLoad32ZeroExtend
+        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed => Some((
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
             true,
             4,
@@ -526,7 +530,7 @@ pub(super) fn validate_encoded_effects(
             8,
             true,
         )),
-        MachineSemanticKind::PackedStore32 => Some((
+        MachineSemanticKind::PackedStore32 | MachineSemanticKind::PackedStore32Indexed => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,
             4,

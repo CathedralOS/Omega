@@ -991,11 +991,13 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MinF32x4
             | PackedIntegerPrimitive::MaxF32x4
             | PackedIntegerPrimitive::SqrtF32x4
+            | PackedIntegerPrimitive::NegF32x4
             | PackedIntegerPrimitive::ConvertF32x4ToI32x4Saturating
             | PackedIntegerPrimitive::CmpEqF32x4
             | PackedIntegerPrimitive::CmpLtF32x4
             | PackedIntegerPrimitive::CmpLeF32x4
-            | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+            | PackedIntegerPrimitive::FmaF32x4
+            | PackedIntegerPrimitive::BitSelectF32x4 => (f32_atom, 4),
             PackedIntegerPrimitive::AddF64x2
             | PackedIntegerPrimitive::SubF64x2
             | PackedIntegerPrimitive::MulF64x2
@@ -1102,8 +1104,10 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MinF32x4
             | PackedIntegerPrimitive::MaxF32x4
             | PackedIntegerPrimitive::SqrtF32x4
+            | PackedIntegerPrimitive::NegF32x4
             | PackedIntegerPrimitive::ConvertI32x4ToF32x4
-            | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+            | PackedIntegerPrimitive::FmaF32x4
+            | PackedIntegerPrimitive::BitSelectF32x4 => (f32_atom, 4),
             PackedIntegerPrimitive::AddF64x2
             | PackedIntegerPrimitive::SubF64x2
             | PackedIntegerPrimitive::MulF64x2
@@ -1164,7 +1168,11 @@ fn packed_integer_header(
                 ordinal,
             };
             let retained = table.operand_lifetimes(formal.type_reference);
-            lane_array(*referee, input, input_lanes)
+            let (expected_atom, expected_lanes) = match (primitive, ordinal) {
+                (PackedIntegerPrimitive::BitSelectF32x4, 0) => (u32_atom, 4),
+                _ => (input, input_lanes),
+            };
+            lane_array(*referee, expected_atom, expected_lanes)
                 && (!owner.is_valid() || owner == machine.symbol)
                 && (retained.is_empty() || retained == [expected])
                 && crate::source_state::type_identity::lifetime_parameter_identity(

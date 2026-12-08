@@ -114,6 +114,7 @@ pub(super) fn emit_f32x8(
                 Un::SplatF32x8 => 4,
                 Un::HsumF32x8 => 32,
                 Un::SqrtF32x4
+                | Un::NegF32x4
                 | Un::SqrtF64x2
                 | Un::ConvertI32x4ToF32x4
                 | Un::ConvertF32x4ToI32x4Saturating => unreachable!("handled by emit"),

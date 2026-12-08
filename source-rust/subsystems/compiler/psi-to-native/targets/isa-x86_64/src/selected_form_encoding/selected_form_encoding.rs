@@ -256,6 +256,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAbsI8x16
             | SelectedInstructionKind::PackedAbsI32x4
             | SelectedInstructionKind::PackedSqrtF32x4
+            | SelectedInstructionKind::PackedNegF32x4
             | SelectedInstructionKind::PackedSqrtF64x2
             | SelectedInstructionKind::PackedConvertI32x4ToF32x4
             | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
@@ -266,6 +267,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMulF32x4
             | SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedFmaF64x2
+            | SelectedInstructionKind::PackedBitSelectF32x4
             | SelectedInstructionKind::PackedTableLookup2U8x16
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
@@ -330,6 +332,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAbsI8x16Reg
             | SelectedInstructionKind::PackedAbsI32x4Reg
             | SelectedInstructionKind::PackedSqrtF32x4Reg
+            | SelectedInstructionKind::PackedNegF32x4Reg
             | SelectedInstructionKind::PackedSqrtF64x2Reg
             | SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg
             | SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
@@ -340,6 +343,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMulF32x4Reg
             | SelectedInstructionKind::PackedFmaF32x4Reg
             | SelectedInstructionKind::PackedFmaF64x2Reg
+            | SelectedInstructionKind::PackedBitSelectF32x4Reg
             | SelectedInstructionKind::PackedTableLookup2U8x16Reg
             | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg

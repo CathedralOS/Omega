@@ -7,8 +7,10 @@ use super::*;
 /// 3. `FrameAddress(Local(slot), off1)` + `Load{8,16,32,64}`/`Store(1|2|4|8)`/`PackedLoad128`/`PackedStore128`
 ///    -> direct `Load{8,16,32,64}Frame`/`Store{8,16,32}Frame`/`Store64`/`PackedLoad128Frame`/`PackedStore128Frame`
 ///    (direct `[sp, #imm]` / `disp(%rsp)` frame access).
-/// 4. `ShiftLeftI64Immediate(scale)` + `WrappingAddI64`/`ByteViewAddress` + `Load{8,16,32,64} { byte_offset: 0 }`
-///    -> `Load{8,16,32,64}Indexed` (`ldr [base, idx, lsl #scale]`).
+/// 4. `ShiftLeftI64Immediate(scale)` + `WrappingAddI64`/`ExactAddI64`/`ByteViewAddress`
+///    (or `AddShiftedLeftI64(scale)`) + `Load{8,16,32,64}`/`PackedLoad32ZeroExtend`/`PackedStore32` `{ byte_offset: 0 }`
+///    -> `Load{8,16,32,64}Indexed` / `PackedLoad32ZeroExtendIndexed` / `PackedStore32Indexed`
+///    (`ldr [base, idx, lsl #scale]`, `ldr s / str s [base, idx, lsl #2]`).
 ///
 /// Subsequent `dce_and_copy_prop` removes the now-dead `FrameAddress`, `AddressOffset`,
 /// `ShiftLeftI64Immediate`, and address-addition instructions.
@@ -182,6 +184,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
                     SelectedInstructionKind::WrappingAddI64
+                    | SelectedInstructionKind::ExactAddI64 { .. }
                     | SelectedInstructionKind::ByteViewAddress
                         if inst.operands.len() == 3 =>
                     {
@@ -644,21 +647,29 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     }
 
                     // 4. [base + index*scale + disp] -> Load*Indexed / LoadIndexed / StoreIndexed
+                    //    / PackedLoad32ZeroExtendIndexed / PackedStore32Indexed
                     if inst.operands.len() == 2 {
                         let ptr = inst.operands[0].virtual_register;
                         let val_or_dst = inst.operands[1].virtual_register;
+                        #[derive(Clone, Copy)]
+                        enum IndexedMemKind {
+                            ScalarLoad(u8),
+                            ScalarStore(u8),
+                            PackedLoad32ZeroExtend,
+                            PackedStore32,
+                        }
                         let mem_spec = match inst.kind {
                             SelectedInstructionKind::Load8 { byte_offset } => {
-                                Some((false, 1u8, byte_offset))
+                                Some((IndexedMemKind::ScalarLoad(1), byte_offset))
                             }
                             SelectedInstructionKind::Load16 { byte_offset } => {
-                                Some((false, 2, byte_offset))
+                                Some((IndexedMemKind::ScalarLoad(2), byte_offset))
                             }
                             SelectedInstructionKind::Load32 { byte_offset } => {
-                                Some((false, 4, byte_offset))
+                                Some((IndexedMemKind::ScalarLoad(4), byte_offset))
                             }
                             SelectedInstructionKind::Load64 { byte_offset } => {
-                                Some((false, 8, byte_offset))
+                                Some((IndexedMemKind::ScalarLoad(8), byte_offset))
                             }
                             SelectedInstructionKind::Store {
                                 byte_offset,
@@ -667,11 +678,22 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 && matches!(byte_size, 1 | 2 | 4 | 8)
                                 && !is_protected_addr_op =>
                             {
-                                Some((true, byte_size, byte_offset))
+                                Some((IndexedMemKind::ScalarStore(byte_size), byte_offset))
+                            }
+                            SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 }
+                                if is_aarch64 =>
+                            {
+                                Some((IndexedMemKind::PackedLoad32ZeroExtend, 0))
+                            }
+                            SelectedInstructionKind::PackedStore32 { byte_offset: 0 }
+                                if is_aarch64 && !is_protected_addr_op =>
+                            {
+                                Some((IndexedMemKind::PackedStore32, 0))
                             }
                             _ => None,
                         };
-                        if let Some((is_store, byte_size, raw_offset)) = mem_spec {
+                        if let Some((mem_kind, raw_offset)) = mem_spec {
+                            let is_byte_load = matches!(mem_kind, IndexedMemKind::ScalarLoad(1));
                             let base_idx_scale = if let Some(&(base, idx, scale)) =
                                 local_shifted_add
                                     .get(&ptr)
@@ -692,7 +714,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     .or_else(|| global_shift_left.get(&a))
                                 {
                                     Some((b, idx, 1u8 << s))
-                                } else if is_aarch64 && byte_size == 1 {
+                                } else if is_aarch64 && is_byte_load {
                                     Some((a, b, 1))
                                 } else if is_x86_64 {
                                     Some((a, b, 1))
@@ -714,61 +736,83 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 } else {
                                     (raw_base, raw_offset)
                                 };
-                                let indexed_choice = if is_aarch64 {
-                                    (!is_store && total_offset == 0 && scale == byte_size)
-                                        .then(|| match byte_size {
-                                            1 => keys.load8_indexed.map(|k| {
-                                                (SelectedInstructionKind::Load8Indexed, k)
-                                            }),
-                                            2 => keys.scaled_indexed_load.map(|k| {
-                                                (SelectedInstructionKind::Load16Indexed, k)
-                                            }),
-                                            4 => keys.scaled_indexed_load.map(|k| {
-                                                (SelectedInstructionKind::Load32Indexed, k)
-                                            }),
-                                            _ => keys.scaled_indexed_load.map(|k| {
-                                                (SelectedInstructionKind::Load64Indexed, k)
-                                            }),
-                                        })
-                                        .flatten()
-                                } else if is_x86_64 && let Ok(disp) = i32::try_from(total_offset) {
-                                    if !is_store && disp == 0 && scale == byte_size {
-                                        match byte_size {
-                                            1 => keys.load8_indexed.map(|k| {
-                                                (SelectedInstructionKind::Load8Indexed, k)
-                                            }),
-                                            2 => keys.scaled_indexed_load.map(|k| {
-                                                (SelectedInstructionKind::Load16Indexed, k)
-                                            }),
-                                            4 => keys.scaled_indexed_load.map(|k| {
-                                                (SelectedInstructionKind::Load32Indexed, k)
-                                            }),
-                                            _ => keys.scaled_indexed_load.map(|k| {
-                                                (SelectedInstructionKind::Load64Indexed, k)
-                                            }),
+                                let indexed_choice = if is_aarch64 && total_offset == 0 {
+                                    match (mem_kind, scale) {
+                                        (IndexedMemKind::ScalarLoad(1), 1) => keys
+                                            .load8_indexed
+                                            .map(|k| (SelectedInstructionKind::Load8Indexed, k)),
+                                        (IndexedMemKind::ScalarLoad(2), 2) => keys
+                                            .scaled_indexed_load
+                                            .map(|k| (SelectedInstructionKind::Load16Indexed, k)),
+                                        (IndexedMemKind::ScalarLoad(4), 4) => keys
+                                            .scaled_indexed_load
+                                            .map(|k| (SelectedInstructionKind::Load32Indexed, k)),
+                                        (IndexedMemKind::ScalarLoad(8), 8) => keys
+                                            .scaled_indexed_load
+                                            .map(|k| (SelectedInstructionKind::Load64Indexed, k)),
+                                        (IndexedMemKind::PackedLoad32ZeroExtend, 4) => {
+                                            keys.packed_load32_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::PackedLoad32ZeroExtendIndexed,
+                                                    k,
+                                                )
+                                            })
                                         }
-                                    } else if is_store {
-                                        keys.store_indexed.map(|k| {
-                                            (
-                                                SelectedInstructionKind::StoreIndexed {
-                                                    byte_offset: disp,
-                                                    byte_size,
-                                                    scale,
-                                                },
-                                                k,
-                                            )
-                                        })
-                                    } else {
-                                        keys.load_indexed.map(|k| {
-                                            (
-                                                SelectedInstructionKind::LoadIndexed {
-                                                    byte_offset: disp,
-                                                    byte_size,
-                                                    scale,
-                                                },
-                                                k,
-                                            )
-                                        })
+                                        (IndexedMemKind::PackedStore32, 4) => {
+                                            keys.packed_store32_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::PackedStore32Indexed,
+                                                    k,
+                                                )
+                                            })
+                                        }
+                                        _ => None,
+                                    }
+                                } else if is_x86_64 && let Ok(disp) = i32::try_from(total_offset) {
+                                    match mem_kind {
+                                        IndexedMemKind::ScalarLoad(byte_size)
+                                            if disp == 0 && scale == byte_size =>
+                                        {
+                                            match byte_size {
+                                                1 => keys.load8_indexed.map(|k| {
+                                                    (SelectedInstructionKind::Load8Indexed, k)
+                                                }),
+                                                2 => keys.scaled_indexed_load.map(|k| {
+                                                    (SelectedInstructionKind::Load16Indexed, k)
+                                                }),
+                                                4 => keys.scaled_indexed_load.map(|k| {
+                                                    (SelectedInstructionKind::Load32Indexed, k)
+                                                }),
+                                                _ => keys.scaled_indexed_load.map(|k| {
+                                                    (SelectedInstructionKind::Load64Indexed, k)
+                                                }),
+                                            }
+                                        }
+                                        IndexedMemKind::ScalarStore(byte_size) => {
+                                            keys.store_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::StoreIndexed {
+                                                        byte_offset: disp,
+                                                        byte_size,
+                                                        scale,
+                                                    },
+                                                    k,
+                                                )
+                                            })
+                                        }
+                                        IndexedMemKind::ScalarLoad(byte_size) => {
+                                            keys.load_indexed.map(|k| {
+                                                (
+                                                    SelectedInstructionKind::LoadIndexed {
+                                                        byte_offset: disp,
+                                                        byte_size,
+                                                        scale,
+                                                    },
+                                                    k,
+                                                )
+                                            })
+                                        }
+                                        _ => None,
                                     }
                                 } else {
                                     None
@@ -835,6 +879,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                         }
                     }
                     SelectedInstructionKind::WrappingAddI64
+                    | SelectedInstructionKind::ExactAddI64 { .. }
                     | SelectedInstructionKind::ByteViewAddress
                         if inst.operands.len() == 3 =>
                     {

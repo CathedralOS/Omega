@@ -30,6 +30,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedAbsI8x16
             | Semantic::PackedAbsI32x4
             | Semantic::PackedSqrtF32x4
+            | Semantic::PackedNegF32x4
             | Semantic::PackedSqrtF64x2
             | Semantic::PackedConvertI32x4ToF32x4
             | Semantic::PackedConvertF32x4ToI32x4Saturating
@@ -106,6 +107,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedMulF32x4
             | Semantic::PackedFmaF32x4
             | Semantic::PackedFmaF64x2
+            | Semantic::PackedBitSelectF32x4
             | Semantic::PackedTableLookup2U8x16
             | Semantic::PackedAbsDiffI16x8
             | Semantic::PackedMulHighRoundScaleI16x8
@@ -378,7 +380,7 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(96, Some(140)),
         ),
-        Semantic::PackedFmaF32x4 | Semantic::PackedFmaF64x2 => (
+        Semantic::PackedFmaF32x4 | Semantic::PackedFmaF64x2 | Semantic::PackedBitSelectF32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2, 3],
@@ -389,7 +391,7 @@ pub(super) fn declaration(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             },
-            crate::encoder_resolved(21, Some(30)),
+            crate::encoder_resolved(21, Some(40)),
         ),
         Semantic::PackedShuffleI16x8 => (
             MachineMemoryEffect::PackedBinary16BytesV1,
@@ -433,6 +435,7 @@ pub(super) fn declaration(
         | Semantic::PackedAbsI8x16
         | Semantic::PackedAbsI32x4
         | Semantic::PackedSqrtF32x4
+        | Semantic::PackedNegF32x4
         | Semantic::PackedSqrtF64x2
         | Semantic::PackedConvertI32x4ToF32x4
         | Semantic::PackedConvertF32x4ToI32x4Saturating
@@ -453,6 +456,7 @@ pub(super) fn declaration(
                 Semantic::PackedSqrtF32x4
                 | Semantic::PackedSqrtF64x2
                 | Semantic::PackedConvertI32x4ToF32x4 => crate::encoder_resolved(12, Some(16)),
+                Semantic::PackedNegF32x4 => crate::encoder_resolved(16, Some(32)),
                 Semantic::PackedConvertF32x4ToI32x4Saturating => {
                     crate::encoder_resolved(58, Some(64))
                 }

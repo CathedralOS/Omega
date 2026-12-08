@@ -936,6 +936,114 @@ pub(super) fn spec(
             };
             Ok(pure_spec(vec![insn], operands, 2))
         }
+        Kind::PackedNegF32x4Reg => {
+            check_alt(physical, alternative, Family::PackedNegF32x4Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_xmm(physical, src_id)?;
+            let d = resolve_xmm(physical, dst_id)?;
+            let tmp = if s == 0 { 1 } else { 0 };
+            let mut spec = pure_spec(
+                vec![
+                    Insn::Vpcmpeqd {
+                        destination_xmm: tmp,
+                        left_xmm: tmp,
+                        right_xmm: tmp,
+                    },
+                    Insn::VpslldImm {
+                        destination_xmm: tmp,
+                        source_xmm: tmp,
+                        count: 31,
+                    },
+                    Insn::Vpxor {
+                        destination_xmm: d,
+                        left_xmm: s,
+                        right_xmm: tmp,
+                    },
+                ],
+                operands,
+                1,
+            );
+            spec.clobbers = &["xmm0", "xmm1"];
+            Ok(spec)
+        }
+        Kind::PackedBitSelectF32x4Reg => {
+            check_alt(physical, alternative, Family::PackedBitSelectF32x4Reg)?;
+            let &[m_id, t_id, f_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (m, t, f, d) = (
+                resolve_xmm(physical, m_id)?,
+                resolve_xmm(physical, t_id)?,
+                resolve_xmm(physical, f_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let insns = if t == f {
+                vec![Insn::VmovapsReg {
+                    destination_xmm: d,
+                    source_xmm: f,
+                }]
+            } else if m != 0 && f != 0 {
+                vec![
+                    Insn::Vpand {
+                        destination_xmm: 0,
+                        left_xmm: m,
+                        right_xmm: t,
+                    },
+                    Insn::Vpandn {
+                        destination_xmm: 1,
+                        left_xmm: m,
+                        right_xmm: f,
+                    },
+                    Insn::Vpor {
+                        destination_xmm: d,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                    },
+                ]
+            } else if m != 1 && f != 1 {
+                vec![
+                    Insn::Vpand {
+                        destination_xmm: 1,
+                        left_xmm: m,
+                        right_xmm: t,
+                    },
+                    Insn::Vpandn {
+                        destination_xmm: 0,
+                        left_xmm: m,
+                        right_xmm: f,
+                    },
+                    Insn::Vpor {
+                        destination_xmm: d,
+                        left_xmm: 1,
+                        right_xmm: 0,
+                    },
+                ]
+            } else {
+                // {m, f} == {0, 1} and t != f: overwrite f first, then m.
+                vec![
+                    Insn::Vpandn {
+                        destination_xmm: f,
+                        left_xmm: m,
+                        right_xmm: f,
+                    },
+                    Insn::Vpand {
+                        destination_xmm: m,
+                        left_xmm: m,
+                        right_xmm: t,
+                    },
+                    Insn::Vpor {
+                        destination_xmm: d,
+                        left_xmm: m,
+                        right_xmm: f,
+                    },
+                ]
+            };
+            let mut spec = pure_spec(insns, operands, 3);
+            spec.clobbers = &["xmm0", "xmm1"];
+            Ok(spec)
+        }
         Kind::PackedFmaF32x4Reg | Kind::PackedFmaF64x2Reg => {
             let is_f64 = matches!(kind, Kind::PackedFmaF64x2Reg);
             check_alt(

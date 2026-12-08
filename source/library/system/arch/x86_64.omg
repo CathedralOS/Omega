@@ -871,6 +871,18 @@ public machine mm_sqrt_ps(a: @M128) -> M128 {
     M128 { lanes: out }
 }
 
+public machine mm_neg_ps(a: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vnegps out, a.lanes }
+    M128 { lanes: out }
+}
+
+public machine mm_bitselect_ps(mask: @[u32; 4], when_true: @M128, when_false: @M128) -> M128 {
+    mutable out: [f32; 4];
+    asm { vbslps out, mask, when_true.lanes, when_false.lanes }
+    M128 { lanes: out }
+}
+
 public machine mm_cmpeq_ps(a: @M128, b: @M128) -> M128 {
     mutable bits: [u32; 4];
     asm { vcmpeqps bits, a.lanes, b.lanes }

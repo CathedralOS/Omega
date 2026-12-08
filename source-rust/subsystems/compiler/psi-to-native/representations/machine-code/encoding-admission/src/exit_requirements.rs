@@ -1007,6 +1007,7 @@ fn validate_non_return_effects(
         (
             SelectedInstructionKind::PackedFmaF32x4
             | SelectedInstructionKind::PackedFmaF64x2
+            | SelectedInstructionKind::PackedBitSelectF32x4
             | SelectedInstructionKind::PackedTableLookup2U8x16,
             MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
@@ -1052,6 +1053,7 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedAbsI8x16
             | SelectedInstructionKind::PackedAbsI32x4
             | SelectedInstructionKind::PackedSqrtF32x4
+            | SelectedInstructionKind::PackedNegF32x4
             | SelectedInstructionKind::PackedSqrtF64x2
             | SelectedInstructionKind::PackedConvertI32x4ToF32x4
             | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
@@ -1155,6 +1157,18 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes == [1]
         }
         (
+            SelectedInstructionKind::PackedLoad32ZeroExtendIndexed,
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1]
+                && effects.external_operand_writes == [2]
+        }
+        (
             SelectedInstructionKind::PackedStore256 { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
@@ -1188,6 +1202,18 @@ fn validate_non_return_effects(
         ) => {
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0, 1]
+                && effects.external_operand_writes.is_empty()
+        }
+        (
+            SelectedInstructionKind::PackedStore32Indexed,
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2]
                 && effects.external_operand_writes.is_empty()
         }
         (
@@ -1769,6 +1795,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedMulF32x4
                 | SelectedInstructionKind::PackedFmaF32x4
                 | SelectedInstructionKind::PackedFmaF64x2
+                | SelectedInstructionKind::PackedBitSelectF32x4
                 | SelectedInstructionKind::PackedTableLookup2U8x16
                 | SelectedInstructionKind::PackedAbsDiffI16x8
                 | SelectedInstructionKind::PackedMulI16x8
@@ -1860,6 +1887,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedAbsI8x16
                 | SelectedInstructionKind::PackedAbsI32x4
                 | SelectedInstructionKind::PackedSqrtF32x4
+                | SelectedInstructionKind::PackedNegF32x4
                 | SelectedInstructionKind::PackedSqrtF64x2
                 | SelectedInstructionKind::PackedConvertI32x4ToF32x4
                 | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating

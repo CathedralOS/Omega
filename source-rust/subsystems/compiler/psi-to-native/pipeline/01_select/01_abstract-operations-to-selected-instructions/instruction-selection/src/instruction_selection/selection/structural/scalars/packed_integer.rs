@@ -1129,6 +1129,14 @@ pub(crate) fn emit(
                         .packed_sqrt_f32x4
                         .ok_or_else(invalid)?,
                 ),
+                semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4 => (
+                    SelectedInstructionKind::PackedNegF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_neg_f32x4
+                        .ok_or_else(invalid)?,
+                ),
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => (
                     SelectedInstructionKind::PackedSqrtF64x2,
                     builder
@@ -1217,6 +1225,15 @@ pub(crate) fn emit(
                         .constraints
                         .keys
                         .packed_fma_f64x2
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => (
+                    SelectedInstructionKind::PackedBitSelectF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_select_f32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
@@ -1781,6 +1798,7 @@ fn packed_reg_equivalent(
         K::PackedAbsDiffI16x8 => Some((K::PackedAbsDiffI16x8Reg, keys.packed_abs_diff_i16x8_reg?)),
         K::PackedAbsI16x8 => Some((K::PackedAbsI16x8Reg, keys.packed_abs_i16x8_reg?)),
         K::PackedSqrtF32x4 => Some((K::PackedSqrtF32x4Reg, keys.packed_sqrt_f32x4_reg?)),
+        K::PackedNegF32x4 => Some((K::PackedNegF32x4Reg, keys.packed_neg_f32x4_reg?)),
         K::PackedSqrtF64x2 => Some((K::PackedSqrtF64x2Reg, keys.packed_sqrt_f64x2_reg?)),
         K::PackedConvertI32x4ToF32x4 => Some((
             K::PackedConvertI32x4ToF32x4Reg,
@@ -1860,6 +1878,10 @@ fn packed_reg_equivalent(
         K::PackedMulF32x4 => Some((K::PackedMulF32x4Reg, keys.packed_mul_f32x4_reg?)),
         K::PackedDivF32x4 => Some((K::PackedDivF32x4Reg, keys.packed_div_f32x4_reg?)),
         K::PackedFmaF32x4 => Some((K::PackedFmaF32x4Reg, keys.packed_fma_f32x4_reg?)),
+        K::PackedBitSelectF32x4 => Some((
+            K::PackedBitSelectF32x4Reg,
+            keys.packed_bit_select_f32x4_reg?,
+        )),
         K::PackedFmaF64x2 => Some((K::PackedFmaF64x2Reg, keys.packed_fma_f64x2_reg?)),
         K::PackedTableLookup2U8x16 => Some((
             K::PackedTableLookup2U8x16Reg,
@@ -2398,6 +2420,9 @@ fn packed_consumer_admits_aarch64_vector(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4 => {
                     SelectedInstructionKind::PackedSqrtF32x4
                 }
+                semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4 => {
+                    SelectedInstructionKind::PackedNegF32x4
+                }
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => {
                     SelectedInstructionKind::PackedSqrtF64x2
                 }
@@ -2448,6 +2473,9 @@ fn packed_consumer_admits_aarch64_vector(
                 }
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => {
                     SelectedInstructionKind::PackedFmaF64x2
+                }
+                semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => {
+                    SelectedInstructionKind::PackedBitSelectF32x4
                 }
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => return false,
             };

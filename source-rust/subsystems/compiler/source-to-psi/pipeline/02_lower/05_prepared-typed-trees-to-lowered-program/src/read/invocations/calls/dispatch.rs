@@ -330,6 +330,11 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::FmaF64x2 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,
             ),
+            PackedIntegerPrimitive::BitSelectF32x4 => {
+                crate::body::PackedIntegerOperation::FloatTernary(
+                    semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4,
+                )
+            }
             PackedIntegerPrimitive::CmpEqU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::CmpEqU8x16,
             ),
@@ -471,6 +476,9 @@ impl<'t> Program<'t> {
             ),
             PackedIntegerPrimitive::SqrtF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4,
+            ),
+            PackedIntegerPrimitive::NegF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4,
             ),
             PackedIntegerPrimitive::SqrtF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,

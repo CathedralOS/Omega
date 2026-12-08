@@ -332,6 +332,7 @@ fn declaration(
             semantic,
             MachineSemanticKind::PackedFmaF32x4
                 | MachineSemanticKind::PackedFmaF64x2
+                | MachineSemanticKind::PackedBitSelectF32x4
                 | MachineSemanticKind::PackedTableLookup2U8x16
         ) {
             MachineMemoryEffect::PackedTernary16BytesV1
@@ -340,6 +341,7 @@ fn declaration(
             MachineSemanticKind::PackedLoad128
                 | MachineSemanticKind::PackedLoad64ZeroExtend
                 | MachineSemanticKind::PackedLoad32ZeroExtend
+                | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
                 | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
                 | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
         ) {
@@ -349,6 +351,7 @@ fn declaration(
             MachineSemanticKind::PackedStore128
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedStore32
+                | MachineSemanticKind::PackedStore32Indexed
                 | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
                 | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
                 | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
@@ -360,6 +363,7 @@ fn declaration(
                 | MachineSemanticKind::PackedAbsI8x16
                 | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
+                | MachineSemanticKind::PackedNegF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedConvertI32x4ToF32x4
                 | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -468,6 +472,7 @@ fn declaration(
                 | MachineSemanticKind::PackedMulF32x4
                 | MachineSemanticKind::PackedFmaF32x4
                 | MachineSemanticKind::PackedFmaF64x2
+                | MachineSemanticKind::PackedBitSelectF32x4
                 | MachineSemanticKind::PackedTableLookup2U8x16
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
@@ -539,6 +544,7 @@ fn declaration(
                 | MachineSemanticKind::PackedAbsI8x16
                 | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
+                | MachineSemanticKind::PackedNegF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedConvertI32x4ToF32x4
                 | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -575,6 +581,8 @@ fn declaration(
                 | MachineSemanticKind::PackedStore64
                 | MachineSemanticKind::PackedLoad32ZeroExtend
                 | MachineSemanticKind::PackedStore32
+                | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+                | MachineSemanticKind::PackedStore32Indexed
                 | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
                 | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
                 | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
@@ -1083,7 +1091,10 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedFmaF32x4 | S::PackedFmaF64x2 | S::PackedTableLookup2U8x16 => {
+        S::PackedFmaF32x4
+        | S::PackedFmaF64x2
+        | S::PackedBitSelectF32x4
+        | S::PackedTableLookup2U8x16 => {
             let mut effects = memory(
                 vec![0, 1, 2, 3],
                 vec![],
@@ -1166,6 +1177,22 @@ fn encoded_effects(
                 },
             )
         }
+        S::PackedLoad32ZeroExtendIndexed => memory(
+            vec![0, 1],
+            vec![2],
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+        ),
+        S::PackedStore32Indexed => memory(
+            vec![0, 1, 2],
+            vec![],
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 4,
+            },
+        ),
         S::PackedMaterializeZero | S::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),
         S::PackedCopy128Reg | S::PackedShuffleU32x4Reg => plain(vec![0], vec![1]),
         S::PackedConcatU8x8Reg | S::PackedShuffleGeneralI16x8Reg => plain(vec![0, 1], vec![2]),
@@ -1232,6 +1259,7 @@ fn encoded_effects(
         | S::PackedAbsI8x16Reg
         | S::PackedAbsI32x4Reg
         | S::PackedSqrtF32x4Reg
+        | S::PackedNegF32x4Reg
         | S::PackedSqrtF64x2Reg
         | S::PackedConvertI32x4ToF32x4Reg
         | S::PackedConvertF32x4ToI32x4SaturatingReg
@@ -1302,9 +1330,10 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedFmaF32x4Reg | S::PackedFmaF64x2Reg | S::PackedMulAddI32x4Reg => {
-            plain(vec![0, 1, 2], vec![3])
-        }
+        S::PackedFmaF32x4Reg
+        | S::PackedFmaF64x2Reg
+        | S::PackedBitSelectF32x4Reg
+        | S::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
         S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
@@ -1458,6 +1487,7 @@ fn encoded_effects(
         | S::PackedAbsI8x16
         | S::PackedAbsI32x4
         | S::PackedSqrtF32x4
+        | S::PackedNegF32x4
         | S::PackedSqrtF64x2
         | S::PackedConvertI32x4ToF32x4
         | S::PackedConvertF32x4ToI32x4Saturating
@@ -1744,6 +1774,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedFmaF64x2
+        | MachineSemanticKind::PackedBitSelectF32x4
         | MachineSemanticKind::PackedTableLookup2U8x16
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
@@ -1762,6 +1793,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedShiftRightBytesU8x16Reg
         | MachineSemanticKind::TrailingZerosU64
         | MachineSemanticKind::TrailingZerosU32 => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::PackedBitSelectF32x4Reg => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 4,
+            maximum_bytes: Some(8),
+        },
         MachineSemanticKind::PackedClmulStepU64x2Reg
         | MachineSemanticKind::PackedClmulXorU64x2Reg
         | MachineSemanticKind::PackedMulHighI16x8Reg
@@ -1804,6 +1839,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedAbsI8x16
         | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedNegF32x4
         | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedConvertI32x4ToF32x4
         | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating

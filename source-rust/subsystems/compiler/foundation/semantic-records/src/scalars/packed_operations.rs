@@ -123,6 +123,7 @@ pub enum PackedFloatUnaryOperation {
     SqrtF64x2,
     ConvertI32x4ToF32x4,
     ConvertF32x4ToI32x4Saturating,
+    NegF32x4,
 }
 
 /// Binary packed IEEE-754 binary32 and binary64 operations.
@@ -157,6 +158,7 @@ pub enum PackedFloatTernaryOperation {
     FmaF32x4,
     FmaF32x8,
     FmaF64x2,
+    BitSelectF32x4,
 }
 
 /// Pure scalar bit-count and byte-order operations on unqualified fixed-width

@@ -123,14 +123,9 @@ public machine sqrt(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
 }
 
 public machine neg(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
-    |simd|::Lanes {
-        values: [
-            neg_f32(input.values[0]),
-            neg_f32(input.values[1]),
-            neg_f32(input.values[2]),
-            neg_f32(input.values[3])
-        ]
-    }
+    mutable values: [f32; 4];
+    asm { vnegps values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine abs(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {

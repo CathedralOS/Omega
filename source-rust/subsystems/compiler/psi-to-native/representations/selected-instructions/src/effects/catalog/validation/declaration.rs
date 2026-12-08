@@ -243,6 +243,7 @@ pub(super) fn validate_declaration_header(
         }
         MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedFmaF64x2
+        | MachineSemanticKind::PackedBitSelectF32x4
         | MachineSemanticKind::PackedTableLookup2U8x16 => {
             crate::MachineMemoryEffect::PackedTernary16BytesV1
         }
@@ -262,6 +263,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAbsI8x16
         | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedNegF32x4
         | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedConvertI32x4ToF32x4
         | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -295,6 +297,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedLoad256
         | MachineSemanticKind::PackedLoad64ZeroExtend
         | MachineSemanticKind::PackedLoad32ZeroExtend
+        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs => {
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
@@ -303,6 +306,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedStore32
+        | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
@@ -427,6 +431,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedMulF32x4
         | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedFmaF64x2
+        | MachineSemanticKind::PackedBitSelectF32x4
         | MachineSemanticKind::PackedTableLookup2U8x16
         | MachineSemanticKind::PackedAbsDiffI16x8
         | MachineSemanticKind::PackedMulI16x8
@@ -518,6 +523,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedAbsI8x16
         | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedNegF32x4
         | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedConvertI32x4ToF32x4
         | MachineSemanticKind::PackedConvertF32x4ToI32x4Saturating
@@ -529,6 +535,8 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore64
         | MachineSemanticKind::PackedLoad32ZeroExtend
         | MachineSemanticKind::PackedStore32
+        | MachineSemanticKind::PackedLoad32ZeroExtendIndexed
+        | MachineSemanticKind::PackedStore32Indexed
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs
