@@ -142,6 +142,21 @@ pub fn record_subject(
     module: &TerminalModule,
     record: StructuralTypeId,
 ) -> Result<RecordSubject, &'static str> {
+    let mut subject = RecordSubject {
+        leaves: Vec::new(),
+        invariants: Vec::new(),
+    };
+    let mut prefix = Vec::new();
+    record_subject_into(module, record, &mut prefix, &mut subject)?;
+    Ok(subject)
+}
+
+fn record_subject_into(
+    module: &TerminalModule,
+    record: StructuralTypeId,
+    prefix: &mut Vec<CanonicalStructuralPathSegment>,
+    subject: &mut RecordSubject,
+) -> Result<(), &'static str> {
     let declaration = module
         .structural_type(record)
         .ok_or("logical data subject has no structural declaration")?;
@@ -151,38 +166,26 @@ pub fn record_subject(
     if declaration.quotient_carrier.is_some() || declaration.scalar_restriction.is_some() {
         return Err("logical data subject is a quotient or a restricted scalar");
     }
-    let mut subject = RecordSubject {
-        leaves: Vec::new(),
-        invariants: declaration
-            .requires
-            .iter()
-            .map(|clause| (Vec::new(), clause.clone()))
-            .collect(),
-    };
+    for clause in &declaration.requires {
+        subject.invariants.push((prefix.clone(), clause.clone()));
+    }
     for field in fields {
         if field.relevance.is_erased() {
             return Err("logical data subject has a field that is not a plain scalar");
         }
-        let at = CanonicalStructuralPathSegment::Field(field.id);
+        prefix.push(CanonicalStructuralPathSegment::Field(field.id));
         match field.field_type {
-            StructuralFieldType::Scalar(scalar) => subject.leaves.push((vec![at], scalar)),
+            StructuralFieldType::Scalar(scalar) => subject.leaves.push((prefix.clone(), scalar)),
             // A field that is itself a plain record contributes its own
             // scalar fields and invariants in place, under this field's path.
             StructuralFieldType::Structural(child) => {
-                let nested = record_subject(module, child)?;
-                for (mut path, scalar) in nested.leaves {
-                    path.insert(0, at);
-                    subject.leaves.push((path, scalar));
-                }
-                for (mut path, clause) in nested.invariants {
-                    path.insert(0, at);
-                    subject.invariants.push((path, clause));
-                }
+                record_subject_into(module, child, prefix, subject)?;
             }
             _ => return Err("logical data subject has a field that is not a plain scalar"),
         }
+        prefix.pop();
     }
-    Ok(subject)
+    Ok(())
 }
 
 /// The declaration of a sum that a logical contract takes as one value

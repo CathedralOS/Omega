@@ -93,19 +93,11 @@ impl OriginSet {
         }
     }
 
-    pub(crate) fn pop_first(&mut self) -> Option<Origin> {
-        match std::mem::replace(self, Self::Empty) {
+    pub(crate) fn into_first(self) -> Option<Origin> {
+        match self {
             Self::Empty => None,
             Self::One(origin) => Some(origin),
-            Self::Many(mut origins) => {
-                let first = origins.remove(0);
-                *self = match origins.len() {
-                    0 => Self::Empty,
-                    1 => Self::One(origins.pop().expect("len == 1")),
-                    _ => Self::Many(origins),
-                };
-                Some(first)
-            }
+            Self::Many(origins) => origins.into_iter().next(),
         }
     }
 
@@ -323,7 +315,7 @@ mod tests {
     fn origin_set_matches_btree_set_for_insert_union_subset_pop_and_ordering() {
         let mut set = OriginSet::new();
         assert!(set.is_empty());
-        assert_eq!(set.pop_first(), None);
+        assert_eq!(OriginSet::new().into_first(), None);
 
         assert!(set.insert(origin(3)));
         assert!(!set.insert(origin(3)));
@@ -357,10 +349,7 @@ mod tests {
             BTreeSet::from([origin(5)]).cmp(&BTreeSet::from([origin(1), origin(9)]))
         );
 
-        assert_eq!(set.pop_first(), Some(origin(1)));
-        assert_eq!(set.pop_first(), Some(origin(2)));
-        assert!(matches!(set, OriginSet::One(_)));
-        assert_eq!(set.pop_first(), Some(origin(3)));
-        assert!(set.is_empty());
+        assert_eq!(OriginSet::singleton(origin(5)).into_first(), Some(origin(5)));
+        assert_eq!(set.into_first(), Some(origin(1)));
     }
 }

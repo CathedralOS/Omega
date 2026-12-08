@@ -20,7 +20,15 @@ impl DescriptorFlowStep {
             return Some(());
         }
         let mut paths = Vec::new();
-        package_field_paths(types, from?, to?, &mut Vec::new(), &mut paths)?;
+        package_field_paths(
+            types,
+            from?,
+            to?,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut paths,
+        )?;
         for (input, output) in paths {
             let mut from = source.clone();
             from.path.extend(input);
@@ -41,10 +49,12 @@ fn package_field_paths(
     actual: StructuralTypeId,
     public: StructuralTypeId,
     ancestors: &mut Vec<StructuralTypeId>,
+    prefix_a: &mut Vec<DescriptorPathSegment>,
+    prefix_b: &mut Vec<DescriptorPathSegment>,
     paths: &mut Vec<FieldPathPair>,
 ) -> Option<()> {
     if actual == public {
-        paths.push((Vec::new(), Vec::new()));
+        paths.push((prefix_a.clone(), prefix_b.clone()));
         return Some(());
     }
     if ancestors.contains(&public) {
@@ -76,19 +86,20 @@ fn package_field_paths(
                 if output.relevance.is_erased() {
                     continue;
                 }
-                let start = paths.len();
+                prefix_a.push(DescriptorPathSegment::Field(input.id));
+                prefix_b.push(DescriptorPathSegment::Field(output.id));
                 match (
                     input.field_type.as_structural(),
                     output.field_type.as_structural(),
                 ) {
-                    (Some(a), Some(b)) => package_field_paths(types, a, b, ancestors, paths)?,
-                    (None, None) => paths.push((Vec::new(), Vec::new())),
+                    (Some(a), Some(b)) => {
+                        package_field_paths(types, a, b, ancestors, prefix_a, prefix_b, paths)?
+                    }
+                    (None, None) => paths.push((prefix_a.clone(), prefix_b.clone())),
                     _ => return None,
                 }
-                for (a, b) in &mut paths[start..] {
-                    a.insert(0, DescriptorPathSegment::Field(input.id));
-                    b.insert(0, DescriptorPathSegment::Field(output.id));
-                }
+                prefix_a.pop();
+                prefix_b.pop();
             }
         }
         (
@@ -99,9 +110,17 @@ fn package_field_paths(
             },
         ) if length == size => {
             let mut elements = Vec::new();
-            package_field_paths(types, *a, *b, ancestors, &mut elements)?;
+            package_field_paths(
+                types,
+                *a,
+                *b,
+                ancestors,
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &mut elements,
+            )?;
             if elements.iter().all(|(a, b)| a == b) {
-                paths.push((Vec::new(), Vec::new()));
+                paths.push((prefix_a.clone(), prefix_b.clone()));
             } else {
                 // Use the same finite expansion admitted by descriptor replay.
                 let count = usize::try_from(length.literal()?).ok()?;
@@ -113,16 +132,17 @@ fn package_field_paths(
                     return None;
                 }
                 for index in 0..count {
+                    let seg = DescriptorPathSegment::FixedIndex(index as u64);
                     for (input, output) in &elements {
-                        let prefix = DescriptorPathSegment::FixedIndex(index as u64);
-                        paths.push((
-                            std::iter::once(prefix)
-                                .chain(input.iter().copied())
-                                .collect(),
-                            std::iter::once(prefix)
-                                .chain(output.iter().copied())
-                                .collect(),
-                        ));
+                        let mut full_a = Vec::with_capacity(prefix_a.len() + 1 + input.len());
+                        full_a.extend_from_slice(prefix_a);
+                        full_a.push(seg);
+                        full_a.extend_from_slice(input);
+                        let mut full_b = Vec::with_capacity(prefix_b.len() + 1 + output.len());
+                        full_b.extend_from_slice(prefix_b);
+                        full_b.push(seg);
+                        full_b.extend_from_slice(output);
+                        paths.push((full_a, full_b));
                     }
                 }
             }
