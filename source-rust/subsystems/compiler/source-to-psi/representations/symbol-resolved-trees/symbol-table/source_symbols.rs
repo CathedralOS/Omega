@@ -15,7 +15,7 @@ use symbols::*;
 pub use table::{
     ImportedProductMember, JoinedPath, SourceScopedTopLevelBinding, SymbolLookup, SymbolTable,
     SymbolTableAppender, SymbolTableBuilder, SymbolTableExtension, UnresolvedName,
-    same_semantic_name,
+    same_semantic_name, with_omitted_symbol_table_sources,
 };
 /*
     Authenticate a single source file against the bundled core library: only a

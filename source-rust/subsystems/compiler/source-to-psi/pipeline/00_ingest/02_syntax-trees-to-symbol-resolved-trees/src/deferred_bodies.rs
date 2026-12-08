@@ -307,6 +307,105 @@ impl DeferredResolvedFrontier {
         self.sources = Some(sources);
     }
 
+    /// Encode this frontier while deduplicating `trees` against `shared_resolved`,
+    /// deduplicating `sources` against `shared_sources`, and omitting `syntax`
+    /// when no pending bodies, type inputs, or equation sources remain.
+    pub fn write_deduplicated(
+        &self,
+        shared_resolved: &Arc<SymbolResolvedTrees>,
+        shared_sources: Option<&crate::source_inputs::SourceMap>,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
+        let omit_syntax = self.pending.is_empty()
+            && self.pending_type_inputs.is_empty()
+            && self.equation_sources.is_none();
+        let reuse_trees = Arc::ptr_eq(&self.trees, shared_resolved)
+            || self.trees.as_ref() == shared_resolved.as_ref();
+        let reuse_sources = match (&self.sources, shared_sources) {
+            (Some(mine), Some(shared)) => mine.as_ref() == shared,
+            _ => false,
+        };
+        output.record(|output| {
+            omit_syntax.write(output)?;
+            if !omit_syntax {
+                self.syntax.write(output)?;
+            }
+            reuse_trees.write(output)?;
+            if !reuse_trees {
+                self.trees.write(output)?;
+            }
+            self.pending.write(output)?;
+            self.pending_type_inputs.write(output)?;
+            self.supplied_operand_owners.write(output)?;
+            self.declaration_inputs.write(output)?;
+            self.selection.write(output)?;
+            reuse_sources.write(output)?;
+            if !reuse_sources {
+                self.sources.write(output)?;
+            }
+            self.bindings.write(output)?;
+            self.hoist_counter.write(output)?;
+            self.const_resolution_mode.write(output)?;
+            self.structural_type_equations_pending.write(output)?;
+            self.equation_sources.write(output)?;
+            self.declaration_scopes.write(output)
+        })
+    }
+
+    pub fn read_deduplicated<Context>(
+        shared_resolved: &Arc<SymbolResolvedTrees>,
+        shared_sources: Option<&Arc<crate::source_inputs::SourceMap>>,
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        input.record(|input| {
+            let omit_syntax = bool::read(input)?;
+            let syntax = if omit_syntax {
+                Arc::default()
+            } else {
+                Arc::<SyntaxTrees>::read(input)?
+            };
+            let reuse_trees = bool::read(input)?;
+            let trees = if reuse_trees {
+                Arc::clone(shared_resolved)
+            } else {
+                let mut decoded = SymbolResolvedTrees::read(input)?;
+                if let Some(sources) = shared_sources {
+                    decoded.replace_sources(Arc::clone(sources));
+                }
+                Arc::new(decoded)
+            };
+            let pending = Record::read(input)?;
+            let pending_type_inputs = Record::read(input)?;
+            let supplied_operand_owners = Record::read(input)?;
+            let declaration_inputs = Record::read(input)?;
+            let selection = Record::read(input)?;
+            let reuse_sources = bool::read(input)?;
+            let sources = if reuse_sources {
+                shared_sources.cloned()
+            } else {
+                Record::read(input)?
+            };
+            Ok(Self {
+                syntax,
+                trees,
+                pending,
+                pending_type_inputs,
+                supplied_operand_owners,
+                declaration_inputs,
+                selection,
+                sources,
+                bindings: Record::read(input)?,
+                hoist_counter: Record::read(input)?,
+                const_resolution_mode: Record::read(input)?,
+                structural_type_equations_pending: Record::read(input)?,
+                equation_sources: Record::read(input)?,
+                declaration_scopes: Record::read(input)?,
+            })
+        })
+    }
+
     /*
         Replace lookup membership without filtering declaration vectors: pending
         syntax still names their original ordinals. The paired typing owner

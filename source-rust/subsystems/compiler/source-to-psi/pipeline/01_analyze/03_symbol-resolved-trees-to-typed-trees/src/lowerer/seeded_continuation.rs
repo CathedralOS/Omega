@@ -35,6 +35,22 @@ impl PartialEq for SeededTypingBase {
 }
 
 impl SeededTypingBase {
+    pub fn from_parts(resolved: Arc<SymbolResolvedTrees>, typed: Arc<TypedTrees>) -> Self {
+        Self { resolved, typed }
+    }
+
+    pub fn read_resolved_deduplicated<Context>(
+        shared_symbols: &crate::source_symbols::SymbolTable,
+        sources: &Arc<SourceMap>,
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Arc<SymbolResolvedTrees>, record_storage::RecordError> {
+        let mut resolved = SymbolResolvedTrees::read_deduplicated_symbols(shared_symbols, input)?;
+        if resolved.symbols.source_map().is_none() {
+            resolved.replace_sources(Arc::clone(sources));
+        }
+        Ok(Arc::new(resolved))
+    }
+
     pub fn resolved(&self) -> &SymbolResolvedTrees {
         &self.resolved
     }

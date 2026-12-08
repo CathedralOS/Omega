@@ -217,26 +217,43 @@ impl ResolveAndTypeRequest {
             .flatten();
         let will_retain = retain_frontend && self.frontends.is_shared();
         if let Some(key) = core_key
-            && let Some(input) = core_store::load_prechecked_core_by_key(key, &self.sources)
+            && let Some(loaded) =
+                core_store::load_prechecked_core_by_key(key, &self.sources, will_retain)
         {
-            let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
-            if !will_retain && has_no_pending {
-                return Ok(SourceTypingCheckpoint {
-                    state: CheckpointState::Finalized(Arc::new(FinalizedSource {
-                        typed: input.typing.shared_typed(),
-                        pending_pre_checks: input.pending_pre_checks.clone(),
-                    })),
-                    completions: Default::default(),
-                });
+            match loaded {
+                core_store::LoadedPrecheckedCore::Finalized {
+                    typed,
+                    pending_pre_checks,
+                } => {
+                    return Ok(SourceTypingCheckpoint {
+                        state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                            typed,
+                            pending_pre_checks,
+                        })),
+                        completions: Default::default(),
+                    });
+                }
+                core_store::LoadedPrecheckedCore::Full(input) => {
+                    let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
+                    if !will_retain && has_no_pending {
+                        return Ok(SourceTypingCheckpoint {
+                            state: CheckpointState::Finalized(Arc::new(FinalizedSource {
+                                typed: input.typing.shared_typed(),
+                                pending_pre_checks: input.pending_pre_checks.clone(),
+                            })),
+                            completions: Default::default(),
+                        });
+                    }
+                    let source = SourceTypingCheckpoint {
+                        state: CheckpointState::Seeded(input),
+                        completions: Default::default(),
+                    };
+                    if will_retain {
+                        self.frontends.retain(&source)?;
+                    }
+                    return Ok(source);
+                }
             }
-            let source = SourceTypingCheckpoint {
-                state: CheckpointState::Seeded(input),
-                completions: Default::default(),
-            };
-            if will_retain {
-                self.frontends.retain(&source)?;
-            }
-            return Ok(source);
         }
         let mut used_base = false;
         let activation = activation::select_retained_source(&self, &context, timings)?;
@@ -277,7 +294,7 @@ impl ResolveAndTypeRequest {
                 &self.sources,
                 &self.core_scope,
                 &context,
-                should_store_core,
+                (should_store_core, will_retain),
                 &mut used_base,
                 timings,
             )?
@@ -446,13 +463,20 @@ impl ResolveAndTypeRequest {
             demand_completed,
         });
         if !used_base && let Some(key) = core_key {
-            core_store::store_prechecked_core_with_key(key, &self.sources, &input);
+            core_store::store_prechecked_core_with_key(key, &self.sources, &input, will_retain);
         }
         if !will_retain && has_no_pending {
+            let (typed, pending_pre_checks) = match Arc::try_unwrap(input) {
+                Ok(owned) => (owned.typing.shared_typed(), owned.pending_pre_checks),
+                Err(shared) => (
+                    shared.typing.shared_typed(),
+                    shared.pending_pre_checks.clone(),
+                ),
+            };
             return Ok(SourceTypingCheckpoint {
                 state: CheckpointState::Finalized(Arc::new(FinalizedSource {
-                    typed: input.typing.shared_typed(),
-                    pending_pre_checks: input.pending_pre_checks.clone(),
+                    typed,
+                    pending_pre_checks,
                 })),
                 completions: Default::default(),
             });
@@ -1104,6 +1128,7 @@ fn type_completed_bodies(
     Ok((typing, frontier))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_prepare_via_prechecked_base(
     syntax_trees: &syntax_trees::SyntaxTrees,
     source_items: &[(source_text::SourceId, crate::SourceItems)],
@@ -1111,7 +1136,7 @@ fn try_prepare_via_prechecked_base(
     sources: &Arc<crate::source_inputs::SourceMap>,
     core_scope: &PrecheckedCoreScope,
     context: &SourceContext,
-    should_store_core: bool,
+    (should_store_core, will_retain): (bool, bool),
     used_base: &mut bool,
     timings: &mut CompileTimings,
 ) -> Result<
@@ -1191,8 +1216,10 @@ fn try_prepare_via_prechecked_base(
         return Ok(None);
     };
 
-    if let Some(loaded) = core_store::load_prechecked_base_by_key(base_key, &activation_sources) {
-        let mut pre_checks = loaded.pending_pre_checks.clone();
+    if let Some(loaded) =
+        core_store::load_prechecked_base_by_key(base_key, &activation_sources, will_retain)
+    {
+        let mut pre_checks = loaded.pending_pre_checks;
         let rejoined = pre_checks.iter_mut().all(|pending| {
             pending
                 .rejoin_source_authority(&activation_sources, context.declaration_scope.clone())
@@ -1240,7 +1267,7 @@ fn try_prepare_via_prechecked_base(
     else {
         return Ok(None);
     };
-    let Ok((mut base_typing, base_pending)) = complete_pending_bodies(
+    let Ok((mut base_typing, _)) = complete_pending_bodies(
         base_typing,
         base_frontier,
         resolution::DeferredBodyScope::All,
@@ -1251,22 +1278,15 @@ fn try_prepare_via_prechecked_base(
     if PreCheckEvaluation::defer_declared_requests(base_typing.typed_mut()).is_err() {
         return Ok(None);
     }
-    let base_context = SourceContext {
-        bindings: base_bindings,
-        declaration_scope: context.declaration_scope.clone(),
-        build_helper_identity: context.build_helper_identity.clone(),
-        purpose: context.purpose,
-    };
-    let base_input = Arc::new(SourceCompletionInput {
-        typing: base_typing,
-        pending_bodies: base_pending,
-        pending_pre_checks: vec![base_pre_check],
-        context: base_context,
-        demand_completed: false,
-    });
-    core_store::store_prechecked_base_with_key(base_key, &base_sources_arc, &base_input);
+    let mut pre_checks = vec![base_pre_check];
+    core_store::store_prechecked_base_with_key(
+        base_key,
+        &base_sources_arc,
+        &base_typing,
+        &pre_checks,
+        will_retain,
+    );
 
-    let mut pre_checks = base_input.pending_pre_checks.clone();
     if pre_checks.iter_mut().any(|pending| {
         pending
             .rejoin_source_authority(&activation_sources, context.declaration_scope.clone())
@@ -1274,9 +1294,8 @@ fn try_prepare_via_prechecked_base(
     }) {
         return Ok(None);
     }
-    let mut rebound_typing = base_input.typing.clone();
-    rebound_typing.replace_sources(Arc::clone(&activation_sources));
-    let typing = rebound_typing.activate_sources(
+    base_typing.replace_sources(Arc::clone(&activation_sources));
+    let typing = base_typing.activate_sources(
         Arc::clone(&activation_sources),
         Arc::clone(sources),
         context.bindings.clone(),

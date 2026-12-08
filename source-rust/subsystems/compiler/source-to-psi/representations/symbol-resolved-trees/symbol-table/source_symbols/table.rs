@@ -119,15 +119,66 @@ impl PartialEq for SymbolTable {
 
 impl Eq for SymbolTable {}
 
+use std::cell::Cell;
+
+thread_local! {
+    static OMIT_SYMBOL_TABLE_SOURCES: Cell<bool> = const { Cell::new(false) };
+}
+
+struct OmitSymbolTableSourcesGuard(bool);
+
+impl Drop for OmitSymbolTableSourcesGuard {
+    fn drop(&mut self) {
+        OMIT_SYMBOL_TABLE_SOURCES.with(|flag| flag.set(self.0));
+    }
+}
+
+/// Runs `f` with `SymbolTable::write` writing `None` for its `sources` field so
+/// callers that serialize a shared `SourceMap` once in an outer envelope avoid
+/// duplicating it inside every embedded `SymbolTable`.
+pub fn with_omitted_symbol_table_sources<R>(f: impl FnOnce() -> R) -> R {
+    let previous = OMIT_SYMBOL_TABLE_SOURCES.with(|flag| flag.replace(true));
+    let _guard = OmitSymbolTableSourcesGuard(previous);
+    f()
+}
+
+impl SymbolTable {
+    /// Compares two symbol tables ignoring their attached `SourceMap`.
+    pub fn same_without_sources(&self, other: &Self) -> bool {
+        let bindings_eq = Arc::ptr_eq(
+            &self.source_scoped_top_level_bindings,
+            &other.source_scoped_top_level_bindings,
+        ) || self.source_scoped_top_level_bindings
+            == other.source_scoped_top_level_bindings;
+        let source_modules_eq = Arc::ptr_eq(&self.source_module_index, &other.source_module_index)
+            || self.source_module_index == other.source_module_index;
+        let inherited_eq = Arc::ptr_eq(&self.inherited_symbols, &other.inherited_symbols)
+            || self.inherited_symbols == other.inherited_symbols;
+        self.root == other.root
+            && bindings_eq
+            && source_modules_eq
+            && inherited_eq
+            && self.symbols == other.symbols
+            && self.names == other.names
+            && self.supplemental_children == other.supplemental_children
+            && self.module_symbols == other.module_symbols
+    }
+}
+
 impl record_storage::Record for SymbolTable {
     fn write(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
+        let omit_sources = OMIT_SYMBOL_TABLE_SOURCES.with(Cell::get);
         output.record(|output| {
             self.symbols.write(output)?;
             self.names.write(output)?;
-            self.sources.write(output)?;
+            if omit_sources {
+                None::<Arc<SourceMap>>.write(output)?;
+            } else {
+                self.sources.write(output)?;
+            }
             self.source_scoped_top_level_bindings.write(output)?;
             self.root.write(output)?;
             self.supplemental_children.write(output)?;
