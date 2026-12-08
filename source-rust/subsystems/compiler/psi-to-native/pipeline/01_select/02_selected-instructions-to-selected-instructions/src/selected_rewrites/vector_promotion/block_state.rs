@@ -1230,3 +1230,22 @@ fn match_gpr_splat(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
     }
     None
 }
+
+/// Match an 8-byte slice that repeats the low `1`, `2`, `4`, or `8` bytes of a
+/// single GPR across all lanes (one 64-bit half of a 16-byte splat).
+pub(super) fn match_gpr_splat_half(slice: &[SymByte]) -> Option<(VirtualRegisterId, u8)> {
+    if slice.len() != 8 {
+        return None;
+    }
+    for lane_bytes in [1usize, 2, 4, 8] {
+        if let Some(g) = match_gpr_bytes(&slice[..lane_bytes])
+            && slice
+                .chunks_exact(lane_bytes)
+                .skip(1)
+                .all(|chunk| match_gpr_bytes(chunk) == Some(g))
+        {
+            return Some((g, lane_bytes as u8));
+        }
+    }
+    None
+}

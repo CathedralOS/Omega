@@ -545,6 +545,7 @@ enum ExtStore8Source {
     Zero,
     VecLow8(VirtualRegisterId),
     VecHigh8(VirtualRegisterId),
+    GprSplat(VirtualRegisterId, u8),
 }
 
 #[derive(Clone, Copy)]

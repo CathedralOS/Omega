@@ -26,7 +26,15 @@ pub(super) fn coalesce_external_stores(
             block_local_ptrs.entry(vreg).or_insert(orig);
         }
     }
+    #[derive(Clone, Copy)]
+    enum CoalescedVecSource {
+        Existing(VirtualRegisterId),
+        Zero,
+        GprSplat(VirtualRegisterId, u8),
+    }
+
     let mut last_zero_store: Option<(usize, VirtualRegisterId)> = None;
+    let mut last_broadcast: Option<(usize, VirtualRegisterId, u8, VirtualRegisterId)> = None;
     let mut removed = vec![false; insts.len()];
 
     let mut i = 0;
@@ -57,21 +65,31 @@ pub(super) fn coalesce_external_stores(
                     || info2.offset.saturating_add(8) == info1.offset)
             {
                 let compatible = match (info1.source, info2.source) {
-                    (ExtStore8Source::Zero, ExtStore8Source::Zero) => Some(None),
+                    (ExtStore8Source::Zero, ExtStore8Source::Zero) => {
+                        Some(CoalescedVecSource::Zero)
+                    }
                     (ExtStore8Source::VecLow8(v1), ExtStore8Source::VecHigh8(v2))
                         if v1 == v2 && info1.offset.saturating_add(8) == info2.offset =>
                     {
-                        Some(Some(v1))
+                        Some(CoalescedVecSource::Existing(v1))
                     }
                     (ExtStore8Source::VecHigh8(v1), ExtStore8Source::VecLow8(v2))
                         if v1 == v2 && info2.offset.saturating_add(8) == info1.offset =>
                     {
-                        Some(Some(v1))
+                        Some(CoalescedVecSource::Existing(v1))
+                    }
+                    (ExtStore8Source::GprSplat(g1, lb1), ExtStore8Source::GprSplat(g2, lb2))
+                        if g1 == g2
+                            && lb1 == lb2
+                            && packed_keys.broadcast_gpr.is_some()
+                            && !multi_def_vregs.contains(&g1) =>
+                    {
+                        Some(CoalescedVecSource::GprSplat(g1, lb1))
                     }
                     _ => None,
                 };
                 let low_off = info1.offset.min(info2.offset);
-                if let Some(vec_opt) = compatible
+                if let Some(vec_src) = compatible
                     && mid.provenance.obligations.is_empty()
                     && packed_mem_offset_supported(
                         environment.physical().model().architecture,
@@ -79,7 +97,7 @@ pub(super) fn coalesce_external_stores(
                         16,
                     )
                 {
-                    match_idx = Some((j, low_off, vec_opt));
+                    match_idx = Some((j, low_off, vec_src));
                     break;
                 }
             }
@@ -96,13 +114,13 @@ pub(super) fn coalesce_external_stores(
             }
         }
 
-        if let Some((j, low_off, vec_opt)) = match_idx {
+        if let Some((j, low_off, vec_src)) = match_idx {
             let old1 = insts[i].id;
             let prov1 = insts[i].provenance.clone();
             removed[i] = true;
-            let store_vreg = match vec_opt {
-                Some(v) => v,
-                None => {
+            let store_vreg = match vec_src {
+                CoalescedVecSource::Existing(v) => v,
+                CoalescedVecSource::Zero => {
                     // Keep the zero in a vector register only across a store run that
                     // the selector can cross. An intervening call can clobber every lane.
                     let reusable = last_zero_store.filter(|&(last, _)| {
@@ -150,6 +168,71 @@ pub(super) fn coalesce_external_stores(
                     };
                     last_zero_store = Some((j, zero));
                     zero
+                }
+                CoalescedVecSource::GprSplat(gpr, lane_bytes) => {
+                    let reusable = last_broadcast.filter(|&(last, last_g, last_lb, _)| {
+                        last < i
+                            && last_g == gpr
+                            && last_lb == lane_bytes
+                            && insts[last + 1..i].iter().all(|instruction| {
+                                is_memory_barrier_free_for_coalesce(
+                                    instruction,
+                                    local_slots,
+                                    &block_local_ptrs,
+                                )
+                            })
+                    });
+                    let vec_reg = if let Some((_, _, _, v)) = reusable {
+                        v
+                    } else {
+                        let b_key = packed_keys
+                            .broadcast_gpr
+                            .ok_or_else(StructuralRewriteError::custody)?;
+                        let b_id = SelectedInstructionId(*next_inst_id);
+                        *next_inst_id += 1;
+                        let b_row = constraint_row(environment, b_key)?;
+                        let def_idx = b_row
+                            .operands
+                            .iter()
+                            .position(|o| matches!(o.access, RegisterOperandAccess::Def))
+                            .ok_or(StructuralRewriteError::MissingConstraint(b_key))?;
+                        let b_reg = VirtualRegisterId(*next_vreg_id);
+                        *next_vreg_id += 1;
+                        added_vregs.push(VirtualRegister {
+                            id: b_reg,
+                            scalar_type: packed_vector_scalar_type(),
+                            class: vec128_class,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: b_id,
+                                operand: def_idx as u16,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        });
+                        let mut vregs = Vec::with_capacity(b_row.operands.len());
+                        for idx in 0..b_row.operands.len() {
+                            if idx == def_idx {
+                                vregs.push(b_reg);
+                            } else {
+                                vregs.push(gpr);
+                            }
+                        }
+                        let b_inst = SelectedInstruction {
+                            id: b_id,
+                            kind: SelectedInstructionKind::PackedBroadcastGpr { lane_bytes },
+                            constraint: b_key,
+                            operands: make_operands(b_row, &vregs),
+                            implicit_uses: b_row.implicit_uses.clone(),
+                            implicit_defs: b_row.implicit_defs.clone(),
+                            clobbers: b_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        };
+                        insts[i] = b_inst;
+                        removed[i] = false;
+                        b_reg
+                    };
+                    last_broadcast = Some((j, gpr, lane_bytes, vec_reg));
+                    vec_reg
                 }
             };
             let coalesced_id = SelectedInstructionId(*next_inst_id);

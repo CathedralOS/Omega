@@ -997,6 +997,19 @@ impl<'a> BlockCtx<'a> {
                                                 source: ExtStore8Source::VecHigh8(v),
                                             },
                                         );
+                                    } else if self.packed_keys.broadcast_gpr.is_some()
+                                        && let Some((g, lane_bytes)) =
+                                            block_state::match_gpr_splat_half(&src_bytes[0..8])
+                                        && !self.multi_def_vregs.contains(&g)
+                                    {
+                                        self.ext_store8_info.insert(
+                                            inst.id,
+                                            ExtStore8Info {
+                                                base,
+                                                offset: eff_off,
+                                                source: ExtStore8Source::GprSplat(g, lane_bytes),
+                                            },
+                                        );
                                     }
                                 }
                                 out.push(inst.clone());
