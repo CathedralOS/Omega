@@ -920,3 +920,21 @@ Omega permits this spelling to rename a payload binding. The comparison took
 164.7 seconds wall and 146.9 seconds CPU with 1,004,548 KiB peak RSS.
 [Product expression](../../../source/subsystems/compiler/source_to_psi/pipeline/checked_trees_to_scalar_operations/expressions.omg)
 and [payload bindings](../../../wiki/spec/language/patterns.md)
+
+## First complete `omega0` tape from full un-stubbed Build replay
+
+At revision `56f1236acb83` on macOS ARM64 (`Darwin` `arm64`, audited Alpha seed `alpha_arm64_macos` `a8a198082d00...`), running the full un-stubbed `whole_request.py --deployment-revision 56f1236acb83` deployment through the native compiled bootstrap route (`epsilon-compiler-p2` -> `delta` profile 2 -> `macos-live` Gamma backend `live1`) replayed all four authored Build files (`construction`, `wire`, `system`, and `core`) and emitted a complete first-generation `omega0` Alpha bytecode tape for `source/application/construction/`:
+
+- `product.bin`: 2,749,029 bytes, SHA-256 `7f8865e0df512a56775a28fa0a7514d0039068b814b2e0c49a97be04e1a8f354`.
+- `whole.epsilon`: 5,066,191 bytes, SHA-256 `fd69eadf6ffea88873734dfeda8d57465a96d267e09d6b2f4e900632ed6af94d`.
+- `omega.delta`: 32,681,928 bytes, SHA-256 `64a2bb07374073bb8e0f4c130bde2b437026955325e35f15702d988596dbd7ce` (`epsilon-compiler-p2` in 197.7s).
+- `omega.gamma`: 88,561,196 bytes, SHA-256 `61b12877babbff414026d38b43bfc42ae263a3a1e42ea16646d573cf8899df3a` (`delta` profile 2 in 174.1s).
+- `omega.macho`: 112,574,464 bytes unsigned (`live1` in 381.2s), 112,794,608 bytes ad-hoc signed, SHA-256 `074471b3b18079944d19d7fa3a690e2049320714f16d6409f6df85a9865a5440`.
+- Negative control: truncating `product.bin` by 1 byte exited 0 with guest status 3 (`0003000000`).
+- Emitted `omega0` Alpha tape (`omega.out[5:]`): **284,673 bytes**, SHA-256 `32be71acca7367b8aa61f66511d58bcae939c4054f3c308572b58eaeebe20a27`, produced in 2,934.4s (byte-for-byte identical to the 41-unit demand-closure run at `280256827389`).
+
+Stamped onto `alpha_arm64_macos`, this `omega0` executable passed:
+- `source/application/construction/tests/authored_build_sources.py`: all 16 closed source-set authored Build cases matched Psi on exit code, stdout, and stderr.
+- `source/application/construction/tests/alpha_self_rebuild.py`: all 6 `alpha_bootstrap` provider and process-domain cases matched Psi, `alpha_ref.py`, and `alpha_arm64_macos`; `Gen1 == Gen2 == Gen3` self-rebuild of `alpha_compiler.omg` + `build.omg` reached a bit-for-bit fixed point (**229,529 bytes**, SHA-256 `29bf63687b9631d1d17a6726bb013f901109d789e58f98b38536e40779d9339b`) with repeat identity, fresh positive Omega compilations (`42`, `17 + 26`), and ill-typed (`249`) / trailing-byte (`253`) refusals.
+
+Note on scope: this closes first-generation `omega0` construction from the full un-stubbed 4-Build deployment and single-file `alpha_compiler.omg` self-rebuild (`Gen1 == Gen2 == Gen3`) on Alpha. Multi-unit self-recompilation of the full 2.75 MiB `product.bin` through `omega0` (`whole_rebuild.py`) remains open under `OMEGA-C`, as `source/application/construction/` currently buffers up to 128 KiB and compiles only the selected entry unit.

@@ -61,13 +61,6 @@ product. Listing them gives that variant no priority over the other routes.
   compiler for the Omega compiler sources, following specified Omega semantics
   and the [self-host subset contract](bootstrap/omega/SUBSET.md); slow interpreted execution is fine when feasible.
 
-  - Implement demand-driven dependency loading and body deferral under
-    [validation subjects](wiki/spec/build/validation_subjects.md): follow
-    explicit `use` edges from the subject's Build and Product roots, skip
-    unreferenced files in dependency packages (`core`, `allocation`, `system`),
-    and check only demanded dependency declarations so full-Omega library files
-    outside the closure never force extra features into Epsilon.
-
   - Migrate the evaluator, independent refinement model, fixtures and full D
     source closure to `epsilon-expression-arm-results` in
     [the Epsilon contract](bootstrap/epsilon/LANGUAGE.md#8-machines-states-and-transitions):
