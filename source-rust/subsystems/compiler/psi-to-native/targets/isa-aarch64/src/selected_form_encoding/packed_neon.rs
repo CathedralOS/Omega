@@ -114,6 +114,12 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMaxI32x4
             | Kind::PackedMinU32x4
             | Kind::PackedMaxU32x4
+            | Kind::PackedAvgU8x16
+            | Kind::PackedAvgU16x8
+            | Kind::PackedMulHighU16x8
+            | Kind::PackedMulAddWordsToI32x4
+            | Kind::PackedCmpEqU64x2
+            | Kind::PackedCmpGtI64x2
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
             | Kind::PackedLoad64ZeroExtend { .. }
@@ -207,6 +213,12 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMaxI32x4Reg
             | Kind::PackedMinU32x4Reg
             | Kind::PackedMaxU32x4Reg
+            | Kind::PackedAvgU8x16Reg
+            | Kind::PackedAvgU16x8Reg
+            | Kind::PackedMulHighU16x8Reg
+            | Kind::PackedMulAddWordsToI32x4Reg
+            | Kind::PackedCmpEqU64x2Reg
+            | Kind::PackedCmpGtI64x2Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | Kind::PackedCopy128Reg
@@ -440,7 +452,11 @@ fn encode(
         | Kind::PackedMinI32x4
         | Kind::PackedMaxI32x4
         | Kind::PackedMinU32x4
-        | Kind::PackedMaxU32x4 => {
+        | Kind::PackedMaxU32x4
+        | Kind::PackedAvgU8x16
+        | Kind::PackedAvgU16x8
+        | Kind::PackedCmpEqU64x2
+        | Kind::PackedCmpGtI64x2 => {
             let (family, op) = match kind {
                 Kind::PackedAddU8x16 => (Fam::PackedAddU8x16, 0x4e21_8400_u32),
                 Kind::PackedAddI16x8 => (Fam::PackedAddI16x8, 0x4e61_8400_u32),
@@ -501,6 +517,10 @@ fn encode(
                 Kind::PackedMaxI32x4 => (Fam::PackedMaxI32x4, 0x4ea1_6400_u32),
                 Kind::PackedMinU32x4 => (Fam::PackedMinU32x4, 0x6ea1_6c00_u32),
                 Kind::PackedMaxU32x4 => (Fam::PackedMaxU32x4, 0x6ea1_6400_u32),
+                Kind::PackedAvgU8x16 => (Fam::PackedAvgU8x16, 0x6e21_1400_u32),
+                Kind::PackedAvgU16x8 => (Fam::PackedAvgU16x8, 0x6e61_1400_u32),
+                Kind::PackedCmpEqU64x2 => (Fam::PackedCmpEqU64x2, 0x6ee1_8c00_u32),
+                Kind::PackedCmpGtI64x2 => (Fam::PackedCmpGtI64x2, 0x4ee1_3400_u32),
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -1424,7 +1444,11 @@ fn encode(
         | Kind::PackedMinI32x4Reg
         | Kind::PackedMaxI32x4Reg
         | Kind::PackedMinU32x4Reg
-        | Kind::PackedMaxU32x4Reg => {
+        | Kind::PackedMaxU32x4Reg
+        | Kind::PackedAvgU8x16Reg
+        | Kind::PackedAvgU16x8Reg
+        | Kind::PackedCmpEqU64x2Reg
+        | Kind::PackedCmpGtI64x2Reg => {
             let family = match kind {
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
@@ -1481,6 +1505,10 @@ fn encode(
                 Kind::PackedMaxI32x4Reg => Fam::PackedMaxI32x4Reg,
                 Kind::PackedMinU32x4Reg => Fam::PackedMinU32x4Reg,
                 Kind::PackedMaxU32x4Reg => Fam::PackedMaxU32x4Reg,
+                Kind::PackedAvgU8x16Reg => Fam::PackedAvgU8x16Reg,
+                Kind::PackedAvgU16x8Reg => Fam::PackedAvgU16x8Reg,
+                Kind::PackedCmpEqU64x2Reg => Fam::PackedCmpEqU64x2Reg,
+                Kind::PackedCmpGtI64x2Reg => Fam::PackedCmpGtI64x2Reg,
                 _ => Fam::PackedBitAndNotI16x8Reg,
             };
             check_alt(physical, alternative, family)?;
@@ -1550,6 +1578,10 @@ fn encode(
                 Kind::PackedMaxI32x4Reg => neon_rrr(0x4ea0_6400, d, l, r),
                 Kind::PackedMinU32x4Reg => neon_rrr(0x6ea0_6c00, d, l, r),
                 Kind::PackedMaxU32x4Reg => neon_rrr(0x6ea0_6400, d, l, r),
+                Kind::PackedAvgU8x16Reg => neon_rrr(0x6e20_1400, d, l, r),
+                Kind::PackedAvgU16x8Reg => neon_rrr(0x6e60_1400, d, l, r),
+                Kind::PackedCmpEqU64x2Reg => neon_rrr(0x6ee0_8c00, d, l, r),
+                Kind::PackedCmpGtI64x2Reg => neon_rrr(0x4ee0_3400, d, l, r),
                 _ => unreachable!(),
             };
             Ok(make_encoded(
@@ -1640,17 +1672,38 @@ fn encode(
                 Trap::NeverV1,
             ))
         }
-        Kind::PackedMulHighI16x8 => {
-            check_alt(physical, alternative, Fam::PackedMulHighI16x8)?;
+        Kind::PackedMulHighI16x8 | Kind::PackedMulHighU16x8 | Kind::PackedMulAddWordsToI32x4 => {
+            let (fam, lo_op, hi_op, combine_op) = match kind {
+                Kind::PackedMulHighI16x8 => (
+                    Fam::PackedMulHighI16x8,
+                    0x0e60_c000,
+                    0x4e60_c000,
+                    0x4e40_5800,
+                ),
+                Kind::PackedMulHighU16x8 => (
+                    Fam::PackedMulHighU16x8,
+                    0x2e60_c000,
+                    0x6e60_c000,
+                    0x4e40_5800,
+                ),
+                Kind::PackedMulAddWordsToI32x4 => (
+                    Fam::PackedMulAddWordsToI32x4,
+                    0x0e60_c000,
+                    0x4e60_c000,
+                    0x4ea0_bc00,
+                ),
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, fam)?;
             let &[left, right, dst] = resolve_registers(physical, operands)?.as_slice() else {
                 return Err(Error::OperandCountMismatch);
             };
             let words = [
                 0x3dc0_0000 | (u32::from(left) << 5),
                 0x3dc0_0001 | (u32::from(right) << 5),
-                neon_rrr(0x0e60_c000, 2, 0, 1), // smull.4s  v2, v0, v1
-                neon_rrr(0x4e60_c000, 3, 0, 1), // smull2.4s v3, v0, v1
-                neon_rrr(0x4e40_5800, 0, 2, 3), // uzp2.8h   v0, v2, v3
+                neon_rrr(lo_op, 2, 0, 1),
+                neon_rrr(hi_op, 3, 0, 1),
+                neon_rrr(combine_op, 0, 2, 3),
                 0x3d80_0000 | (u32::from(dst) << 5),
             ];
             Ok(make_encoded(
@@ -1667,8 +1720,31 @@ fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
-        Kind::PackedMulHighI16x8Reg => {
-            check_alt(physical, alternative, Fam::PackedMulHighI16x8Reg)?;
+        Kind::PackedMulHighI16x8Reg
+        | Kind::PackedMulHighU16x8Reg
+        | Kind::PackedMulAddWordsToI32x4Reg => {
+            let (fam, lo_op, hi_op, combine_op) = match kind {
+                Kind::PackedMulHighI16x8Reg => (
+                    Fam::PackedMulHighI16x8Reg,
+                    0x0e60_c000,
+                    0x4e60_c000,
+                    0x4e40_5800,
+                ),
+                Kind::PackedMulHighU16x8Reg => (
+                    Fam::PackedMulHighU16x8Reg,
+                    0x2e60_c000,
+                    0x6e60_c000,
+                    0x4e40_5800,
+                ),
+                Kind::PackedMulAddWordsToI32x4Reg => (
+                    Fam::PackedMulAddWordsToI32x4Reg,
+                    0x0e60_c000,
+                    0x4e60_c000,
+                    0x4ea0_bc00,
+                ),
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, fam)?;
             let &[lhs_id, rhs_id, dst_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
@@ -1685,9 +1761,9 @@ fn encode(
                 .next()
                 .expect("4 scratches minus at most 2 inputs");
             let words = [
-                neon_rrr(0x0e60_c000, t1, l, r),  // smull.4s  v_t1, vl, vr
-                neon_rrr(0x4e60_c000, t2, l, r),  // smull2.4s v_t2, vl, vr
-                neon_rrr(0x4e40_5800, d, t1, t2), // uzp2.8h   vd, v_t1, v_t2
+                neon_rrr(lo_op, t1, l, r),
+                neon_rrr(hi_op, t2, l, r),
+                neon_rrr(combine_op, d, t1, t2),
             ];
             Ok(make_encoded(
                 &words,

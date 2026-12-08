@@ -965,6 +965,12 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedMaxI32x4
             | SelectedInstructionKind::PackedMinU32x4
             | SelectedInstructionKind::PackedMaxU32x4
+            | SelectedInstructionKind::PackedAvgU8x16
+            | SelectedInstructionKind::PackedAvgU16x8
+            | SelectedInstructionKind::PackedMulHighU16x8
+            | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedCmpEqU64x2
+            | SelectedInstructionKind::PackedCmpGtI64x2
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1559,6 +1565,12 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedMaxI32x4
                 | SelectedInstructionKind::PackedMinU32x4
                 | SelectedInstructionKind::PackedMaxU32x4
+                | SelectedInstructionKind::PackedAvgU8x16
+                | SelectedInstructionKind::PackedAvgU16x8
+                | SelectedInstructionKind::PackedMulHighU16x8
+                | SelectedInstructionKind::PackedMulAddWordsToI32x4
+                | SelectedInstructionKind::PackedCmpEqU64x2
+                | SelectedInstructionKind::PackedCmpGtI64x2
                 | SelectedInstructionKind::PackedMulI32x4
                 | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
                 | SelectedInstructionKind::PackedShiftLeftU32x4 { .. }

@@ -1495,6 +1495,92 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q2", "q0"],
             &[0x6ea2_6420],
         ),
+        (
+            Kind::PackedAvgU8x16,
+            Fam::PackedAvgU8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e21_1400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedAvgU16x8,
+            Fam::PackedAvgU16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_1400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMulHighU16x8,
+            Fam::PackedMulHighU16x8,
+            &["x0", "x1", "x2"],
+            &[
+                0x3dc0_0000,
+                0x3dc0_0021,
+                0x2e61_c002,
+                0x6e61_c003,
+                0x4e43_5840,
+                0x3d80_0040,
+            ],
+        ),
+        (
+            Kind::PackedMulAddWordsToI32x4,
+            Fam::PackedMulAddWordsToI32x4,
+            &["x0", "x1", "x2"],
+            &[
+                0x3dc0_0000,
+                0x3dc0_0021,
+                0x0e61_c002,
+                0x4e61_c003,
+                0x4ea3_bc40,
+                0x3d80_0040,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqU64x2,
+            Fam::PackedCmpEqU64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6ee1_8c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedCmpGtI64x2,
+            Fam::PackedCmpGtI64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_3400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedAvgU8x16Reg,
+            Fam::PackedAvgU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_1420],
+        ),
+        (
+            Kind::PackedAvgU16x8Reg,
+            Fam::PackedAvgU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_1420],
+        ),
+        (
+            Kind::PackedMulHighU16x8Reg,
+            Fam::PackedMulHighU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x2e62_c03c, 0x6e62_c03d, 0x4e5d_5b80],
+        ),
+        (
+            Kind::PackedMulAddWordsToI32x4Reg,
+            Fam::PackedMulAddWordsToI32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x0e62_c03c, 0x4e62_c03d, 0x4ebd_bf80],
+        ),
+        (
+            Kind::PackedCmpEqU64x2Reg,
+            Fam::PackedCmpEqU64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x6ee2_8c20],
+        ),
+        (
+            Kind::PackedCmpGtI64x2Reg,
+            Fam::PackedCmpGtI64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ee2_3420],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);

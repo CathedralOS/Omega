@@ -173,12 +173,9 @@ public machine cmp_eq(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] == right.values[0]),
-            bool_to_u64_mask(left.values[1] == right.values[1])
-        ]
-    }
+    mutable out: [u64; 2];
+    asm { vpcmpeqq out, left.values, right.values }
+    |mask|::Mask { lanes: out }
 }
 
 public machine cmp_ne(

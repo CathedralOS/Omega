@@ -1864,6 +1864,12 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedMaxI32x4
             | SelectedInstructionKind::PackedMinU32x4
             | SelectedInstructionKind::PackedMaxU32x4
+            | SelectedInstructionKind::PackedAvgU8x16
+            | SelectedInstructionKind::PackedAvgU16x8
+            | SelectedInstructionKind::PackedMulHighU16x8
+            | SelectedInstructionKind::PackedMulAddWordsToI32x4
+            | SelectedInstructionKind::PackedCmpEqU64x2
+            | SelectedInstructionKind::PackedCmpGtI64x2
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -2187,6 +2193,42 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedMaxU32x4Reg,
                         self.packed_keys
                             .max_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedAvgU8x16 => (
+                        SelectedInstructionKind::PackedAvgU8x16Reg,
+                        self.packed_keys
+                            .avg_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedAvgU16x8 => (
+                        SelectedInstructionKind::PackedAvgU16x8Reg,
+                        self.packed_keys
+                            .avg_u16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulHighU16x8 => (
+                        SelectedInstructionKind::PackedMulHighU16x8Reg,
+                        self.packed_keys
+                            .mul_high_u16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulAddWordsToI32x4 => (
+                        SelectedInstructionKind::PackedMulAddWordsToI32x4Reg,
+                        self.packed_keys
+                            .mul_add_words_to_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpEqU64x2 => (
+                        SelectedInstructionKind::PackedCmpEqU64x2Reg,
+                        self.packed_keys
+                            .cmpeq_u64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpGtI64x2 => (
+                        SelectedInstructionKind::PackedCmpGtI64x2Reg,
+                        self.packed_keys
+                            .cmpgt_i64x2_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

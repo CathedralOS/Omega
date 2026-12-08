@@ -548,6 +548,12 @@ public machine vmaxq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
     Uint8x16 { lanes: out }
 }
 
+public machine vrhaddq_u8(a: @Uint8x16, b: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vpavgb out, a.lanes, b.lanes }
+    Uint8x16 { lanes: out }
+}
+
 public machine vminq_s8(a: @Int8x16, b: @Int8x16) -> Int8x16 {
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
@@ -656,6 +662,30 @@ public machine vqrdmulhq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {
     mutable out: [i16; 8];
     asm { vpmulhrsw out, a.lanes, b.lanes }
     Int16x8 { lanes: out }
+}
+
+public machine vmulhq_u16(a: @Uint16x8, b: @Uint16x8) -> Uint16x8 {
+    let sa: Int16x8 = vreinterpretq_s16_u16(a);
+    let sb: Int16x8 = vreinterpretq_s16_u16(b);
+    mutable out: [i16; 8];
+    asm { vpmulhuw out, sa.lanes, sb.lanes }
+    let packed: Int16x8 = Int16x8 { lanes: out };
+    vreinterpretq_u16_s16(@packed)
+}
+
+public machine vrhaddq_u16(a: @Uint16x8, b: @Uint16x8) -> Uint16x8 {
+    let sa: Int16x8 = vreinterpretq_s16_u16(a);
+    let sb: Int16x8 = vreinterpretq_s16_u16(b);
+    mutable out: [i16; 8];
+    asm { vpavgw out, sa.lanes, sb.lanes }
+    let packed: Int16x8 = Int16x8 { lanes: out };
+    vreinterpretq_u16_s16(@packed)
+}
+
+public machine vmadd_s16_s32(a: @Int16x8, b: @Int16x8) -> Int32x4 {
+    mutable out: [i32; 4];
+    asm { vpmaddwd out, a.lanes, b.lanes }
+    Int32x4 { lanes: out }
 }
 
 public machine vabsq_s16(a: @Int16x8) -> Int16x8 {
@@ -842,6 +872,26 @@ public machine vsubq_s64(a: @Int64x2, b: @Int64x2) -> Int64x2 {
     let ub: Uint64x2 = vreinterpretq_u64_s64(b);
     let diff: Uint64x2 = vsubq_u64(@ua, @ub);
     vreinterpretq_s64_u64(@diff)
+}
+
+public machine vceqq_u64(a: @Uint64x2, b: @Uint64x2) -> Uint64x2 {
+    mutable out: [u64; 2];
+    asm { vpcmpeqq out, a.lanes, b.lanes }
+    Uint64x2 { lanes: out }
+}
+
+public machine vceqq_s64(a: @Int64x2, b: @Int64x2) -> Uint64x2 {
+    let ua: Uint64x2 = vreinterpretq_u64_s64(a);
+    let ub: Uint64x2 = vreinterpretq_u64_s64(b);
+    vceqq_u64(@ua, @ub)
+}
+
+public machine vcgtq_s64(a: @Int64x2, b: @Int64x2) -> Uint64x2 {
+    let ua: Uint64x2 = vreinterpretq_u64_s64(a);
+    let ub: Uint64x2 = vreinterpretq_u64_s64(b);
+    mutable out: [u64; 2];
+    asm { vpcmpgtq out, ua.lanes, ub.lanes }
+    Uint64x2 { lanes: out }
 }
 
 // --- NEON float & PMULL ---

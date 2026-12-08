@@ -509,6 +509,26 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::MaxU32x4 => {
                 crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MaxU32x4)
             }
+            PackedIntegerPrimitive::AvgU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::AvgU8x16)
+            }
+            PackedIntegerPrimitive::AvgU16x8 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::AvgU16x8)
+            }
+            PackedIntegerPrimitive::MulHighU16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MulHighU16x8,
+            ),
+            PackedIntegerPrimitive::MulAddWordsToI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::MulAddWordsToI32x4,
+                )
+            }
+            PackedIntegerPrimitive::CmpEqU64x2 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpEqU64x2,
+            ),
+            PackedIntegerPrimitive::CmpGtI64x2 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpGtI64x2,
+            ),
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

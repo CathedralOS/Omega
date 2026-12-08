@@ -78,6 +78,13 @@ public machine mul_high_round_scale(left: @|simd|::Lanes<i16, 8>, right: @|simd|
     |simd|::Lanes { values: values }
 }
 
+// Pairwise signed 16-bit multiply-add into four wrapping 32-bit signed lanes.
+public machine madd_i32(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vpmaddwd values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine min(left: @|simd|::Lanes<i16, 8>, right: @|simd|::Lanes<i16, 8>) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
     asm { vpminsw values, left.values, right.values }

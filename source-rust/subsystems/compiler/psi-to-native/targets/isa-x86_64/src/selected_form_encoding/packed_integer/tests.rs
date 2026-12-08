@@ -787,6 +787,96 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc4, 0xe2, 0x71, 0x3f, 0xc2],
         ),
         (
+            Kind::PackedAvgU8x16,
+            Family::PackedAvgU8x16,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xe0, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAvgU16x8,
+            Family::PackedAvgU16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xe3, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMulHighU16x8,
+            Family::PackedMulHighU16x8,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xe4, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedMulAddWordsToI32x4,
+            Family::PackedMulAddWordsToI32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0xf5, 0xc1, 0xf3, 0x0f,
+                0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqU64x2,
+            Family::PackedCmpEqU64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x38, 0x29, 0xc1, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpGtI64x2,
+            Family::PackedCmpGtI64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0x66, 0x0f, 0x38, 0x37, 0xc1, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedAvgU8x16Reg,
+            Family::PackedAvgU8x16Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xe0, 0xc2],
+        ),
+        (
+            Kind::PackedAvgU16x8Reg,
+            Family::PackedAvgU16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xe3, 0xc2],
+        ),
+        (
+            Kind::PackedMulHighU16x8Reg,
+            Family::PackedMulHighU16x8Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xe4, 0xc2],
+        ),
+        (
+            Kind::PackedMulAddWordsToI32x4Reg,
+            Family::PackedMulAddWordsToI32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xf5, 0xc2],
+        ),
+        (
+            Kind::PackedCmpEqU64x2Reg,
+            Family::PackedCmpEqU64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc4, 0xe2, 0x71, 0x29, 0xc2],
+        ),
+        (
+            Kind::PackedCmpGtI64x2Reg,
+            Family::PackedCmpGtI64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc4, 0xe2, 0x71, 0x37, 0xc2],
+        ),
+        (
             Kind::PackedMulHighRoundScaleI16x8,
             Family::PackedMulHighRoundScaleI16x8,
             &["rdi", "rsi", "rdx"],
