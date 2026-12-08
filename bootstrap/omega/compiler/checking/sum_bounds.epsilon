@@ -107,7 +107,44 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         let slot: i32 = self.slice_length_cell(source, state, 0, limit);
         transition (slot >= 0) && (self.parameter_types[left] == 64) && (strict < 2) {
             true -> save_slice(strict, left, right, slot, self.equation_term_count)
-            _ -> variable(strict, left, right, self.unsigned_formal(source, state, 0, limit, 1))
+            _ -> formal_or_const(strict, left, right, limit, self.unsigned_formal(source, state, 0, limit, 1))
+        }
+    }
+    machine formal_or_const(strict: i32, left: i32, right: i32, limit: i32, formal: i32) {
+        transition formal >= 0 {
+            true -> variable(strict, left, right, formal)
+            _ -> const_limit(strict, left, right, limit)
+        }
+    }
+    machine const_limit(strict: i32, left: i32, right: i32, limit: i32) {
+        transition strict < 2 {
+            true -> const_kind(strict, left, right, self.parser.expressions[limit])
+            _ -> unsupported()
+        }
+    }
+    machine const_kind(strict: i32, left: i32, right: i32, value: OmegaExpressionSyntax) {
+        transition value.path_kind {
+            OmegaPathExpressionKind::Name -> const_single(strict, left, right, value)
+            _ -> unsupported()
+        }
+    }
+    machine const_single(strict: i32, left: i32, right: i32, value: OmegaExpressionSyntax) {
+        transition (value.payload1 == 1) && (value.payload2 == 0) && (value.payload3 == 1) {
+            true -> const_unshadowed(strict, left, right, self.parser.members[value.payload0])
+            _ -> unsupported()
+        }
+    }
+    machine const_unshadowed(strict: i32, left: i32, right: i32, name: OmegaRelativeSpan) {
+        transition self.value_cell(source, state, 0, name.start, name.end) >= 0 {
+            true -> unsupported()
+            _ -> const_resolved(strict, left, right, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const))
+        }
+    }
+    machine const_resolved(strict: i32, left: i32, right: i32, const_idx: i32) {
+        transition (const_idx >= 0) && (self.const_types[const_idx] == self.parameter_types[left]) &&
+            (self.const_highs[const_idx] == 0) && (self.const_lows[const_idx] >= strict) {
+            true -> retain(left, right, self.const_lows[const_idx] - strict)
+            _ -> unsupported()
         }
     }
     machine save_slice(strict: i32, left: i32, right: i32, slot: i32, first: i32) {
