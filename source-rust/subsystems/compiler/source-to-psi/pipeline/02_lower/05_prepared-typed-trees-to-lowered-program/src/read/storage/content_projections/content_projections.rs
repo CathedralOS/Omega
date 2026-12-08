@@ -170,10 +170,19 @@ impl Program<'_> {
                     "content projection without its closed declaring qualification",
                 ));
             }
-            let Some([edge]) = typed.machine_trait_conformances(machine).as_array() else {
-                return Err(missing(
-                    "content projection with additional conformance obligations",
-                ));
+            let edge = match typed.machine_trait_conformances(machine).as_array() {
+                Some([edge]) => edge,
+                None if typed.machine_trait_conformances(machine).is_empty() => {
+                    return Err(crate::publication::identity(
+                        id,
+                        "content projection lost its trait conformance",
+                    ));
+                }
+                None => {
+                    return Err(missing(
+                        "content projection with additional conformance obligations",
+                    ));
+                }
             };
             let Some(SatisfiedDeclaration::Trait {
                 definition,
@@ -438,5 +447,126 @@ mod tests {
             .contract_projection(id, orphan_machine, "IntervalSet<Nat>")
             .unwrap_err();
         assert_eq!(orphan.reason, RefusalReason::ForeignIdentity);
+    }
+
+    #[test]
+    fn projection_header_classifies_open_domain_extra_conformances_and_missing_conformance() {
+        use crate::source_state::data::{TypeParameter, TypeParameterKind};
+        use crate::source_state::machine::{Machine, TraitConformance};
+        use crate::source_state::name::Identifier;
+        use crate::source_state::state::State;
+        use terminal_check_tables::RefusalReason::{ForeignIdentity, Unsupported};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Domain, SymbolNameRef::Static("OpenDomain")),
+                (SymbolKind::Domain, SymbolNameRef::Static("ClosedDomain")),
+                (SymbolKind::Machine, SymbolNameRef::Static("open_proj")),
+                (SymbolKind::Machine, SymbolNameRef::Static("no_edge_proj")),
+                (SymbolKind::Machine, SymbolNameRef::Static("two_edge_proj")),
+                (SymbolKind::State, SymbolNameRef::Static("entry")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Content")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Other")),
+            ],
+        );
+        let mut handles = children.handles();
+        let open_domain_sym = handles.next().unwrap();
+        let closed_domain_sym = handles.next().unwrap();
+        let open_proj_sym = handles.next().unwrap();
+        let no_edge_proj_sym = handles.next().unwrap();
+        let two_edge_proj_sym = handles.next().unwrap();
+        let entry_sym = handles.next().unwrap();
+        let content_trait_sym = handles.next().unwrap();
+        let other_trait_sym = handles.next().unwrap();
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let open_params = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: open_domain_sym,
+            name: Identifier::generated("T"),
+            kind: TypeParameterKind::Type,
+            ..Default::default()
+        }]);
+        let open_domain = DomainDefinition {
+            symbol: open_domain_sym,
+            name: Identifier::generated("OpenDomain"),
+            type_parameters: open_params,
+            ..Default::default()
+        };
+        let closed_domain = DomainDefinition {
+            symbol: closed_domain_sym,
+            name: Identifier::generated("ClosedDomain"),
+            ..Default::default()
+        };
+
+        let push_proj = |typed: &mut TypedTrees,
+                         sym: symbols::SymbolHandle,
+                         attached: symbols::SymbolHandle,
+                         conformances: Vec<TraitConformance>| {
+            let states = typed.machine_states.insert_many([State {
+                symbol: entry_sym,
+                name: Identifier::generated("entry"),
+                ..Default::default()
+            }]);
+            let machine_conformances = typed.machine_trait_conformances.insert_many(conformances);
+            typed.push_machine(Machine {
+                symbol: sym,
+                name: Identifier::generated("proj"),
+                attached_domain_symbol: attached,
+                states,
+                body_is_present: true,
+                satisfies: machine_conformances,
+                ..Default::default()
+            });
+        };
+        let edge = |trait_sym| TraitConformance {
+            symbol: trait_sym,
+            ..Default::default()
+        };
+        push_proj(&mut typed, open_proj_sym, open_domain_sym, vec![]);
+        push_proj(&mut typed, no_edge_proj_sym, closed_domain_sym, vec![]);
+        push_proj(
+            &mut typed,
+            two_edge_proj_sym,
+            closed_domain_sym,
+            vec![edge(content_trait_sym), edge(other_trait_sym)],
+        );
+
+        let mut program = Program::new(&typed, false);
+        program.admitted_declarations.include(open_proj_sym);
+        program.admitted_declarations.include(no_edge_proj_sym);
+        program.admitted_declarations.include(two_edge_proj_sym);
+        let id = MachineId::new(1).unwrap();
+
+        let expect_err = |res: Checked<Header>| match res {
+            Err(err) => err,
+            Ok(_) => panic!("expected refusal"),
+        };
+
+        let open_err = expect_err(program.projection_header(id, &open_domain, open_proj_sym));
+        assert_eq!(open_err.reason, Unsupported);
+        assert!(
+            open_err
+                .detail
+                .contains("content projection without its closed declaring qualification")
+        );
+
+        let no_edge_err =
+            expect_err(program.projection_header(id, &closed_domain, no_edge_proj_sym));
+        assert_eq!(no_edge_err.reason, ForeignIdentity);
+
+        let two_edge_err =
+            expect_err(program.projection_header(id, &closed_domain, two_edge_proj_sym));
+        assert_eq!(two_edge_err.reason, Unsupported);
+        assert!(
+            two_edge_err
+                .detail
+                .contains("content projection with additional conformance obligations")
+        );
     }
 }

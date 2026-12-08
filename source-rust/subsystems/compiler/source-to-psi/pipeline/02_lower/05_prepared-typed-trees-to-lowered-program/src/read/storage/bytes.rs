@@ -1826,4 +1826,224 @@ mod tests {
             Unsupported
         );
     }
+
+    #[test]
+    fn byte_storage_refusals_cover_range_domains_capacity_and_governed_predicates() {
+        use crate::body::{DomainInstance, DomainSet, Qualification};
+        use crate::source_state::domain::{
+            AccessPlanJudgment, DomainAccessPolicy, DomainDefinition,
+        };
+        use crate::source_state::expression::{ExpressionHandle, TableRangeExpression};
+        use crate::source_state::types::{
+            DomainConstraint, DomainConstraintSubject, TypeConstraintNode,
+        };
+        use terminal_check_tables::RefusalReason::Unsupported;
+        use terminal_psi::StructuralMultiplicity;
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            crate::source_symbols::builtin_type_symbols()
+                .into_iter()
+                .chain([
+                    (SymbolKind::Machine, SymbolNameRef::Static("owner")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("D1")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("D2")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("D3")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("D4")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("D5")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("Governed")),
+                ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let owner = handles[handles.len() - 7];
+        let d_syms = &handles[handles.len() - 6..handles.len() - 1];
+        let governed_sym = handles[handles.len() - 1];
+        let u8_sym = handles[symbols::BuiltinTypeAtom::Integer(
+            numerics::integer_carrier::FixedInteger::unsigned(8),
+        )
+        .ordinal()];
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u8_sym,
+            name: Identifier::generated("u8"),
+        });
+        let slice_ref = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: u8_ref,
+        });
+        let five_nodes: Vec<_> = d_syms
+            .iter()
+            .enumerate()
+            .map(|(i, &sym)| {
+                let name = format!("D{}", i + 1);
+                let semantic_id = typed.semantic_domains.intern(&name);
+                typed.push_domain_definition(DomainDefinition {
+                    symbol: sym,
+                    name: Identifier::generated(&name),
+                    semantic_id,
+                    target_type: slice_ref,
+                    ..Default::default()
+                });
+                TypeConstraintNode::Domain(DomainConstraint {
+                    name: Identifier::generated(&name),
+                    symbol: sym,
+                    semantic_id,
+                    subject: DomainConstraintSubject::Declared,
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let five_constraints = typed.type_reference_table.insert_constraints(five_nodes);
+        let constrained_slice = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: slice_ref,
+                constraints: five_constraints,
+            });
+        let shared_five = typed
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                access: ReferenceAccess::Shared,
+                lifetime: None,
+                referee: constrained_slice,
+            });
+        let governed_id = typed.semantic_domains.intern("Governed");
+        typed.push_domain_definition(DomainDefinition {
+            symbol: governed_sym,
+            name: Identifier::generated("Governed"),
+            semantic_id: governed_id,
+            target_type: slice_ref,
+            access_policy: Some(DomainAccessPolicy {
+                selection: Default::default(),
+                source_span: Default::default(),
+                plan: AccessPlanJudgment::Unevaluated,
+            }),
+            ..Default::default()
+        });
+        let mut range_op = crate::source_state::operator::OperatorDefinition {
+            is_public: true,
+            is_boundary: false,
+            symbol: owner,
+            name: arena::HandleSpan::empty(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: arena::HandleSpan::empty(),
+            parameters: arena::HandleSpan::empty(),
+            return_type: u8_ref,
+            contracts: arena::HandleSpan::empty(),
+            spelling: Some(language_core::OperatorSpelling::Range),
+            token_count: 1,
+            home_domain: SymbolHandle::invalid(),
+        };
+        let u64_sym = handles[symbols::BuiltinTypeAtom::U64.ordinal()];
+        let u64_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u64_sym,
+            name: Identifier::generated("u64"),
+        });
+        for ty in [slice_ref, u64_ref, u64_ref] {
+            typed.push_operator_parameter(
+                &mut range_op,
+                crate::source_state::signature::StateParameter {
+                    type_reference: ty,
+                    ..Default::default()
+                },
+            );
+        }
+        typed.push_operator(range_op);
+        let expr_handle = typed.expression_table.insert(
+            crate::source_state::expression::ExpressionNode::Boolean(true),
+        );
+
+        let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut program = Program::new(&typed, false);
+        let machine = program.reserve_row(owner).unwrap();
+        program.lifetime_owner = owner;
+
+        // 1. Byte view in >4 domains refuses as Unsupported (line 858).
+        let five_err = program.value_type(machine, shared_five).unwrap_err();
+        assert_eq!(five_err.reason, Unsupported);
+        assert_eq!(five_err.detail, "type byte view in more than four domains");
+
+        // 2. Byte qualification predicates on access-policy domain refuses as Unsupported (line 1169).
+        let governed_qual = Qualification {
+            policy: None,
+            domains: DomainSet::EMPTY
+                .with(DomainInstance {
+                    declaration: governed_sym,
+                    identity: governed_id,
+                })
+                .unwrap(),
+        };
+        let pred_err = program
+            .byte_qualification_predicates(machine, governed_qual)
+            .unwrap_err();
+        assert_eq!(pred_err.reason, Unsupported);
+        assert_eq!(
+            pred_err.detail,
+            "type byte predicate conversion needs governed domain evidence"
+        );
+
+        // 3. Mutable byte subslice without persistent shared loan refuses as Unsupported (line 504).
+        let mut_row = program.byte_view_record(
+            ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            },
+            None,
+        );
+        let mut_expr = Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(false),
+            result: Some(ValueType::record(mut_row)),
+            source: origin,
+        };
+        let range = TableRangeExpression {
+            start: ExpressionHandle::invalid(),
+            end: ExpressionHandle::invalid(),
+            end_inclusive: false,
+        };
+        let subslice_err = program
+            .byte_subslice(machine, &[], mut_expr, &range, expr_handle, origin)
+            .unwrap_err();
+        assert_eq!(subslice_err.reason, Unsupported);
+        assert_eq!(
+            subslice_err.detail,
+            "expression range of mutable backing without its persistent shared loan"
+        );
+
+        // 4. Collection range with a registered user range operator refuses as Unsupported (line 481).
+        let shared_row = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "@[u8]".into(),
+                shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                    access: Some(StructuralAccess::SharedBorrow),
+                }),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource {
+                application: Some(crate::source_state::SourceTypeApplication {
+                    reference: slice_ref,
+                    substitutions: Vec::new(),
+                    scope: Default::default(),
+                }),
+                ..RecordSource::default()
+            },
+        );
+        let range_sel_err = program
+            .collection_range_selection(machine, expr_handle, shared_row)
+            .unwrap_err();
+        assert_eq!(range_sel_err.reason, Unsupported);
+        assert_eq!(
+            range_sel_err.detail,
+            "expression range with a selected user operator"
+        );
+    }
 }

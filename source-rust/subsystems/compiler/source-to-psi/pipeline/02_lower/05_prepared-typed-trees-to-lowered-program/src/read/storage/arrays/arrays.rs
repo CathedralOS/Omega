@@ -2040,6 +2040,273 @@ mod sequence_source_tests {
             "an unrelated retained source cannot relabel the row"
         );
     }
+
+    #[test]
+    fn symbolic_extent_recasts_and_qualified_or_rigid_storage_types_refuse_as_unsupported() {
+        use crate::body::{DomainInstance, DomainSet};
+        use crate::source_state::expression::{
+            ExpressionNode, NamePath, TableBorrowExpression, TableCastExpression,
+            TableIndexedExpression, TableRangeExpression,
+        };
+        use language_core::{ReferenceAccess, cast_form::CastForm};
+        use numerics::arithmetic::ArithmeticDomain;
+        use semantic_vocabulary::ScalarApplicationId;
+        use terminal_check_tables::RefusalReason::Unsupported;
+        use terminal_check_tables::values::RigidType;
+        use terminal_psi::{ArrayExtent, StructuralMultiplicity};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = symbols.insert_children(
+            root,
+            crate::source_symbols::builtin_type_symbols()
+                .into_iter()
+                .chain([
+                    (SymbolKind::Machine, SymbolNameRef::Static("owner")),
+                    (SymbolKind::Parameter, SymbolNameRef::Static("arr")),
+                    (SymbolKind::Domain, SymbolNameRef::Static("Mark")),
+                    (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                    (SymbolKind::Data, SymbolNameRef::Static("Item")),
+                ]),
+        );
+        let handles: Vec<_> = children.handles().collect();
+        let owner_sym = handles[handles.len() - 5];
+        let arr_param = handles[handles.len() - 4];
+        let mark_domain = handles[handles.len() - 3];
+        let rigid_param = handles[handles.len() - 2];
+        let item_data = handles[handles.len() - 1];
+        let u8_sym = handles[symbols::BuiltinTypeAtom::Integer(
+            numerics::integer_carrier::FixedInteger::unsigned(8),
+        )
+        .ordinal()];
+
+        let mut typed = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u8_sym,
+            name: Identifier::generated("u8"),
+        });
+        let slice_u8_ref = typed.type_reference_table.insert(TypeReferenceNode::Slice {
+            element_type: u8_ref,
+        });
+        let arr_name_expr = typed.expression_table.insert_name_path(&NamePath::resolved(
+            vec![Identifier::generated("arr")],
+            arr_param,
+            arr_param,
+        ));
+        let zero_expr = typed.expression_table.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(0),
+        ));
+        let range_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Range(TableRangeExpression {
+                    start: zero_expr,
+                    end: zero_expr,
+                    end_inclusive: false,
+                }));
+        let indexed_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                    collection: arr_name_expr,
+                    index: range_expr,
+                }));
+        let borrow_expr =
+            typed
+                .expression_table
+                .insert(ExpressionNode::Borrow(TableBorrowExpression {
+                    access: ReferenceAccess::Shared,
+                    target: indexed_expr,
+                }));
+        let cast_node = TableCastExpression {
+            value: borrow_expr,
+            target_type: slice_u8_ref,
+            operand_type: TypeReferenceHandle::invalid(),
+            recast_storage_type: TypeReferenceHandle::invalid(),
+            result_type: slice_u8_ref,
+            target_label: arena::HandleSpan::empty(),
+            domain: ArithmeticDomain::Exact,
+            semantic_domain: arena::HandleSpan::empty(),
+            semantic_domain_arguments: arena::HandleSpan::empty(),
+            semantic_domain_symbol: SymbolHandle::invalid(),
+            semantic_domain_id: semantic_vocabulary::SemanticDomainId(0),
+            form: CastForm::Recast(ReferenceAccess::Shared),
+        };
+
+        let item_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: item_data,
+            name: Identifier::generated("Item"),
+        });
+        let mark_id = typed.semantic_domains.intern("Mark");
+        let rigid_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: rigid_param,
+            name: Identifier::generated("T"),
+        });
+
+        let origin = SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let mut program = Program::new(&typed, false);
+        let machine = program.reserve_row(owner_sym).unwrap();
+        let u8_row = program
+            .storage_type(
+                machine,
+                u8_ref,
+                ValueType::plain(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                )),
+            )
+            .unwrap();
+        let open_arr_row = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "[u8; N]".into(),
+                shape: StorageShape::FixedArray {
+                    element: u8_row,
+                    qualification: Qualification::NONE,
+                    length: ArrayExtent::Application(ScalarApplicationId::new(1).unwrap()),
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let slots = [Slot {
+            symbol: arr_param,
+            value_type: ValueType::record(open_arr_row),
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: Default::default(),
+        }];
+
+        // 1. `window_recast` on symbolic extent refuses as Unsupported (line 682).
+        let region = program.fresh_region();
+        let regions = program.intern_regions(vec![region]);
+        let open_ref_row = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "@[u8; N]".into(),
+                shape: StorageShape::Reference {
+                    referent: open_arr_row,
+                    access: terminal_psi::StructuralAccess::SharedBorrow,
+                },
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            physical_source(u8_ref),
+        );
+        let expected_open_ref = ValueType::Record(open_ref_row, Qualification::NONE, regions);
+        let recast_err = program
+            .window_recast(machine, &slots, &cast_node, expected_open_ref, origin)
+            .unwrap_err();
+        assert_eq!(recast_err.reason, Unsupported);
+        assert_eq!(
+            recast_err.detail,
+            "expression window recast of a symbolic extent"
+        );
+
+        // 2. `view_fixed_array` on symbolic extent refuses as Unsupported (line 884).
+        let view_row = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "@[u8]".into(),
+                shape: StorageShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                    },
+                ),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            physical_source(slice_u8_ref),
+        );
+        let view_slot = [Slot {
+            symbol: arr_param,
+            value_type: ValueType::Record(view_row, Qualification::NONE, regions),
+            assignable: false,
+            homed: false,
+            erased: false,
+            borrowed: None,
+            borrowed_regions: Default::default(),
+        }];
+        let view_cast = TableCastExpression {
+            value: arr_name_expr,
+            target_type: slice_u8_ref,
+            operand_type: TypeReferenceHandle::invalid(),
+            recast_storage_type: TypeReferenceHandle::invalid(),
+            result_type: slice_u8_ref,
+            target_label: arena::HandleSpan::empty(),
+            domain: ArithmeticDomain::Exact,
+            semantic_domain: arena::HandleSpan::empty(),
+            semantic_domain_arguments: arena::HandleSpan::empty(),
+            semantic_domain_symbol: SymbolHandle::invalid(),
+            semantic_domain_id: semantic_vocabulary::SemanticDomainId(0),
+            form: CastForm::Value,
+        };
+        let fixed_ref_err = program
+            .view_fixed_array(machine, &view_slot, &view_cast, expected_open_ref, origin)
+            .unwrap_err();
+        assert_eq!(fixed_ref_err.reason, Unsupported);
+        assert_eq!(
+            fixed_ref_err.detail,
+            "expression fixed-array reference to a symbolic extent"
+        );
+
+        // 3. `storage_type` on a domain-qualified record refuses as Unsupported (line 1870).
+        let item_row = program.push_record_row(
+            RecordType {
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                cleanup: None,
+                identity: "Item".into(),
+                shape: StorageShape::Record(Vec::new()),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            },
+            RecordSource::default(),
+        );
+        let mark_qual = Qualification {
+            policy: None,
+            domains: DomainSet::EMPTY
+                .with(DomainInstance {
+                    declaration: mark_domain,
+                    identity: mark_id,
+                })
+                .unwrap(),
+        };
+        let qualified_err = program
+            .storage_type(
+                machine,
+                item_ref,
+                ValueType::Record(item_row, mark_qual, Default::default()),
+            )
+            .unwrap_err();
+        assert_eq!(qualified_err.reason, Unsupported);
+        assert_eq!(
+            qualified_err.detail,
+            "type storage of a record that carries a declared domain"
+        );
+
+        // 4. `storage_type` on a rigid type parameter refuses as Unsupported (line 1874).
+        let rigid_err = program
+            .storage_type(machine, rigid_ref, ValueType::Rigid(RigidType(0)))
+            .unwrap_err();
+        assert_eq!(rigid_err.reason, Unsupported);
+        assert_eq!(rigid_err.detail, "type rigid array element");
+    }
 }
 
 /// Whether an indexed read copies the whole element or only projects a field.

@@ -520,7 +520,7 @@ impl Program<'_> {
     /// is served: a term with a payload would need its operands read as
     /// erased terms too, and one that names a binding would need erased
     /// bindings of data.
-    fn erased_data_term(
+    pub(super) fn erased_data_term(
         &mut self,
         id: MachineId,
         data: StructuralTypeId,

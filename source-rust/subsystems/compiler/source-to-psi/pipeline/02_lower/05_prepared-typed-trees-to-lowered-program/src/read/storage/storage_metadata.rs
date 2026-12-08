@@ -110,128 +110,7 @@ impl Program<'_> {
             let mut descriptions = Vec::with_capacity(source.signatures.len());
             for signature in signatures {
                 let signature = signature?;
-                let selected = signature
-                    .projections_in_context(typed, self.purpose)
-                    .next()
-                    .ok_or_else(|| {
-                        crate::publication::identity(
-                            context,
-                            "calling ABI has no declaration in the selected checked context",
-                        )
-                    })?;
-                let physical_owner = selected
-                    .physical_owner
-                    .as_ref()
-                    .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
-                let mut agreed = None;
-                for original in signature.projections_in_context(typed, self.purpose) {
-                    if original.formals != selected.formals
-                        || original.default_eligible != selected.default_eligible
-                        || original.physical_owner != selected.physical_owner
-                    {
-                        return Err(crate::publication::identity(
-                            context,
-                            "equal declaration ABI keys have different declarations in the selected checked context",
-                        ));
-                    }
-                    let telescope = original
-                        .telescope
-                        .as_ref()
-                        .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
-                    let projection = original
-                        .storage
-                        .as_ref()
-                        .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
-                    if projection.parameters.len() != telescope.parameters.len() {
-                        return Err(crate::publication::identity(
-                            context,
-                            "calling storage differs from its exact native formal telescope",
-                        ));
-                    }
-                    let bindings = self.bind_calling_storage_substitutions(
-                        context,
-                        original.source,
-                        &projection.substitutions,
-                    )?;
-                    let typed = self.typed;
-                    let mut parameters = Vec::with_capacity(projection.parameters.len());
-                    for &reference in &projection.parameters {
-                        let reference =
-                            crate::source_state::type_system::source_projections::substituted_type_reference(
-                                typed, reference, &bindings,
-                            );
-                        // Both publications describe the same declared formal.
-                        // Keep its canonical direct carrier, including borrowed
-                        // slice descriptors and their callback backing.
-                        parameters.push(
-                            self.calling_abi_parameter(context, reference)
-                                .map_err(|reason| crate::read::unavailable(context, reason))?,
-                        );
-                    }
-                    let omitted_unit = !projection.result.is_valid()
-                        && {
-                            if let Some((_, declared)) =
-                                typed.trait_machine_signature(original.source)
-                            {
-                                !declared.return_type.is_valid()
-                            } else if let Some(machine) = typed.machine_by_symbol(original.source) {
-                                matches!(typed.machine_states(machine).as_array(), Some([state]) if !state.return_type.is_valid())
-                            } else {
-                                false
-                            }
-                        };
-                    if !omitted_unit
-                        && !typed
-                            .type_reference_table
-                            .contains_type_reference(projection.result)
-                    {
-                        return Err(crate::publication::identity(
-                            context,
-                            "calling storage lost its explicit result type",
-                        ));
-                    }
-                    let result = if omitted_unit
-                        || matches!(
-                            typed.type_reference_table.type_reference(projection.result),
-                            TypeReferenceNode::Unit
-                        ) {
-                        None
-                    } else {
-                        let reference =
-                            crate::source_state::type_system::source_projections::substituted_type_reference(
-                                typed,
-                                projection.result,
-                                &bindings,
-                            );
-                        Some(
-                            self.calling_abi_storage(context, reference)
-                                .map_err(|reason| crate::read::unavailable(context, reason))?,
-                        )
-                    };
-                    let storage = (parameters, result, telescope.clone());
-                    if agreed.as_ref().is_some_and(|prior| prior != &storage) {
-                        return Err(crate::publication::identity(
-                            context,
-                            "equal declaration ABI keys have different complete storage projections",
-                        ));
-                    }
-                    agreed = Some(storage);
-                }
-                let (parameters, result, telescope) = agreed.ok_or_else(|| {
-                    crate::publication::identity(
-                        context,
-                        "calling ABI has no exact source storage projection",
-                    )
-                })?;
-                descriptions.push(PreparedCallingStorage {
-                    id: signature.id,
-                    parameters,
-                    result,
-                    telescope,
-                    formals: selected.formals.clone(),
-                    default_eligible: selected.default_eligible,
-                    physical_owner: *physical_owner,
-                });
+                descriptions.push(self.prepare_calling_signature_storage(context, signature)?);
             }
             Ok(PreparedCallingDescriptions {
                 signatures: descriptions,
@@ -240,6 +119,134 @@ impl Program<'_> {
         self.scope = previous_scope;
         self.lifetime_owner = previous_owner;
         result
+    }
+
+    fn prepare_calling_signature_storage(
+        &mut self,
+        context: MachineId,
+        signature: &crate::source_state::service_declarations::signatures::PreparedBoundaryAbiSignature,
+    ) -> Checked<PreparedCallingStorage> {
+        let typed = self.typed;
+        let selected = signature
+            .projections_in_context(typed, self.purpose)
+            .next()
+            .ok_or_else(|| {
+                crate::publication::identity(
+                    context,
+                    "calling ABI has no declaration in the selected checked context",
+                )
+            })?;
+        let physical_owner = selected
+            .physical_owner
+            .as_ref()
+            .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
+        let mut agreed = None;
+        for original in signature.projections_in_context(typed, self.purpose) {
+            if original.formals != selected.formals
+                || original.default_eligible != selected.default_eligible
+                || original.physical_owner != selected.physical_owner
+            {
+                return Err(crate::publication::identity(
+                    context,
+                    "equal declaration ABI keys have different declarations in the selected checked context",
+                ));
+            }
+            let telescope = original
+                .telescope
+                .as_ref()
+                .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
+            let projection = original
+                .storage
+                .as_ref()
+                .map_err(|reason| crate::read::unavailable(context, reason.clone()))?;
+            if projection.parameters.len() != telescope.parameters.len() {
+                return Err(crate::publication::identity(
+                    context,
+                    "calling storage differs from its exact native formal telescope",
+                ));
+            }
+            let bindings = self.bind_calling_storage_substitutions(
+                context,
+                original.source,
+                &projection.substitutions,
+            )?;
+            let typed = self.typed;
+            let mut parameters = Vec::with_capacity(projection.parameters.len());
+            for &reference in &projection.parameters {
+                let reference =
+                    crate::source_state::type_system::source_projections::substituted_type_reference(
+                        typed, reference, &bindings,
+                    );
+                // Both publications describe the same declared formal.
+                // Keep its canonical direct carrier, including borrowed
+                // slice descriptors and their callback backing.
+                parameters.push(
+                    self.calling_abi_parameter(context, reference)
+                        .map_err(|reason| crate::read::unavailable(context, reason))?,
+                );
+            }
+            let omitted_unit = !projection.result.is_valid()
+                && {
+                    if let Some((_, declared)) = typed.trait_machine_signature(original.source) {
+                        !declared.return_type.is_valid()
+                    } else if let Some(machine) = typed.machine_by_symbol(original.source) {
+                        matches!(typed.machine_states(machine).as_array(), Some([state]) if !state.return_type.is_valid())
+                    } else {
+                        false
+                    }
+                };
+            if !omitted_unit
+                && !typed
+                    .type_reference_table
+                    .contains_type_reference(projection.result)
+            {
+                return Err(crate::publication::identity(
+                    context,
+                    "calling storage lost its explicit result type",
+                ));
+            }
+            let result = if omitted_unit
+                || matches!(
+                    typed.type_reference_table.type_reference(projection.result),
+                    TypeReferenceNode::Unit
+                ) {
+                None
+            } else {
+                let reference =
+                    crate::source_state::type_system::source_projections::substituted_type_reference(
+                        typed,
+                        projection.result,
+                        &bindings,
+                    );
+                Some(
+                    self.calling_abi_storage(context, reference)
+                        .map_err(|reason| crate::read::unavailable(context, reason))?,
+                )
+            };
+            let storage = (parameters, result, telescope.clone());
+            if agreed.as_ref().is_some_and(|prior| prior != &storage) {
+                return Err(crate::publication::identity(
+                    context,
+                    "equal declaration ABI keys have different complete storage projections",
+                ));
+            }
+            agreed = Some(storage);
+        }
+        let (parameters, result, telescope) = agreed.ok_or_else(|| {
+            crate::publication::identity(
+                context,
+                "calling ABI has no exact source storage projection",
+            )
+        })?;
+        Ok(PreparedCallingStorage {
+            id: signature.id,
+            parameters,
+            result,
+            telescope,
+            formals: selected.formals.clone(),
+            default_eligible: selected.default_eligible,
+            physical_owner: *physical_owner,
+        })
     }
 }
 
@@ -268,5 +275,199 @@ mod tests {
             refusal.detail,
             "calling storage has a stale source application binding"
         );
+    }
+
+    #[test]
+    fn calling_storage_refusals_cover_repeated_binders_and_unavailable_projections() {
+        use crate::source_inputs::SourceMap;
+        use crate::source_state::data::{DataDefinition, TypeParameter, TypeParameterKind};
+        use crate::source_state::name::Identifier;
+        use crate::source_state::service_declarations::signatures::{
+            PreparedAbiSource, PreparedAbiStorage, PreparedBoundaryAbiSignature,
+        };
+        use crate::source_symbols::SymbolTableBuilder;
+        use semantic_vocabulary::{CallingSignatureId, ScalarType};
+        use source_admission::{SourceOrigin, SourceResolutionStratum};
+        use source_provenance::DependencyScope;
+        use source_text::{SourceSpan, Span};
+        use std::sync::Arc;
+        use symbols::{BuiltinTypeAtom, SymbolHandle, SymbolKind, SymbolNameRef};
+
+        let mut sources = SourceMap::default();
+        let source_id = sources
+            .add_checked_instance(
+                "package/api.omg".into(),
+                "read",
+                "package".into(),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let mut builder = SymbolTableBuilder::with_sources(Some(Arc::new(sources)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let children = SymbolTableBuilder::child_handles(
+            builder.insert_children(
+                root,
+                crate::source_symbols::builtin_type_symbols()
+                    .into_iter()
+                    .chain([
+                        (
+                            SymbolKind::Machine,
+                            SymbolNameRef::Source(SourceSpan::new(source_id, Span::new(0, 4))),
+                        ),
+                        (SymbolKind::Data, SymbolNameRef::Static("Box")),
+                        (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                        (SymbolKind::TypeParameter, SymbolNameRef::Static("Rigid")),
+                    ]),
+            ),
+        )
+        .collect::<Vec<_>>();
+        let owner_machine = children[children.len() - 4];
+        let box_symbol = children[children.len() - 3];
+        let binder_symbol = children[children.len() - 2];
+        let rigid_symbol = children[children.len() - 1];
+        let u32_symbol = children[BuiltinTypeAtom::Integer(
+            numerics::integer_carrier::FixedInteger::unsigned(32),
+        )
+        .ordinal()];
+
+        let mut typed = crate::source_state::TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let u32_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: u32_symbol,
+            name: Identifier::generated("u32"),
+        });
+        let rigid_ref = typed.type_reference_table.insert(TypeReferenceNode::Named {
+            symbol: rigid_symbol,
+            name: Identifier::generated("Rigid"),
+        });
+        let type_parameters = typed.data_type_parameters.insert_many([TypeParameter {
+            symbol: binder_symbol,
+            name: Identifier::generated("T"),
+            kind: TypeParameterKind::Type,
+            ..Default::default()
+        }]);
+        typed.push_data_definition(DataDefinition {
+            symbol: box_symbol,
+            name: Identifier::generated("Box"),
+            type_parameters,
+            ..Default::default()
+        });
+
+        let context = MachineId::new(1).unwrap();
+
+        // 1. Repeated binder in calling storage substitutions refuses as Unsupported.
+        let mut program = Program::new(&typed, false);
+        let repeated = program
+            .bind_calling_storage_substitutions(
+                context,
+                owner_machine,
+                &[(binder_symbol, u32_ref), (binder_symbol, u32_ref)],
+            )
+            .unwrap_err();
+        assert_eq!(repeated.reason, RefusalReason::Unsupported);
+        assert_eq!(
+            repeated.detail,
+            "calling storage needs its complete repeated-binder application scopes"
+        );
+
+        let id = CallingSignatureId::for_application(
+            "Service::read",
+            "Service",
+            std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
+        );
+        let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
+        let run_prepare = |source_entry: PreparedAbiSource, scope_val: Option<SymbolHandle>| {
+            let mut program = Program::new(&typed, false);
+            program.type_purpose = TypePurpose::StorageDescription;
+            if let Some(sym) = scope_val {
+                program.scope.push((
+                    sym,
+                    crate::body::ValueType::Rigid(terminal_check_tables::values::RigidType(0)),
+                ));
+            }
+            let signature = PreparedBoundaryAbiSignature {
+                id,
+                requirement_identity: "Service::read".into(),
+                declaring_application: "Service".into(),
+                operands: Vec::new(),
+                projections: vec![source_entry],
+            };
+            program.prepare_calling_signature_storage(context, &signature)
+        };
+        let base_source = || PreparedAbiSource {
+            source: owner_machine,
+            formals: Vec::new(),
+            default_eligible: true,
+            physical_owner: Ok(semantic_vocabulary::CallingDeclarationOwner::BoundaryTrait),
+            telescope: Ok(Default::default()),
+            storage: Ok(PreparedAbiStorage {
+                parameters: Vec::new(),
+                result: unit_ref,
+                substitutions: Vec::new(),
+            }),
+        };
+
+        let assert_unsupported =
+            |source_entry: PreparedAbiSource, scope_val: Option<SymbolHandle>| match run_prepare(
+                source_entry,
+                scope_val,
+            ) {
+                Err(err) => assert_eq!(err.reason, RefusalReason::Unsupported),
+                Ok(_) => panic!("expected Unsupported refusal"),
+            };
+
+        // 2. physical_owner unavailable.
+        let mut missing_owner = base_source();
+        missing_owner.physical_owner =
+            Err("declaration ABI has no exact physical calling owner".into());
+        assert_unsupported(missing_owner, None);
+
+        // 3. telescope unavailable.
+        let mut missing_telescope = base_source();
+        missing_telescope.telescope = Err("unavailable Build callback telescope".into());
+        assert_unsupported(missing_telescope, None);
+
+        // 4. storage unavailable.
+        let mut missing_storage = base_source();
+        missing_storage.storage = Err(
+            "declaration ABI requires its complete declaring and non-callback local application"
+                .into(),
+        );
+        assert_unsupported(missing_storage, None);
+
+        // 5. calling_abi_parameter unavailable (rigid parameter type).
+        let mut rigid_param_source = base_source();
+        rigid_param_source.telescope = Ok(
+            application_identity::callback_declarations::BoundaryTelescope {
+                parameters: vec![
+                    application_identity::callback_declarations::BoundaryRuntimeFormal {
+                        identity: semantic_vocabulary::NativeParameterId::new(1).unwrap(),
+                        native_ordinal: 0,
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        rigid_param_source.storage = Ok(PreparedAbiStorage {
+            parameters: vec![rigid_ref],
+            result: unit_ref,
+            substitutions: Vec::new(),
+        });
+        assert_unsupported(rigid_param_source, Some(rigid_symbol));
+
+        // 6. calling_abi_storage unavailable (rigid result type).
+        let mut rigid_result_source = base_source();
+        rigid_result_source.storage = Ok(PreparedAbiStorage {
+            parameters: Vec::new(),
+            result: rigid_ref,
+            substitutions: Vec::new(),
+        });
+        assert_unsupported(rigid_result_source, Some(rigid_symbol));
+        let _ = ScalarType::Boolean;
     }
 }
