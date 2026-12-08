@@ -78,6 +78,7 @@ struct FlowAdapter<'a> {
     generic_calls: super::GenericCallInputs<'a>,
     zeroed_cases: &'a crate::module_analyses::ZeroedCases<'a>,
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
+    blocks_by_id: Option<arena::HandleKeyMap<semantic_vocabulary::BlockId, Option<usize>>>,
     scalar_expressions:
         std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>,
     scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>,
@@ -92,6 +93,24 @@ struct FlowAdapter<'a> {
 }
 
 impl<'a> FlowAdapter<'a> {
+    fn callee_machine(&self, callee: MachineId) -> Option<&'a TerminalMachine> {
+        if let Some(slots) = self.machine_slots {
+            return slots.slot(callee).map(|slot| &self.module.machines[slot]);
+        }
+        terminal_graph_machine(self.machines, callee)
+    }
+
+    fn unique_block(
+        &self,
+        target: semantic_vocabulary::BlockId,
+    ) -> Option<&'a terminal_psi::Block> {
+        if let Some(blocks_by_id) = &self.blocks_by_id {
+            let index = (*blocks_by_id.get(&target)?)?;
+            return self.machine.blocks.get(index);
+        }
+        exactly_one(self.machine.blocks.iter(), |block| block.id == target)
+    }
+
     fn scalar_expressions(&self) -> &super::payload_predicates::TerminalScalarExpressions<'a> {
         self.scalar_expressions
             .get_or_init(|| super::payload_predicates::TerminalScalarExpressions::new(self.machine))
@@ -278,6 +297,18 @@ fn adapt_flow(
             })
             .collect(),
     );
+    let blocks_by_id = (machine.blocks.len() > 8).then(|| {
+        let mut map = arena::HandleKeyMap::with_capacity_and_hasher(
+            machine.blocks.len(),
+            arena::BuildIndexHasher,
+        );
+        for (index, block) in machine.blocks.iter().enumerate() {
+            map.entry(block.id)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+        map
+    });
     let mut adapter = FlowAdapter {
         tracks_native_addresses,
         module,
@@ -289,6 +320,7 @@ fn adapt_flow(
         generic_calls,
         zeroed_cases,
         machine_slots,
+        blocks_by_id,
         scalar_expressions: std::cell::OnceCell::new(),
         scalar_value_types: std::cell::OnceCell::new(),
         scalar_formals,

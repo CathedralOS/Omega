@@ -345,7 +345,17 @@ pub fn case_payload_scalar_types(
     case: semantic_vocabulary::StructuralCaseId,
     fields: &[semantic_vocabulary::StructuralFieldId],
 ) -> Result<Vec<semantic_vocabulary::ScalarType>, &'static str> {
-    let carrier = runtime_structural_path_tip(types.iter(), root, path)
+    case_payload_scalar_types_in(types.iter(), root, path, case, fields)
+}
+
+pub(crate) fn case_payload_scalar_types_in<'types>(
+    types: impl crate::StructuralDeclarations<'types>,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[terminal_psi::StructuralPathSegment],
+    case: semantic_vocabulary::StructuralCaseId,
+    fields: &[semantic_vocabulary::StructuralFieldId],
+) -> Result<Vec<semantic_vocabulary::ScalarType>, &'static str> {
+    let carrier = runtime_structural_path_tip(types.clone(), root, path)
         .ok_or("the dispatch subject has no type at its selected path")?;
     let cases = carrier
         .shape
@@ -359,7 +369,7 @@ pub fn case_payload_scalar_types(
         .iter()
         .map(|field| {
             let declaration =
-                crate::projected_field_declaration(types.iter(), root, &selected, *field)
+                crate::projected_field_declaration(types.clone(), root, &selected, *field)
                     .ok_or("the selected case does not declare this payload field")?;
             if declaration.relevance.is_erased() {
                 return Err("the selected case passes an erased field as a scalar");

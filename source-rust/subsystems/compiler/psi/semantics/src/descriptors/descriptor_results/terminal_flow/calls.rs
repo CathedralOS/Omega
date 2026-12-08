@@ -55,8 +55,7 @@ impl FlowAdapter<'_> {
             }
             if descriptor.machine == self.machine.id
                 || self
-                    .module
-                    .machine(descriptor.machine)
+                    .callee_machine(descriptor.machine)
                     .is_none_or(|body| body.blocks.is_empty())
             {
                 closed = false;
@@ -128,11 +127,12 @@ impl FlowAdapter<'_> {
                 result.structural_type,
             )
         });
+        let callee_body = self.callee_machine(callee);
         // A selected call reads its public requirement;
         // a rigid call reaches the bodiless requirement
         // itself. Both read one declared lifetime account,
         // and only a selected body supplies stored effects.
-        let public = if returns_reference {
+        let public = if returns_reference && operation.required_contract.is_some() {
             crate::public_reference_result(
                 self.module,
                 self.machine.id,
@@ -142,9 +142,16 @@ impl FlowAdapter<'_> {
             .inspect_err(|detail| *self.failure_detail = Some(*detail))
             .ok()?
         } else {
-            crate::requirement_reference_result(self.module, callee)
+            let callee_machine = callee_body
+                .ok_or("requirement reference call has no callee declaration")
                 .inspect_err(|detail| *self.failure_detail = Some(*detail))
-                .ok()?
+                .ok()?;
+            crate::requirement_reference_result_for_machine(
+                &self.module.types.structural_types,
+                callee_machine,
+            )
+            .inspect_err(|detail| *self.failure_detail = Some(*detail))
+            .ok()?
         };
         let implemented = operation.required_contract.is_some();
         if let Some(public) = public {
@@ -203,7 +210,7 @@ impl FlowAdapter<'_> {
                     self.module,
                     self.zeroed_cases.types(),
                     self.machine,
-                    terminal_graph_machine(self.machines, callee)?,
+                    callee_body?,
                     position,
                     arguments,
                     result,
@@ -361,14 +368,18 @@ impl FlowAdapter<'_> {
             if inputs.callee != callee || inputs.structural_arguments != structural_arguments {
                 return None;
             }
-            let expressions = self.scalar_expressions();
+            let scalar_expressions = &self.scalar_expressions;
+            let machine = self.machine;
             let scalar_formals = &self.scalar_formals;
             let selector = |value| {
+                let expressions = scalar_expressions.get_or_init(|| {
+                    super::super::payload_predicates::TerminalScalarExpressions::new(machine)
+                });
                 super::super::entry_selector(expressions.expression(value)?, |id| {
                     scalar_formals.binary_search(&id).is_ok()
                 })
             };
-            let callee_body = terminal_graph_machine(self.machines, callee)?;
+            let callee_body = callee_body?;
             let call = self.graph.direct_invocation(
                 self.tracks_native_addresses,
                 self.machine,
@@ -460,7 +471,13 @@ impl FlowAdapter<'_> {
         }
         let preserves_access_token = self.slot_kind == DescriptorSlotKind::AccessOrigins
             && self.module.access.access_view_plans.iter().any(|plan| {
-                self.module
+                plan.fields.iter().any(|field| {
+                    field
+                        .operations
+                        .iter()
+                        .any(|accessor| accessor.boundary == boundary)
+                }) && self
+                    .module
                     .access
                     .access_view_plans
                     .iter()
@@ -474,12 +491,6 @@ impl FlowAdapter<'_> {
                         plan.schema,
                     )
                     .is_ok()
-                    && plan.fields.iter().any(|field| {
-                        field
-                            .operations
-                            .iter()
-                            .any(|accessor| accessor.boundary == boundary)
-                    })
             });
         let declaration = self.module.boundary_machine(boundary)?;
         let preparation = match declaration.declaration.as_ref().map(|d| &d.execution) {

@@ -437,6 +437,7 @@ fn write_frame_rows(
 ) -> Vec<Result<DescriptorMachine, DescriptorGraphError>> {
     let roster: Vec<_> = module.machines.iter().collect();
     let zeroed = crate::module_analyses::ZeroedCases::new(&module.types.structural_types);
+    let machine_slots = crate::module_analyses::MachineSlots::new(module).ok();
     let tracks_native_addresses = crate::storage::native_borrows::tracks_native_addresses(module);
     let adapt = |body, selectors: Option<&[DescriptorMachine]>| {
         terminal_flow::adapt(
@@ -449,7 +450,7 @@ fn write_frame_rows(
             selectors,
             Default::default(),
             &zeroed,
-            None,
+            machine_slots.as_ref(),
         )
     };
     let mut rows: Vec<_> = if worker_budget::current_workers() > 1 && roster.len() >= 2 {

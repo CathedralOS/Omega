@@ -221,7 +221,8 @@ impl FlowAdapter<'_> {
     ) -> Option<()> {
         *self.failure_successor = Some((identity, target));
         let result = (|| -> Result<(), &'static str> {
-            let block = exactly_one(self.machine.blocks.iter(), |block| block.id == target)
+            let block = self
+                .unique_block(target)
                 .ok_or("descriptor arrival has no unique target block")?;
             if arguments.len() != block.structural_parameters.len() {
                 return Err("descriptor arrival structural arity differs from target parameters");
@@ -266,8 +267,8 @@ impl FlowAdapter<'_> {
                         .place_types
                         .get(&source)
                         .ok_or("descriptor arrival case payload has no declared source type")?;
-                    let captured = super::super::scalar_contracts::case_payload_scalar_types(
-                        &self.module.types.structural_types,
+                    let captured = super::super::scalar_contracts::case_payload_scalar_types_in(
+                        self.zeroed_cases.types(),
                         root,
                         path,
                         case,
@@ -351,12 +352,15 @@ impl FlowAdapter<'_> {
                         Projection::new(&argument.path[index..]).at(position),
                     ));
                 }
-                binding.source_access = crate::structural_projection_authority(
-                    self.machine,
-                    &self.module.types.structural_types,
-                    argument,
-                )
-                .ok_or("descriptor arrival structural source has no exact projection authority")?;
+                binding.source_access =
+                    crate::storage::arrival_storage::structural_projection_authority_in(
+                        self.machine,
+                        self.zeroed_cases.types(),
+                        argument,
+                    )
+                    .ok_or(
+                        "descriptor arrival structural source has no exact projection authority",
+                    )?;
                 if binding.source.exact_location().is_none() {
                     let types = self.zeroed_cases.types();
                     let parent_type = binding.indexed_borrow_source().and_then(|parent| {
@@ -373,8 +377,7 @@ impl FlowAdapter<'_> {
                             if *element == parameter.structural_type
                     ) && self
                         .slot_kind
-                        .owned_inventory_indexed(types, parameter.place, parameter.structural_type)
-                        .is_some();
+                        .has_owned_inventory_indexed(types, parameter.structural_type);
                     step.may_escape |= !tracked_element;
                 }
                 bindings.push(binding);

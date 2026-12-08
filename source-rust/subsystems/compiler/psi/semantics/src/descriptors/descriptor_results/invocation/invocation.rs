@@ -320,7 +320,11 @@ impl DescriptorMachine {
         let mut call = if matches!(owner, DescriptorInvocationOwner::InvokeNoNormal(_))
             && callee.blocks.is_empty()
         {
-            let header = crate::requirement_reference_result(module, callee.id).ok()??;
+            let header = crate::requirement_reference_result_for_machine(
+                &module.types.structural_types,
+                callee,
+            )
+            .ok()??;
             public_invocation_at_indexed(
                 owner,
                 types,

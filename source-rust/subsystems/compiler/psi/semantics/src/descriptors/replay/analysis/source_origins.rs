@@ -1,5 +1,4 @@
 use super::*;
-use crate::descriptors::descriptor_lifetimes::descriptor_location_type;
 
 impl<'a> DescriptorAnalysis<'a> {
     pub fn source_origins(
@@ -95,15 +94,17 @@ impl<'a> DescriptorAnalysis<'a> {
         if self.replay.slot_kind != DescriptorSlotKind::BorrowedStorage {
             return None;
         }
-        let current = descriptor_location_type(
-            types,
-            machine.structural_place_type(location.root)?,
-            &location.path,
-        )?;
-        let StructuralTypeShape::Reference { access, .. } =
-            terminal_psi::find_structural_type(types, current)?.shape
-        else {
-            return None;
+        let (current, access) = {
+            let indexed: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> =
+                &self.replay.type_index;
+            let current = indexed.descriptor_location_type(
+                machine.structural_place_type(location.root)?,
+                &location.path,
+            )?;
+            let StructuralTypeShape::Reference { access, .. } = indexed.find(current)?.shape else {
+                return None;
+            };
+            (current, access)
         };
         if !matches!(
             access,
@@ -122,8 +123,10 @@ impl<'a> DescriptorAnalysis<'a> {
         ) {
             return None;
         }
+        let indexed: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> =
+            &self.replay.type_index;
         let StructuralTypeShape::ElementView { .. } =
-            terminal_psi::find_structural_type(types, parameter.structural_type)?.shape
+            indexed.find(parameter.structural_type)?.shape
         else {
             return None;
         };
@@ -132,7 +135,7 @@ impl<'a> DescriptorAnalysis<'a> {
             return None;
         };
         if !crate::reference_source_projection_accessible(
-            types.iter(),
+            indexed,
             parameter.structural_type,
             parameter.multiplicity,
             parameter.access,
@@ -141,8 +144,8 @@ impl<'a> DescriptorAnalysis<'a> {
         ) {
             return None;
         }
-        let query = crate::descriptor_results::descriptor_contents_query_with(
-            types,
+        let query = crate::descriptor_results::descriptor_contents_query_with_indexed(
+            indexed,
             *source,
             parameter.structural_type,
             &path,
@@ -156,8 +159,8 @@ impl<'a> DescriptorAnalysis<'a> {
             },
         )?;
         if !query.is_symbolic_location()
-            || query.selected_type(types, parameter.structural_type)? != Some(current)
-            || !matches!(query.inline_steps(types, parameter.structural_type)?.as_slice(),
+            || query.selected_type_indexed(indexed, parameter.structural_type)? != Some(current)
+            || !matches!(query.inline_steps_indexed(indexed, parameter.structural_type)?.as_slice(),
                 [false, suffix @ ..] if suffix.iter().all(|step| *step))
         {
             return None;
