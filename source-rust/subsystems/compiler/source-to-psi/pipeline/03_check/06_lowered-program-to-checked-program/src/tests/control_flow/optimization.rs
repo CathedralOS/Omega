@@ -436,3 +436,155 @@ fn loop_invariant_scalar_motion_leaves_variant_and_obligated_ops_in_loop() {
     assert_eq!(entry_ops(&selected.artifact), 0);
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn sccp_folds_pure_integer_bitwise_wrapping_and_bit_ops() {
+    let source = "use {omega}/language/core/numeric/integer.omg as integer;
+        use {omega}/language/core/numeric/numeric_policy.omg;
+        machine entry() -> u64 {
+            let a: u64 = 0x0102030405060708u64;
+            let sw: u64 = |integer|::swap_bytes_u64(a);
+            let tz: u64 = |integer|::trailing_zeros_u64(0x100u64);
+            let lz: u64 = |integer|::leading_zeros_u64(0u64);
+            let w: u64 = ((10u64 +% 20u64) *% 3u64) -% 5u64;
+            let m: u64 = (~0u64) & 0xffu64;
+            (sw ^ tz ^ lz ^ w ^ m) | 1u64
+        }";
+    let selection =
+        PsiOptimizationSelections::new([PsiOptimization::SparseConditionalConstantPropagation])
+            .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let remaining_pure_ops = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| {
+                matches!(
+                    operation.kind,
+                    OperationKind::IntegerBitOp { .. }
+                        | OperationKind::IntegerBitwiseNot { .. }
+                        | OperationKind::IntegerBitwiseAnd { .. }
+                        | OperationKind::IntegerBitwiseOr { .. }
+                        | OperationKind::IntegerBitwiseXor { .. }
+                        | OperationKind::WrappingIntegerAdd { .. }
+                        | OperationKind::WrappingIntegerSubtract { .. }
+                        | OperationKind::WrappingIntegerMultiply { .. }
+                )
+            })
+            .map(|operation| format!("{:?}", operation.kind))
+            .collect::<Vec<_>>()
+    };
+
+    assert!(remaining_pure_ops(&original.artifact).len() >= 11);
+    let remaining = remaining_pure_ops(&selected.artifact);
+    assert!(remaining.is_empty(), "remaining pure ops: {remaining:?}");
+    let expected =
+        (0x0102_0304_0506_0708_u64.swap_bytes() ^ 8_u64 ^ 64_u64 ^ 85_u64 ^ 0xff_u64) | 1_u64;
+    let has_expected_const = selected
+        .artifact
+        .view()
+        .module()
+        .machines
+        .iter()
+        .flat_map(|machine| machine.operations())
+        .any(|operation| {
+            matches!(
+                operation.kind,
+                OperationKind::IntegerConstant {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(v),
+                } if v == u128::from(expected)
+            )
+        });
+    assert!(
+        has_expected_const,
+        "expected SCCP to fold final value to {expected:#x}"
+    );
+    let record = selected.artifact.optimization();
+    assert_eq!(record.selections(), &selection);
+    assert_ne!(record.input_semantic(), record.output_semantic());
+    assert_eq!(selected.seals.module, record.output_semantic());
+}
+
+#[test]
+fn copy_propagation_cancels_involutions_and_preserves_non_involutions() {
+    let source = "use {omega}/language/core/numeric/integer.omg as integer;
+        use {omega}/language/core/numeric/numeric_policy.omg;
+        machine entry(b: bool, x: u64) -> u64 {
+            let nb: bool = !b;
+            let nnb: bool = !nb;
+            let nx: u64 = ~x;
+            let nnx: u64 = ~nx;
+            let sw1: u64 = |integer|::swap_bytes_u64(x);
+            let sw2: u64 = |integer|::swap_bytes_u64(sw1);
+            let idem: u64 = (nnx & nnx) | (sw2 | sw2);
+            // Negative twin: trailing_zeros is NOT an involution!
+            let tz1: u64 = |integer|::trailing_zeros_u64(x);
+            let tz2: u64 = |integer|::trailing_zeros_u64(tz1);
+            match nnb {
+                true -> idem ^ tz2,
+                false -> idem
+            }
+        }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                 pred: fn(&OperationKind) -> bool| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| pred(&operation.kind))
+            .count()
+    };
+
+    let is_bool_not = |k: &OperationKind| matches!(k, OperationKind::BooleanNot { .. });
+    let is_bit_not = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseNot { .. });
+    let is_swap = |k: &OperationKind| {
+        matches!(
+            k,
+            OperationKind::IntegerBitOp {
+                operation: semantic_vocabulary::ScalarBitOperation::SwapBytes,
+                ..
+            }
+        )
+    };
+    let is_tz = |k: &OperationKind| {
+        matches!(
+            k,
+            OperationKind::IntegerBitOp {
+                operation: semantic_vocabulary::ScalarBitOperation::TrailingZeros,
+                ..
+            }
+        )
+    };
+    let is_and = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseAnd { .. });
+
+    assert_eq!(count(&original.artifact, is_bool_not), 2);
+    assert_eq!(count(&original.artifact, is_bit_not), 2);
+    assert_eq!(count(&original.artifact, is_swap), 2);
+    assert_eq!(count(&original.artifact, is_tz), 2);
+    assert_eq!(count(&original.artifact, is_and), 1);
+
+    // Involutions (`!!b`, `~~x`, `swap_bytes(swap_bytes(x))`) and `nnx & nnx`
+    // forward to `b` / `x` and are removed by dead pure elimination.
+    assert_eq!(count(&selected.artifact, is_bool_not), 0);
+    assert_eq!(count(&selected.artifact, is_bit_not), 0);
+    assert_eq!(count(&selected.artifact, is_swap), 0);
+    assert_eq!(count(&selected.artifact, is_and), 0);
+    // Negative twin: `trailing_zeros(trailing_zeros(x))` must NOT cancel.
+    assert_eq!(count(&selected.artifact, is_tz), 2);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}

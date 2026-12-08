@@ -5,8 +5,8 @@ use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
 use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{
-    BlockId, EdgeId, IntegerSign, IntegerValue, OperationId, QualifiedScalarType,
-    ScalarQualificationSetId, ScalarType, ValueId,
+    BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, OperationId, QualifiedScalarType,
+    ScalarBitOperation, ScalarQualificationSetId, ScalarType, ValueId,
 };
 use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
@@ -142,11 +142,39 @@ impl Worklist {
     }
 }
 
+fn eval_integer_bit_op(
+    scalar_type: IntegerType,
+    operation: ScalarBitOperation,
+    operand: IntegerValue,
+) -> Option<IntegerValue> {
+    if !scalar_type.is_computational()
+        || scalar_type.sign() != IntegerSign::Unsigned
+        || !scalar_type.admits(operand)
+    {
+        return None;
+    }
+    let IntegerValue::Unsigned(raw) = operand else {
+        return None;
+    };
+    let bits = u64::try_from(raw).ok()?;
+    let result = match (scalar_type.bits(), operation) {
+        (Some(64), ScalarBitOperation::TrailingZeros) => u64::from(bits.trailing_zeros()),
+        (Some(32), ScalarBitOperation::TrailingZeros) => u64::from((bits as u32).trailing_zeros()),
+        (Some(64), ScalarBitOperation::LeadingZeros) => u64::from(bits.leading_zeros()),
+        (Some(32), ScalarBitOperation::LeadingZeros) => u64::from((bits as u32).leading_zeros()),
+        (Some(64), ScalarBitOperation::SwapBytes) => bits.swap_bytes(),
+        (Some(32), ScalarBitOperation::SwapBytes) => u64::from((bits as u32).swap_bytes()),
+        _ => return None,
+    };
+    Some(IntegerValue::Unsigned(u128::from(result)))
+}
+
 struct Propagation<'a> {
     blocks: &'a [Block],
     reached: IdSet<BlockId>,
     pending: Worklist,
     values: IdTable<ValueId, ValueState>,
+    integer_types: IdTable<ValueId, Option<IntegerType>>,
 }
 
 impl<'a> Propagation<'a> {
@@ -162,6 +190,10 @@ impl<'a> Propagation<'a> {
             state.readers.insert(position, block);
         }
         state.fact
+    }
+
+    fn integer_type(&self, value: ValueId) -> Option<IntegerType> {
+        self.integer_types.get(value).copied().flatten()
     }
 
     fn merge(&mut self, value: ValueId, incoming: Fact) {
@@ -196,7 +228,12 @@ impl<'a> Propagation<'a> {
         }
     }
 
-    fn evaluate(&mut self, block: BlockId, operation: &OperationKind) -> Fact {
+    fn evaluate(
+        &mut self,
+        block: BlockId,
+        result_type: ScalarType,
+        operation: &OperationKind,
+    ) -> Fact {
         use OperationKind as Op;
         match *operation {
             Op::BooleanConstant { value } => Fact::Boolean(value),
@@ -230,6 +267,117 @@ impl<'a> Propagation<'a> {
                     _ => ordering.is_eq(),
                 })
             }
+            Op::ScalarRepresentationView {
+                operand,
+                landing_obligation: None,
+            } => match self.read(block, operand) {
+                Fact::Unseen => Fact::Unseen,
+                Fact::Boolean(value) if result_type == ScalarType::Boolean => Fact::Boolean(value),
+                Fact::Integer(value)
+                    if result_type.as_integer().is_some()
+                        && self.integer_type(operand) == result_type.as_integer() =>
+                {
+                    Fact::Integer(value)
+                }
+                _ => Fact::Varying,
+            },
+            Op::IntegerWiden { operand } => match self.read(block, operand) {
+                Fact::Unseen => Fact::Unseen,
+                Fact::Integer(value) => self
+                    .integer_type(operand)
+                    .zip(result_type.as_integer())
+                    .and_then(|(src, dst)| src.widen_value_to(dst, value))
+                    .map_or(Fact::Varying, Fact::Integer),
+                _ => Fact::Varying,
+            },
+            Op::IntegerBitwiseNot { operand } => match self.read(block, operand) {
+                Fact::Unseen => Fact::Unseen,
+                Fact::Integer(value) => result_type
+                    .as_integer()
+                    .filter(|&ty| self.integer_type(operand) == Some(ty))
+                    .and_then(|ty| ty.bitwise_not(value))
+                    .map_or(Fact::Varying, Fact::Integer),
+                _ => Fact::Varying,
+            },
+            Op::IntegerBitOp {
+                operation: bit_op,
+                operand,
+            } => match self.read(block, operand) {
+                Fact::Unseen => Fact::Unseen,
+                Fact::Integer(value) => result_type
+                    .as_integer()
+                    .filter(|&ty| self.integer_type(operand) == Some(ty))
+                    .and_then(|ty| eval_integer_bit_op(ty, bit_op, value))
+                    .map_or(Fact::Varying, Fact::Integer),
+                _ => Fact::Varying,
+            },
+            Op::IntegerBitwiseAnd { left, right }
+            | Op::IntegerBitwiseOr { left, right }
+            | Op::IntegerBitwiseXor { left, right }
+            | Op::WrappingIntegerAdd { left, right }
+            | Op::WrappingIntegerSubtract { left, right }
+            | Op::WrappingIntegerMultiply { left, right }
+            | Op::SaturatingIntegerAdd { left, right }
+            | Op::SaturatingIntegerSubtract { left, right }
+            | Op::SaturatingIntegerMultiply { left, right } => {
+                match (self.read(block, left), self.read(block, right)) {
+                    (Fact::Varying, _) | (_, Fact::Varying) => Fact::Varying,
+                    (Fact::Unseen, _) | (_, Fact::Unseen) => Fact::Unseen,
+                    (Fact::Integer(lhs), Fact::Integer(rhs)) => {
+                        let Some(ty) = result_type.as_integer() else {
+                            return Fact::Varying;
+                        };
+                        if self.integer_type(left) != Some(ty)
+                            || self.integer_type(right) != Some(ty)
+                        {
+                            return Fact::Varying;
+                        }
+                        let folded = match operation {
+                            Op::IntegerBitwiseAnd { .. } => ty.bitwise_and(lhs, rhs),
+                            Op::IntegerBitwiseOr { .. } => ty.bitwise_or(lhs, rhs),
+                            Op::IntegerBitwiseXor { .. } => ty.bitwise_xor(lhs, rhs),
+                            Op::WrappingIntegerAdd { .. } => ty.wrapping_add(lhs, rhs),
+                            Op::WrappingIntegerSubtract { .. } => ty.wrapping_sub(lhs, rhs),
+                            Op::WrappingIntegerMultiply { .. } => ty.wrapping_mul(lhs, rhs),
+                            Op::SaturatingIntegerAdd { .. } => ty.saturating_add(lhs, rhs),
+                            Op::SaturatingIntegerSubtract { .. } => ty.saturating_sub(lhs, rhs),
+                            Op::SaturatingIntegerMultiply { .. } => ty.saturating_mul(lhs, rhs),
+                            _ => unreachable!(),
+                        };
+                        folded.map_or(Fact::Varying, Fact::Integer)
+                    }
+                    _ => Fact::Varying,
+                }
+            }
+            Op::WrappingIntegerShiftLeft { value, count }
+            | Op::WrappingIntegerShiftRight { value, count } => {
+                match (self.read(block, value), self.read(block, count)) {
+                    (Fact::Varying, _) | (_, Fact::Varying) => Fact::Varying,
+                    (Fact::Unseen, _) | (_, Fact::Unseen) => Fact::Unseen,
+                    (Fact::Integer(lhs), Fact::Integer(rhs)) => {
+                        let Some(ty) = result_type.as_integer() else {
+                            return Fact::Varying;
+                        };
+                        let Some(count_ty) = self.integer_type(count) else {
+                            return Fact::Varying;
+                        };
+                        if self.integer_type(value) != Some(ty) {
+                            return Fact::Varying;
+                        }
+                        let folded = match operation {
+                            Op::WrappingIntegerShiftLeft { .. } => {
+                                ty.wrapping_shift_left(lhs, count_ty, rhs)
+                            }
+                            Op::WrappingIntegerShiftRight { .. } => {
+                                ty.wrapping_shift_right(lhs, count_ty, rhs)
+                            }
+                            _ => unreachable!(),
+                        };
+                        folded.map_or(Fact::Varying, Fact::Integer)
+                    }
+                    _ => Fact::Varying,
+                }
+            }
             _ => Fact::Varying,
         }
     }
@@ -238,7 +386,7 @@ impl<'a> Propagation<'a> {
         let block = self.block(id);
         for operation in &block.operations {
             if let Some(result) = operation.result.scalar() {
-                let value = self.evaluate(id, &operation.kind);
+                let value = self.evaluate(id, result.scalar_type, &operation.kind);
                 self.merge(result.id, value);
             }
         }
@@ -275,10 +423,31 @@ fn propagate_constants(
     if machine.blocks.is_empty() {
         return;
     }
+    let mut integer_types: IdTable<ValueId, Option<IntegerType>> = tables.values.map(|_, _| None);
+    for parameter in &machine.parameters {
+        if let Some(slot) = integer_types.get_mut(parameter.id) {
+            *slot = parameter.scalar_type.as_integer();
+        }
+    }
+    for block in &machine.blocks {
+        for parameter in &block.parameters {
+            if let Some(slot) = integer_types.get_mut(parameter.id) {
+                *slot = parameter.scalar_type.as_integer();
+            }
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation.result.scalar()
+                && let Some(slot) = integer_types.get_mut(result.id)
+            {
+                *slot = result.scalar_type.as_integer();
+            }
+        }
+    }
     let values = {
         let mut propagation = Propagation {
             blocks: &machine.blocks,
             values: tables.values.map(|_, _| ValueState::default()),
+            integer_types,
             reached: IdSet::default(),
             pending: Worklist::default(),
         };
@@ -297,10 +466,23 @@ fn propagate_constants(
             let Some(result) = operation.result.scalar() else {
                 continue;
             };
-            if let Some(Fact::Boolean(value)) = values.get(result.id).map(|state| state.fact) {
-                // Keep operation and result IDs intact so uses, source sites,
-                // and operation-local proof rows remain valid.
-                operation.kind = OperationKind::BooleanConstant { value };
+            match values.get(result.id).map(|state| state.fact) {
+                Some(Fact::Boolean(value)) => {
+                    // Keep operation and result IDs intact so uses, source sites,
+                    // and operation-local proof rows remain valid.
+                    operation.kind = OperationKind::BooleanConstant { value };
+                }
+                Some(Fact::Integer(value))
+                    if result.qualifications == ScalarQualificationSetId::ZERO
+                        && is_dead_eliminable_pure_scalar(&operation.kind)
+                        && result
+                            .scalar_type
+                            .as_integer()
+                            .is_some_and(|ty| ty.admits(value)) =>
+                {
+                    operation.kind = OperationKind::IntegerConstant { value };
+                }
+                _ => {}
             }
         }
     }
@@ -577,8 +759,17 @@ fn apply_substitutions(
     }
 }
 
+#[derive(Clone, Copy)]
+enum InvolutionDef {
+    BooleanNot(ValueId),
+    IntegerBitwiseNot(ValueId),
+    SwapBytes(ValueId),
+}
+
 /// Forwards trivial same-type scalar copies (identity views with no proof check,
-/// and block parameters receiving the same machine parameter on every edge).
+/// involutions `!!b`, `~~x`, `swap_bytes(swap_bytes(x))`, bitwise idempotence
+/// `x & x` / `x | x`, and block parameters receiving the same machine parameter
+/// on every edge).
 fn propagate_copies(
     machine: &mut TerminalMachine,
     tables: &MachineTables,
@@ -587,6 +778,7 @@ fn propagate_copies(
     let protected = protected_values(machine, tables, scalar_qualifications);
     let mut value_types: IdTable<ValueId, Option<QualifiedScalarType>> =
         tables.values.map(|_, _| None);
+    let mut involutions: IdTable<ValueId, Option<InvolutionDef>> = tables.values.map(|_, _| None);
     let mut machine_parameters = IdSet::default();
     for parameter in &machine.parameters {
         machine_parameters.insert(parameter.id);
@@ -601,10 +793,26 @@ fn propagate_copies(
             }
         }
         for operation in &block.operations {
-            if let Some(result) = operation.result.scalar()
-                && let Some(slot) = value_types.get_mut(result.id)
-            {
-                *slot = Some(result.value_type());
+            if let Some(result) = operation.result.scalar() {
+                if let Some(slot) = value_types.get_mut(result.id) {
+                    *slot = Some(result.value_type());
+                }
+                let def = match operation.kind {
+                    OperationKind::BooleanNot { operand } => {
+                        Some(InvolutionDef::BooleanNot(operand))
+                    }
+                    OperationKind::IntegerBitwiseNot { operand } => {
+                        Some(InvolutionDef::IntegerBitwiseNot(operand))
+                    }
+                    OperationKind::IntegerBitOp {
+                        operation: ScalarBitOperation::SwapBytes,
+                        operand,
+                    } => Some(InvolutionDef::SwapBytes(operand)),
+                    _ => None,
+                };
+                if let (Some(def), Some(slot)) = (def, involutions.get_mut(result.id)) {
+                    *slot = Some(def);
+                }
             }
         }
     }
@@ -619,16 +827,58 @@ fn propagate_copies(
             if protected.contains(result.id) {
                 continue;
             }
-            if let OperationKind::ScalarRepresentationView {
-                operand,
-                landing_obligation: None,
-            } = operation.kind
-                && value_types.get(operand).copied().flatten() == Some(result.value_type())
-                && operand != result.id
-                && let Some(slot) = aliases.get_mut(result.id)
-            {
-                *slot = Some(operand);
-                has_aliases = true;
+            let forwarded = match operation.kind {
+                OperationKind::ScalarRepresentationView {
+                    operand,
+                    landing_obligation: None,
+                } => Some(operand),
+                OperationKind::BooleanNot { operand }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let resolved = resolve_alias(operand, &aliases);
+                    match involutions.get(resolved).copied().flatten() {
+                        Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
+                        _ => None,
+                    }
+                }
+                OperationKind::IntegerBitwiseNot { operand }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let resolved = resolve_alias(operand, &aliases);
+                    match involutions.get(resolved).copied().flatten() {
+                        Some(InvolutionDef::IntegerBitwiseNot(inner)) => Some(inner),
+                        _ => None,
+                    }
+                }
+                OperationKind::IntegerBitOp {
+                    operation: ScalarBitOperation::SwapBytes,
+                    operand,
+                } if result.qualifications == ScalarQualificationSetId::ZERO => {
+                    let resolved = resolve_alias(operand, &aliases);
+                    match involutions.get(resolved).copied().flatten() {
+                        Some(InvolutionDef::SwapBytes(inner)) => Some(inner),
+                        _ => None,
+                    }
+                }
+                OperationKind::IntegerBitwiseAnd { left, right }
+                | OperationKind::IntegerBitwiseOr { left, right }
+                    if result.qualifications == ScalarQualificationSetId::ZERO =>
+                {
+                    let lhs = resolve_alias(left, &aliases);
+                    let rhs = resolve_alias(right, &aliases);
+                    (lhs == rhs).then_some(lhs)
+                }
+                _ => None,
+            };
+            if let Some(target) = forwarded {
+                let resolved_target = resolve_alias(target, &aliases);
+                if value_types.get(resolved_target).copied().flatten() == Some(result.value_type())
+                    && resolved_target != result.id
+                    && let Some(slot) = aliases.get_mut(result.id)
+                {
+                    *slot = Some(resolved_target);
+                    has_aliases = true;
+                }
             }
         }
     }
