@@ -942,6 +942,28 @@ fn propagate_copies(
             }
         }
     }
+    for block in &machine.blocks {
+        for operation in &block.operations {
+            let Some(result) = operation.result.scalar() else {
+                continue;
+            };
+            if result.qualifications != ScalarQualificationSetId::ZERO {
+                continue;
+            }
+            if let OperationKind::BooleanEqual { left, right } = operation.kind {
+                let negated = if bool_consts.get(right).copied().flatten() == Some(false) {
+                    Some(left)
+                } else if bool_consts.get(left).copied().flatten() == Some(false) {
+                    Some(right)
+                } else {
+                    None
+                };
+                if let (Some(operand), Some(slot)) = (negated, involutions.get_mut(result.id)) {
+                    *slot = Some(InvolutionDef::BooleanNot(operand));
+                }
+            }
+        }
+    }
 
     let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
     let mut has_aliases = false;
@@ -967,6 +989,16 @@ fn propagate_copies(
                         Some(lhs)
                     } else if bool_consts.get(lhs).copied().flatten() == Some(true) {
                         Some(rhs)
+                    } else if bool_consts.get(rhs).copied().flatten() == Some(false) {
+                        match involutions.get(lhs).copied().flatten() {
+                            Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
+                            _ => None,
+                        }
+                    } else if bool_consts.get(lhs).copied().flatten() == Some(false) {
+                        match involutions.get(rhs).copied().flatten() {
+                            Some(InvolutionDef::BooleanNot(inner)) => Some(inner),
+                            _ => None,
+                        }
                     } else {
                         None
                     }
@@ -1385,6 +1417,7 @@ fn elide_proof_checks(
 ) {
     let protected = protected_values(machine, tables, scalar_qualifications);
     let mut int_consts: IdTable<ValueId, Option<IntegerValue>> = tables.values.map(|_, _| None);
+    let mut bool_consts: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
     let mut int_ord_defs: IdTable<ValueId, Option<(bool, ValueId, ValueId)>> =
         tables.values.map(|_, _| None);
     for block in &machine.blocks {
@@ -1395,6 +1428,11 @@ fn elide_proof_checks(
             match operation.kind {
                 OperationKind::IntegerConstant { value } => {
                     if let Some(slot) = int_consts.get_mut(result.id) {
+                        *slot = Some(value);
+                    }
+                }
+                OperationKind::BooleanConstant { value } => {
+                    if let Some(slot) = bool_consts.get_mut(result.id) {
                         *slot = Some(value);
                     }
                 }
@@ -1423,8 +1461,31 @@ fn elide_proof_checks(
                 continue;
             }
             let replacement = match operation.kind {
-                OperationKind::BooleanEqual { left, right }
-                | OperationKind::IntegerEqual { left, right }
+                OperationKind::BooleanEqual { left, right } if left == right => {
+                    Some(OperationKind::BooleanConstant { value: true })
+                }
+                OperationKind::BooleanEqual { left, right } => {
+                    let negated_operand =
+                        if bool_consts.get(right).copied().flatten() == Some(false) {
+                            Some(left)
+                        } else if bool_consts.get(left).copied().flatten() == Some(false) {
+                            Some(right)
+                        } else {
+                            None
+                        };
+                    negated_operand.map(|operand| {
+                        match int_ord_defs.get(operand).copied().flatten() {
+                            Some((true, a, b)) => {
+                                OperationKind::IntegerLessOrEqual { left: b, right: a }
+                            }
+                            Some((false, a, b)) => {
+                                OperationKind::IntegerLessThan { left: b, right: a }
+                            }
+                            None => OperationKind::BooleanNot { operand },
+                        }
+                    })
+                }
+                OperationKind::IntegerEqual { left, right }
                 | OperationKind::IntegerLessOrEqual { left, right }
                     if left == right =>
                 {
@@ -1466,6 +1527,16 @@ fn elide_proof_checks(
                             .copied()
                             .flatten()
                             .is_some_and(is_int_zero) =>
+                {
+                    zero_constant(result.scalar_type)
+                }
+                OperationKind::WrappingIntegerShiftLeft { value, .. }
+                | OperationKind::WrappingIntegerShiftRight { value, .. }
+                    if int_consts
+                        .get(value)
+                        .copied()
+                        .flatten()
+                        .is_some_and(is_int_zero) =>
                 {
                     zero_constant(result.scalar_type)
                 }
