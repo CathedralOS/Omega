@@ -1412,8 +1412,20 @@ fn promote_function(
         &empty_folded,
     );
 
-    let multi_def_vregs = collect_multi_def_vregs(function);
-    let slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
+    let mut multi_def_vregs = collect_multi_def_vregs(function);
+    let mut slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
+    if external_coalescing::coalesce_16byte_vector_copies(
+        function,
+        environment,
+        packed_keys,
+        vec128_class,
+        &slot_sizes,
+        &slot_analysis.non_escaping_slots,
+        &multi_def_vregs,
+    )? {
+        multi_def_vregs = collect_multi_def_vregs(function);
+        slot_analysis = analyze_non_escaping_slots(function, &slot_sizes, &multi_def_vregs);
+    }
     let raw_read_blocks = collect_slot_raw_read_blocks(function, &slot_analysis, packed_keys);
 
     let mut next_inst_id = function

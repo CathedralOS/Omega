@@ -722,7 +722,6 @@ impl<'a> BlockCtx<'a> {
                             && inst.operands[1].fixed_view.is_none()
                             && inst.operands[1].tied_to.is_none()
                             && inst.provenance.obligations.is_empty()
-                            && inst.provenance.edges.is_empty()
                             && let Some(copy_key) = self.packed_keys.copy_128_reg
                         {
                             let (_, resolved_v) = self.resolve_packed_local_slice(

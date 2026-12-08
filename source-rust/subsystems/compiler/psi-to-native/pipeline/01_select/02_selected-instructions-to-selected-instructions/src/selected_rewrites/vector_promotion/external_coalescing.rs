@@ -962,3 +962,686 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
         _ => return None,
     })
 }
+
+/// Coalesces 16-byte `2× (Load64 + Store(8))` copies touching vector-typed
+/// slots into `PackedLoad128 + PackedStore128` before `compute_chunk_liveness`
+/// and `block_promotion`.
+///
+/// Stage 01 keeps 16-byte inline copies scalar so 2-word structs written via
+/// narrow scalar stores do not hit store-to-load forwarding stalls. When a
+/// 16-byte copy touches a vector-typed slot (directly or transitively through
+/// `EdgeSnapshot` / `StructuralBlockParameter` copies), keeping it as two
+/// 8-byte scalar loads/stores causes a triple STLF stall (`str q -> 2× ldr x /
+/// str x -> ldr q`). Folding it here eliminates the stall and lets
+/// `block_promotion` forward the `VECTOR128` value directly across the copy and
+/// promote the destination to a `VECTOR128` `BlockParameter` when eligible.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn coalesce_16byte_vector_copies(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    packed_keys: &PackedRegKeys,
+    vec128_class: RegisterClassId,
+    slot_sizes: &HashMap<LocalStorageSlotId, usize>,
+    non_escaping_slots: &HashSet<LocalStorageSlotId>,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> Result<bool, StructuralRewriteError> {
+    let arch = environment.physical().model().architecture;
+    let load128_row = constraint_row(environment, packed_keys.load_128)?;
+    let store128_row = constraint_row(environment, packed_keys.store_128)?;
+
+    // 1. Track all single-def frame pointers (including escaping Local and
+    //    Outgoing/Incoming slots) and general pointer offsets.
+    let mut all_frame_ptrs: HashMap<VirtualRegisterId, (FrameStorageSlotId, u32)> = HashMap::new();
+    let mut base_ptr_map: HashMap<VirtualRegisterId, (VirtualRegisterId, u32)> = HashMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if let SelectedInstructionKind::FrameAddress { slot, byte_offset } = inst.kind
+                && inst.operands.len() == 1
+                && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
+            {
+                all_frame_ptrs.insert(inst.operands[0].virtual_register, (slot, byte_offset));
+            }
+        }
+    }
+    for _ in 0..8 {
+        let prev_frame = all_frame_ptrs.len();
+        let prev_base = base_ptr_map.len();
+        for block in &function.blocks {
+            for inst in &block.instructions {
+                match inst.kind {
+                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst) {
+                            if let Some(&orig) = all_frame_ptrs.get(&src) {
+                                all_frame_ptrs.entry(dst).or_insert(orig);
+                            }
+                            if !multi_def_vregs.contains(&src) {
+                                let (root, off) =
+                                    base_ptr_map.get(&src).copied().unwrap_or((src, 0));
+                                base_ptr_map.entry(dst).or_insert((root, off));
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::AddressOffset { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst) {
+                            if let Some(&(slot, off)) = all_frame_ptrs.get(&src)
+                                && let Some(sum) = off.checked_add(byte_offset)
+                            {
+                                all_frame_ptrs.entry(dst).or_insert((slot, sum));
+                            }
+                            if !multi_def_vregs.contains(&src) {
+                                let (root, off) =
+                                    base_ptr_map.get(&src).copied().unwrap_or((src, 0));
+                                if let Some(sum) = off.checked_add(byte_offset) {
+                                    base_ptr_map.entry(dst).or_insert((root, sum));
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if all_frame_ptrs.len() == prev_frame && base_ptr_map.len() == prev_base {
+            break;
+        }
+    }
+
+    // 2. Seed vector-typed byte ranges on frame slots from 128-bit packed ops
+    //    and packed loads/stores. Exclude slots touched by 256-bit vector ops
+    //    so `vec256_promotion` retains full ownership of 32-byte VECTOR256 slots.
+    let mut vec256_slots: HashSet<FrameStorageSlotId> = HashSet::new();
+    let mut vector_ranges: HashMap<FrameStorageSlotId, Vec<(u32, u32)>> = HashMap::new();
+    let mut add_vec_range = |slot: FrameStorageSlotId, start: u32, width: u32| {
+        let end = start.saturating_add(width);
+        let list = vector_ranges.entry(slot).or_default();
+        if !list.contains(&(start, end)) {
+            list.push((start, end));
+        }
+    };
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::PackedLoad128 { byte_offset }
+                | SelectedInstructionKind::PackedStore128 { byte_offset } => {
+                    if let Some(op0) = inst.operands.first()
+                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(&op0.virtual_register)
+                    {
+                        add_vec_range(slot, base_off.saturating_add(byte_offset), 16);
+                    }
+                }
+                SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset }
+                | SelectedInstructionKind::PackedStore64 { byte_offset } => {
+                    if let Some(op0) = inst.operands.first()
+                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(&op0.virtual_register)
+                    {
+                        add_vec_range(slot, base_off.saturating_add(byte_offset), 8);
+                    }
+                }
+                SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset }
+                | SelectedInstructionKind::PackedStore32 { byte_offset } => {
+                    if let Some(op0) = inst.operands.first()
+                        && let Some(&(slot, base_off)) = all_frame_ptrs.get(&op0.virtual_register)
+                    {
+                        add_vec_range(slot, base_off.saturating_add(byte_offset), 4);
+                    }
+                }
+                SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset }
+                | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
+                    add_vec_range(slot, byte_offset, 16);
+                }
+                SelectedInstructionKind::PackedLoad256 { .. }
+                | SelectedInstructionKind::PackedStore256 { .. } => {
+                    if let Some(op0) = inst.operands.first()
+                        && let Some(&(slot, _)) = all_frame_ptrs.get(&op0.virtual_register)
+                    {
+                        vec256_slots.insert(slot);
+                    }
+                }
+                _ => {
+                    if let Some(spec) = packed_op_spec(&inst.kind) {
+                        for op_pos in 0..=spec.in_count {
+                            if let Some(op) = inst.operands.get(op_pos)
+                                && let Some(&(slot, off)) = all_frame_ptrs.get(&op.virtual_register)
+                            {
+                                let w = if op_pos < spec.in_count {
+                                    spec.in_widths[op_pos]
+                                } else {
+                                    spec.out_bytes
+                                };
+                                add_vec_range(slot, off, w);
+                            }
+                        }
+                    } else if vec256_promotion::is_vec256_instruction(&inst.kind) {
+                        for op in &inst.operands {
+                            if let Some(&(slot, _)) = all_frame_ptrs.get(&op.virtual_register) {
+                                vec256_slots.insert(slot);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    vector_ranges.retain(|slot, _| !vec256_slots.contains(slot));
+    if vector_ranges.is_empty() {
+        return Ok(false);
+    }
+
+    // 3. Count uses of every vreg across the entire function.
+    let mut vreg_use_count: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) {
+                    *vreg_use_count.entry(op.virtual_register).or_default() += 1;
+                }
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+            ) {
+                *vreg_use_count.entry(op.virtual_register).or_default() += 1;
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Argument | EdgeRegister::Structural) {
+                    *vreg_use_count.entry(reg).or_default() += 1;
+                }
+            });
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CopyAddr {
+        Frame {
+            slot: FrameStorageSlotId,
+            offset: u32,
+        },
+        External {
+            base: VirtualRegisterId,
+            offset: u32,
+        },
+    }
+
+    let resolve_addr = |ptr: VirtualRegisterId, byte_offset: u32| -> Option<CopyAddr> {
+        if let Some(&(slot, base_off)) = all_frame_ptrs.get(&ptr) {
+            Some(CopyAddr::Frame {
+                slot,
+                offset: base_off.checked_add(byte_offset)?,
+            })
+        } else if !multi_def_vregs.contains(&ptr) {
+            let (root, base_off) = base_ptr_map.get(&ptr).copied().unwrap_or((ptr, 0));
+            Some(CopyAddr::External {
+                base: root,
+                offset: base_off.checked_add(byte_offset)?,
+            })
+        } else {
+            None
+        }
+    };
+
+    let is_pure_intervening = |inst: &SelectedInstruction| -> bool {
+        register_op_purity(&inst.kind).is_some()
+            || matches!(
+                inst.kind,
+                SelectedInstructionKind::FrameAddress { .. }
+                    | SelectedInstructionKind::AddressOffset { .. }
+                    | SelectedInstructionKind::CopyI64
+                    | SelectedInstructionKind::MaterializeI64 { .. }
+            )
+    };
+
+    let has_fixed_or_tied = |inst: &SelectedInstruction| -> bool {
+        inst.operands
+            .iter()
+            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+    };
+
+    #[derive(Clone, Copy)]
+    struct CopyHalf {
+        load_idx: usize,
+        store_idx: usize,
+        src_addr: CopyAddr,
+        dst_addr: CopyAddr,
+        load_ptr: VirtualRegisterId,
+        load_off: u32,
+        store_ptr: VirtualRegisterId,
+        store_off: u32,
+    }
+
+    #[derive(Clone, Copy)]
+    struct CopyQuad {
+        block_idx: usize,
+        lo: CopyHalf,
+        hi: CopyHalf,
+    }
+
+    // 4. Discover all contiguous 16-byte Load64+Store(8) copy quads per block.
+    let mut all_quads: Vec<CopyQuad> = Vec::new();
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        let insts = &block.instructions;
+        let mut halves: Vec<CopyHalf> = Vec::new();
+        for (s_idx, store) in insts.iter().enumerate() {
+            let SelectedInstructionKind::Store {
+                byte_offset: store_off,
+                byte_size: 8,
+            } = store.kind
+            else {
+                continue;
+            };
+            if store.operands.len() != 2
+                || !store.provenance.obligations.is_empty()
+                || has_fixed_or_tied(store)
+            {
+                continue;
+            }
+            let store_ptr = store.operands[0].virtual_register;
+            let val = store.operands[1].virtual_register;
+            if val == store_ptr
+                || multi_def_vregs.contains(&val)
+                || vreg_use_count.get(&val) != Some(&1)
+            {
+                continue;
+            }
+            let Some(dst_addr) = resolve_addr(store_ptr, store_off) else {
+                continue;
+            };
+            // Search backward within window for the defining single-use Load64.
+            let min_scan = s_idx.saturating_sub(MAX_EXTERNAL_COALESCE_WINDOW);
+            let mut found_load = None;
+            for l_idx in (min_scan..s_idx).rev() {
+                let cand = &insts[l_idx];
+                if let SelectedInstructionKind::Load64 {
+                    byte_offset: load_off,
+                } = cand.kind
+                    && cand.operands.len() == 2
+                    && cand.operands[1].virtual_register == val
+                {
+                    let load_ptr = cand.operands[0].virtual_register;
+                    if load_ptr != val
+                        && cand.provenance.obligations.is_empty()
+                        && !has_fixed_or_tied(cand)
+                        && let Some(src_addr) = resolve_addr(load_ptr, load_off)
+                    {
+                        found_load = Some((l_idx, load_ptr, load_off, src_addr));
+                    }
+                    break;
+                }
+                // Allow pure ops and other Load64s (for batched L0,L1,S0,S1 order) between load and store.
+                if !is_pure_intervening(cand)
+                    && !matches!(cand.kind, SelectedInstructionKind::Load64 { .. })
+                {
+                    break;
+                }
+            }
+            if let Some((load_idx, load_ptr, load_off, src_addr)) = found_load {
+                halves.push(CopyHalf {
+                    load_idx,
+                    store_idx: s_idx,
+                    src_addr,
+                    dst_addr,
+                    load_ptr,
+                    load_off,
+                    store_ptr,
+                    store_off,
+                });
+            }
+        }
+
+        let mut used_half = vec![false; halves.len()];
+        for a in 0..halves.len() {
+            if used_half[a] {
+                continue;
+            }
+            let ha = halves[a];
+            for b in (a + 1)..halves.len() {
+                if used_half[b] {
+                    continue;
+                }
+                let hb = halves[b];
+                if hb.store_idx.saturating_sub(ha.load_idx) > MAX_EXTERNAL_COALESCE_WINDOW {
+                    break;
+                }
+                let is_contiguous = |x: CopyAddr, y: CopyAddr| -> bool {
+                    match (x, y) {
+                        (
+                            CopyAddr::Frame {
+                                slot: s1,
+                                offset: o1,
+                            },
+                            CopyAddr::Frame {
+                                slot: s2,
+                                offset: o2,
+                            },
+                        ) => s1 == s2 && o1.checked_add(8) == Some(o2),
+                        (
+                            CopyAddr::External {
+                                base: b1,
+                                offset: o1,
+                            },
+                            CopyAddr::External {
+                                base: b2,
+                                offset: o2,
+                            },
+                        ) => b1 == b2 && o1.checked_add(8) == Some(o2),
+                        _ => false,
+                    }
+                };
+                let ordered = if is_contiguous(ha.src_addr, hb.src_addr)
+                    && is_contiguous(ha.dst_addr, hb.dst_addr)
+                {
+                    Some((ha, hb))
+                } else if is_contiguous(hb.src_addr, ha.src_addr)
+                    && is_contiguous(hb.dst_addr, ha.dst_addr)
+                {
+                    Some((hb, ha))
+                } else {
+                    None
+                };
+                let Some((lo, hi)) = ordered else {
+                    continue;
+                };
+                if !packed_mem_offset_supported(arch, lo.load_off, 16)
+                    || !packed_mem_offset_supported(arch, lo.store_off, 16)
+                {
+                    continue;
+                }
+                let loads_before_stores =
+                    lo.load_idx.max(hi.load_idx) < lo.store_idx.min(hi.store_idx);
+                let non_overlapping = match (lo.src_addr, lo.dst_addr) {
+                    (
+                        CopyAddr::Frame {
+                            slot: s1,
+                            offset: o1,
+                        },
+                        CopyAddr::Frame {
+                            slot: s2,
+                            offset: o2,
+                        },
+                    ) => s1 != s2 || o1.saturating_add(16) <= o2 || o2.saturating_add(16) <= o1,
+                    (
+                        CopyAddr::Frame {
+                            slot: FrameStorageSlotId::Local(s),
+                            offset: o1,
+                        },
+                        CopyAddr::External { .. },
+                    )
+                    | (
+                        CopyAddr::External { .. },
+                        CopyAddr::Frame {
+                            slot: FrameStorageSlotId::Local(s),
+                            offset: o1,
+                        },
+                    ) => {
+                        // A 16-byte local slot read/written at offset 0 cannot
+                        // partially overlap an external 16-byte access by 8 bytes
+                        // (it is either disjoint or the exact same 16 bytes, both
+                        // of which preserve exact semantics under Load128+Store128).
+                        non_escaping_slots.contains(&s)
+                            || loads_before_stores
+                            || (o1 == 0 && slot_sizes.get(&s) == Some(&16))
+                    }
+                    (
+                        CopyAddr::External {
+                            base: b1,
+                            offset: o1,
+                        },
+                        CopyAddr::External {
+                            base: b2,
+                            offset: o2,
+                        },
+                    ) => {
+                        loads_before_stores
+                            || (b1 == b2
+                                && (o1.saturating_add(16) <= o2 || o2.saturating_add(16) <= o1))
+                    }
+                    _ => loads_before_stores,
+                };
+                if !non_overlapping {
+                    continue;
+                }
+                let min_i = lo
+                    .load_idx
+                    .min(hi.load_idx)
+                    .min(lo.store_idx)
+                    .min(hi.store_idx);
+                let max_i = lo
+                    .load_idx
+                    .max(hi.load_idx)
+                    .max(lo.store_idx)
+                    .max(hi.store_idx);
+                let mut span_ok = true;
+                for (k, mid) in insts.iter().enumerate().take(max_i + 1).skip(min_i) {
+                    if k == lo.load_idx
+                        || k == hi.load_idx
+                        || k == lo.store_idx
+                        || k == hi.store_idx
+                    {
+                        continue;
+                    }
+                    if !is_pure_intervening(mid)
+                        || mid.operands.iter().any(|o| {
+                            matches!(
+                                o.access,
+                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                            ) && (o.virtual_register == lo.load_ptr
+                                || o.virtual_register == lo.store_ptr)
+                        })
+                    {
+                        span_ok = false;
+                        break;
+                    }
+                }
+                if span_ok {
+                    used_half[a] = true;
+                    used_half[b] = true;
+                    all_quads.push(CopyQuad { block_idx, lo, hi });
+                    break;
+                }
+            }
+        }
+    }
+
+    if all_quads.is_empty() {
+        return Ok(false);
+    }
+
+    // 5. Propagate vector-typed slot ranges transitively across 16-byte copy
+    //    quads (e.g. local -> EdgeSnapshot -> StructuralBlockParameter).
+    let is_vec_addr =
+        |ranges: &HashMap<FrameStorageSlotId, Vec<(u32, u32)>>, addr: CopyAddr| -> bool {
+            match addr {
+                CopyAddr::Frame { slot, offset } => ranges.get(&slot).is_some_and(|list| {
+                    let end = offset.saturating_add(16);
+                    list.iter().any(|&(s, e)| offset < e && s < end)
+                }),
+                CopyAddr::External { .. } => false,
+            }
+        };
+    for _ in 0..8 {
+        let mut changed = false;
+        for q in &all_quads {
+            let src_vec = is_vec_addr(&vector_ranges, q.lo.src_addr);
+            let dst_vec = is_vec_addr(&vector_ranges, q.lo.dst_addr);
+            if src_vec
+                && !dst_vec
+                && let CopyAddr::Frame { slot, offset } = q.lo.dst_addr
+            {
+                let end = offset.saturating_add(16);
+                let list = vector_ranges.entry(slot).or_default();
+                if !list.contains(&(offset, end)) {
+                    list.push((offset, end));
+                    changed = true;
+                }
+            }
+            if dst_vec
+                && !src_vec
+                && let CopyAddr::Frame { slot, offset } = q.lo.src_addr
+            {
+                let end = offset.saturating_add(16);
+                let list = vector_ranges.entry(slot).or_default();
+                if !list.contains(&(offset, end)) {
+                    list.push((offset, end));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // 6. Rewrite every quad that touches a vector-typed slot into
+    //    PackedLoad128 + PackedStore128 (never touching vec256-owned slots).
+    //    Use BTreeMap so block iteration order and allocated IDs are deterministic.
+    let is_vec256_addr = |addr: CopyAddr| -> bool {
+        matches!(addr, CopyAddr::Frame { slot, .. } if vec256_slots.contains(&slot))
+    };
+    let mut quads_by_block: std::collections::BTreeMap<usize, Vec<CopyQuad>> =
+        std::collections::BTreeMap::new();
+    for q in all_quads {
+        if is_vec256_addr(q.lo.src_addr) || is_vec256_addr(q.lo.dst_addr) {
+            continue;
+        }
+        if is_vec_addr(&vector_ranges, q.lo.src_addr) || is_vec_addr(&vector_ranges, q.lo.dst_addr)
+        {
+            quads_by_block.entry(q.block_idx).or_default().push(q);
+        }
+    }
+    if quads_by_block.is_empty() {
+        return Ok(false);
+    }
+
+    let mut next_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            b.instructions
+                .iter()
+                .map(|i| i.id.0)
+                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+        })
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    let mut next_vreg_id = function
+        .virtual_registers
+        .iter()
+        .map(|v| v.id.0)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+
+    let mut added_vregs: Vec<VirtualRegister> = Vec::new();
+    let mut mem_remap: HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>> =
+        HashMap::new();
+    let mut mem_delete: HashSet<SelectedInstructionId> = HashSet::new();
+    let mut widened_128_ids: HashSet<SelectedInstructionId> = HashSet::new();
+
+    for (block_idx, quads) in quads_by_block {
+        let insts = &mut function.blocks[block_idx].instructions;
+        let mut removed = vec![false; insts.len()];
+        for q in quads {
+            let l_lo_id = insts[q.lo.load_idx].id;
+            let l_hi_id = insts[q.hi.load_idx].id;
+            let s_lo_id = insts[q.lo.store_idx].id;
+            let s_hi_id = insts[q.hi.store_idx].id;
+
+            let mut load_prov = insts[q.lo.load_idx].provenance.clone();
+            merge_provenance_into(&mut load_prov, insts[q.hi.load_idx].provenance.clone());
+            let mut store_prov = insts[q.lo.store_idx].provenance.clone();
+            merge_provenance_into(&mut store_prov, insts[q.hi.store_idx].provenance.clone());
+
+            let load128_id = SelectedInstructionId(next_inst_id);
+            next_inst_id = next_inst_id.saturating_add(1);
+            let store128_id = SelectedInstructionId(next_inst_id);
+            next_inst_id = next_inst_id.saturating_add(1);
+            let tmp_vreg = VirtualRegisterId(next_vreg_id);
+            next_vreg_id = next_vreg_id.saturating_add(1);
+
+            added_vregs.push(VirtualRegister {
+                id: tmp_vreg,
+                scalar_type: packed_vector_scalar_type(),
+                class: vec128_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: load128_id,
+                    operand: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+
+            let load128_inst = SelectedInstruction {
+                id: load128_id,
+                kind: SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: q.lo.load_off,
+                },
+                constraint: packed_keys.load_128,
+                operands: make_operands(load128_row, &[q.lo.load_ptr, tmp_vreg]),
+                implicit_uses: load128_row.implicit_uses.clone(),
+                implicit_defs: load128_row.implicit_defs.clone(),
+                clobbers: load128_row.clobbers.clone(),
+                provenance: load_prov,
+            };
+            let store128_inst = SelectedInstruction {
+                id: store128_id,
+                kind: SelectedInstructionKind::PackedStore128 {
+                    byte_offset: q.lo.store_off,
+                },
+                constraint: packed_keys.store_128,
+                operands: make_operands(store128_row, &[q.lo.store_ptr, tmp_vreg]),
+                implicit_uses: store128_row.implicit_uses.clone(),
+                implicit_defs: store128_row.implicit_defs.clone(),
+                clobbers: store128_row.clobbers.clone(),
+                provenance: store_prov,
+            };
+
+            let store_keep_idx = q.lo.store_idx.max(q.hi.store_idx);
+            let store_drop_idx = q.lo.store_idx.min(q.hi.store_idx);
+            insts[q.lo.load_idx] = load128_inst;
+            removed[q.hi.load_idx] = true;
+            insts[store_keep_idx] = store128_inst;
+            removed[store_drop_idx] = true;
+
+            mem_remap
+                .entry(l_lo_id)
+                .or_default()
+                .push((true, load128_id));
+            mem_delete.insert(l_hi_id);
+            mem_remap
+                .entry(s_lo_id)
+                .or_default()
+                .push((false, store128_id));
+            mem_delete.insert(s_hi_id);
+            widened_128_ids.insert(load128_id);
+            widened_128_ids.insert(store128_id);
+        }
+        let mut idx = 0usize;
+        insts.retain(|_| {
+            let keep = !removed[idx];
+            idx += 1;
+            keep
+        });
+    }
+
+    function.virtual_registers.extend(added_vregs);
+    reconcile_memory_accesses(function, &mem_remap, &mem_delete);
+    for access in &mut function.memory_accesses {
+        if widened_128_ids.contains(&access.instruction) && access.byte_count == 8 {
+            access.byte_count = 16;
+        }
+    }
+    Ok(true)
+}
