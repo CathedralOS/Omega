@@ -384,7 +384,8 @@ mod tests {
         for receiver in &mut declaration.receiver_applications {
             receiver.application = receiver.trait_name;
             receiver.trait_package_identity = package;
-            receiver.requirement_identities.insert(0, after);
+            receiver.requirement_identities.push(after);
+            receiver.requirement_identities.rotate_right(1);
         }
         schema.calling_applications.push(ServiceCallingApplication {
             requirement: after,

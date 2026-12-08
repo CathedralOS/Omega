@@ -1153,7 +1153,7 @@ mod installation_tests {
                 .unwrap_err()
                 .contains("unresolved")
         );
-        selected.installation_reach_resolutions.remove(0);
+        selected.installation_reach_resolutions.swap_remove(0);
         assert_eq!(
             selected
                 .resolve_installation_requirement("Requirement::visit", 3)
