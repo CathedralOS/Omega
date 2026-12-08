@@ -192,17 +192,17 @@ machine is_commutative_op(op: u8) -> bool terminates? {
         || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR
 }
 
-// Rewrite a ValId operand through `alias[512]` (0 = unchanged).
-machine resolve_alias(alias: @[u16; 1024], v: u64) -> u64 terminates? {
+// Rewrite a ValId operand through `alias` (0 = unchanged).
+machine resolve_alias(alias: @[u16], v: u64) -> u64 terminates? {
     walk(alias, v, 0)
-    machine walk(alias: @[u16; 1024], cur: u64, steps: u64) -> u64 terminates? {
-        transition cur > 0 && cur < |fir|::MAX_VALS && steps < 16 {
+    machine walk(alias: @[u16], cur: u64, steps: u64) -> u64 terminates? {
+        transition cur > 0 && cur < alias.length && steps < 16 {
             true -> step(alias, cur, steps),
             _ -> cur
         }
     }
-    machine step(alias: @[u16; 1024], cur: u64, steps: u64) -> u64
-    requires cur < |fir|::MAX_VALS, steps < 16 terminates? {
+    machine step(alias: @[u16], cur: u64, steps: u64) -> u64
+    requires cur < alias.length, steps < 16 terminates? {
         let nxt: u64 = alias[cur] as u64;
         transition nxt > 0 && nxt != cur {
             true -> walk(alias, nxt, steps + 1),
@@ -211,15 +211,15 @@ machine resolve_alias(alias: @[u16; 1024], v: u64) -> u64 terminates? {
     }
 }
 
-machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start_idx: u64) -> u32 terminates? {
+machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16], start_idx: u64) -> u32 terminates? {
     walk_i(ir, alias, start_idx, 0)
-    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], idx: u64, cnt: u32) -> u32 terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @[u16], idx: u64, cnt: u32) -> u32 terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, idx, cnt),
             _ -> rewrite_call_args(ir, alias, 1, cnt)
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], idx: u64, cnt: u32) -> u32
+    machine step_i(ir: @mutable |fir|::FlatIR, alias: @[u16], idx: u64, cnt: u32) -> u32
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let op: u8 = ins.op;
@@ -228,7 +228,7 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
             _ -> step_live(ir, alias, idx, ins, op, cnt)
         }
     }
-    machine step_live(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], idx: u64, ins: |fir|::Inst, op: u8, cnt: u32) -> u32
+    machine step_live(ir: @mutable |fir|::FlatIR, alias: @[u16], idx: u64, ins: |fir|::Inst, op: u8, cnt: u32) -> u32
     requires idx < |fir|::MAX_INSTS terminates? {
         let a0_is_val: bool = op == |fir|::OP_STORE || op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
             || op == |fir|::OP_RETURN || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE
@@ -278,13 +278,13 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
         let ncnt: u32 = match cnt < 1000000 && delta <= 3 { true -> cnt + delta, _ -> cnt };
         transition { _ -> walk_i(ir, alias, idx + 1, ncnt) }
     }
-    machine rewrite_call_args(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], ca: u64, cnt: u32) -> u32 terminates? {
+    machine rewrite_call_args(ir: @mutable |fir|::FlatIR, alias: @[u16], ca: u64, cnt: u32) -> u32 terminates? {
         transition ca <= ir.call_arg_count && ca < |fir|::MAX_CALL_ARGS {
             true -> step_ca(ir, alias, ca, cnt),
             _ -> cnt
         }
     }
-    machine step_ca(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], ca: u64, cnt: u32) -> u32
+    machine step_ca(ir: @mutable |fir|::FlatIR, alias: @[u16], ca: u64, cnt: u32) -> u32
     requires ca < |fir|::MAX_CALL_ARGS terminates? {
         let old_v: u64 = ir.call_args[ca];
         let new_v: u64 = resolve_alias(alias, old_v);
@@ -300,62 +300,39 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
 
 // --- Pass (0): ControlFlowCleanup ---
 
-machine clr_u8_1024(arr: @mutable [u8; 1024], i: u64, lim: u64) terminates? {
-    transition i <= lim && i < 1024 {
+machine clr_u8_slice(arr: @mutable [u8], i: u64, lim: u64) terminates? {
+    transition i <= lim && i < arr.length {
         true -> step(arr, i, lim),
         _ -> {}
     }
-    machine step(arr: @mutable [u8; 1024], i: u64, lim: u64)
-    requires i < 1024 terminates? {
+    machine step(arr: @mutable [u8], i: u64, lim: u64)
+    requires i < arr.length terminates? {
         arr[i] = 0;
-        transition { _ -> clr_u8_1024(arr, i + 1, lim) }
+        transition { _ -> clr_u8_slice(arr, i + 1, lim) }
     }
 }
 
-machine clr_u8_256(arr: @mutable [u8; 256], i: u64, lim: u64) terminates? {
-    transition i <= lim && i < 256 {
+machine clr_u16_slice(arr: @mutable [u16], i: u64, lim: u64) terminates? {
+    transition i <= lim && i < arr.length {
         true -> step(arr, i, lim),
         _ -> {}
     }
-    machine step(arr: @mutable [u8; 256], i: u64, lim: u64)
-    requires i < 256 terminates? {
+    machine step(arr: @mutable [u16], i: u64, lim: u64)
+    requires i < arr.length terminates? {
         arr[i] = 0;
-        transition { _ -> clr_u8_256(arr, i + 1, lim) }
+        transition { _ -> clr_u16_slice(arr, i + 1, lim) }
     }
 }
 
-machine clr_u16_1024(arr: @mutable [u16; 1024], i: u64, lim: u64) terminates? {
-    transition i <= lim && i < 1024 {
-        true -> step(arr, i, lim),
-        _ -> {}
-    }
-    machine step(arr: @mutable [u16; 1024], i: u64, lim: u64)
-    requires i < 1024 terminates? {
-        arr[i] = 0;
-        transition { _ -> clr_u16_1024(arr, i + 1, lim) }
-    }
-}
-
-public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    transition ir.block_count <= 1 {
-        true -> {},
-        _ -> {
-            mutable is_const: [u8; 1024];
-            mutable cval: [u64; 1024];
-            mutable reached: [u8; 256];
-            opt_pass_cfg_cleanup_buf(ir, stats, @mutable is_const, @mutable cval, @mutable reached);
-        }
-    }
-}
-
-machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024], reached: @mutable [u8; 256]) terminates? {
-    transition ir.block_count <= 1 {
+public machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8], cval: @mutable [u64], reached: @mutable [u8]) terminates? {
+    transition ir.block_count <= 1 || reached.length <= 1 {
         true -> {},
         _ -> run_cfg(ir, stats, is_const, cval, reached)
     }
-    machine run_cfg(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024], reached: @mutable [u8; 256]) terminates? {
-        clr_u8_1024(is_const, 1, ir.val_count);
-        clr_u8_256(reached, 1, ir.block_count);
+    machine run_cfg(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8], cval: @mutable [u64], reached: @mutable [u8])
+    requires reached.length > 1 terminates? {
+        clr_u8_slice(is_const, 1, ir.val_count);
+        clr_u8_slice(reached, 1, ir.block_count);
         seed_consts(ir, is_const, cval, 1);
         fold_branches(ir, is_const, cval, stats, 1);
         thread_trampolines(ir, stats, 1);
@@ -365,33 +342,33 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         clean_unreachable_blks(ir, reached, stats, 2);
     }
 
-    machine seed_consts(ir: @|fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], idx: u64) terminates? {
+    machine seed_consts(ir: @|fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_sc(ir, ic, cv, idx),
             _ -> {}
         }
     }
-    machine step_sc(ir: @|fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], idx: u64)
+    machine step_sc(ir: @|fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
-        match ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+        match ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < ic.length && ins.dst < cv.length {
             true -> set_c(ic, cv, ins.dst, ins.imm),
             _ -> {}
         };
         transition { _ -> seed_consts(ir, ic, cv, idx + 1) }
     }
-    machine set_c(ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], dst: u64, v: u64)
-    requires dst < |fir|::MAX_VALS terminates? {
+    machine set_c(ic: @mutable [u8], cv: @mutable [u64], dst: u64, v: u64)
+    requires dst < ic.length, dst < cv.length terminates? {
         ic[dst] = 1;
         cv[dst] = v;
     }
-    machine fold_branches(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine fold_branches(ir: @mutable |fir|::FlatIR, ic: @[u8], cv: @[u64], stats: @mutable PsiOptStats, idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_fb(ir, ic, cv, stats, idx),
             _ -> {}
         }
     }
-    machine step_fb(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64)
+    machine step_fb(ir: @mutable |fir|::FlatIR, ic: @[u8], cv: @[u64], stats: @mutable PsiOptStats, idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         match ins.op == |fir|::OP_BRANCH {
@@ -400,10 +377,10 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
         };
         transition { _ -> fold_branches(ir, ic, cv, stats, idx + 1) }
     }
-    machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    machine try_fold_br(ir: @mutable |fir|::FlatIR, ic: @[u8], cv: @[u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS terminates? {
         let same_tgt: bool = ins.arg1 == ins.imm && ins.arg1 > 0;
-        let cond_const: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && is_c(ic, ins.arg0);
+        let cond_const: bool = ins.arg0 > 0 && is_c(ic, ins.arg0);
         let tgt: u64 = match same_tgt {
             true -> ins.arg1,
             _ -> match cond_const {
@@ -422,13 +399,25 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
             _ -> {}
         };
     }
-    machine is_c(ic: @[u8; 1024], v: u64) -> bool
-    requires v < |fir|::MAX_VALS terminates? {
-        ic[v] != 0
+    machine is_c(ic: @[u8], v: u64) -> bool terminates? {
+        transition v < ic.length {
+            true -> rd(ic, v),
+            _ -> false
+        }
+        machine rd(ic: @[u8], v: u64) -> bool
+        requires v < ic.length terminates? {
+            ic[v] != 0
+        }
     }
-    machine get_c(cv: @[u64; 1024], v: u64) -> u64
-    requires v < |fir|::MAX_VALS terminates? {
-        cv[v]
+    machine get_c(cv: @[u64], v: u64) -> u64 terminates? {
+        transition v < cv.length {
+            true -> rd(cv, v),
+            _ -> 0
+        }
+        machine rd(cv: @[u64], v: u64) -> u64
+        requires v < cv.length terminates? {
+            cv[v]
+        }
     }
     // Thread OP_JUMP and OP_BRANCH targets through empty jump-only trampoline blocks.
     machine thread_trampolines(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64) terminates? {
@@ -530,35 +519,35 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
             _ -> false
         }
     }
-    machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], round: u64) terminates? {
+    machine mark_reach_rounds(ir: @|fir|::FlatIR, reached: @mutable [u8], round: u64) terminates? {
         transition round < 128 {
             true -> walk_blks_r(ir, reached, 1, false, round),
             _ -> {}
         }
     }
-    machine walk_blks_r(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], b: u64, chg: bool, round: u64)
+    machine walk_blks_r(ir: @|fir|::FlatIR, reached: @mutable [u8], b: u64, chg: bool, round: u64)
     requires round < 128 terminates? {
         transition {
-            b <= ir.block_count && b < 256 -> step_br(ir, reached, b, chg, round),
+            b <= ir.block_count && b < |fir|::MAX_BLOCKS && b < reached.length -> step_br(ir, reached, b, chg, round),
             chg -> mark_reach_rounds(ir, reached, round + 1),
             _ -> {}
         }
     }
-    machine step_br(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], b: u64, chg: bool, round: u64)
-    requires b < 256, round < 128 terminates? {
+    machine step_br(ir: @|fir|::FlatIR, reached: @mutable [u8], b: u64, chg: bool, round: u64)
+    requires b < |fir|::MAX_BLOCKS, b < reached.length, round < 128 terminates? {
         let nchg: bool = match reached[b] != 0 {
             true -> prop_blk_succs(ir, reached, ir.blocks[b].term_inst),
             _ -> false
         };
         transition { _ -> walk_blks_r(ir, reached, b + 1, chg || nchg, round) }
     }
-    machine prop_blk_succs(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], tidx: u64) -> bool terminates? {
+    machine prop_blk_succs(ir: @|fir|::FlatIR, reached: @mutable [u8], tidx: u64) -> bool terminates? {
         transition tidx > 0 && tidx < |fir|::MAX_INSTS {
             true -> do_ps(ir, reached, tidx),
             _ -> false
         }
     }
-    machine do_ps(ir: @|fir|::FlatIR, reached: @mutable [u8; 256], tidx: u64) -> bool
+    machine do_ps(ir: @|fir|::FlatIR, reached: @mutable [u8], tidx: u64) -> bool
     requires tidx < |fir|::MAX_INSTS terminates? {
         let t: |fir|::Inst = ir.insts[tidx];
         transition t.op {
@@ -567,31 +556,31 @@ machine opt_pass_cfg_cleanup_buf(ir: @mutable |fir|::FlatIR, stats: @mutable Psi
             _  -> false
         }
     }
-    machine mark_two(reached: @mutable [u8; 256], a: u64, b: u64) -> bool terminates? {
+    machine mark_two(reached: @mutable [u8], a: u64, b: u64) -> bool terminates? {
         let c1: bool = mark_one(reached, a);
         let c2: bool = mark_one(reached, b);
         c1 || c2
     }
-    machine mark_one(reached: @mutable [u8; 256], b: u64) -> bool terminates? {
-        transition b > 0 && b < 256 {
+    machine mark_one(reached: @mutable [u8], b: u64) -> bool terminates? {
+        transition b > 0 && b < reached.length {
             true -> set_r(reached, b),
             _ -> false
         }
     }
-    machine set_r(reached: @mutable [u8; 256], b: u64) -> bool
-    requires b < 256 terminates? {
+    machine set_r(reached: @mutable [u8], b: u64) -> bool
+    requires b < reached.length terminates? {
         let prev: u8 = reached[b];
         reached[b] = 1;
         prev == 0
     }
-    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8; 256], stats: @mutable PsiOptStats, b: u64) terminates? {
-        transition b <= ir.block_count && b < 256 {
+    machine clean_unreachable_blks(ir: @mutable |fir|::FlatIR, reached: @[u8], stats: @mutable PsiOptStats, b: u64) terminates? {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS && b < reached.length {
             true -> step_cu(ir, reached, stats, b),
             _ -> {}
         }
     }
-    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8; 256], stats: @mutable PsiOptStats, b: u64)
-    requires b < 256 terminates? {
+    machine step_cu(ir: @mutable |fir|::FlatIR, reached: @[u8], stats: @mutable PsiOptStats, b: u64)
+    requires b < |fir|::MAX_BLOCKS, b < reached.length terminates? {
         let blk: |fir|::Block = ir.blocks[b];
         match reached[b] == 0 {
             true -> nop_blk(ir, blk, stats),
@@ -658,24 +647,26 @@ machine eval_const_binop(op: u8, ty: u16, imm: u64, a: u64, b: u64) -> FoldRes t
     }
 }
 
-public machine opt_pass_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    mutable is_const: [u8; 1024];
-    mutable cval: [u64; 1024];
-    opt_pass_sccp_buf(ir, stats, @mutable is_const, @mutable cval);
-}
+public machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8], cval: @mutable [u64]) terminates? {
+    transition is_const.length >= |fir|::MAX_VALS && cval.length >= |fir|::MAX_VALS {
+        true -> run_sccp(ir, stats, is_const, cval),
+        _ -> {}
+    }
+    machine run_sccp(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8], cval: @mutable [u64])
+    requires is_const.length >= |fir|::MAX_VALS, cval.length >= |fir|::MAX_VALS terminates? {
+        clr_u8_slice(is_const, 1, ir.val_count);
+        walk_i(ir, is_const, cval, stats, 1);
+    }
 
-machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, is_const: @mutable [u8; 1024], cval: @mutable [u64; 1024]) terminates? {
-    clr_u8_1024(is_const, 1, ir.val_count);
-    walk_i(ir, is_const, cval, stats, 1);
-
-    machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64)
+    requires ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, ic, cv, stats, idx),
             _ -> {}
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64)
-    requires idx < |fir|::MAX_INSTS terminates? {
+    machine step_i(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64)
+    requires idx < |fir|::MAX_INSTS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         match !is_er {
@@ -684,8 +675,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         };
         transition { _ -> walk_i(ir, ic, cv, stats, idx + 1) }
     }
-    machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS terminates? {
+    machine handle_inst(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         transition {
             ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
             ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_un_not(ir, ic, cv, stats, idx, ins),
@@ -698,13 +689,13 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine record_c(ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], dst: u64, v: u64)
-    requires dst < |fir|::MAX_VALS terminates? {
+    machine record_c(ic: @mutable [u8], cv: @mutable [u64], dst: u64, v: u64)
+    requires dst < ic.length, dst < cv.length terminates? {
         ic[dst] = 1;
         cv[dst] = v;
     }
-    machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_un_not(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         transition ic[ins.arg0] != 0 {
             true -> {
                 let res: u64 = match cv[ins.arg0] == 0 { true -> 1, _ -> 0 };
@@ -761,8 +752,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
-    machine try_un_bnot(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_un_bnot(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         transition ic[ins.arg0] != 0 {
             true -> {
                 let res: u64 = mask_u64_for_ty(ins.type_id, ~cv[ins.arg0]);
@@ -795,8 +786,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
-    machine try_int_bit_op(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_int_bit_op(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         transition {
             ic[ins.arg0] != 0 -> {
                 let v: u64 = cv[ins.arg0];
@@ -824,16 +815,16 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine try_cast(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_cast(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let v: u64 = cv[ins.arg0];
         match ic[ins.arg0] != 0 && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id {
             true -> commit_fold(ir, ic, cv, stats, idx, ins.dst, v),
             _ -> {}
         };
     }
-    machine try_sel(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_sel(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         transition {
             ic[ins.arg0] != 0 -> {
                 let chosen: u64 = match cv[ins.arg0] != 0 { true -> ins.arg1, _ -> ins.imm };
@@ -846,8 +837,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine finish_sel(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, chosen: u64)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, chosen < |fir|::MAX_VALS terminates? {
+    machine finish_sel(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, chosen: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, chosen < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let v: u64 = cv[chosen];
         transition {
             ic[chosen] != 0 && is_unsigned_scalar(ins.type_id) -> commit_fold(ir, ic, cv, stats, idx, ins.dst, v),
@@ -855,8 +846,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8; 1024], cv: @[u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_br(ir: @mutable |fir|::FlatIR, ic: @[u8], cv: @[u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         match ic[ins.arg0] != 0 {
             true -> {
                 let tgt: u64 = match cv[ins.arg0] != 0 { true -> ins.arg1, _ -> ins.imm };
@@ -869,8 +860,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         };
     }
-    machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS terminates? {
+    machine try_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let c0: bool = ic[ins.arg0] != 0;
         let c1: bool = ic[ins.arg1] != 0;
         let v0: u64 = cv[ins.arg0];
@@ -889,8 +880,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine try_self_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_self_bin(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let op: u8 = ins.op;
         let aty: u16 = ir.vals[ins.arg0].type_id;
         let same_ty: bool = ir.vals[ins.dst].type_id == aty;
@@ -903,8 +894,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine try_rhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v1: u64)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+    machine try_rhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v1: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let op: u8 = ins.op;
         let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id;
         let max_v: u64 = max_u64_for_ty(ins.type_id);
@@ -923,8 +914,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             _ -> {}
         }
     }
-    machine try_lhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v0: u64)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS terminates? {
+    machine try_lhs_const(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, v0: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg1 < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         let op: u8 = ins.op;
         let same_ty: bool = ir.vals[ins.dst].type_id == ir.vals[ins.arg1].type_id;
         let max_v: u64 = max_u64_for_ty(ins.type_id);
@@ -949,8 +940,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         ir.insts[idx].imm = 0;
         stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
     }
-    machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, dst: u64, val: u64)
-    requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS terminates? {
+    machine commit_fold(ir: @mutable |fir|::FlatIR, ic: @mutable [u8], cv: @mutable [u64], stats: @mutable PsiOptStats, idx: u64, dst: u64, val: u64)
+    requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS, ic.length >= |fir|::MAX_VALS, cv.length >= |fir|::MAX_VALS terminates? {
         ir.insts[idx].op = |fir|::OP_CONST_INT;
         ir.insts[idx].arg0 = 0;
         ir.insts[idx].arg1 = 0;
@@ -964,14 +955,8 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
 
 // --- Pass (2): CopyPropagation ---
 
-public machine opt_pass_copy_prop(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    mutable alias: [u16; 1024];
-    mutable place_val: [u16; 128];
-    opt_pass_copy_prop_buf(ir, stats, @mutable alias, @mutable place_val);
-}
-
-machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16; 1024], place_val: @mutable [u16; 128]) terminates? {
-    clr_u16_1024(alias, 1, ir.val_count);
+public machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16], place_val: @mutable [u16]) terminates? {
+    clr_u16_slice(alias, 1, ir.val_count);
     mutable any_alias: bool = false;
     walk_blks(ir, alias, place_val, @mutable any_alias, 1);
     match any_alias {
@@ -982,26 +967,15 @@ machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
         _ -> {}
     };
 
-    machine clear_pv(pv: @mutable [u16; 128], i: u64, lim: u64) terminates? {
-        transition i <= lim && i < |fir|::MAX_PLACES {
-            true -> step_cl(pv, i, lim),
-            _ -> {}
-        }
-    }
-    machine step_cl(pv: @mutable [u16; 128], i: u64, lim: u64)
-    requires i < |fir|::MAX_PLACES terminates? {
-        pv[i] = 0;
-        transition { _ -> clear_pv(pv, i + 1, lim) }
-    }
-    machine walk_blks(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, b: u64) terminates? {
-        transition b <= ir.block_count && b < 256 {
+    machine walk_blks(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, b: u64) terminates? {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
             true -> step_b(ir, alias, pv, any_a, b),
             _ -> {}
         }
     }
-    machine step_b(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, b: u64)
-    requires b < 256 terminates? {
-        clear_pv(pv, 1, ir.place_count);
+    machine step_b(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, b: u64)
+    requires b < |fir|::MAX_BLOCKS terminates? {
+        clr_u16_slice(pv, 1, ir.place_count);
         let blk: |fir|::Block = ir.blocks[b];
         let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
         match ok_rng {
@@ -1010,13 +984,13 @@ machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
         };
         transition { _ -> walk_blks(ir, alias, pv, any_a, b + 1) }
     }
-    machine walk_i(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, idx: u64, end_i: u64) terminates? {
+    machine walk_i(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, idx: u64, end_i: u64) terminates? {
         transition idx < end_i && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, pv, any_a, idx, end_i),
             _ -> {}
         }
     }
-    machine step_i(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, idx: u64, end_i: u64)
+    machine step_i(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, idx: u64, end_i: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -1026,33 +1000,33 @@ machine opt_pass_copy_prop_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
         };
         transition { _ -> walk_i(ir, alias, pv, any_a, idx + 1, end_i) }
     }
-    machine handle_cp(ir: @|fir|::FlatIR, alias: @mutable [u16; 1024], pv: @mutable [u16; 128], any_a: @mutable bool, ins: |fir|::Inst) terminates? {
+    machine handle_cp(ir: @|fir|::FlatIR, alias: @mutable [u16], pv: @mutable [u16], any_a: @mutable bool, ins: |fir|::Inst) terminates? {
         let is_agg_store: bool = |fir|::is_data_type(ins.type_id) || ins.type_id == |fir|::TY_ARRAY || ins.type_id == |fir|::TY_SLICE || |fir|::is_simd_type(ins.type_id);
         transition {
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && is_agg_store -> { pv[ins.dst] = 0; },
-            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id -> set_alias(alias, any_a, ins.dst, ins.arg0),
-            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
-            ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clear_pv(pv, 1, ir.place_count),
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && is_agg_store -> { pv[ins.dst] = 0; },
+            ins.op == |fir|::OP_STORE && ins.dst > 0 && ins.dst < pv.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> set_pv(alias, pv, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_READ && ins.dst > 0 && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < pv.length && !is_agg_store -> try_fwd(alias, pv, any_a, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.dst].type_id == ir.vals[ins.arg0].type_id -> set_alias(alias, any_a, ins.dst, ins.arg0),
+            ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < alias.length && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && ins.arg1 == ins.imm -> set_alias(alias, any_a, ins.dst, ins.arg1),
+            ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_BORROW_FIELD || ins.op == |fir|::OP_DEREF_WRITE || ins.op == |fir|::OP_FIELD_WRITE || ins.op == |fir|::OP_INDEX_WRITE -> clr_u16_slice(pv, 1, ir.place_count),
             _ -> {}
         }
     }
-    machine set_pv(alias: @[u16; 1024], pv: @mutable [u16; 128], pid: u64, vid: u64)
-    requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS terminates? {
+    machine set_pv(alias: @[u16], pv: @mutable [u16], pid: u64, vid: u64)
+    requires pid < pv.length, vid < |fir|::MAX_VALS terminates? {
         let root: u64 = resolve_alias(alias, vid);
         pv[pid] = (root & 65535) as u16;
     }
-    machine try_fwd(alias: @mutable [u16; 1024], pv: @[u16; 128], any_a: @mutable bool, dst: u64, pid: u64)
-    requires dst < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
+    machine try_fwd(alias: @mutable [u16], pv: @[u16], any_a: @mutable bool, dst: u64, pid: u64)
+    requires dst < alias.length, pid < pv.length terminates? {
         let cur: u64 = pv[pid] as u64;
         match cur > 0 && cur < |fir|::MAX_VALS && cur != dst {
             true -> set_alias(alias, any_a, dst, cur),
             _ -> {}
         };
     }
-    machine set_alias(alias: @mutable [u16; 1024], any_a: @mutable bool, dst: u64, src: u64)
-    requires dst < |fir|::MAX_VALS, src < |fir|::MAX_VALS terminates? {
+    machine set_alias(alias: @mutable [u16], any_a: @mutable bool, dst: u64, src: u64)
+    requires dst < alias.length, src < |fir|::MAX_VALS terminates? {
         let root: u64 = resolve_alias(alias, src);
         match root > 0 && root < |fir|::MAX_VALS && root != dst {
             true -> {
@@ -1075,13 +1049,8 @@ data GvnTable {
     dst: [u16; 64];
 }
 
-public machine opt_pass_gvn(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    mutable alias: [u16; 1024];
-    opt_pass_gvn_buf(ir, stats, @mutable alias);
-}
-
-machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16; 1024]) terminates? {
-    clr_u16_1024(alias, 1, ir.val_count);
+public machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, alias: @mutable [u16]) terminates? {
+    clr_u16_slice(alias, 1, ir.val_count);
     mutable tbl: GvnTable;
     mutable any_elim: bool = false;
     walk_blks(ir, alias, @mutable tbl, @mutable any_elim, stats, 1);
@@ -1090,14 +1059,14 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
         _ -> {}
     };
 
-    machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64) terminates? {
-        transition b <= ir.block_count && b < 256 {
+    machine walk_blks(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64) terminates? {
+        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
             true -> step_b(ir, alias, tbl, any_e, stats, b),
             _ -> {}
         }
     }
-    machine step_b(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64)
-    requires b < 256 terminates? {
+    machine step_b(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, b: u64)
+    requires b < |fir|::MAX_BLOCKS terminates? {
         tbl.count = 0;
         let blk: |fir|::Block = ir.blocks[b];
         let ok_rng: bool = blk.first_inst <= 1024 && blk.inst_count <= 1024 && blk.first_inst + blk.inst_count <= 1024;
@@ -1107,24 +1076,24 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
         };
         transition { _ -> walk_blks(ir, alias, tbl, any_e, stats, b + 1) }
     }
-    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64) terminates? {
+    machine walk_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64) terminates? {
         transition idx < end_i && idx < |fir|::MAX_INSTS {
             true -> step_i(ir, alias, tbl, any_e, stats, idx, end_i),
             _ -> {}
         }
     }
-    machine step_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64)
+    machine step_i(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, end_i: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+        match !is_er && is_gvn_pure_op(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.dst < alias.length {
             true -> handle_gvn(ir, alias, tbl, any_e, stats, idx, ins),
             _ -> {}
         };
         transition { _ -> walk_i(ir, alias, tbl, any_e, stats, idx + 1, end_i) }
     }
-    machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
+    machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.dst < alias.length terminates? {
         let r0: u64 = resolve_alias(alias, ins.arg0);
         let r1: u64 = match ins.op == |fir|::OP_INT_BIT_OP { true -> ins.imm, _ -> resolve_alias(alias, ins.arg1) };
         let comm: bool = is_commutative_op(ins.op);
@@ -1149,8 +1118,8 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
             _ -> lookup_gvn(tbl, op, ty, c0, c1, i + 1)
         }
     }
-    machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, dst: u64, canon: u64)
-    requires idx < |fir|::MAX_INSTS, dst < |fir|::MAX_VALS, canon < |fir|::MAX_VALS terminates? {
+    machine elim_dup(ir: @mutable |fir|::FlatIR, alias: @mutable [u16], any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, dst: u64, canon: u64)
+    requires idx < |fir|::MAX_INSTS, dst < alias.length, canon < |fir|::MAX_VALS terminates? {
         alias[dst] = canon as u16;
         ir.insts[idx].op = |fir|::OP_NOP;
         $any_e = true;
@@ -1177,53 +1146,48 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
 
 // --- Pass (4): DeadPureScalarElimination (protects proof & call values) ---
 
-public machine opt_pass_dead_pure(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats) terminates? {
-    mutable uses: [u16; 1024];
-    opt_pass_dead_pure_buf(ir, stats, @mutable uses);
-}
-
-machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, uses: @mutable [u16; 1024]) terminates? {
-    clr_u16_1024(uses, 1, ir.val_count);
+public machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, uses: @mutable [u16]) terminates? {
+    clr_u16_slice(uses, 1, ir.val_count);
     count_all_uses(ir, uses, 1);
     count_call_arg_uses(ir, uses, 1);
     let ic: u64 = ir.inst_count;
     sweep_dead(ir, uses, stats, ic);
 
-    machine inc_u(uses: @mutable [u16; 1024], v: u64) terminates? {
-        transition v > 0 && v < |fir|::MAX_VALS {
+    machine inc_u(uses: @mutable [u16], v: u64) terminates? {
+        transition v > 0 && v < uses.length {
             true -> do_inc(uses, v),
             _ -> {}
         }
     }
-    machine do_inc(uses: @mutable [u16; 1024], v: u64)
-    requires v < |fir|::MAX_VALS terminates? {
+    machine do_inc(uses: @mutable [u16], v: u64)
+    requires v < uses.length terminates? {
         let c: u16 = uses[v];
         match c < 65000 {
             true -> { uses[v] = c + 1; },
             _ -> {}
         };
     }
-    machine dec_u(uses: @mutable [u16; 1024], v: u64) terminates? {
-        transition v > 0 && v < |fir|::MAX_VALS {
+    machine dec_u(uses: @mutable [u16], v: u64) terminates? {
+        transition v > 0 && v < uses.length {
             true -> do_dec(uses, v),
             _ -> {}
         }
     }
-    machine do_dec(uses: @mutable [u16; 1024], v: u64)
-    requires v < |fir|::MAX_VALS terminates? {
+    machine do_dec(uses: @mutable [u16], v: u64)
+    requires v < uses.length terminates? {
         let c: u16 = uses[v];
         match c > 0 {
             true -> { uses[v] = c - 1; },
             _ -> {}
         };
     }
-    machine count_all_uses(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], idx: u64) terminates? {
+    machine count_all_uses(ir: @|fir|::FlatIR, uses: @mutable [u16], idx: u64) terminates? {
         transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
             true -> step_cu(ir, uses, idx),
             _ -> {}
         }
     }
-    machine step_cu(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], idx: u64)
+    machine step_cu(ir: @|fir|::FlatIR, uses: @mutable [u16], idx: u64)
     requires idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let op: u8 = ins.op;
@@ -1259,28 +1223,28 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
         };
         transition { _ -> count_all_uses(ir, uses, idx + 1) }
     }
-    machine count_call_arg_uses(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], ca: u64) terminates? {
+    machine count_call_arg_uses(ir: @|fir|::FlatIR, uses: @mutable [u16], ca: u64) terminates? {
         transition ca <= ir.call_arg_count && ca < |fir|::MAX_CALL_ARGS {
             true -> step_ca(ir, uses, ca),
             _ -> {}
         }
     }
-    machine step_ca(ir: @|fir|::FlatIR, uses: @mutable [u16; 1024], ca: u64)
+    machine step_ca(ir: @|fir|::FlatIR, uses: @mutable [u16], ca: u64)
     requires ca < |fir|::MAX_CALL_ARGS terminates? {
         inc_u(uses, ir.call_args[ca]);
         transition { _ -> count_call_arg_uses(ir, uses, ca + 1) }
     }
-    machine sweep_dead(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64) terminates? {
+    machine sweep_dead(ir: @mutable |fir|::FlatIR, uses: @mutable [u16], stats: @mutable PsiOptStats, idx: u64) terminates? {
         transition idx >= 1 && idx < |fir|::MAX_INSTS {
             true -> step_sw(ir, uses, stats, idx),
             _ -> {}
         }
     }
-    machine step_sw(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64)
+    machine step_sw(ir: @mutable |fir|::FlatIR, uses: @mutable [u16], stats: @mutable PsiOptStats, idx: u64)
     requires idx >= 1, idx < |fir|::MAX_INSTS terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let is_er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        match !is_er && is_pure_dce_op(ins.op) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS {
+        match !is_er && is_pure_dce_op(ins.op) && ins.dst > 0 && ins.dst < uses.length {
             true -> try_elim(ir, uses, stats, idx, ins),
             _ -> {}
         };
@@ -1289,8 +1253,8 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
             _ -> {}
         }
     }
-    machine try_elim(ir: @mutable |fir|::FlatIR, uses: @mutable [u16; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
-    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
+    machine try_elim(ir: @mutable |fir|::FlatIR, uses: @mutable [u16], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < uses.length terminates? {
         match uses[ins.dst] == 0 {
             true -> {
                 match ins.op != |fir|::OP_CONST_INT && ins.op != |fir|::OP_READ {
@@ -1844,7 +1808,7 @@ public machine optimize_checked_ir(
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
             true -> {
                 match ir.block_count > 1 {
-                    true -> opt_pass_cfg_cleanup_buf(ir, st, @mutable cs.work_scratch.opt_is_const, @mutable cs.work_scratch.opt_cval, @mutable cs.work_scratch.opt_reached),
+                    true -> opt_pass_cfg_cleanup_buf(ir, st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..], @mutable cs.work_scratch.opt_reached[..]),
                     _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_CFG_CLEANUP;
@@ -1852,17 +1816,17 @@ public machine optimize_checked_ir(
             _ -> {}
         };
         match (eff_mask & OPT_SCCP) != 0 {
-            true -> { opt_pass_sccp_buf(ir, st, @mutable cs.work_scratch.opt_is_const, @mutable cs.work_scratch.opt_cval); st.passes_run = st.passes_run | OPT_SCCP; },
+            true -> { opt_pass_sccp_buf(ir, st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..]); st.passes_run = st.passes_run | OPT_SCCP; },
             _ -> {}
         };
         match (eff_mask & OPT_COPY_PROP) != 0 {
-            true -> { opt_pass_copy_prop_buf(ir, st, @mutable cs.work_scratch.opt_alias, @mutable cs.work_scratch.opt_pv); st.passes_run = st.passes_run | OPT_COPY_PROP; },
+            true -> { opt_pass_copy_prop_buf(ir, st, @mutable cs.work_scratch.opt_alias[..], @mutable cs.work_scratch.opt_pv[..]); st.passes_run = st.passes_run | OPT_COPY_PROP; },
             _ -> {}
         };
         match (eff_mask & OPT_GVN) != 0 {
             true -> {
                 match ir.inst_count >= 2 {
-                    true -> opt_pass_gvn_buf(ir, st, @mutable cs.work_scratch.opt_alias),
+                    true -> opt_pass_gvn_buf(ir, st, @mutable cs.work_scratch.opt_alias[..]),
                     _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_GVN;
@@ -1874,7 +1838,7 @@ public machine optimize_checked_ir(
             _ -> {}
         };
         match (eff_mask & OPT_DEAD_PURE) != 0 {
-            true -> { opt_pass_dead_pure_buf(ir, st, @mutable cs.work_scratch.opt_uses); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
+            true -> { opt_pass_dead_pure_buf(ir, st, @mutable cs.work_scratch.opt_uses[..]); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
             _ -> {}
         };
         match (eff_mask & OPT_PROOF_ELISION) != 0 {
