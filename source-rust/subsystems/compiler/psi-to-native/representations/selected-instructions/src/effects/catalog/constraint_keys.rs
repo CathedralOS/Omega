@@ -624,6 +624,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::SelectI64 => {
                 return self.rows.select_i64;
             }
+            MachineSemanticKind::ConditionalCompareI64 => {
+                return self.rows.conditional_compare_i64;
+            }
+            MachineSemanticKind::ConditionalCompareI64Immediate => {
+                return self.rows.conditional_compare_i64_immediate;
+            }
             MachineSemanticKind::BranchIfNonZeroI64 | MachineSemanticKind::BranchIfZeroI64 => {
                 return self.rows.branch_if_zero;
             }

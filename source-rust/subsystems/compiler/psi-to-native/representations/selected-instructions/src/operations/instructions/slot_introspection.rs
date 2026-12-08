@@ -410,6 +410,8 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::CompareI64Zero
         | SelectedInstructionKind::CompareI64
         | SelectedInstructionKind::CompareI64Immediate { .. }
+        | SelectedInstructionKind::ConditionalCompareI64 { .. }
+        | SelectedInstructionKind::ConditionalCompareI64Immediate { .. }
         | SelectedInstructionKind::MaterializeI64 { .. }
         | SelectedInstructionKind::ExactDivideU64 { .. }
         | SelectedInstructionKind::ExactRemainderU64 { .. }

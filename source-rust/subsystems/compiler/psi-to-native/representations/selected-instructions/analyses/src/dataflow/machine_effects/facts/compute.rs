@@ -432,6 +432,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::CompareI64Immediate { .. } => {
             MachineSemanticKind::CompareI64Immediate
         }
+        SelectedInstructionKind::ConditionalCompareI64 { .. } => {
+            MachineSemanticKind::ConditionalCompareI64
+        }
+        SelectedInstructionKind::ConditionalCompareI64Immediate { .. } => {
+            MachineSemanticKind::ConditionalCompareI64Immediate
+        }
         SelectedInstructionKind::MaterializeI64 { .. } => MachineSemanticKind::MaterializeI64,
         SelectedInstructionKind::CopyI64 => MachineSemanticKind::CopyI64,
         SelectedInstructionKind::Float32ToBits => MachineSemanticKind::Float32ToBits,

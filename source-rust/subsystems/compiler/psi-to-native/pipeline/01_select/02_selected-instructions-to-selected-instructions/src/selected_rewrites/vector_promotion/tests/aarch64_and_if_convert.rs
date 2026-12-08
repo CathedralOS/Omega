@@ -5385,3 +5385,355 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
         );
     }
 }
+
+#[test]
+fn fold_select_chains_to_ccmp_collapses_or_and_chains_and_respects_guards() {
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let ret_edge = EdgeId::new(1).unwrap();
+
+    let build_ws_chain = |target: NativeTarget| {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let mat_i64_row = env.constraint(keys.materialize_i64).unwrap();
+        let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let sel_key = keys.select_i64.unwrap();
+        let sel_row = env.constraint(sel_key).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let gpr_class = mat_i64_row.operands[0].class;
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       regs: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: make_operands(row, regs),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // `b == 32 || b == 10 || b == 13 || b == 9`:
+        // tests both Case A (13, 10 <= 31) and Case B (hoisting 32 > 31 before 9).
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(201).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(
+                        0,
+                        VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                    ),
+                    mk_vreg(
+                        1,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        3,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        4,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(5),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        5,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(7),
+                            operand: 2,
+                        },
+                    ),
+                    mk_vreg(
+                        6,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(9),
+                            operand: 2,
+                        },
+                    ),
+                    mk_vreg(
+                        7,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(11),
+                            operand: 2,
+                        },
+                    ),
+                ],
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        keys.materialize_i64,
+                        mat_i64_row,
+                        &[VirtualRegisterId(1)],
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        keys.materialize_i64,
+                        mat_i64_row,
+                        &[VirtualRegisterId(2)],
+                    ),
+                    mk_inst(
+                        3,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        keys.materialize_i64,
+                        mat_i64_row,
+                        &[VirtualRegisterId(3)],
+                    ),
+                    mk_inst(
+                        4,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(9),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    ),
+                    mk_inst(
+                        5,
+                        SelectedInstructionKind::MaterializeBooleanEqual,
+                        keys.materialize_boolean,
+                        mat_bool_row,
+                        &[VirtualRegisterId(4)],
+                    ),
+                    mk_inst(
+                        6,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(13),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    ),
+                    mk_inst(
+                        7,
+                        SelectedInstructionKind::SelectI64 {
+                            condition: selected_instructions::SelectI64Condition::Equal,
+                        },
+                        sel_key,
+                        sel_row,
+                        &[
+                            VirtualRegisterId(3),
+                            VirtualRegisterId(4),
+                            VirtualRegisterId(5),
+                        ],
+                    ),
+                    mk_inst(
+                        8,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(10),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    ),
+                    mk_inst(
+                        9,
+                        SelectedInstructionKind::SelectI64 {
+                            condition: selected_instructions::SelectI64Condition::Equal,
+                        },
+                        sel_key,
+                        sel_row,
+                        &[
+                            VirtualRegisterId(2),
+                            VirtualRegisterId(5),
+                            VirtualRegisterId(6),
+                        ],
+                    ),
+                    mk_inst(
+                        10,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(32),
+                        },
+                        keys.compare_i64_immediate,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    ),
+                    mk_inst(
+                        11,
+                        SelectedInstructionKind::SelectI64 {
+                            condition: selected_instructions::SelectI64Condition::Equal,
+                        },
+                        sel_key,
+                        sel_row,
+                        &[
+                            VirtualRegisterId(1),
+                            VirtualRegisterId(6),
+                            VirtualRegisterId(7),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        12,
+                        SelectedInstructionKind::ReturnScalar,
+                        keys.return_i64,
+                        ret_row,
+                        &[VirtualRegisterId(7)],
+                    ),
+                    psi_return_edge: ret_edge,
+                },
+            }]),
+        };
+        (func, env, keys)
+    };
+
+    // Positive (AArch64): folds into `cmp #32; ccmp #9; ccmp #13; ccmp #10; cset eq`,
+    // eliminating all three `mov #1` and `csel` instructions and rehoming v7's scratch operand.
+    let (mut arm_fn, arm_env, arm_keys) = build_ws_chain(NativeTarget::macos_arm64());
+    assert!(super::ccmp::fold_select_chains_to_ccmp(
+        &mut arm_fn,
+        &arm_env,
+        &arm_keys
+    ));
+    let kinds: Vec<_> = arm_fn.blocks[0]
+        .instructions
+        .iter()
+        .map(|i| i.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(32),
+            },
+            SelectedInstructionKind::ConditionalCompareI64Immediate {
+                immediate: 9,
+                condition: selected_instructions::SelectI64Condition::NotEqual,
+                nzcv: 4,
+            },
+            SelectedInstructionKind::ConditionalCompareI64Immediate {
+                immediate: 13,
+                condition: selected_instructions::SelectI64Condition::NotEqual,
+                nzcv: 4,
+            },
+            SelectedInstructionKind::ConditionalCompareI64Immediate {
+                immediate: 10,
+                condition: selected_instructions::SelectI64Condition::NotEqual,
+                nzcv: 4,
+            },
+            SelectedInstructionKind::MaterializeBooleanEqual,
+        ]
+    );
+    let v7 = arm_fn
+        .virtual_registers
+        .iter()
+        .find(|r| r.id == VirtualRegisterId(7))
+        .unwrap();
+    assert_eq!(
+        v7.origin,
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(11),
+            operand: 0,
+        }
+    );
+
+    // Negative 1 (x86-64): no ccmp keys -> unchanged.
+    let (mut x86_fn, x86_env, x86_keys) = build_ws_chain(NativeTarget::linux_x64());
+    assert!(!super::ccmp::fold_select_chains_to_ccmp(
+        &mut x86_fn,
+        &x86_env,
+        &x86_keys
+    ));
+
+    // Negative 2 (AArch64): mixed `(b == 9 && b == 13) || (b == 32)` must NOT hoist
+    // `cmp #32` before the AND chain, because `ccmp #13, #0, eq` would clobber the
+    // short-circuited `true` result of `b == 32`.
+    let (mut mixed_fn, mixed_env, mixed_keys) = build_ws_chain(NativeTarget::macos_arm64());
+    // Change `v3` (id 3) from `1` to `0` and swap `sel(id 7)` operands so id 7 computes AND:
+    // `(b == 13) ? (b == 9) : 0`, then id 11 computes `(b == 32) ? 1 : (AND result)`.
+    mixed_fn.blocks[0].instructions[2].kind = SelectedInstructionKind::MaterializeI64 {
+        value: IntegerValue::Unsigned(0),
+    };
+    mixed_fn.blocks[0].instructions[6].operands[0].virtual_register = VirtualRegisterId(4);
+    mixed_fn.blocks[0].instructions[6].operands[1].virtual_register = VirtualRegisterId(3);
+    // Remove the middle `b == 10` step (id 8, 9) and wire id 11 to consume v5 directly.
+    mixed_fn.blocks[0].instructions.remove(8);
+    mixed_fn.blocks[0].instructions.remove(7);
+    mixed_fn.blocks[0].instructions[8].operands[1].virtual_register = VirtualRegisterId(5);
+    assert!(super::ccmp::fold_select_chains_to_ccmp(
+        &mut mixed_fn,
+        &mixed_env,
+        &mixed_keys
+    ));
+    // The inner AND (`b == 9 && b == 13`) folds into `cmp #9; ccmp #13, #0, eq; cset eq`,
+    // while the outer `|| (b == 32)` stays a `SelectI64` because `32 > 31` cannot fold via
+    // Case A and hoisting via Case B across an AND chain is forbidden.
+    assert!(
+        mixed_fn.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::SelectI64 { .. })),
+        "mixed AND-inside-OR must refuse unsound Case B hoist of imm > 31"
+    );
+    assert_eq!(
+        mixed_fn.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::ConditionalCompareI64Immediate {
+                    immediate: 13,
+                    condition: selected_instructions::SelectI64Condition::Equal,
+                    nzcv: 0,
+                }
+            ))
+            .count(),
+        1
+    );
+}

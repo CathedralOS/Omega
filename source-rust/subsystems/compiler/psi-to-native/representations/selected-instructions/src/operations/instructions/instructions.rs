@@ -168,6 +168,43 @@ impl SelectI64Condition {
             Self::I64GreaterThan => Self::I64LessOrEqual,
         }
     }
+
+    /// Condition that holds for `cmp(rhs, lhs)` whenever `self` holds for `cmp(lhs, rhs)`.
+    pub const fn swap_operands(self) -> Self {
+        match self {
+            Self::Equal => Self::Equal,
+            Self::NotEqual => Self::NotEqual,
+            Self::U64LessThan => Self::U64GreaterThan,
+            Self::U64GreaterThan => Self::U64LessThan,
+            Self::U64LessOrEqual => Self::U64GreaterOrEqual,
+            Self::U64GreaterOrEqual => Self::U64LessOrEqual,
+            Self::I64LessThan => Self::I64GreaterThan,
+            Self::I64GreaterThan => Self::I64LessThan,
+            Self::I64LessOrEqual => Self::I64GreaterOrEqual,
+            Self::I64GreaterOrEqual => Self::I64LessOrEqual,
+        }
+    }
+
+    /// Four-bit AArch64 NZCV value (N=8, Z=4, C=2, V=1) for which `self` evaluates true.
+    pub const fn aarch64_nzcv_true(self) -> u8 {
+        match self {
+            Self::Equal => 0b0100,
+            Self::NotEqual => 0b0000,
+            Self::U64LessThan => 0b0000,
+            Self::U64GreaterOrEqual => 0b0010,
+            Self::U64LessOrEqual => 0b0100,
+            Self::U64GreaterThan => 0b0010,
+            Self::I64LessThan => 0b1000,
+            Self::I64GreaterOrEqual => 0b0000,
+            Self::I64LessOrEqual => 0b0100,
+            Self::I64GreaterThan => 0b0000,
+        }
+    }
+
+    /// Four-bit AArch64 NZCV value (N=8, Z=4, C=2, V=1) for which `self` evaluates false.
+    pub const fn aarch64_nzcv_false(self) -> u8 {
+        self.invert().aarch64_nzcv_true()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -814,6 +851,15 @@ pub enum SelectedInstructionKind {
     CompareI64,
     CompareI64Immediate {
         immediate: IntegerValue,
+    },
+    ConditionalCompareI64 {
+        condition: SelectI64Condition,
+        nzcv: u8,
+    },
+    ConditionalCompareI64Immediate {
+        immediate: u8,
+        condition: SelectI64Condition,
+        nzcv: u8,
     },
     MaterializeI64 {
         value: IntegerValue,

@@ -123,6 +123,8 @@ fn keys() -> SelectedConstraintKeys {
             materialize_scalar_float_immediate: Some(instruction(1060)),
             scalar_float_compare_flags: Some(instruction(1061)),
             select_i64: Some(instruction(1218)),
+            conditional_compare_i64: Some(instruction(1256)),
+            conditional_compare_i64_immediate: Some(instruction(1257)),
             branch_if_zero: Some(instruction(1219)),
             load8_frame: Some(instruction(1220)),
             load16_frame: Some(instruction(1221)),
@@ -1079,7 +1081,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 484] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 486] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1557,6 +1559,11 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 484] = [
     (MachineAlternativeFamily::ReturnUnit, 9),
     (MachineAlternativeFamily::CompareI64, 10),
     (MachineAlternativeFamily::CompareI64Immediate, 53),
+    (MachineAlternativeFamily::ConditionalCompareI64, 613),
+    (
+        MachineAlternativeFamily::ConditionalCompareI64Immediate,
+        614,
+    ),
     (MachineAlternativeFamily::ConditionalBranchU64LessThan, 11),
     (MachineAlternativeFamily::ConditionalBranchI64LessThan, 12),
     (

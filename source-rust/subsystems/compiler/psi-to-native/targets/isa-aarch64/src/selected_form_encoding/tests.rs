@@ -97,6 +97,27 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
         (Kind::CompareI64Zero, Fam::CompareI64Zero, &["x3"], &[0xf100_007f], true),
         (Kind::CompareI64Immediate { immediate: IntegerValue::Unsigned(42) }, Fam::CompareI64Immediate, &["x3"], &[0xf100_a87f], true),
         (Kind::CompareI64, Fam::CompareI64, &["x1", "x2"], &[0xeb02_003f], true),
+        (
+            Kind::ConditionalCompareI64Immediate {
+                immediate: 10,
+                condition: selected_instructions::SelectI64Condition::NotEqual,
+                nzcv: 4,
+            },
+            Fam::ConditionalCompareI64Immediate,
+            &["x0"],
+            &[0xfa4a_1804],
+            true,
+        ),
+        (
+            Kind::ConditionalCompareI64 {
+                condition: selected_instructions::SelectI64Condition::Equal,
+                nzcv: 0,
+            },
+            Fam::ConditionalCompareI64,
+            &["x3", "x5"],
+            &[0xfa45_0060],
+            true,
+        ),
         (Kind::ByteViewAddress, Fam::ByteViewAddress, &["x1", "x2", "x3"], &[0x8b02_0023], false),
         (Kind::AddShiftedLeftI64 { shift: 1 }, Fam::AddShiftedLeftI64, &["x1", "x2", "x3"], &[0x8b02_0423], false),
         (Kind::AddShiftedLeftI64 { shift: 4 }, Fam::AddShiftedLeftI64, &["x1", "x2", "x3"], &[0x8b02_1023], false),
@@ -180,6 +201,31 @@ fn scalar_forms_match_golden_words_and_reject_bit_flips() {
             &vs(p, &["x0"])
         ),
         Err(Aarch64SelectedFormEncodingError::ImmediateOutsideU12)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::ConditionalCompareI64Immediate {
+                immediate: 32,
+                condition: selected_instructions::SelectI64Condition::NotEqual,
+                nzcv: 4,
+            },
+            key(Fam::ConditionalCompareI64Immediate),
+            &vs(p, &["x0"])
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::ConditionalCompareI64 {
+                condition: selected_instructions::SelectI64Condition::Equal,
+                nzcv: 16,
+            },
+            key(Fam::ConditionalCompareI64),
+            &vs(p, &["x0", "x1"])
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
     );
     assert_eq!(
         encode_aarch64_selected_form(p, Kind::PackedAddI16x8, key(Fam::CopyI64), &[]),

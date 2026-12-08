@@ -2320,6 +2320,10 @@ fn promote_function(
     if if_convert::fold_select_flag_reuse(function, environment, keys) {
         if_converted_any = true;
     }
+    if ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
+        if_converted_any = true;
+        if_convert::fold_select_flag_reuse(function, environment, keys);
+    }
     if if_converted_any {
         let post_if_multi_def = collect_multi_def_vregs(function);
         let empty_non_escaping = HashSet::new();
@@ -2372,6 +2376,9 @@ fn promote_function(
             }
             if post_addr_if_converted {
                 if_convert::fold_select_flag_reuse(function, environment, keys);
+                if ccmp::fold_select_chains_to_ccmp(function, environment, keys) {
+                    if_convert::fold_select_flag_reuse(function, environment, keys);
+                }
             }
         }
         let post_fold_multi_def = collect_multi_def_vregs(function);
@@ -2513,6 +2520,9 @@ pub(crate) fn normalize_baseline_addressing(
             }
             if if_converted {
                 if_convert::fold_select_flag_reuse(function, environment, &keys);
+                if ccmp::fold_select_chains_to_ccmp(function, environment, &keys) {
+                    if_convert::fold_select_flag_reuse(function, environment, &keys);
+                }
                 let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
                     .local_storage_slots
                     .iter()
@@ -2861,6 +2871,7 @@ fn fuse_movemask_bitwise_ops(
 mod address_mode_fold;
 mod block_promotion;
 mod block_state;
+mod ccmp;
 mod cleanup;
 mod cleanup_passes;
 mod external_coalescing;

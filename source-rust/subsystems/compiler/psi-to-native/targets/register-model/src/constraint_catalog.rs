@@ -294,6 +294,8 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub scalar_float_compare_reg: Option<RegisterConstraintKey>,
     pub scalar_float_compare_flags: Option<RegisterConstraintKey>,
     pub select_i64: Option<RegisterConstraintKey>,
+    pub conditional_compare_i64: Option<RegisterConstraintKey>,
+    pub conditional_compare_i64_immediate: Option<RegisterConstraintKey>,
     pub branch_if_zero: Option<RegisterConstraintKey>,
     pub load8_frame: Option<RegisterConstraintKey>,
     pub load16_frame: Option<RegisterConstraintKey>,

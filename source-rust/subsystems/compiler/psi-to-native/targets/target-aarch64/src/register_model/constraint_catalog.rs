@@ -2404,6 +2404,25 @@ pub fn aarch64_register_constraint_catalog(
     });
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
+        key: crate::AARCH64_CONDITIONAL_COMPARE_I64,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, GPR64),
+            allocatable(1, RegisterOperandAccess::Use, GPR64),
+        ],
+        implicit_uses: sorted_units(view("nzcv").units.iter().copied()),
+        implicit_defs: sorted_units(view("nzcv").units.iter().copied()),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_CONDITIONAL_COMPARE_I64_IMMEDIATE,
+        operands: vec![allocatable(0, RegisterOperandAccess::Use, GPR64)],
+        implicit_uses: sorted_units(view("nzcv").units.iter().copied()),
+        implicit_defs: sorted_units(view("nzcv").units.iter().copied()),
+        clobbers: Vec::new(),
+    });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
         key: crate::AARCH64_BRANCH_IF_ZERO,
         operands: vec![allocatable(0, RegisterOperandAccess::Use, GPR64)],
         implicit_uses: units(&["pc"]),

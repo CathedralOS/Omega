@@ -458,6 +458,8 @@ machine_semantic_kinds! {
     { fixed ReturnUnit },
     { fixed CompareI64 },
     { fixed CompareI64Immediate },
+    { fixed ConditionalCompareI64 },
+    { fixed ConditionalCompareI64Immediate },
     { fixed ConditionalBranchU64LessThan },
     { fixed ConditionalBranchI64LessThan },
     { fixed ConditionalBranchU64GreaterOrEqual },
@@ -1025,6 +1027,8 @@ pub enum MachineAlternativeFamily {
     ReturnUnit,
     CompareI64,
     CompareI64Immediate,
+    ConditionalCompareI64,
+    ConditionalCompareI64Immediate,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
     ConditionalBranchU64GreaterOrEqual,
@@ -1578,6 +1582,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::ReturnUnit => Self::ReturnUnit,
             MachineSemanticKind::CompareI64 => Self::CompareI64,
             MachineSemanticKind::CompareI64Immediate => Self::CompareI64Immediate,
+            MachineSemanticKind::ConditionalCompareI64 => Self::ConditionalCompareI64,
+            MachineSemanticKind::ConditionalCompareI64Immediate => {
+                Self::ConditionalCompareI64Immediate
+            }
             MachineSemanticKind::ConditionalBranchU64LessThan => Self::ConditionalBranchU64LessThan,
             MachineSemanticKind::ConditionalBranchI64LessThan => Self::ConditionalBranchI64LessThan,
             MachineSemanticKind::ConditionalBranchU64GreaterOrEqual => {

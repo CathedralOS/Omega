@@ -832,7 +832,10 @@ pub(crate) fn encode_unchecked(
             let vex2 = 0x80 | (((!count) & 0x0f) << 3) | pp;
             bytes.extend([0xc4, vex1, vex2, 0xf7, modrm(3, dst, src)]);
         }
-        Kind::MultiplyAddI64 | Kind::ShiftedAluI64 { .. } => {
+        Kind::MultiplyAddI64
+        | Kind::ShiftedAluI64 { .. }
+        | Kind::ConditionalCompareI64 { .. }
+        | Kind::ConditionalCompareI64Immediate { .. } => {
             return Err(Error::AlternativeMismatch);
         }
         layout_dependent_selected_transfers!() | dedicated_selected_forms!() => {
