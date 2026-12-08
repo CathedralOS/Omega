@@ -1,6 +1,9 @@
 //! Checking a later write must preserve the storage origins remembered for
 //! earlier operations. Share unchanged groups of roots between saved states
-//! so a write copies its group instead of the entire machine's map.
+//! so a write copies its group instead of the entire machine's map. Large
+//! aggregates (such as `AccessPlan` with hundreds of projected slots) split
+//! into independently shared chunks so a single-slot or neighbor-root update
+//! copies only one small chunk rather than the entire aggregate.
 
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -13,12 +16,297 @@ use crate::descriptors::descriptor_lifetimes::DescriptorLocation;
 // A step that changes one root's row copies that root's whole page, and the
 // saved state that later drops the copy frees all of it. Replay changes a
 // few roots per step, so small pages keep both cheap; the page list stays
-// short because it holds only pages that have rows. Each page holds a flat
-// sorted Vec instead of a BTreeMap so 1–6 entry pages avoid B-tree node
-// allocation, pointer chasing, and tree-rebuilding on copy-on-write.
+// short because it holds only pages that have rows. Each small page holds a
+// flat sorted Vec so 1–32 entry pages avoid extra indirection, while pages
+// exceeding `CHUNK_SPLIT_THRESHOLD` rows split into sorted `Arc` chunks of
+// ~`CHUNK_TARGET` rows so large structs never force full-page CoW copies.
 const ROOTS_PER_PAGE: u64 = 4;
-type PageRows<Value> = Vec<(DescriptorLocation, Value)>;
-type Page<Value> = (u64, Arc<PageRows<Value>>);
+const CHUNK_SPLIT_THRESHOLD: usize = 32;
+const CHUNK_TARGET: usize = 16;
+
+type ChunkRows<Value> = Vec<(DescriptorLocation, Value)>;
+
+#[derive(Clone, Debug)]
+enum PageData<Value> {
+    Flat(ChunkRows<Value>),
+    /// Non-empty sorted list of non-empty sorted chunks whose key ranges are
+    /// strictly increasing: `chunks[i].last().0 < chunks[i + 1].first().0`.
+    Chunked(Vec<Arc<ChunkRows<Value>>>),
+}
+
+type Page<Value> = (u64, Arc<PageData<Value>>);
+
+#[inline]
+fn chunk_index_for<Value>(
+    chunks: &[Arc<ChunkRows<Value>>],
+    location: &DescriptorLocation,
+) -> usize {
+    let after = chunks.partition_point(|chunk| chunk[0].0 <= *location);
+    after.saturating_sub(1)
+}
+
+fn push_split_chunks<Value>(out: &mut Vec<Arc<ChunkRows<Value>>>, rows: ChunkRows<Value>) {
+    if rows.is_empty() {
+        return;
+    }
+    if rows.len() <= CHUNK_SPLIT_THRESHOLD {
+        out.push(Arc::new(rows));
+        return;
+    }
+    let chunk_count = rows.len().div_ceil(CHUNK_TARGET);
+    let base_size = rows.len() / chunk_count;
+    let remainder = rows.len() % chunk_count;
+    let mut iter = rows.into_iter();
+    for i in 0..chunk_count {
+        let len = base_size + usize::from(i < remainder);
+        let mut chunk = Vec::with_capacity(len);
+        for _ in 0..len {
+            chunk.push(iter.next().expect("exact chunk count"));
+        }
+        out.push(Arc::new(chunk));
+    }
+}
+
+impl<Value> PageData<Value> {
+    fn from_sorted_rows(rows: ChunkRows<Value>) -> Self {
+        if rows.len() <= CHUNK_SPLIT_THRESHOLD {
+            Self::Flat(rows)
+        } else {
+            let mut chunks = Vec::with_capacity(rows.len().div_ceil(CHUNK_TARGET));
+            push_split_chunks(&mut chunks, rows);
+            Self::Chunked(chunks)
+        }
+    }
+
+    fn iter(&self) -> PageRowsIter<'_, Value> {
+        match self {
+            Self::Flat(rows) => PageRowsIter {
+                chunks: [].iter(),
+                current: rows.iter(),
+            },
+            Self::Chunked(chunks) => {
+                let mut iter = chunks.iter();
+                let current = iter.next().map_or([].iter(), |c| c.iter());
+                PageRowsIter {
+                    chunks: iter,
+                    current,
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
+        match self {
+            Self::Flat(rows) => {
+                let idx = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+                Some(&rows[idx].1)
+            }
+            Self::Chunked(chunks) => {
+                let ci = chunk_index_for(chunks, location);
+                let chunk = &chunks[ci];
+                let idx = chunk.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+                Some(&chunk[idx].1)
+            }
+        }
+    }
+
+    #[inline]
+    fn get_whole(&self, root: PlaceId) -> Option<&Value> {
+        match self {
+            Self::Flat(rows) => {
+                let idx = rows
+                    .binary_search_by(|(key, _)| {
+                        (key.root, !key.path.is_empty()).cmp(&(root, false))
+                    })
+                    .ok()?;
+                Some(&rows[idx].1)
+            }
+            Self::Chunked(chunks) => {
+                let after = chunks.partition_point(|chunk| {
+                    let first = &chunk[0].0;
+                    (first.root, !first.path.is_empty()) <= (root, false)
+                });
+                if after == 0 {
+                    return None;
+                }
+                let chunk = &chunks[after - 1];
+                let idx = chunk
+                    .binary_search_by(|(key, _)| {
+                        (key.root, !key.path.is_empty()).cmp(&(root, false))
+                    })
+                    .ok()?;
+                Some(&chunk[idx].1)
+            }
+        }
+    }
+
+    fn iter_from(&self, start: &DescriptorLocation) -> PageRowsIter<'_, Value> {
+        match self {
+            Self::Flat(rows) => {
+                let pos = rows.partition_point(|(key, _)| key < start);
+                PageRowsIter {
+                    chunks: [].iter(),
+                    current: rows[pos..].iter(),
+                }
+            }
+            Self::Chunked(chunks) => {
+                let ci = chunks.partition_point(|chunk| chunk[chunk.len() - 1].0 < *start);
+                if ci >= chunks.len() {
+                    return PageRowsIter::empty();
+                }
+                let pos = chunks[ci].partition_point(|(key, _)| key < start);
+                PageRowsIter {
+                    chunks: chunks[ci + 1..].iter(),
+                    current: chunks[ci][pos..].iter(),
+                }
+            }
+        }
+    }
+
+    fn projected_from(&self, root: PlaceId) -> PageRowsIter<'_, Value> {
+        let before_projected =
+            |key: &DescriptorLocation| key.root < root || (key.root == root && key.path.is_empty());
+        match self {
+            Self::Flat(rows) => {
+                let pos = rows.partition_point(|(key, _)| before_projected(key));
+                PageRowsIter {
+                    chunks: [].iter(),
+                    current: rows[pos..].iter(),
+                }
+            }
+            Self::Chunked(chunks) => {
+                let ci =
+                    chunks.partition_point(|chunk| before_projected(&chunk[chunk.len() - 1].0));
+                if ci >= chunks.len() {
+                    return PageRowsIter::empty();
+                }
+                let pos = chunks[ci].partition_point(|(key, _)| before_projected(key));
+                PageRowsIter {
+                    chunks: chunks[ci + 1..].iter(),
+                    current: chunks[ci][pos..].iter(),
+                }
+            }
+        }
+    }
+
+    fn projected_from_first_segment(
+        &self,
+        root: PlaceId,
+        first_seg: crate::descriptors::descriptor_lifetimes::DescriptorPathSegment,
+    ) -> PageRowsIter<'_, Value> {
+        let before_seg = |key: &DescriptorLocation| match key.root.cmp(&root) {
+            Ordering::Less => true,
+            Ordering::Greater => false,
+            Ordering::Equal => key.path.first().is_none_or(|seg| *seg < first_seg),
+        };
+        match self {
+            Self::Flat(rows) => {
+                let pos = rows.partition_point(|(key, _)| before_seg(key));
+                PageRowsIter {
+                    chunks: [].iter(),
+                    current: rows[pos..].iter(),
+                }
+            }
+            Self::Chunked(chunks) => {
+                let ci = chunks.partition_point(|chunk| before_seg(&chunk[chunk.len() - 1].0));
+                if ci >= chunks.len() {
+                    return PageRowsIter::empty();
+                }
+                let pos = chunks[ci].partition_point(|(key, _)| before_seg(key));
+                PageRowsIter {
+                    chunks: chunks[ci + 1..].iter(),
+                    current: chunks[ci][pos..].iter(),
+                }
+            }
+        }
+    }
+
+    fn eq_rows(&self, other: &Self) -> bool
+    where
+        Value: PartialEq,
+    {
+        match (self, other) {
+            (Self::Flat(left), Self::Flat(right)) => left == right,
+            (Self::Chunked(lc), Self::Chunked(rc)) => {
+                let (mut li, mut lo) = (0usize, 0usize);
+                let (mut ri, mut ro) = (0usize, 0usize);
+                while li < lc.len() && ri < rc.len() {
+                    if lo == 0 && ro == 0 && Arc::ptr_eq(&lc[li], &rc[ri]) {
+                        li += 1;
+                        ri += 1;
+                        continue;
+                    }
+                    let l_chunk = lc[li].as_slice();
+                    let r_chunk = rc[ri].as_slice();
+                    let step = (l_chunk.len() - lo).min(r_chunk.len() - ro);
+                    if l_chunk[lo..lo + step] != r_chunk[ro..ro + step] {
+                        return false;
+                    }
+                    lo += step;
+                    ro += step;
+                    if lo == l_chunk.len() {
+                        li += 1;
+                        lo = 0;
+                    }
+                    if ro == r_chunk.len() {
+                        ri += 1;
+                        ro = 0;
+                    }
+                }
+                li == lc.len() && ri == rc.len()
+            }
+            _ => {
+                let mut left = self.iter();
+                let mut right = other.iter();
+                loop {
+                    match (left.next(), right.next()) {
+                        (None, None) => return true,
+                        (Some(a), Some(b)) if a == b => {}
+                        _ => return false,
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<Value: PartialEq> PartialEq for PageData<Value> {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_rows(other)
+    }
+}
+
+impl<Value: Eq> Eq for PageData<Value> {}
+
+pub(crate) struct PageRowsIter<'a, Value> {
+    chunks: std::slice::Iter<'a, Arc<ChunkRows<Value>>>,
+    current: std::slice::Iter<'a, (DescriptorLocation, Value)>,
+}
+
+impl<'a, Value> PageRowsIter<'a, Value> {
+    #[inline]
+    fn empty() -> Self {
+        Self {
+            chunks: [].iter(),
+            current: [].iter(),
+        }
+    }
+}
+
+impl<'a, Value> Iterator for PageRowsIter<'a, Value> {
+    type Item = (&'a DescriptorLocation, &'a Value);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some((k, v)) = self.current.next() {
+                return Some((k, v));
+            }
+            self.current = self.chunks.next()?.iter();
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct LocationMap<Value> {
@@ -65,36 +353,54 @@ impl<Value> LocationMap<Value> {
     }
 
     pub(super) fn get(&self, location: &DescriptorLocation) -> Option<&Value> {
-        let rows = &self.pages.get(self.page(location).ok()?)?.1;
-        let idx = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
-        Some(&rows[idx].1)
+        self.pages.get(self.page(location).ok()?)?.1.get(location)
     }
 
     /// Look up `DescriptorLocation::whole(root)` without constructing a
     /// `DescriptorLocation` value. Empty paths sort before non-empty paths for
     /// the same root, so `(root, false)` uniquely identifies the whole root.
     pub(super) fn get_whole(&self, root: PlaceId) -> Option<&Value> {
-        let rows = &self.pages.get(self.page_for_root(root).ok()?)?.1;
-        let idx = rows
-            .binary_search_by(|(key, _)| (key.root, !key.path.is_empty()).cmp(&(root, false)))
-            .ok()?;
-        Some(&rows[idx].1)
+        self.pages
+            .get(self.page_for_root(root).ok()?)?
+            .1
+            .get_whole(root)
     }
 
     /// Borrow all non-empty projected rows stored under `root` in path order.
-    pub(super) fn projected_rows(&self, root: PlaceId) -> &[(DescriptorLocation, Value)] {
-        let Ok(index) = self.page_for_root(root) else {
-            return &[];
+    #[cfg(test)]
+    pub(super) fn projected_rows(
+        &self,
+        root: PlaceId,
+    ) -> impl Iterator<Item = (&DescriptorLocation, &Value)> {
+        let iter = match self.page_for_root(root) {
+            Ok(index) => self.pages[index].1.projected_from(root),
+            Err(_) => PageRowsIter::empty(),
         };
-        let rows = self.pages[index].1.as_slice();
-        let start = rows.partition_point(|(key, _)| {
-            key.root < root || (key.root == root && key.path.is_empty())
-        });
-        let mut end = start;
-        while end < rows.len() && rows[end].0.root == root {
-            end += 1;
-        }
-        &rows[start..end]
+        iter.take_while(move |(location, _)| location.root == root)
+    }
+
+    /// Borrow all non-empty projected rows stored under `root` whose first path
+    /// segment equals `first_seg` (or all projected rows under `root` when
+    /// `first_seg` is `None`), skipping unrelated fields of large structs.
+    pub(super) fn projected_rows_starting_with(
+        &self,
+        root: PlaceId,
+        first_seg: Option<crate::descriptors::descriptor_lifetimes::DescriptorPathSegment>,
+    ) -> impl Iterator<Item = (&DescriptorLocation, &Value)> {
+        let iter = match self.page_for_root(root) {
+            Ok(index) => match first_seg {
+                Some(seg) => self.pages[index].1.projected_from_first_segment(root, seg),
+                None => self.pages[index].1.projected_from(root),
+            },
+            Err(_) => PageRowsIter::empty(),
+        };
+        iter.take_while(move |(location, _)| {
+            location.root == root
+                && match first_seg {
+                    Some(seg) => location.path.first() == Some(&seg),
+                    None => true,
+                }
+        })
     }
 
     /// All descendants are consecutive in the page ordered by (root, path).
@@ -103,25 +409,17 @@ impl<Value> LocationMap<Value> {
         prefix: impl Borrow<DescriptorLocation> + 'a,
     ) -> impl Iterator<Item = (&'a DescriptorLocation, &'a Value)> {
         let start = prefix.borrow();
-        let slice = self
-            .page(start)
-            .ok()
-            .map(|index| {
-                let rows = self.pages[index].1.as_slice();
-                let pos = rows.partition_point(|(key, _)| key < start);
-                &rows[pos..]
-            })
-            .unwrap_or(&[]);
-        slice
-            .iter()
-            .map(|(location, value)| (location, value))
-            .take_while(move |(location, _)| prefix.borrow().contains(location))
+        let iter = match self.page(start) {
+            Ok(index) => self.pages[index].1.iter_from(start),
+            Err(_) => PageRowsIter::empty(),
+        };
+        iter.take_while(move |(location, _)| prefix.borrow().contains(location))
     }
 
     pub(super) fn iter(&self) -> Iter<'_, Value> {
         Iter {
             pages: self.pages.iter(),
-            current: [].iter(),
+            current: PageRowsIter::empty(),
         }
     }
 
@@ -137,14 +435,7 @@ impl<Value> LocationMap<Value> {
         visit_ordered_pairs(left, right, |_, a, b| match (a, b) {
             (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
             (Some(a), Some(b)) => {
-                visit_ordered_pairs(
-                    a.iter().map(|(k, v)| (k, v)),
-                    b.iter().map(|(k, v)| (k, v)),
-                    |key, left, right| match (left, right) {
-                        (Some(l), Some(r)) if same(l, r) => {}
-                        _ => visit(key, left, right),
-                    },
-                );
+                visit_page_differences(a.as_ref(), b.as_ref(), &mut same, &mut visit);
             }
             (Some(page), None) => {
                 for (key, value) in page.iter() {
@@ -172,10 +463,315 @@ impl<Value> LocationMap<Value> {
     }
 }
 
+fn visit_page_differences<Value>(
+    left: &PageData<Value>,
+    right: &PageData<Value>,
+    same: &mut impl FnMut(&Value, &Value) -> bool,
+    visit: &mut impl FnMut(&DescriptorLocation, Option<&Value>, Option<&Value>),
+) {
+    match (left, right) {
+        (PageData::Chunked(lc), PageData::Chunked(rc)) => {
+            let (mut li, mut lo) = (0usize, 0usize);
+            let (mut ri, mut ro) = (0usize, 0usize);
+            while li < lc.len() && ri < rc.len() {
+                if lo == 0 && ro == 0 && Arc::ptr_eq(&lc[li], &rc[ri]) {
+                    li += 1;
+                    ri += 1;
+                    continue;
+                }
+                let (lk, lv) = &lc[li][lo];
+                let (rk, rv) = &rc[ri][ro];
+                match lk.cmp(rk) {
+                    Ordering::Less => {
+                        visit(lk, Some(lv), None);
+                        lo += 1;
+                        if lo == lc[li].len() {
+                            li += 1;
+                            lo = 0;
+                        }
+                    }
+                    Ordering::Greater => {
+                        visit(rk, None, Some(rv));
+                        ro += 1;
+                        if ro == rc[ri].len() {
+                            ri += 1;
+                            ro = 0;
+                        }
+                    }
+                    Ordering::Equal => {
+                        if !same(lv, rv) {
+                            visit(lk, Some(lv), Some(rv));
+                        }
+                        lo += 1;
+                        if lo == lc[li].len() {
+                            li += 1;
+                            lo = 0;
+                        }
+                        ro += 1;
+                        if ro == rc[ri].len() {
+                            ri += 1;
+                            ro = 0;
+                        }
+                    }
+                }
+            }
+            while li < lc.len() {
+                for (k, v) in &lc[li][lo..] {
+                    visit(k, Some(v), None);
+                }
+                li += 1;
+                lo = 0;
+            }
+            while ri < rc.len() {
+                for (k, v) in &rc[ri][ro..] {
+                    visit(k, None, Some(v));
+                }
+                ri += 1;
+                ro = 0;
+            }
+        }
+        _ => {
+            visit_ordered_pairs(left.iter(), right.iter(), |key, l, r| match (l, r) {
+                (Some(lv), Some(rv)) if same(lv, rv) => {}
+                _ => visit(key, l, r),
+            });
+        }
+    }
+}
+
+fn insert_into_page<Value: Clone, Incoming>(
+    page: &mut Arc<PageData<Value>>,
+    location: DescriptorLocation,
+    incoming: Incoming,
+    is_unchanged: impl FnOnce(&Value, &Incoming, bool) -> bool,
+    make_value: impl FnOnce(Incoming) -> Value,
+    on_new: impl FnOnce(&DescriptorLocation),
+) -> Option<Value> {
+    match page.as_ref() {
+        PageData::Flat(rows) => match rows.binary_search_by(|(key, _)| key.cmp(&location)) {
+            Ok(pos) => {
+                let shared = Arc::strong_count(page) > 1;
+                if is_unchanged(&rows[pos].1, &incoming, shared) {
+                    return Some(make_value(incoming));
+                }
+                let PageData::Flat(rows_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                Some(std::mem::replace(
+                    &mut rows_mut[pos].1,
+                    make_value(incoming),
+                ))
+            }
+            Err(pos) => {
+                on_new(&location);
+                let PageData::Flat(rows_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                rows_mut.insert(pos, (location, make_value(incoming)));
+                if rows_mut.len() > CHUNK_SPLIT_THRESHOLD {
+                    let owned = std::mem::take(rows_mut);
+                    *Arc::get_mut(page).expect("uniquely owned after make_mut") =
+                        PageData::from_sorted_rows(owned);
+                }
+                None
+            }
+        },
+        PageData::Chunked(chunks) => {
+            let ci = chunk_index_for(chunks, &location);
+            match chunks[ci].binary_search_by(|(key, _)| key.cmp(&location)) {
+                Ok(pos) => {
+                    let shared = Arc::strong_count(page) > 1 || Arc::strong_count(&chunks[ci]) > 1;
+                    if is_unchanged(&chunks[ci][pos].1, &incoming, shared) {
+                        return Some(make_value(incoming));
+                    }
+                    let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
+                        unreachable!();
+                    };
+                    let chunk_mut = Arc::make_mut(&mut chunks_mut[ci]);
+                    Some(std::mem::replace(
+                        &mut chunk_mut[pos].1,
+                        make_value(incoming),
+                    ))
+                }
+                Err(pos) => {
+                    on_new(&location);
+                    let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
+                        unreachable!();
+                    };
+                    let chunk_mut = Arc::make_mut(&mut chunks_mut[ci]);
+                    chunk_mut.insert(pos, (location, make_value(incoming)));
+                    if chunk_mut.len() > CHUNK_SPLIT_THRESHOLD {
+                        let split_at = chunk_mut.len() / 2;
+                        let right = chunk_mut.split_off(split_at);
+                        chunks_mut.insert(ci + 1, Arc::new(right));
+                    }
+                    None
+                }
+            }
+        }
+    }
+}
+
+fn replace_subtree_on_page<Value: Clone, Incoming>(
+    page: &mut Arc<PageData<Value>>,
+    root: DescriptorLocation,
+    incoming: Incoming,
+    is_same: impl FnOnce(&Value, &Incoming, bool) -> bool,
+    make_value: impl FnOnce(Incoming) -> Value,
+    on_new_root: impl FnOnce(&DescriptorLocation),
+) -> bool {
+    match page.as_ref() {
+        PageData::Flat(rows) => {
+            let start = rows.partition_point(|(key, _)| key < &root);
+            let has_exact = rows.get(start).is_some_and(|(key, _)| key == &root);
+            let desc_start = start + usize::from(has_exact);
+            let mut desc_end = desc_start;
+            while desc_end < rows.len() && root.contains(&rows[desc_end].0) {
+                desc_end += 1;
+            }
+            let had_descendants = desc_end > desc_start;
+            if !had_descendants
+                && has_exact
+                && is_same(&rows[start].1, &incoming, Arc::strong_count(page) > 1)
+            {
+                return false;
+            }
+            if !has_exact {
+                on_new_root(&root);
+            }
+            let value = make_value(incoming);
+            let PageData::Flat(mutable) = Arc::make_mut(page) else {
+                unreachable!();
+            };
+            if had_descendants {
+                mutable.drain(desc_start..desc_end);
+            }
+            if has_exact {
+                mutable[start].1 = value;
+            } else {
+                mutable.insert(start, (root, value));
+                if mutable.len() > CHUNK_SPLIT_THRESHOLD {
+                    let owned = std::mem::take(mutable);
+                    *Arc::get_mut(page).expect("uniquely owned after make_mut") =
+                        PageData::from_sorted_rows(owned);
+                }
+            }
+            had_descendants
+        }
+        PageData::Chunked(chunks) => {
+            let first_ci = chunk_index_for(chunks, &root);
+            let raw_start = chunks[first_ci].partition_point(|(key, _)| key < &root);
+            // Fast path: `root` is strictly greater than every key on this page.
+            if raw_start == chunks[first_ci].len() && first_ci + 1 == chunks.len() {
+                on_new_root(&root);
+                let value = make_value(incoming);
+                let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                let chunk_mut = Arc::make_mut(&mut chunks_mut[first_ci]);
+                chunk_mut.push((root, value));
+                if chunk_mut.len() > CHUNK_SPLIT_THRESHOLD {
+                    let split_at = chunk_mut.len() / 2;
+                    let right = chunk_mut.split_off(split_at);
+                    chunks_mut.push(Arc::new(right));
+                }
+                return false;
+            }
+            let (start_ci, start_pos) = if raw_start < chunks[first_ci].len() {
+                (first_ci, raw_start)
+            } else {
+                (first_ci + 1, 0)
+            };
+            let has_exact = chunks[start_ci][start_pos].0 == root;
+            let (desc_ci, desc_pos) = if has_exact {
+                if start_pos + 1 < chunks[start_ci].len() {
+                    (start_ci, start_pos + 1)
+                } else {
+                    (start_ci + 1, 0)
+                }
+            } else {
+                (start_ci, start_pos)
+            };
+            let (mut end_ci, mut end_pos) = (desc_ci, desc_pos);
+            while end_ci < chunks.len() {
+                let chunk = &chunks[end_ci];
+                if end_pos == 0 && root.contains(&chunk[chunk.len() - 1].0) {
+                    end_ci += 1;
+                    continue;
+                }
+                while end_pos < chunk.len() && root.contains(&chunk[end_pos].0) {
+                    end_pos += 1;
+                }
+                if end_pos == chunk.len() {
+                    end_ci += 1;
+                    end_pos = 0;
+                } else {
+                    break;
+                }
+            }
+            let had_descendants = (end_ci, end_pos) != (desc_ci, desc_pos);
+            if !had_descendants && has_exact {
+                let shared =
+                    Arc::strong_count(page) > 1 || Arc::strong_count(&chunks[start_ci]) > 1;
+                if is_same(&chunks[start_ci][start_pos].1, &incoming, shared) {
+                    return false;
+                }
+            }
+            if !has_exact {
+                on_new_root(&root);
+            }
+            let value = make_value(incoming);
+            let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
+                unreachable!();
+            };
+            if !had_descendants {
+                let chunk_mut = Arc::make_mut(&mut chunks_mut[start_ci]);
+                if has_exact {
+                    chunk_mut[start_pos].1 = value;
+                } else {
+                    chunk_mut.insert(start_pos, (root, value));
+                    if chunk_mut.len() > CHUNK_SPLIT_THRESHOLD {
+                        let split_at = chunk_mut.len() / 2;
+                        let right = chunk_mut.split_off(split_at);
+                        chunks_mut.insert(start_ci + 1, Arc::new(right));
+                    }
+                }
+            } else if end_ci == start_ci {
+                let chunk_mut = Arc::make_mut(&mut chunks_mut[start_ci]);
+                chunk_mut.drain(desc_pos..end_pos);
+                if has_exact {
+                    chunk_mut[start_pos].1 = value;
+                } else {
+                    chunk_mut.insert(start_pos, (root, value));
+                }
+            } else {
+                if desc_ci == start_ci {
+                    let chunk_mut = Arc::make_mut(&mut chunks_mut[start_ci]);
+                    chunk_mut.truncate(desc_pos);
+                    if has_exact {
+                        chunk_mut[start_pos].1 = value;
+                    } else {
+                        chunk_mut.push((root, value));
+                    }
+                } else {
+                    Arc::make_mut(&mut chunks_mut[start_ci])[start_pos].1 = value;
+                }
+                if end_ci < chunks_mut.len() && end_pos > 0 {
+                    Arc::make_mut(&mut chunks_mut[end_ci]).drain(..end_pos);
+                }
+                if end_ci > start_ci + 1 {
+                    chunks_mut.drain((start_ci + 1)..end_ci);
+                }
+            }
+            had_descendants
+        }
+    }
+}
+
 impl<V: Eq> LocationMap<Arc<V>> {
     /// Visit differing `Arc<V>` rows in location order, skipping both shared
-    /// pages and unchanged sibling `Arc` entries inside a detached page via
-    /// pointer identity.
+    /// pages, shared chunks, and unchanged sibling `Arc` entries inside a
+    /// detached chunk via pointer identity.
     pub(super) fn for_each_difference_shared(
         &self,
         other: &Self,
@@ -201,27 +797,24 @@ impl<V: Eq> LocationMap<Arc<V>> {
             Err(index) => {
                 on_new(&location);
                 let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages
-                    .insert(index, (page_num, Arc::new(vec![(location, value)])));
+                self.pages.insert(
+                    index,
+                    (page_num, Arc::new(PageData::Flat(vec![(location, value)]))),
+                );
                 return None;
             }
         };
-        let page = &mut self.pages[index].1;
-        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
-            Ok(pos) => {
-                if Arc::ptr_eq(&page[pos].1, &value)
-                    || (Arc::get_mut(page).is_none() && *page[pos].1 == *value)
-                {
-                    return Some(value);
-                }
-                Some(std::mem::replace(&mut Arc::make_mut(page)[pos].1, value))
-            }
-            Err(pos) => {
-                on_new(&location);
-                Arc::make_mut(page).insert(pos, (location, value));
-                None
-            }
-        }
+        insert_into_page(
+            &mut self.pages[index].1,
+            location,
+            value,
+            |existing, incoming, shared| {
+                Arc::ptr_eq(existing, incoming)
+                    || (shared && *existing.as_ref() == *incoming.as_ref())
+            },
+            |incoming| incoming,
+            on_new,
+        )
     }
 
     /// Insert or update an `Arc<V>` slot from an owned `V`, allocating via
@@ -238,28 +831,28 @@ impl<V: Eq> LocationMap<Arc<V>> {
             Err(index) => {
                 on_new(&location);
                 let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages
-                    .insert(index, (page_num, Arc::new(vec![(location, wrap(value))])));
+                self.pages.insert(
+                    index,
+                    (
+                        page_num,
+                        Arc::new(PageData::Flat(vec![(location, wrap(value))])),
+                    ),
+                );
                 return;
             }
         };
-        let page = &mut self.pages[index].1;
-        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
-            Ok(pos) => {
-                if *page[pos].1 == value {
-                    return;
-                }
-                Arc::make_mut(page)[pos].1 = wrap(value);
-            }
-            Err(pos) => {
-                on_new(&location);
-                Arc::make_mut(page).insert(pos, (location, wrap(value)));
-            }
-        }
+        let _ = insert_into_page(
+            &mut self.pages[index].1,
+            location,
+            value,
+            |existing, incoming, _shared| *existing.as_ref() == *incoming,
+            wrap,
+            on_new,
+        );
     }
 
     /// Replace `root` with `value` and drain all strict descendants, checking
-    /// `Arc::ptr_eq` and value equality before allocating or copying the page.
+    /// value equality before allocating or copying the page or chunk.
     pub(super) fn replace_subtree_value(
         &mut self,
         root: DescriptorLocation,
@@ -272,37 +865,24 @@ impl<V: Eq> LocationMap<Arc<V>> {
             Err(index) => {
                 on_new_root(&root);
                 let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages
-                    .insert(index, (page_num, Arc::new(vec![(root, wrap(value))])));
+                self.pages.insert(
+                    index,
+                    (
+                        page_num,
+                        Arc::new(PageData::Flat(vec![(root, wrap(value))])),
+                    ),
+                );
                 return false;
             }
         };
-        let page = &mut self.pages[index].1;
-        let start = page.partition_point(|(key, _)| key < &root);
-        let has_exact = page.get(start).is_some_and(|(key, _)| key == &root);
-        let desc_start = start + usize::from(has_exact);
-        let mut desc_end = desc_start;
-        while desc_end < page.len() && root.contains(&page[desc_end].0) {
-            desc_end += 1;
-        }
-        let had_descendants = desc_end > desc_start;
-        if !had_descendants && has_exact && *page[start].1 == value {
-            return false;
-        }
-        if !has_exact {
-            on_new_root(&root);
-        }
-        let shared = wrap(value);
-        let mutable = Arc::make_mut(page);
-        if had_descendants {
-            mutable.drain(desc_start..desc_end);
-        }
-        if has_exact {
-            mutable[start].1 = shared;
-        } else {
-            mutable.insert(start, (root, shared));
-        }
-        had_descendants
+        replace_subtree_on_page(
+            &mut self.pages[index].1,
+            root,
+            value,
+            |existing, incoming, _shared| *existing.as_ref() == *incoming,
+            wrap,
+            on_new_root,
+        )
     }
 }
 
@@ -311,68 +891,112 @@ impl<Value> LocationMap<Value> {
         self.iter().map(|(location, _)| location)
     }
 
-    /// Construct a `LocationMap` directly from per-root entries, sorting once
-    /// and packing consecutive roots into pages without per-slot `Vec::insert`.
-    pub(super) fn from_root_entries(
+    /// Construct a `LocationMap` directly from per-root entries whose
+    /// `projected` lists are already strictly sorted and deduplicated in path
+    /// order. Large pages automatically split into chunks with large roots
+    /// isolated from neighboring scalar roots.
+    pub(super) fn from_sorted_root_entries(
         mut roots: Vec<(PlaceId, Option<Value>, Vec<(DescriptorLocation, Value)>)>,
     ) -> Self {
-        roots.sort_by_key(|(root, _, _)| *root);
+        if !roots.windows(2).all(|w| w[0].0 < w[1].0) {
+            roots.sort_by_key(|(root, _, _)| *root);
+        }
         let mut pages: Vec<Page<Value>> =
             Vec::with_capacity(roots.len().div_ceil(ROOTS_PER_PAGE as usize));
-        for (root, whole, mut projected) in roots {
-            if !projected.is_empty() {
-                projected.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
-                let mut deduped: Vec<(DescriptorLocation, Value)> =
-                    Vec::with_capacity(projected.len());
-                for entry in projected {
-                    if let Some(last) = deduped.last_mut()
-                        && last.0.path == entry.0.path
-                    {
-                        *last = entry;
-                    } else {
-                        deduped.push(entry);
-                    }
+        let mut iter = roots.into_iter().peekable();
+        while let Some((first_root, _, _)) = iter.peek() {
+            let page_num = (first_root.get() - 1) / ROOTS_PER_PAGE;
+            let mut page_roots: Vec<(PlaceId, Option<Value>, ChunkRows<Value>)> =
+                Vec::with_capacity(ROOTS_PER_PAGE as usize);
+            let mut total_rows = 0usize;
+            let mut has_duplicate_root = false;
+            while let Some((root, _, _)) = iter.peek() {
+                if (root.get() - 1) / ROOTS_PER_PAGE != page_num {
+                    break;
                 }
-                projected = deduped;
+                let entry = iter.next().expect("peeked root");
+                debug_assert!(entry.2.windows(2).all(|w| w[0].0.root == entry.0
+                    && w[1].0.root == entry.0
+                    && w[0].0.path < w[1].0.path));
+                if page_roots
+                    .last()
+                    .is_some_and(|(prev, _, _)| *prev == entry.0)
+                {
+                    has_duplicate_root = true;
+                }
+                total_rows += usize::from(entry.1.is_some()) + entry.2.len();
+                page_roots.push(entry);
             }
-            let page_num = (root.get() - 1) / ROOTS_PER_PAGE;
-            let total = usize::from(whole.is_some()) + projected.len();
-            if total == 0 {
+            if total_rows == 0 {
                 continue;
             }
-            let target_rows: &mut PageRows<Value> = if let Some((last_num, last_page)) =
-                pages.last_mut()
-                && *last_num == page_num
-            {
-                Arc::get_mut(last_page).expect("newly constructed page has unique ownership")
+            let page_data = if has_duplicate_root {
+                let mut rows = Vec::with_capacity(total_rows);
+                for (root, whole, projected) in page_roots {
+                    if let Some(val) = whole {
+                        let loc = DescriptorLocation::whole(root);
+                        match rows
+                            .binary_search_by(|(k, _): &(DescriptorLocation, Value)| k.cmp(&loc))
+                        {
+                            Ok(pos) => rows[pos].1 = val,
+                            Err(pos) => rows.insert(pos, (loc, val)),
+                        }
+                    }
+                    for (loc, val) in projected {
+                        match rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
+                            Ok(pos) => rows[pos].1 = val,
+                            Err(pos) => rows.insert(pos, (loc, val)),
+                        }
+                    }
+                }
+                PageData::from_sorted_rows(rows)
+            } else if total_rows <= CHUNK_SPLIT_THRESHOLD {
+                let mut rows = Vec::with_capacity(total_rows);
+                for (root, whole, projected) in page_roots {
+                    if let Some(val) = whole {
+                        rows.push((DescriptorLocation::whole(root), val));
+                    }
+                    rows.extend(projected);
+                }
+                PageData::Flat(rows)
             } else {
-                pages.push((page_num, Arc::new(Vec::with_capacity(total))));
-                Arc::get_mut(&mut pages.last_mut().unwrap().1)
-                    .expect("newly constructed page has unique ownership")
+                // Isolate large roots into their own `CHUNK_TARGET`-sized chunks
+                // so updates to a neighboring scalar root on the same 4-root page
+                // never clone the large root's rows.
+                let mut chunks: Vec<Arc<ChunkRows<Value>>> =
+                    Vec::with_capacity(total_rows.div_ceil(CHUNK_TARGET) + 2);
+                let mut small_buf: ChunkRows<Value> = Vec::new();
+                for (root, whole, projected) in page_roots {
+                    let root_len = usize::from(whole.is_some()) + projected.len();
+                    if root_len == 0 {
+                        continue;
+                    }
+                    if root_len > CHUNK_TARGET {
+                        if !small_buf.is_empty() {
+                            push_split_chunks(&mut chunks, std::mem::take(&mut small_buf));
+                        }
+                        let mut root_rows = Vec::with_capacity(root_len);
+                        if let Some(val) = whole {
+                            root_rows.push((DescriptorLocation::whole(root), val));
+                        }
+                        root_rows.extend(projected);
+                        push_split_chunks(&mut chunks, root_rows);
+                    } else {
+                        if small_buf.len() + root_len > CHUNK_TARGET && !small_buf.is_empty() {
+                            chunks.push(Arc::new(std::mem::take(&mut small_buf)));
+                        }
+                        if let Some(val) = whole {
+                            small_buf.push((DescriptorLocation::whole(root), val));
+                        }
+                        small_buf.extend(projected);
+                    }
+                }
+                if !small_buf.is_empty() {
+                    push_split_chunks(&mut chunks, small_buf);
+                }
+                PageData::Chunked(chunks)
             };
-            let duplicate_root = target_rows
-                .last()
-                .is_some_and(|(last_loc, _)| last_loc.root >= root);
-            if !duplicate_root {
-                if let Some(val) = whole {
-                    target_rows.push((DescriptorLocation::whole(root), val));
-                }
-                target_rows.extend(projected);
-            } else {
-                if let Some(val) = whole {
-                    let loc = DescriptorLocation::whole(root);
-                    match target_rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
-                        Ok(pos) => target_rows[pos].1 = val,
-                        Err(pos) => target_rows.insert(pos, (loc, val)),
-                    }
-                }
-                for (loc, val) in projected {
-                    match target_rows.binary_search_by(|(k, _)| k.cmp(&loc)) {
-                        Ok(pos) => target_rows[pos].1 = val,
-                        Err(pos) => target_rows.insert(pos, (loc, val)),
-                    }
-                }
-            }
+            pages.push((page_num, Arc::new(page_data)));
         }
         Self { pages }
     }
@@ -414,26 +1038,63 @@ fn visit_ordered_pairs<'a, K: 'a + Ord, V: 'a>(
 impl<Value: Clone + PartialEq> LocationMap<Value> {
     pub(super) fn remove(&mut self, location: &DescriptorLocation) -> Option<Value> {
         let index = self.page(location).ok()?;
-        let pos = self.pages[index]
-            .1
-            .binary_search_by(|(key, _)| key.cmp(location))
-            .ok()?;
-        let page = Arc::make_mut(&mut self.pages[index].1);
-        let (_, removed) = page.remove(pos);
-        if page.is_empty() {
+        let page = &mut self.pages[index].1;
+        let removed = match page.as_ref() {
+            PageData::Flat(rows) => {
+                let pos = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+                let PageData::Flat(rows_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                let (_, removed) = rows_mut.remove(pos);
+                let empty = rows_mut.is_empty();
+                (removed, empty)
+            }
+            PageData::Chunked(chunks) => {
+                let ci = chunk_index_for(chunks, location);
+                let pos = chunks[ci]
+                    .binary_search_by(|(key, _)| key.cmp(location))
+                    .ok()?;
+                let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                let chunk_mut = Arc::make_mut(&mut chunks_mut[ci]);
+                let (_, removed) = chunk_mut.remove(pos);
+                if chunk_mut.is_empty() {
+                    chunks_mut.remove(ci);
+                }
+                let empty = chunks_mut.is_empty();
+                (removed, empty)
+            }
+        };
+        if removed.1 {
             self.pages.remove(index);
         }
-        Some(removed)
+        Some(removed.0)
     }
 
     #[cfg(test)]
     pub(super) fn get_mut(&mut self, location: &DescriptorLocation) -> Option<&mut Value> {
         let index = self.page(location).ok()?;
-        let pos = self.pages[index]
-            .1
-            .binary_search_by(|(key, _)| key.cmp(location))
-            .ok()?;
-        Some(&mut Arc::make_mut(&mut self.pages[index].1)[pos].1)
+        let page = &mut self.pages[index].1;
+        match page.as_ref() {
+            PageData::Flat(rows) => {
+                let pos = rows.binary_search_by(|(key, _)| key.cmp(location)).ok()?;
+                let PageData::Flat(rows_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                Some(&mut rows_mut[pos].1)
+            }
+            PageData::Chunked(chunks) => {
+                let ci = chunk_index_for(chunks, location);
+                let pos = chunks[ci]
+                    .binary_search_by(|(key, _)| key.cmp(location))
+                    .ok()?;
+                let PageData::Chunked(chunks_mut) = Arc::make_mut(page) else {
+                    unreachable!();
+                };
+                Some(&mut Arc::make_mut(&mut chunks_mut[ci])[pos].1)
+            }
+        }
     }
 
     pub(super) fn insert(&mut self, location: DescriptorLocation, value: Value) -> Option<Value> {
@@ -453,27 +1114,21 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             Err(index) => {
                 on_new(&location);
                 let page_num = (location.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages
-                    .insert(index, (page_num, Arc::new(vec![(location, value)])));
+                self.pages.insert(
+                    index,
+                    (page_num, Arc::new(PageData::Flat(vec![(location, value)]))),
+                );
                 return None;
             }
         };
-        let page = &mut self.pages[index].1;
-        match page.binary_search_by(|(key, _)| key.cmp(&location)) {
-            Ok(pos) => {
-                // A saved state shares this page. Rewriting a value it already holds
-                // leaves the map unchanged, so keep sharing instead of copying the page.
-                if Arc::get_mut(page).is_none() && page[pos].1 == value {
-                    return Some(value);
-                }
-                Some(std::mem::replace(&mut Arc::make_mut(page)[pos].1, value))
-            }
-            Err(pos) => {
-                on_new(&location);
-                Arc::make_mut(page).insert(pos, (location, value));
-                None
-            }
-        }
+        insert_into_page(
+            &mut self.pages[index].1,
+            location,
+            value,
+            |existing, incoming, shared| shared && existing == incoming,
+            |incoming| incoming,
+            on_new,
+        )
     }
 
     /// Replace `root` with `value` and remove all strict descendants of `root`
@@ -491,76 +1146,82 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             Err(index) => {
                 on_new_root(&root);
                 let page_num = (root.root.get() - 1) / ROOTS_PER_PAGE;
-                self.pages
-                    .insert(index, (page_num, Arc::new(vec![(root, value)])));
+                self.pages.insert(
+                    index,
+                    (page_num, Arc::new(PageData::Flat(vec![(root, value)]))),
+                );
                 return false;
             }
         };
-        let page = &mut self.pages[index].1;
-        let start = page.partition_point(|(key, _)| key < &root);
-        let has_exact = page.get(start).is_some_and(|(key, _)| key == &root);
-        let desc_start = start + usize::from(has_exact);
-        let mut desc_end = desc_start;
-        while desc_end < page.len() && root.contains(&page[desc_end].0) {
-            desc_end += 1;
-        }
-        let had_descendants = desc_end > desc_start;
-        if !had_descendants && has_exact && Arc::get_mut(page).is_none() && page[start].1 == value {
-            return false;
-        }
-        if !has_exact {
-            on_new_root(&root);
-        }
-        let mutable = Arc::make_mut(page);
-        if had_descendants {
-            mutable.drain(desc_start..desc_end);
-        }
-        if has_exact {
-            mutable[start].1 = value;
-        } else {
-            mutable.insert(start, (root, value));
-        }
-        had_descendants
+        replace_subtree_on_page(
+            &mut self.pages[index].1,
+            root,
+            value,
+            |existing, incoming, shared| shared && existing == incoming,
+            |incoming| incoming,
+            on_new_root,
+        )
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&DescriptorLocation, &Value) -> bool) {
         self.pages.retain_mut(|(_, page)| {
-            if let Some(page) = Arc::get_mut(page) {
-                page.retain(|(location, value)| keep(location, value));
-                return !page.is_empty();
+            if let Some(page_mut) = Arc::get_mut(page) {
+                match page_mut {
+                    PageData::Flat(rows) => {
+                        rows.retain(|(location, value)| keep(location, value));
+                        return !rows.is_empty();
+                    }
+                    PageData::Chunked(chunks) => {
+                        chunks.retain_mut(|chunk| retain_chunk(chunk, &mut keep));
+                        return !chunks.is_empty();
+                    }
+                }
             }
-            // A saved state shares this page. Copy only the rows that stay,
-            // and only once a row leaves; an unchanged page stays shared.
-            let mut rows = page.iter();
-            let mut kept = 0;
-            let removed = rows.by_ref().find(|(location, value)| {
-                let stays = keep(location, value);
-                kept += usize::from(stays);
-                !stays
-            });
-            if removed.is_none() {
-                return true;
+            match page.as_ref() {
+                PageData::Flat(rows) => {
+                    let Some(copy) = retain_shared_slice(rows, &mut keep) else {
+                        return true;
+                    };
+                    if copy.is_empty() {
+                        return false;
+                    }
+                    *page = Arc::new(PageData::Flat(copy));
+                    true
+                }
+                PageData::Chunked(chunks) => {
+                    let mut new_chunks: Option<Vec<Arc<ChunkRows<Value>>>> = None;
+                    for (ci, chunk) in chunks.iter().enumerate() {
+                        match retain_shared_slice(chunk, &mut keep) {
+                            None => {
+                                if let Some(ref mut out) = new_chunks {
+                                    out.push(Arc::clone(chunk));
+                                }
+                            }
+                            Some(copy) => {
+                                let out = new_chunks.get_or_insert_with(|| {
+                                    chunks[..ci].iter().map(Arc::clone).collect()
+                                });
+                                if !copy.is_empty() {
+                                    out.push(Arc::new(copy));
+                                }
+                            }
+                        }
+                    }
+                    let Some(out) = new_chunks else {
+                        return true;
+                    };
+                    if out.is_empty() {
+                        return false;
+                    }
+                    *page = Arc::new(PageData::Chunked(out));
+                    true
+                }
             }
-            let mut copy = Vec::with_capacity(page.len() - 1);
-            copy.extend(
-                page.iter()
-                    .take(kept)
-                    .map(|(location, value)| (location.clone(), value.clone())),
-            );
-            copy.extend(
-                rows.filter(|(location, value)| keep(location, value))
-                    .map(|(location, value)| (location.clone(), value.clone())),
-            );
-            if copy.is_empty() {
-                return false;
-            }
-            *page = Arc::new(copy);
-            true
         });
     }
 
-    /// Intersects two maps by key, reusing shared pages in O(1) when both
-    /// branches point at the exact same `Arc` page and skipping pages absent
+    /// Intersects two maps by key, reusing shared pages and chunks in O(1) when
+    /// both branches point at the exact same `Arc` and skipping pages absent
     /// from either side.
     pub(super) fn intersect_with(
         &self,
@@ -579,26 +1240,10 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
                 Ordering::Equal => {
                     if Arc::ptr_eq(left_page, right_page) {
                         pages.push((*left_num, Arc::clone(left_page)));
-                    } else {
-                        let mut merged = Vec::with_capacity(left_page.len().min(right_page.len()));
-                        let (mut li, mut ri) = (0, 0);
-                        while li < left_page.len() && ri < right_page.len() {
-                            match left_page[li].0.cmp(&right_page[ri].0) {
-                                Ordering::Less => li += 1,
-                                Ordering::Greater => ri += 1,
-                                Ordering::Equal => {
-                                    merged.push((
-                                        left_page[li].0.clone(),
-                                        merge(&left_page[li].1, &right_page[ri].1),
-                                    ));
-                                    li += 1;
-                                    ri += 1;
-                                }
-                            }
-                        }
-                        if !merged.is_empty() {
-                            pages.push((*left_num, Arc::new(merged)));
-                        }
+                    } else if let Some(merged) =
+                        intersect_page_data(left_page.as_ref(), right_page.as_ref(), &mut merge)
+                    {
+                        pages.push((*left_num, Arc::new(merged)));
                     }
                     left_index += 1;
                     right_index += 1;
@@ -609,7 +1254,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     }
 
     /// Merge a strictly sorted, deduplicated batch of entries into `self` in
-    /// O(N + M) per touched page instead of repeated O(N) `Vec::insert` shifts.
+    /// O(N + M) per touched chunk instead of repeated O(N) `Vec::insert` shifts.
     /// Existing keys are overwritten by the incoming values, matching `insert`.
     pub(super) fn extend_sorted(&mut self, entries: Vec<(DescriptorLocation, Value)>) {
         debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
@@ -638,26 +1283,15 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             match rel {
                 Err(offset) => {
                     let index = page_cursor + offset;
-                    self.pages.insert(index, (page_num, Arc::new(chunk)));
+                    self.pages.insert(
+                        index,
+                        (page_num, Arc::new(PageData::from_sorted_rows(chunk))),
+                    );
                     page_cursor = index + 1;
                 }
                 Ok(offset) => {
                     let index = page_cursor + offset;
-                    let page = &mut self.pages[index].1;
-                    // When a saved state shares this page and every incoming
-                    // entry already matches its stored value, keep sharing.
-                    if Arc::strong_count(page) > 1 && page_already_matches(page.as_slice(), &chunk)
-                    {
-                        page_cursor = index + 1;
-                        continue;
-                    }
-                    let merged = if let Some(existing) = Arc::get_mut(page) {
-                        let old = std::mem::take(existing);
-                        merge_sorted_owned(old, chunk)
-                    } else {
-                        merge_sorted_cloned(page.as_slice(), chunk)
-                    };
-                    *page = Arc::new(merged);
+                    extend_sorted_page(&mut self.pages[index].1, chunk);
                     page_cursor = index + 1;
                 }
             }
@@ -666,7 +1300,7 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
 
     /// Replace each root in a strictly sorted, deduplicated batch and drain all
     /// strict descendants of each root from existing rows, in O(N + M) per
-    /// touched page instead of repeated O(N) `replace_subtree` shifts.
+    /// touched chunk instead of repeated O(N) `replace_subtree` shifts.
     pub(super) fn replace_subtrees_sorted(&mut self, entries: Vec<(DescriptorLocation, Value)>) {
         debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
         if entries.is_empty() {
@@ -688,19 +1322,15 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
             match rel {
                 Err(offset) => {
                     let index = page_cursor + offset;
-                    self.pages.insert(index, (page_num, Arc::new(chunk)));
+                    self.pages.insert(
+                        index,
+                        (page_num, Arc::new(PageData::from_sorted_rows(chunk))),
+                    );
                     page_cursor = index + 1;
                 }
                 Ok(offset) => {
                     let index = page_cursor + offset;
-                    let page = &mut self.pages[index].1;
-                    let merged = if let Some(existing) = Arc::get_mut(page) {
-                        let old = std::mem::take(existing);
-                        replace_subtrees_owned(old, chunk)
-                    } else {
-                        replace_subtrees_cloned(page.as_slice(), chunk)
-                    };
-                    *page = Arc::new(merged);
+                    replace_subtrees_page(&mut self.pages[index].1, chunk);
                     page_cursor = index + 1;
                 }
             }
@@ -708,14 +1338,409 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     }
 }
 
+fn retain_chunk<Value: Clone>(
+    chunk: &mut Arc<ChunkRows<Value>>,
+    keep: &mut impl FnMut(&DescriptorLocation, &Value) -> bool,
+) -> bool {
+    if let Some(rows) = Arc::get_mut(chunk) {
+        rows.retain(|(location, value)| keep(location, value));
+        return !rows.is_empty();
+    }
+    let Some(copy) = retain_shared_slice(chunk, keep) else {
+        return true;
+    };
+    if copy.is_empty() {
+        return false;
+    }
+    *chunk = Arc::new(copy);
+    true
+}
+
+/// Filter a shared slice, returning `None` when every row stays (so the caller
+/// can keep its existing `Arc`) or `Some(kept_rows)` when at least one row leaves.
+fn retain_shared_slice<Value: Clone>(
+    rows: &[(DescriptorLocation, Value)],
+    keep: &mut impl FnMut(&DescriptorLocation, &Value) -> bool,
+) -> Option<ChunkRows<Value>> {
+    let mut iter = rows.iter();
+    let mut kept = 0;
+    let removed = iter.by_ref().find(|(location, value)| {
+        let stays = keep(location, value);
+        kept += usize::from(stays);
+        !stays
+    });
+    removed?;
+    let mut copy = Vec::with_capacity(rows.len() - 1);
+    copy.extend(
+        rows.iter()
+            .take(kept)
+            .map(|(location, value)| (location.clone(), value.clone())),
+    );
+    copy.extend(
+        iter.filter(|(location, value)| keep(location, value))
+            .map(|(location, value)| (location.clone(), value.clone())),
+    );
+    Some(copy)
+}
+
+fn intersect_page_data<Value: Clone>(
+    left: &PageData<Value>,
+    right: &PageData<Value>,
+    merge: &mut impl FnMut(&Value, &Value) -> Value,
+) -> Option<PageData<Value>> {
+    match (left, right) {
+        (PageData::Flat(left_rows), PageData::Flat(right_rows)) => {
+            let mut merged = Vec::with_capacity(left_rows.len().min(right_rows.len()));
+            let (mut li, mut ri) = (0, 0);
+            while li < left_rows.len() && ri < right_rows.len() {
+                match left_rows[li].0.cmp(&right_rows[ri].0) {
+                    Ordering::Less => li += 1,
+                    Ordering::Greater => ri += 1,
+                    Ordering::Equal => {
+                        merged.push((
+                            left_rows[li].0.clone(),
+                            merge(&left_rows[li].1, &right_rows[ri].1),
+                        ));
+                        li += 1;
+                        ri += 1;
+                    }
+                }
+            }
+            (!merged.is_empty()).then(|| PageData::from_sorted_rows(merged))
+        }
+        (PageData::Chunked(lc), PageData::Chunked(rc)) => {
+            let mut out_chunks: Vec<Arc<ChunkRows<Value>>> = Vec::new();
+            let mut buf: ChunkRows<Value> = Vec::new();
+            let (mut li, mut lo) = (0usize, 0usize);
+            let (mut ri, mut ro) = (0usize, 0usize);
+            while li < lc.len() && ri < rc.len() {
+                if lo == 0 && ro == 0 && Arc::ptr_eq(&lc[li], &rc[ri]) {
+                    if !buf.is_empty() {
+                        push_split_chunks(&mut out_chunks, std::mem::take(&mut buf));
+                    }
+                    out_chunks.push(Arc::clone(&lc[li]));
+                    li += 1;
+                    ri += 1;
+                    continue;
+                }
+                let (lk, lv) = &lc[li][lo];
+                let (rk, rv) = &rc[ri][ro];
+                match lk.cmp(rk) {
+                    Ordering::Less => {
+                        lo += 1;
+                        if lo == lc[li].len() {
+                            li += 1;
+                            lo = 0;
+                        }
+                    }
+                    Ordering::Greater => {
+                        ro += 1;
+                        if ro == rc[ri].len() {
+                            ri += 1;
+                            ro = 0;
+                        }
+                    }
+                    Ordering::Equal => {
+                        buf.push((lk.clone(), merge(lv, rv)));
+                        lo += 1;
+                        if lo == lc[li].len() {
+                            li += 1;
+                            lo = 0;
+                        }
+                        ro += 1;
+                        if ro == rc[ri].len() {
+                            ri += 1;
+                            ro = 0;
+                        }
+                    }
+                }
+            }
+            if !buf.is_empty() {
+                push_split_chunks(&mut out_chunks, buf);
+            }
+            if out_chunks.is_empty() {
+                None
+            } else {
+                Some(PageData::Chunked(out_chunks))
+            }
+        }
+        _ => {
+            let mut merged = Vec::new();
+            let mut left_iter = left.iter().peekable();
+            let mut right_iter = right.iter().peekable();
+            while let (Some(&(lk, lv)), Some(&(rk, rv))) = (left_iter.peek(), right_iter.peek()) {
+                match lk.cmp(rk) {
+                    Ordering::Less => {
+                        let _ = left_iter.next();
+                    }
+                    Ordering::Greater => {
+                        let _ = right_iter.next();
+                    }
+                    Ordering::Equal => {
+                        merged.push((lk.clone(), merge(lv, rv)));
+                        let _ = left_iter.next();
+                        let _ = right_iter.next();
+                    }
+                }
+            }
+            (!merged.is_empty()).then(|| PageData::from_sorted_rows(merged))
+        }
+    }
+}
+
+fn extend_sorted_page<Value: Clone + PartialEq>(
+    page: &mut Arc<PageData<Value>>,
+    incoming: ChunkRows<Value>,
+) {
+    if matches!(page.as_ref(), PageData::Flat(_)) {
+        if let PageData::Flat(existing) = page.as_ref()
+            && Arc::strong_count(page) > 1
+            && page_already_matches(existing.as_slice(), &incoming)
+        {
+            return;
+        }
+        let merged = if let Some(PageData::Flat(rows)) = Arc::get_mut(page) {
+            let old = std::mem::take(rows);
+            merge_sorted_owned(old, incoming)
+        } else {
+            let PageData::Flat(existing) = page.as_ref() else {
+                unreachable!();
+            };
+            merge_sorted_cloned(existing.as_slice(), incoming)
+        };
+        *page = Arc::new(PageData::from_sorted_rows(merged));
+        return;
+    }
+    let PageData::Chunked(chunks) = page.as_ref() else {
+        unreachable!();
+    };
+    let mut inc = incoming.into_iter().peekable();
+    let mut new_chunks: Option<Vec<Arc<ChunkRows<Value>>>> = None;
+    let page_unique = Arc::strong_count(page) == 1;
+    let chunk_count = chunks.len();
+    // Collect per-chunk incoming slices first when we need to inspect
+    // before mutating, keeping untouched chunks shared in O(1).
+    let mut per_chunk: Vec<ChunkRows<Value>> = Vec::with_capacity(chunk_count);
+    for ci in 0..chunk_count {
+        let mut slice = Vec::new();
+        if ci + 1 < chunk_count {
+            let next_first = &chunks[ci + 1][0].0;
+            while let Some((loc, _)) = inc.peek() {
+                if loc >= next_first {
+                    break;
+                }
+                slice.push(inc.next().expect("peeked"));
+            }
+        } else {
+            slice.extend(inc.by_ref());
+        }
+        per_chunk.push(slice);
+    }
+    if page_unique {
+        let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
+            unreachable!();
+        };
+        let mut rebuilt = Vec::with_capacity(chunks_mut.len());
+        for (mut chunk, slice) in std::mem::take(chunks_mut).into_iter().zip(per_chunk) {
+            if slice.is_empty()
+                || (Arc::strong_count(&chunk) > 1 && page_already_matches(chunk.as_slice(), &slice))
+            {
+                rebuilt.push(chunk);
+                continue;
+            }
+            let merged = if let Some(existing) = Arc::get_mut(&mut chunk) {
+                merge_sorted_owned(std::mem::take(existing), slice)
+            } else {
+                merge_sorted_cloned(chunk.as_slice(), slice)
+            };
+            push_split_chunks(&mut rebuilt, merged);
+        }
+        *chunks_mut = rebuilt;
+        return;
+    }
+    for (ci, (chunk, slice)) in chunks.iter().zip(per_chunk).enumerate() {
+        if slice.is_empty() || page_already_matches(chunk.as_slice(), &slice) {
+            if let Some(ref mut out) = new_chunks {
+                out.push(Arc::clone(chunk));
+            }
+            continue;
+        }
+        let out = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
+        let merged = merge_sorted_cloned(chunk.as_slice(), slice);
+        push_split_chunks(out, merged);
+    }
+    if let Some(out) = new_chunks {
+        *page = Arc::new(PageData::Chunked(out));
+    }
+}
+
+fn replace_subtrees_page<Value: Clone + PartialEq>(
+    page: &mut Arc<PageData<Value>>,
+    incoming: ChunkRows<Value>,
+) {
+    if matches!(page.as_ref(), PageData::Flat(_)) {
+        if let PageData::Flat(existing) = page.as_ref()
+            && Arc::strong_count(page) > 1
+            && replace_slice_already_matches(existing.as_slice(), &incoming, None)
+        {
+            return;
+        }
+        let merged = if let Some(PageData::Flat(rows)) = Arc::get_mut(page) {
+            let old = std::mem::take(rows);
+            let mut active_prefixes = Vec::new();
+            replace_subtrees_owned(old, incoming, &mut active_prefixes)
+        } else {
+            let PageData::Flat(existing) = page.as_ref() else {
+                unreachable!();
+            };
+            let mut active_prefixes = Vec::new();
+            replace_subtrees_cloned(existing.as_slice(), incoming, &mut active_prefixes)
+        };
+        *page = Arc::new(PageData::from_sorted_rows(merged));
+        return;
+    }
+    let PageData::Chunked(chunks) = page.as_ref() else {
+        unreachable!();
+    };
+    let chunk_count = chunks.len();
+    let mut inc = incoming.into_iter().peekable();
+    let mut per_chunk: Vec<ChunkRows<Value>> = Vec::with_capacity(chunk_count);
+    for ci in 0..chunk_count {
+        let mut slice = Vec::new();
+        if ci + 1 < chunk_count {
+            let next_first = &chunks[ci + 1][0].0;
+            while let Some((loc, _)) = inc.peek() {
+                if loc >= next_first {
+                    break;
+                }
+                slice.push(inc.next().expect("peeked"));
+            }
+        } else {
+            slice.extend(inc.by_ref());
+        }
+        per_chunk.push(slice);
+    }
+    let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
+    if Arc::strong_count(page) == 1 {
+        let PageData::Chunked(chunks_mut) = Arc::get_mut(page).expect("unique page") else {
+            unreachable!();
+        };
+        let old_chunks = std::mem::take(chunks_mut);
+        let mut rebuilt = Vec::with_capacity(old_chunks.len());
+        for ci in 0..chunk_count {
+            let next_first = old_chunks.get(ci + 1).map(|c| &c[0].0);
+            let chunk = &old_chunks[ci];
+            let slice = std::mem::take(&mut per_chunk[ci]);
+            while active_prefixes
+                .last()
+                .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
+            {
+                active_prefixes.pop();
+            }
+            if active_prefixes.is_empty() && slice.is_empty() {
+                rebuilt.push(Arc::clone(chunk));
+                continue;
+            }
+            if !active_prefixes.is_empty()
+                && slice.is_empty()
+                && active_prefixes
+                    .last()
+                    .is_some_and(|prefix| prefix.contains(&chunk[chunk.len() - 1].0))
+            {
+                continue;
+            }
+            if active_prefixes.is_empty()
+                && Arc::strong_count(chunk) > 1
+                && replace_slice_already_matches(chunk.as_slice(), &slice, next_first)
+            {
+                rebuilt.push(Arc::clone(chunk));
+                continue;
+            }
+            let merged = replace_subtrees_cloned(chunk.as_slice(), slice, &mut active_prefixes);
+            push_split_chunks(&mut rebuilt, merged);
+        }
+        *chunks_mut = rebuilt;
+        return;
+    }
+    let mut new_chunks: Option<Vec<Arc<ChunkRows<Value>>>> = None;
+    for ci in 0..chunk_count {
+        let next_first = chunks.get(ci + 1).map(|c| &c[0].0);
+        let chunk = &chunks[ci];
+        let slice = std::mem::take(&mut per_chunk[ci]);
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(&chunk[0].0))
+        {
+            active_prefixes.pop();
+        }
+        if active_prefixes.is_empty() && slice.is_empty() {
+            if let Some(ref mut out) = new_chunks {
+                out.push(Arc::clone(chunk));
+            }
+            continue;
+        }
+        if !active_prefixes.is_empty()
+            && slice.is_empty()
+            && active_prefixes
+                .last()
+                .is_some_and(|prefix| prefix.contains(&chunk[chunk.len() - 1].0))
+        {
+            let _ = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
+            continue;
+        }
+        if active_prefixes.is_empty()
+            && replace_slice_already_matches(chunk.as_slice(), &slice, next_first)
+        {
+            if let Some(ref mut out) = new_chunks {
+                out.push(Arc::clone(chunk));
+            }
+            continue;
+        }
+        let out = new_chunks.get_or_insert_with(|| chunks[..ci].iter().map(Arc::clone).collect());
+        let merged = replace_subtrees_cloned(chunk.as_slice(), slice, &mut active_prefixes);
+        push_split_chunks(out, merged);
+    }
+    if let Some(out) = new_chunks {
+        *page = Arc::new(PageData::Chunked(out));
+    }
+}
+
+/// True when every `(k, v)` in `incoming` already exists in `existing` with an
+/// equal value AND has no strict descendants in `existing` (nor at the start of
+/// the following chunk, if any).
+fn replace_slice_already_matches<Value: PartialEq>(
+    existing: &[(DescriptorLocation, Value)],
+    incoming: &[(DescriptorLocation, Value)],
+    next_chunk_first: Option<&DescriptorLocation>,
+) -> bool {
+    let mut ei = 0usize;
+    for (inc_loc, inc_val) in incoming {
+        while ei < existing.len() && existing[ei].0 < *inc_loc {
+            ei += 1;
+        }
+        if ei >= existing.len() || existing[ei].0 != *inc_loc || existing[ei].1 != *inc_val {
+            return false;
+        }
+        if let Some((next_loc, _)) = existing.get(ei + 1) {
+            if inc_loc.contains(next_loc) {
+                return false;
+            }
+        } else if next_chunk_first.is_some_and(|next_loc| inc_loc.contains(next_loc)) {
+            return false;
+        }
+        ei += 1;
+    }
+    true
+}
+
 fn replace_subtrees_owned<Value>(
     existing: Vec<(DescriptorLocation, Value)>,
     incoming: Vec<(DescriptorLocation, Value)>,
+    active_prefixes: &mut Vec<DescriptorLocation>,
 ) -> Vec<(DescriptorLocation, Value)> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut left = existing.into_iter().peekable();
     let mut right = incoming.into_iter().peekable();
-    let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
     while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
         while active_prefixes
             .last()
@@ -765,18 +1790,27 @@ fn replace_subtrees_owned<Value>(
             merged.push((lk, lv));
         }
     }
-    merged.extend(right);
+    for (k, v) in right {
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(&k))
+        {
+            active_prefixes.pop();
+        }
+        active_prefixes.push(k.clone());
+        merged.push((k, v));
+    }
     merged
 }
 
 fn replace_subtrees_cloned<Value: Clone>(
     existing: &[(DescriptorLocation, Value)],
     incoming: Vec<(DescriptorLocation, Value)>,
+    active_prefixes: &mut Vec<DescriptorLocation>,
 ) -> Vec<(DescriptorLocation, Value)> {
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut left = existing.iter().peekable();
     let mut right = incoming.into_iter().peekable();
-    let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
     while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
         while active_prefixes
             .last()
@@ -829,7 +1863,16 @@ fn replace_subtrees_cloned<Value: Clone>(
             merged.push((lk.clone(), lv.clone()));
         }
     }
-    merged.extend(right);
+    for (k, v) in right {
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(&k))
+        {
+            active_prefixes.pop();
+        }
+        active_prefixes.push(k.clone());
+        merged.push((k, v));
+    }
     merged
 }
 
@@ -940,7 +1983,7 @@ impl<Value: Clone + PartialEq, const COUNT: usize> From<[(DescriptorLocation, Va
 
 pub(crate) struct Iter<'map, Value> {
     pages: std::slice::Iter<'map, Page<Value>>,
-    current: std::slice::Iter<'map, (DescriptorLocation, Value)>,
+    current: PageRowsIter<'map, Value>,
 }
 
 impl<'map, Value> Iterator for Iter<'map, Value> {
@@ -948,8 +1991,8 @@ impl<'map, Value> Iterator for Iter<'map, Value> {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some((location, value)) = self.current.next() {
-                return Some((location, value));
+            if let Some(pair) = self.current.next() {
+                return Some(pair);
             }
             self.current = self.pages.next()?.1.iter();
         }
@@ -967,6 +2010,7 @@ impl<'map, Value> IntoIterator for &'map LocationMap<Value> {
 
 pub(crate) struct IntoIter<Value> {
     pages: std::vec::IntoIter<Page<Value>>,
+    chunks: Option<std::vec::IntoIter<Arc<ChunkRows<Value>>>>,
     current: Option<std::vec::IntoIter<(DescriptorLocation, Value)>>,
 }
 
@@ -978,9 +2022,23 @@ impl<Value: Clone> Iterator for IntoIter<Value> {
             if let Some(value) = self.current.as_mut().and_then(Iterator::next) {
                 return Some(value);
             }
+            if let Some(chunk) = self.chunks.as_mut().and_then(Iterator::next) {
+                let rows = Arc::try_unwrap(chunk).unwrap_or_else(|shared| (*shared).clone());
+                self.current = Some(rows.into_iter());
+                continue;
+            }
             let (_, page) = self.pages.next()?;
             let page = Arc::try_unwrap(page).unwrap_or_else(|shared| (*shared).clone());
-            self.current = Some(page.into_iter());
+            match page {
+                PageData::Flat(rows) => {
+                    self.chunks = None;
+                    self.current = Some(rows.into_iter());
+                }
+                PageData::Chunked(chunks) => {
+                    self.chunks = Some(chunks.into_iter());
+                    self.current = None;
+                }
+            }
         }
     }
 }
@@ -992,6 +2050,7 @@ impl<Value: Clone> IntoIterator for LocationMap<Value> {
     fn into_iter(self) -> Self::IntoIter {
         IntoIter {
             pages: self.pages.into_iter(),
+            chunks: None,
             current: None,
         }
     }
@@ -1230,7 +2289,11 @@ mod tests {
         assert!(map.replace_subtree(root(1), 77, |_| newly_added = true));
         assert!(!newly_added);
         assert_eq!(map.get_whole(PlaceId::new(1).unwrap()), Some(&77));
-        assert!(map.projected_rows(PlaceId::new(1).unwrap()).is_empty());
+        assert!(
+            map.projected_rows(PlaceId::new(1).unwrap())
+                .next()
+                .is_none()
+        );
         assert_eq!(before.get(&deep), Some(&110));
         assert_eq!(before.get(&sibling), Some(&12));
     }
@@ -1335,5 +2398,151 @@ mod tests {
         base.replace_subtrees_sorted(replacements);
         assert_eq!(base, expected);
         assert_eq!(saved.get(&indexed(1, 1, 0)), Some(&110));
+    }
+
+    #[test]
+    fn chunked_large_aggregate_isolates_neighbor_and_single_slot_writes() {
+        let copies = Arc::new(AtomicUsize::new(0));
+        let make = |v: u64| Counted {
+            value: v,
+            copies: Arc::clone(&copies),
+        };
+        let p1 = PlaceId::new(1).unwrap();
+        let p2 = PlaceId::new(2).unwrap();
+        let p3 = PlaceId::new(3).unwrap();
+        let large_projected: Vec<_> = (1..=200u64).map(|f| (field(2, f), make(f))).collect();
+        let before = LocationMap::from_sorted_root_entries(vec![
+            (p1, Some(make(10)), Vec::new()),
+            (p2, Some(make(20)), large_projected),
+            (p3, Some(make(30)), Vec::new()),
+        ]);
+        assert!(matches!(before.pages[0].1.as_ref(), PageData::Chunked(_)));
+        copies.store(0, Ordering::Relaxed);
+
+        // Mutating scalar neighbor `p1` on the same 4-root page copies only `p1`'s
+        // tiny chunk (1 row), never touching `p2`'s 200 projected slots.
+        let mut after_neighbor = before.clone();
+        after_neighbor.insert(root(1), make(11));
+        assert_eq!(copies.load(Ordering::Relaxed), 1);
+        assert_eq!(after_neighbor.get_whole(p1).unwrap().value, 11);
+        assert_eq!(after_neighbor.get(&field(2, 150)).unwrap().value, 150);
+
+        // Mutating 1 slot inside `p2` copies only one ~16-row chunk, not all 201 rows.
+        copies.store(0, Ordering::Relaxed);
+        let mut after_slot = before.clone();
+        after_slot.insert(field(2, 123), make(999));
+        let copied = copies.load(Ordering::Relaxed);
+        assert!(
+            copied <= CHUNK_SPLIT_THRESHOLD,
+            "expected single-chunk copy <= {CHUNK_SPLIT_THRESHOLD}, got {copied}"
+        );
+        assert_eq!(after_slot.get(&field(2, 123)).unwrap().value, 999);
+        assert_eq!(before.get(&field(2, 123)).unwrap().value, 123);
+
+        // `for_each_difference` reports only the single changed slot across chunked pages.
+        let mut diffs = Vec::new();
+        after_slot.for_each_difference(&before, |k, a, b| {
+            diffs.push((k.clone(), a.unwrap().value, b.unwrap().value));
+        });
+        assert_eq!(diffs, [(field(2, 123), 999, 123)]);
+
+        // `projected_rows`, `projected_rows_starting_with`, and `descendants`
+        // traverse chunk boundaries in order.
+        assert_eq!(before.projected_rows(p2).count(), 200);
+        assert_eq!(
+            before
+                .projected_rows_starting_with(
+                    p2,
+                    Some(DescriptorPathSegment::Field(
+                        StructuralFieldId::new(123).unwrap()
+                    ))
+                )
+                .count(),
+            1
+        );
+        assert_eq!(before.descendants(root(2)).count(), 201);
+        assert_eq!(before.projected_rows(p1).count(), 0);
+    }
+
+    #[test]
+    fn chunked_replace_subtree_and_batch_ops_agree_with_reference_map() {
+        let indexed = |r: u64, f: u64, idx: u64| {
+            let mut loc = field(r, f);
+            loc.path.push(DescriptorPathSegment::FixedIndex(idx));
+            loc
+        };
+        let mut map = LocationMap::new();
+        let mut reference = std::collections::BTreeMap::new();
+        for r in [1u64, 2, 3] {
+            map.insert(root(r), r * 10_000);
+            reference.insert(root(r), r * 10_000);
+            for f in 1..=12u64 {
+                map.insert(field(r, f), r * 1000 + f);
+                reference.insert(field(r, f), r * 1000 + f);
+                for idx in 0..5u64 {
+                    map.insert(indexed(r, f, idx), r * 1000 + f * 10 + idx);
+                    reference.insert(indexed(r, f, idx), r * 1000 + f * 10 + idx);
+                }
+            }
+        }
+        assert!(matches!(map.pages[0].1.as_ref(), PageData::Chunked(_)));
+
+        // Whole-root replacement drains multiple full chunks on root 2.
+        let saved = map.clone();
+        assert!(map.replace_subtree(root(2), 42, |_| {}));
+        reference.retain(|k, _| !root(2).contains(k));
+        reference.insert(root(2), 42);
+        let actual: Vec<_> = map.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        let expected: Vec<_> = reference.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        assert_eq!(actual, expected);
+
+        // Batch `replace_subtrees_sorted` across chunks matches sequential replacement.
+        let mut batch_map = saved.clone();
+        let mut seq_map = saved.clone();
+        let replacements = vec![
+            (field(1, 2), 701),
+            (field(1, 9), 702),
+            (root(2), 703),
+            (field(3, 1), 704),
+            (indexed(3, 6, 2), 705),
+        ];
+        batch_map.replace_subtrees_sorted(replacements.clone());
+        for (k, v) in replacements {
+            seq_map.replace_subtree(k, v, |_| {});
+        }
+        assert_eq!(batch_map, seq_map);
+
+        // No-op `replace_subtrees_sorted` preserves shared page pointer.
+        let saved_after = batch_map.clone();
+        batch_map.replace_subtrees_sorted(vec![(field(1, 2), 701), (root(2), 703)]);
+        assert!(Arc::ptr_eq(&batch_map.pages[0].1, &saved_after.pages[0].1));
+
+        // `intersect_with` assumes idempotent `merge` (matching `Arc::ptr_eq` reuse)
+        // and agrees with key-by-key intersection across differing chunk layouts.
+        let merged = saved.intersect_with(&batch_map, |a, b| (*a).min(*b));
+        let mut expected_intersect = Vec::new();
+        for (k, av) in saved.iter() {
+            if let Some(bv) = batch_map.get(k) {
+                expected_intersect.push((k.clone(), (*av).min(*bv)));
+            }
+        }
+        let actual_intersect: Vec<_> = merged.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        assert_eq!(actual_intersect, expected_intersect);
+
+        // `retain` across chunked pages preserves remaining order and empties removed chunks.
+        let mut retained = saved.clone();
+        retained.retain(|k, _| k.root.get() != 2);
+        let expected_retained: Vec<_> = saved
+            .iter()
+            .filter(|(k, _)| k.root.get() != 2)
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        assert_eq!(
+            retained
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect::<Vec<_>>(),
+            expected_retained
+        );
     }
 }

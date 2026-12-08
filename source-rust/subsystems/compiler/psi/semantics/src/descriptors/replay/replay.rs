@@ -1152,6 +1152,9 @@ fn compute_slot_inventory_template(
     let mut result = crate::descriptor_lifetimes::locations::SlotInventoryTemplate {
         slots: Vec::new(),
         unknown_contents: Vec::new(),
+        sorted_non_empty: Vec::new(),
+        whole_unknown_value: false,
+        any_path_may_redirect: false,
     };
     walk(
         kind,
@@ -1162,6 +1165,55 @@ fn compute_slot_inventory_template(
         &mut Vec::new(),
         &mut result,
     )?;
+    // Build the pre-sorted, deduplicated non-empty entry list once per type
+    // template. Preserve last-write-wins semantics across `unknown_contents`
+    // followed by `slots`, matching `Replay::initial`'s sequential order.
+    let mut entries: Vec<(
+        &[DescriptorPathSegment],
+        crate::descriptor_lifetimes::locations::InitialSlotKind,
+    )> = Vec::with_capacity(result.unknown_contents.len() + result.slots.len());
+    for (path, unknown_kind) in &result.unknown_contents {
+        if path.is_empty() {
+            result.whole_unknown_value |= *unknown_kind == UnknownContentsKind::Value;
+        } else {
+            let entry_kind = if *unknown_kind == UnknownContentsKind::Value {
+                crate::descriptor_lifetimes::locations::InitialSlotKind::UnknownValue
+            } else {
+                crate::descriptor_lifetimes::locations::InitialSlotKind::UnknownOther
+            };
+            entries.push((path.as_slice(), entry_kind));
+        }
+    }
+    for path in &result.slots {
+        if !path.is_empty() {
+            entries.push((
+                path.as_slice(),
+                crate::descriptor_lifetimes::locations::InitialSlotKind::Slot,
+            ));
+        }
+    }
+    // Stable sort keeps later pushes after earlier equal paths so last-write-wins
+    // deduplication reproduces the exact sequential initialization result.
+    entries.sort_by_key(|(a, _)| *a);
+    let mut sorted_non_empty: Vec<crate::descriptor_lifetimes::locations::SortedInitialSlot> =
+        Vec::with_capacity(entries.len());
+    for (path, entry_kind) in entries {
+        if let Some(last) = sorted_non_empty.last_mut()
+            && last.path.as_slice() == path
+        {
+            last.kind = entry_kind;
+        } else {
+            let path_may_redirect = path.contains(&DescriptorPathSegment::Referent)
+                || path.last() == Some(&DescriptorPathSegment::UnknownContents);
+            result.any_path_may_redirect |= path_may_redirect;
+            sorted_non_empty.push(crate::descriptor_lifetimes::locations::SortedInitialSlot {
+                path: path.to_vec(),
+                kind: entry_kind,
+                path_may_redirect,
+            });
+        }
+    }
+    result.sorted_non_empty = sorted_non_empty;
     Some(result)
 }
 

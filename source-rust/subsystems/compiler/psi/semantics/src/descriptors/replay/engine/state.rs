@@ -23,17 +23,30 @@ pub(super) struct AliasIndex {
 }
 
 impl AliasIndex {
-    pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
-        let Ok(index) = self
-            .independent
-            .binary_search_by_key(&location.root, |row| row.0)
-        else {
+    #[inline]
+    pub(super) fn root_indep(&self, root: PlaceId) -> Option<bool> {
+        self.independent
+            .binary_search_by_key(&root, |row| row.0)
+            .ok()
+            .map(|index| self.independent[index].1)
+    }
+
+    #[inline]
+    pub(super) fn may_redirect_for_root(
+        root_indep: Option<bool>,
+        location: &DescriptorLocation,
+    ) -> bool {
+        let Some(direct_fields) = root_indep else {
             return true;
         };
         !location.path.is_empty()
-            && (!self.independent[index].1
+            && (!direct_fields
                 || location.path.contains(&DescriptorPathSegment::Referent)
                 || location.path.last() == Some(&DescriptorPathSegment::UnknownContents))
+    }
+
+    pub(super) fn may_redirect(&self, location: &DescriptorLocation) -> bool {
+        Self::may_redirect_for_root(self.root_indep(location.root), location)
     }
 
     fn insert_indirect(&mut self, location: DescriptorLocation) {
@@ -150,6 +163,7 @@ impl Slots {
         }
         let none = shared_none_value();
         let mut last_unknown_root: Option<PlaceId> = None;
+        let mut last_alias_root: Option<(PlaceId, Option<bool>)> = None;
         let mut arc_entries = Vec::with_capacity(entries.len());
         for (location, value) in entries {
             if !location.path.is_empty()
@@ -159,10 +173,18 @@ impl Slots {
                 self.record_unknown_projected(location.root);
                 last_unknown_root = Some(location.root);
             }
-            if let Some(index) = &mut self.alias_index
-                && index.may_redirect(&location)
-            {
-                index.insert_indirect(location.clone());
+            if let Some(index) = &mut self.alias_index {
+                let root_indep = match last_alias_root {
+                    Some((prev_root, indep)) if prev_root == location.root => indep,
+                    _ => {
+                        let indep = index.root_indep(location.root);
+                        last_alias_root = Some((location.root, indep));
+                        indep
+                    }
+                };
+                if AliasIndex::may_redirect_for_root(root_indep, &location) {
+                    index.insert_indirect(location.clone());
+                }
             }
             let wrapped = if value.is_none() {
                 Arc::clone(&none)
@@ -400,6 +422,7 @@ impl Slots {
         }
         let none = shared_none_value();
         let mut last_unknown_root: Option<PlaceId> = None;
+        let mut last_alias_root: Option<(PlaceId, Option<bool>)> = None;
         let has_indirect = self
             .alias_index
             .as_ref()
@@ -414,7 +437,15 @@ impl Slots {
                 if has_indirect {
                     index.remove_descendants_strict(&root);
                 }
-                if index.may_redirect(&root) {
+                let root_indep = match last_alias_root {
+                    Some((prev_root, indep)) if prev_root == root.root => indep,
+                    _ => {
+                        let indep = index.root_indep(root.root);
+                        last_alias_root = Some((root.root, indep));
+                        indep
+                    }
+                };
+                if AliasIndex::may_redirect_for_root(root_indep, &root) {
                     index.insert_indirect(root.clone());
                 }
             }
@@ -881,12 +912,20 @@ impl State {
         query: &'state DescriptorContentsQuery,
         depth: usize,
     ) -> impl Iterator<Item = &'state DescriptorLocation> {
-        let rows = if self.slots.may_have_unknown_projected(query.root) {
-            self.slots.values.projected_rows(query.root)
-        } else {
-            &[]
+        let active = depth > 0 && self.slots.may_have_unknown_projected(query.root);
+        let first_seg = match query.steps.first() {
+            Some(DescriptorContentsStep::Address(actual)) => Some(*actual),
+            _ => None,
         };
-        rows.iter().filter_map(move |(prefix, value)| {
+        let rows = active
+            .then(|| {
+                self.slots
+                    .values
+                    .projected_rows_starting_with(query.root, first_seg)
+            })
+            .into_iter()
+            .flatten();
+        rows.filter_map(move |(prefix, value)| {
             (value.is_none()
                 && prefix.path.len() <= depth
                 && prefix.path.iter().zip(&query.steps).all(|(segment, step)| {
