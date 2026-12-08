@@ -3,13 +3,14 @@
 use std::marker::PhantomData;
 use std::ops::{Index, IndexMut};
 
-use super::{Arena, Handle, HandleSpan, RevisionStamp};
+use super::{Handle, HandleSpan, RevisionStamp};
+use crate::RetainedArena;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderedRootArena<T: Default> {
-    handles: Arena<Handle<T>>,
+    handles: RetainedArena<Handle<T>>,
     roots: HandleSpan<Handle<T>>,
-    pub(super) storage: Arena<T>,
+    pub(super) storage: RetainedArena<T>,
     revision: RevisionStamp, // Covers both the retained values and the selected root roster.
 }
 
@@ -40,11 +41,6 @@ impl<T: Default> OrderedRootArena<T> {
 
     pub fn get(&self, handle: Handle<T>) -> &T {
         self.storage.get(handle)
-    }
-
-    pub fn get_mut(&mut self, handle: Handle<T>) -> &mut T {
-        self.revision.invalidate();
-        self.storage.get_mut(handle)
     }
 
     pub fn contains(&self, handle: Handle<T>) -> bool {
@@ -79,6 +75,18 @@ impl<T: Default> OrderedRootArena<T> {
         }
     }
 
+    #[inline]
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+}
+
+impl<T: Default + Clone> OrderedRootArena<T> {
+    pub fn get_mut(&mut self, handle: Handle<T>) -> &mut T {
+        self.revision.invalidate();
+        self.storage.get_mut(handle)
+    }
+
     pub fn for_each_mut(&mut self, mut visit: impl FnMut(&mut T)) {
         self.revision.invalidate();
         let handles = self.handles.span_or_empty(self.roots);
@@ -102,19 +110,14 @@ impl<T: Default> OrderedRootArena<T> {
 
         None
     }
-
-    #[inline]
-    pub fn revision(&self) -> u64 {
-        self.revision.get()
-    }
 }
 
 impl<T: Default> Default for OrderedRootArena<T> {
     fn default() -> Self {
         Self {
-            handles: Arena::new(),
+            handles: RetainedArena::new(),
             roots: HandleSpan::empty(),
-            storage: Arena::new(),
+            storage: RetainedArena::new(),
             revision: RevisionStamp::unstamped(),
         }
     }
@@ -130,7 +133,7 @@ impl<T: Default> Index<usize> for OrderedRootArena<T> {
     }
 }
 
-impl<T: Default> IndexMut<usize> for OrderedRootArena<T> {
+impl<T: Default + Clone> IndexMut<usize> for OrderedRootArena<T> {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         self.revision.invalidate();
         let handle = self.handles.span_or_empty(self.roots)[index];
@@ -149,7 +152,7 @@ impl<'arena, T: Default> IntoIterator for &'arena OrderedRootArena<T> {
 }
 
 pub struct OrderedRootArenaIter<'arena, T: Default> {
-    storage: &'arena Arena<T>,
+    storage: &'arena RetainedArena<T>,
     handles: std::slice::Iter<'arena, Handle<T>>,
     marker: PhantomData<&'arena T>,
 }
@@ -180,9 +183,9 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for O
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
             let result = Self {
-                handles: Arena::read(input)?,
+                handles: RetainedArena::read(input)?,
                 roots: HandleSpan::read(input)?,
-                storage: Arena::read(input)?,
+                storage: RetainedArena::read(input)?,
                 revision: RevisionStamp::unstamped(),
             };
             let roots = result

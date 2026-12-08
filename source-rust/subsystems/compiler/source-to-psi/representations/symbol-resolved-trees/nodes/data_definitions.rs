@@ -4,13 +4,14 @@ use crate::source_resolved::data::DataDefinition;
 use arena::{Handle, HandleKeyMap, OrderedRootArena};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use std::ops::Deref;
+use std::sync::Arc;
 use symbols::SymbolHandle;
 
 #[derive(Clone, Default)]
 pub struct DataDefinitions {
     arena: OrderedRootArena<DataDefinition>,
     // Maps each valid data symbol to `(first_position, has_duplicate)`.
-    positions: HandleKeyMap<SymbolHandle, (u32, bool)>,
+    positions: Arc<HandleKeyMap<SymbolHandle, (u32, bool)>>,
 }
 
 impl PartialEq for DataDefinitions {
@@ -35,7 +36,7 @@ impl From<OrderedRootArena<DataDefinition>> for DataDefinitions {
     fn from(arena: OrderedRootArena<DataDefinition>) -> Self {
         let mut definitions = Self {
             arena,
-            positions: HandleKeyMap::default(),
+            positions: Arc::default(),
         };
         definitions.rebuild_positions();
         definitions
@@ -70,7 +71,9 @@ impl DataDefinitions {
         let position = self.arena.len() as u32;
         let symbol = definition.symbol;
         let handle = self.arena.push(definition);
-        Self::record_position(&mut self.positions, symbol, position);
+        if symbol.is_valid() {
+            Self::record_position(Arc::make_mut(&mut self.positions), symbol, position);
+        }
         handle
     }
 
@@ -166,9 +169,17 @@ impl DataDefinitions {
     }
 
     fn rebuild_positions(&mut self) {
-        self.positions.clear();
-        for (position, definition) in self.arena.iter().enumerate() {
-            Self::record_position(&mut self.positions, definition.symbol, position as u32);
+        if let Some(positions) = Arc::get_mut(&mut self.positions) {
+            positions.clear();
+            for (position, definition) in self.arena.iter().enumerate() {
+                Self::record_position(positions, definition.symbol, position as u32);
+            }
+        } else {
+            let mut positions = HandleKeyMap::default();
+            for (position, definition) in self.arena.iter().enumerate() {
+                Self::record_position(&mut positions, definition.symbol, position as u32);
+            }
+            self.positions = Arc::new(positions);
         }
     }
 
@@ -179,7 +190,7 @@ impl DataDefinitions {
         if before.is_valid() {
             let needs_rebuild = match self.positions.get(&before).copied() {
                 Some((recorded, false)) if recorded == position => {
-                    self.positions.remove(&before);
+                    Arc::make_mut(&mut self.positions).remove(&before);
                     false
                 }
                 Some(_) => true,
@@ -190,7 +201,9 @@ impl DataDefinitions {
                 return;
             }
         }
-        Self::record_position(&mut self.positions, after, position);
+        if after.is_valid() {
+            Self::record_position(Arc::make_mut(&mut self.positions), after, position);
+        }
     }
 }
 
