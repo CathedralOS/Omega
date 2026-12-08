@@ -383,8 +383,24 @@ fn recover_single_function_pass(
                     } if *function == pressured => Some(VirtualRegisterId(*register)),
                     _ => None,
                 });
+            // Reserve up to 8 cold interfering local addresses as scratch
+            // headroom so rematerialized address reloads and arithmetic
+            // temporaries color in one pass without follow-up spill rounds.
+            let headroom = domain
+                .as_ref()
+                .map(|d| select_cold_headroom_candidates(d, roster, usize::MAX))
+                .unwrap_or_default();
             let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
-            crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_local_batch(&selected, pressured, candidates, environment, budget, step_dom)
+            crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_local_batch_with_headroom(
+                &selected,
+                pressured,
+                candidates,
+                headroom.into_iter().map(|(_, reg)| reg),
+                8,
+                environment,
+                budget,
+                step_dom,
+            )
         } else {
             None
         };

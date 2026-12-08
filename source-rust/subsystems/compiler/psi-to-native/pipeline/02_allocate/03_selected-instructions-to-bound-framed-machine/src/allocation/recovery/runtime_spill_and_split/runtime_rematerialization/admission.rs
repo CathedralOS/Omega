@@ -9,7 +9,7 @@ use selected_instructions::{
     SelectedStructuralTransport, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
     VirtualRegisterOrigin,
 };
-use semantic_vocabulary::{PlaceId, ScalarType, ValueId};
+use semantic_vocabulary::{OperationId, PlaceId, ScalarType, ValueId};
 
 use super::RuntimeRematerializationError;
 use crate::allocation::ValidatedSelectedAnalysis;
@@ -18,6 +18,98 @@ use crate::allocation::rewrites::runtime_spill::{
     resident_whole_value, slot::BlockUsePositions, unit_effects,
 };
 use crate::allocation::rewrites::selected_operands::selected_operand;
+
+/// Function-wide lookup index shared across every candidate in one
+/// `rematerialize_local_batch` pass, avoiding repeated O(M) memory-access
+/// scans and O(N) instruction/register scans per candidate.
+pub(crate) struct BatchAdmitContext {
+    inst_offsets: Vec<u32>,
+    inst_accesses: Vec<u32>,
+    op_writes: Vec<(OperationId, PlaceId, u32)>,
+    base_scan: usize,
+    budget_limit: u64,
+    first_instruction: u32,
+    first_register: u32,
+}
+
+impl BatchAdmitContext {
+    pub(crate) fn build(
+        plan: &selected_instructions::SelectedInstructionPlan,
+        function: &SelectedFunction,
+        budget: OptimizationWorkBudget,
+    ) -> Option<Self> {
+        let base_scan = crate::allocation::rewrites::rewrite_scan(plan, function)?;
+        let budget_limit =
+            crate::allocation::rewrites::required_rewrite_budget(plan, function, budget)?
+                .validation_steps();
+        let first_instruction = next_instruction_id(function)?;
+        let first_register = next_register_id(function)?;
+
+        let max_inst = function
+            .memory_accesses
+            .iter()
+            .map(|a| a.instruction.0 as usize)
+            .max()
+            .map_or(0, |m| m + 1);
+        let mut counts = vec![0u32; max_inst];
+        let mut op_writes = Vec::new();
+        for (idx, access) in function.memory_accesses.iter().enumerate() {
+            counts[access.instruction.0 as usize] += 1;
+            if access.role == SelectedMemoryAccessRole::WritePlace
+                && let SelectedMemoryAccessOrigin::Operation(op) = access.origin
+            {
+                op_writes.push((op, access.place, idx as u32));
+            }
+        }
+        let mut inst_offsets = vec![0u32; max_inst + 1];
+        for i in 0..max_inst {
+            inst_offsets[i + 1] = inst_offsets[i] + counts[i];
+        }
+        let mut cursors = inst_offsets.clone();
+        let mut inst_accesses = vec![0u32; function.memory_accesses.len()];
+        for (idx, access) in function.memory_accesses.iter().enumerate() {
+            let slot = access.instruction.0 as usize;
+            let pos = cursors[slot] as usize;
+            inst_accesses[pos] = idx as u32;
+            cursors[slot] += 1;
+        }
+        op_writes.sort_unstable_by_key(|&(op, place, _)| (op, place));
+
+        Some(Self {
+            inst_offsets,
+            inst_accesses,
+            op_writes,
+            base_scan,
+            budget_limit,
+            first_instruction,
+            first_register,
+        })
+    }
+
+    fn accesses_for_instruction(&self, inst: SelectedInstructionId) -> &[u32] {
+        let idx = inst.0 as usize;
+        if idx + 1 >= self.inst_offsets.len() {
+            return &[];
+        }
+        let start = self.inst_offsets[idx] as usize;
+        let end = self.inst_offsets[idx + 1] as usize;
+        &self.inst_accesses[start..end]
+    }
+
+    fn operation_writes(&self, op: OperationId, place: PlaceId) -> &[(OperationId, PlaceId, u32)] {
+        let start = self
+            .op_writes
+            .partition_point(|&(o, p, _)| (o, p) < (op, place));
+        let mut end = start;
+        while end < self.op_writes.len()
+            && self.op_writes[end].0 == op
+            && self.op_writes[end].1 == place
+        {
+            end += 1;
+        }
+        &self.op_writes[start..end]
+    }
+}
 
 /// What each regenerated register restates. A `MaterializeI64` result
 /// names the Psi value it carries; a `FrameAddress` result may instead be
@@ -52,6 +144,52 @@ pub(crate) fn admit<'source>(
     environment: &'source ValidatedTargetRegisterEnvironment,
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
+    batch_uses: Option<&mut [BlockUsePositions]>,
+) -> Result<Admission<'source>, RuntimeRematerializationError> {
+    admit_inner(
+        source,
+        function_index,
+        register,
+        environment,
+        budget,
+        dominance,
+        None,
+        batch_uses,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn admit_in_batch<'source>(
+    source: &'source impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &'source ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &BlockDominance,
+    batch_ctx: &BatchAdmitContext,
+    batch_uses: &mut [BlockUsePositions],
+) -> Result<Admission<'source>, RuntimeRematerializationError> {
+    admit_inner(
+        source,
+        function_index,
+        register,
+        environment,
+        budget,
+        dominance,
+        Some(batch_ctx),
+        Some(batch_uses),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn admit_inner<'source>(
+    source: &'source impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &'source ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &BlockDominance,
+    batch_ctx: Option<&BatchAdmitContext>,
     batch_uses: Option<&mut [BlockUsePositions]>,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
     let local_batch = batch_uses.is_some();
@@ -111,10 +249,13 @@ pub(crate) fn admit<'source>(
             if !valid_lineage
                 || !scalar_payload
                 || !function.blocks.has_materialize_definition(register)
-                || function
-                    .memory_accesses
-                    .iter()
-                    .any(|access| access.instruction == definition)
+                || match batch_ctx {
+                    Some(ctx) => !ctx.accesses_for_instruction(definition).is_empty(),
+                    None => function
+                        .memory_accesses
+                        .iter()
+                        .any(|access| access.instruction == definition),
+                }
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
@@ -134,11 +275,7 @@ pub(crate) fn admit<'source>(
             {
                 return Err(RuntimeRematerializationError::UnsupportedValue);
             }
-            for access in function
-                .memory_accesses
-                .iter()
-                .filter(|access| access.instruction == definition)
-            {
+            let mut check_access = |access: &selected_instructions::SelectedMemoryAccess| -> Result<(), RuntimeRematerializationError> {
                 if !matches!((lineage, access.role),
                     (Lineage::AbiTransport { place, byte_offset: offset }, SelectedMemoryAccessRole::AddressLocal { slot: established })
                     if place == access.place && offset == access.byte_offset && offset == byte_offset && established == slot)
@@ -157,18 +294,27 @@ pub(crate) fn admit<'source>(
                                     place: access.place,
                                 }) =>
                     {
-                        let mut writes = function.memory_accesses.iter().filter(|write| {
-                            write.origin == access.origin
-                                && write.role == SelectedMemoryAccessRole::WritePlace
-                                && write.place == access.place
-                        });
-                        let write = writes
-                            .next()
-                            .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
-                        if writes.next().is_some()
-                            || write.byte_offset != 0
-                            || write.byte_count != access.byte_count
-                        {
+                        let write = if let Some(ctx) = batch_ctx {
+                            let matching = ctx.operation_writes(operation, access.place);
+                            let [(_, _, write_idx)] = matching else {
+                                return Err(RuntimeRematerializationError::UnsupportedValue);
+                            };
+                            &function.memory_accesses[*write_idx as usize]
+                        } else {
+                            let mut writes = function.memory_accesses.iter().filter(|write| {
+                                write.origin == access.origin
+                                    && write.role == SelectedMemoryAccessRole::WritePlace
+                                    && write.place == access.place
+                            });
+                            let write = writes
+                                .next()
+                                .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
+                            if writes.next().is_some() {
+                                return Err(RuntimeRematerializationError::UnsupportedValue);
+                            }
+                            write
+                        };
+                        if write.byte_offset != 0 || write.byte_count != access.byte_count {
                             return Err(RuntimeRematerializationError::UnsupportedValue);
                         }
                         let position = function
@@ -188,6 +334,20 @@ pub(crate) fn admit<'source>(
                         initializer = Some(write.instruction);
                     }
                     _ => return Err(RuntimeRematerializationError::UnsupportedValue),
+                }
+                Ok(())
+            };
+            if let Some(ctx) = batch_ctx {
+                for &access_idx in ctx.accesses_for_instruction(definition) {
+                    check_access(&function.memory_accesses[access_idx as usize])?;
+                }
+            } else {
+                for access in function
+                    .memory_accesses
+                    .iter()
+                    .filter(|access| access.instruction == definition)
+                {
+                    check_access(access)?;
                 }
             }
             keys.frame_address
@@ -456,17 +616,33 @@ pub(crate) fn admit<'source>(
     if !defined || uses == 0 {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
-    let steps = crate::allocation::rewrites::rewrite_scan(plan, function)
-        .and_then(|total| total.checked_add(uses.checked_mul(2)?))
+    let base_scan = match batch_ctx {
+        Some(ctx) => ctx.base_scan,
+        None => crate::allocation::rewrites::rewrite_scan(plan, function)
+            .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
+    };
+    let steps = base_scan
+        .checked_add(
+            uses.checked_mul(2)
+                .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
+        )
         .and_then(|total| total.checked_add(function.blocks.len().checked_mul(2)?))
         .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
-    crate::allocation::rewrites::charge_steps(
-        steps,
-        crate::allocation::rewrites::required_rewrite_budget(plan, function, budget)
-            .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
-        || RuntimeRematerializationError::IdentityOverflow,
-        || RuntimeRematerializationError::WorkBudgetExceeded,
-    )?;
+    if let Some(ctx) = batch_ctx {
+        let charged =
+            u64::try_from(steps).map_err(|_| RuntimeRematerializationError::IdentityOverflow)?;
+        if charged > ctx.budget_limit {
+            return Err(RuntimeRematerializationError::WorkBudgetExceeded);
+        }
+    } else {
+        crate::allocation::rewrites::charge_steps(
+            steps,
+            crate::allocation::rewrites::required_rewrite_budget(plan, function, budget)
+                .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
+            || RuntimeRematerializationError::IdentityOverflow,
+            || RuntimeRematerializationError::WorkBudgetExceeded,
+        )?;
+    }
     let spill_error = |error| match error {
         crate::allocation::RuntimeSpillError::SourceMismatch => {
             RuntimeRematerializationError::SourceMismatch
@@ -498,10 +674,13 @@ pub(crate) fn admit<'source>(
         )
         .map_err(spill_error)?;
     }
-    let first_instruction =
-        next_instruction_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?;
-    let first_register =
-        next_register_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?;
+    let (first_instruction, first_register) = match batch_ctx {
+        Some(ctx) => (ctx.first_instruction, ctx.first_register),
+        None => (
+            next_instruction_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?,
+            next_register_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?,
+        ),
+    };
     Ok(Admission {
         function,
         use_blocks,
