@@ -673,6 +673,24 @@ pub(crate) fn emit(
                         .packed_abs_i16x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerUnaryOperation::AbsI8x16 => (
+                    16,
+                    SelectedInstructionKind::PackedAbsI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_abs_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::AbsI32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedAbsI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_abs_i32x4
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => (
                     16,
                     SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count: *count },
@@ -1073,6 +1091,15 @@ pub(crate) fn emit(
                         .constraints
                         .keys
                         .packed_fma_f32x4
+                        .ok_or_else(invalid)?,
+                    vec![(a, 16), (b, 16), (c, 16)],
+                ),
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => (
+                    SelectedInstructionKind::PackedFmaF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_fma_f64x2
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
@@ -1680,6 +1707,9 @@ fn packed_reg_equivalent(
         K::PackedMulF32x4 => Some((K::PackedMulF32x4Reg, keys.packed_mul_f32x4_reg?)),
         K::PackedDivF32x4 => Some((K::PackedDivF32x4Reg, keys.packed_div_f32x4_reg?)),
         K::PackedFmaF32x4 => Some((K::PackedFmaF32x4Reg, keys.packed_fma_f32x4_reg?)),
+        K::PackedFmaF64x2 => Some((K::PackedFmaF64x2Reg, keys.packed_fma_f64x2_reg?)),
+        K::PackedAbsI8x16 => Some((K::PackedAbsI8x16Reg, keys.packed_abs_i8x16_reg?)),
+        K::PackedAbsI32x4 => Some((K::PackedAbsI32x4Reg, keys.packed_abs_i32x4_reg?)),
         K::PackedAddF64x2 => Some((K::PackedAddF64x2Reg, keys.packed_add_f64x2_reg?)),
         K::PackedSubF64x2 => Some((K::PackedSubF64x2Reg, keys.packed_sub_f64x2_reg?)),
         K::PackedMulF64x2 => Some((K::PackedMulF64x2Reg, keys.packed_mul_f64x2_reg?)),
@@ -2087,6 +2117,12 @@ fn packed_consumer_admits_aarch64_vector(
                 PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => {
                     (SelectedInstructionKind::PackedWidenHighI16x8ToI32x4, 16)
                 }
+                PackedIntegerUnaryOperation::AbsI8x16 => {
+                    (SelectedInstructionKind::PackedAbsI8x16, 16)
+                }
+                PackedIntegerUnaryOperation::AbsI32x4 => {
+                    (SelectedInstructionKind::PackedAbsI32x4, 16)
+                }
                 PackedIntegerUnaryOperation::LoadLeU32x4 => {
                     (SelectedInstructionKind::PackedBitOrU32x4, 16)
                 }
@@ -2190,10 +2226,16 @@ fn packed_consumer_admits_aarch64_vector(
             if result.place == target {
                 return false;
             }
-            matches!(
-                operation,
-                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4
-            ) && packed_reg_equivalent(SelectedInstructionKind::PackedFmaF32x4, keys).is_some()
+            let sel_kind = match operation {
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => {
+                    SelectedInstructionKind::PackedFmaF32x4
+                }
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => {
+                    SelectedInstructionKind::PackedFmaF64x2
+                }
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => return false,
+            };
+            packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(a, 16)
                 && check_arg(b, 16)
                 && check_arg(c, 16)

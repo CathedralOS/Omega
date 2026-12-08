@@ -448,6 +448,8 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(26);
                 writer.u8(*count);
             }
+            AbsI8x16 => writer.u8(27),
+            AbsI32x4 => writer.u8(28),
         }
         Ok(())
     }
@@ -555,6 +557,8 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightLogicalU64x2 { count }
             }
+            27 => AbsI8x16,
+            28 => AbsI32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
@@ -654,6 +658,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         match value {
             FmaF32x4 => writer.u8(0),
             FmaF32x8 => writer.u8(3),
+            FmaF64x2 => writer.u8(5),
         }
         Ok(())
     }
@@ -664,6 +669,7 @@ impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTern
         Ok(match reader.u8()? {
             0 => FmaF32x4,
             3 => FmaF32x8,
+            5 => FmaF64x2,
             tag => return Err(CodecError::InvalidTag("PackedFloatTernaryOperation", tag)),
         })
     }

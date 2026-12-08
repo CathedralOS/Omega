@@ -577,6 +577,14 @@ pub enum Instruction {
         destination_xmm: u8,
         source_xmm: u8,
     },
+    Vpabsb {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    Vpabsd {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     VpsrawImm {
         destination_xmm: u8,
         source_xmm: u8,
@@ -796,6 +804,16 @@ pub enum Instruction {
         b_xmm: u8,
     },
     Vfmadd132ps {
+        destination_xmm: u8,
+        c_xmm: u8,
+        b_xmm: u8,
+    },
+    Vfmadd231pd {
+        destination_xmm: u8,
+        a_xmm: u8,
+        b_xmm: u8,
+    },
+    Vfmadd132pd {
         destination_xmm: u8,
         c_xmm: u8,
         b_xmm: u8,
@@ -1350,6 +1368,34 @@ impl Instruction {
                 mem_disp: None,
                 imm8: None,
             }),
+            Self::Vpabsb {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x1c,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vpabsd {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x1e,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::VpsrawImm {
                 destination_xmm,
                 source_xmm,
@@ -1802,6 +1848,36 @@ impl Instruction {
                 map: 2,
                 pp: 1,
                 w: false,
+                vvvv: c_xmm,
+                opcode: 0x98,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd231pd {
+                destination_xmm,
+                a_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: true,
+                vvvv: a_xmm,
+                opcode: 0xb8,
+                reg: destination_xmm,
+                rm: b_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vfmadd132pd {
+                destination_xmm,
+                c_xmm,
+                b_xmm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: true,
                 vvvv: c_xmm,
                 opcode: 0x98,
                 reg: destination_xmm,
@@ -2279,6 +2355,22 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (2, 1, true, 0xb8) => (
+                    Self::Vfmadd231pd {
+                        destination_xmm: reg,
+                        a_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, true, 0x98) => (
+                    Self::Vfmadd132pd {
+                        destination_xmm: reg,
+                        c_xmm: vvvv,
+                        b_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0xf9) => (
                     Self::Vpsubw {
                         destination_xmm: reg,
@@ -2609,6 +2701,20 @@ impl Instruction {
                 ),
                 (2, 1, false, 0x1d) if vvvv == 0 => (
                     Self::Vpabsw {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x1c) if vvvv == 0 => (
+                    Self::Vpabsb {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x1e) if vvvv == 0 => (
+                    Self::Vpabsd {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },
@@ -4368,6 +4474,24 @@ mod tests {
                     Vpabsw {
                         destination_xmm: r0,
                         source_xmm: r1,
+                    },
+                    Vpabsb {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    Vpabsd {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    Vfmadd231pd {
+                        destination_xmm: r0,
+                        a_xmm: r1,
+                        b_xmm: (r0 + 3) & 15,
+                    },
+                    Vfmadd132pd {
+                        destination_xmm: r0,
+                        c_xmm: r1,
+                        b_xmm: (r0 + 3) & 15,
                     },
                     VpsrawImm {
                         destination_xmm: r0,

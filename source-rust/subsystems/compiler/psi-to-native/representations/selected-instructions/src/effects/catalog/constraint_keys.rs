@@ -320,6 +320,8 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_bit_andnot_i16x8;
             }
             MachineSemanticKind::PackedAbsI16x8 => return self.rows.packed_abs_i16x8,
+            MachineSemanticKind::PackedAbsI8x16 => return self.rows.packed_abs_i8x16,
+            MachineSemanticKind::PackedAbsI32x4 => return self.rows.packed_abs_i32x4,
             MachineSemanticKind::PackedSqrtF32x4 => return self.rows.packed_sqrt_f32x4,
             MachineSemanticKind::PackedSqrtF64x2 => return self.rows.packed_sqrt_f64x2,
             MachineSemanticKind::PackedShiftLeftI16x8 => return self.rows.packed_shift_left_i16x8,
@@ -340,6 +342,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
             MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
+            MachineSemanticKind::PackedFmaF64x2 => return self.rows.packed_fma_f64x2,
             MachineSemanticKind::PackedAbsDiffI16x8 => return self.rows.packed_abs_diff_i16x8,
             MachineSemanticKind::PackedMulI16x8 => return self.rows.packed_mul_i16x8,
             MachineSemanticKind::PackedTblU8x16 => return self.rows.packed_tbl_u8x16,
@@ -525,6 +528,8 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_bit_andnot_i16x8_reg;
             }
             MachineSemanticKind::PackedAbsI16x8Reg => return self.rows.packed_abs_i16x8_reg,
+            MachineSemanticKind::PackedAbsI8x16Reg => return self.rows.packed_abs_i8x16_reg,
+            MachineSemanticKind::PackedAbsI32x4Reg => return self.rows.packed_abs_i32x4_reg,
             MachineSemanticKind::PackedSqrtF32x4Reg => return self.rows.packed_sqrt_f32x4_reg,
             MachineSemanticKind::PackedSqrtF64x2Reg => return self.rows.packed_sqrt_f64x2_reg,
             MachineSemanticKind::PackedShiftLeftI16x8Reg => {
@@ -563,6 +568,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
             MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,
+            MachineSemanticKind::PackedFmaF64x2Reg => return self.rows.packed_fma_f64x2_reg,
             MachineSemanticKind::PackedAbsDiffI16x8Reg => {
                 return self.rows.packed_abs_diff_i16x8_reg;
             }

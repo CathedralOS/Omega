@@ -235,6 +235,8 @@ field!(
             bytes.u8(26);
             bytes.u8(*count);
         }
+        semantic_vocabulary::PackedIntegerUnaryOperation::AbsI8x16 => bytes.u8(27),
+        semantic_vocabulary::PackedIntegerUnaryOperation::AbsI32x4 => bytes.u8(28),
     }
 );
 field!(
@@ -378,6 +380,7 @@ field!(
     |bytes, value| match value {
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => bytes.u8(0),
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => bytes.u8(3),
+        semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => bytes.u8(5),
     }
 );
 field!(

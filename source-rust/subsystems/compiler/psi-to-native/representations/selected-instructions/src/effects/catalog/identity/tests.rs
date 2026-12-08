@@ -333,6 +333,12 @@ fn keys() -> SelectedConstraintKeys {
             packed_cmpeq_f64x2_reg: Some(instruction(1197)),
             packed_cmplt_f64x2_reg: Some(instruction(1198)),
             packed_cmple_f64x2_reg: Some(instruction(1199)),
+            packed_fma_f64x2: Some(instruction(1200)),
+            packed_abs_i8x16: Some(instruction(1201)),
+            packed_abs_i32x4: Some(instruction(1202)),
+            packed_fma_f64x2_reg: Some(instruction(1203)),
+            packed_abs_i8x16_reg: Some(instruction(1204)),
+            packed_abs_i32x4_reg: Some(instruction(1205)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -1022,7 +1028,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 415] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 421] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1392,6 +1398,12 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 415] = [
     (MachineAlternativeFamily::PackedCmpEqF64x2Reg, 541),
     (MachineAlternativeFamily::PackedCmpLtF64x2Reg, 542),
     (MachineAlternativeFamily::PackedCmpLeF64x2Reg, 543),
+    (MachineAlternativeFamily::PackedFmaF64x2, 544),
+    (MachineAlternativeFamily::PackedAbsI8x16, 545),
+    (MachineAlternativeFamily::PackedAbsI32x4, 546),
+    (MachineAlternativeFamily::PackedFmaF64x2Reg, 547),
+    (MachineAlternativeFamily::PackedAbsI8x16Reg, 548),
+    (MachineAlternativeFamily::PackedAbsI32x4Reg, 549),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

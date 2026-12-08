@@ -629,6 +629,8 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedBitAndI16x8Reg
         | SelectedInstructionKind::PackedBitAndNotI16x8Reg
         | SelectedInstructionKind::PackedAbsI16x8Reg
+        | SelectedInstructionKind::PackedAbsI8x16Reg
+        | SelectedInstructionKind::PackedAbsI32x4Reg
         | SelectedInstructionKind::PackedSqrtF32x4Reg
         | SelectedInstructionKind::PackedSqrtF64x2Reg
         | SelectedInstructionKind::PackedAddU32x4Reg
@@ -643,7 +645,8 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::CopyFloat64
         | SelectedInstructionKind::PackedSubF32x4Reg
         | SelectedInstructionKind::PackedMulF32x4Reg
-        | SelectedInstructionKind::PackedFmaF32x4Reg => Some(false),
+        | SelectedInstructionKind::PackedFmaF32x4Reg
+        | SelectedInstructionKind::PackedFmaF64x2Reg => Some(false),
         SelectedInstructionKind::PackedAbsDiffI16x8Reg
         | SelectedInstructionKind::PackedBitSelectI16x8Reg
         | SelectedInstructionKind::PackedMulI16x8Reg

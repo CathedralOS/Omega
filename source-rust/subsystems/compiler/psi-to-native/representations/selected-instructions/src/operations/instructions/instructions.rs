@@ -241,6 +241,7 @@ pub enum SelectedInstructionKind {
     PackedSubF32x4,
     PackedMulF32x4,
     PackedFmaF32x4,
+    PackedFmaF64x2,
     PackedAbsDiffI16x8,
     PackedMulI16x8,
     PackedTblU8x16,
@@ -337,6 +338,8 @@ pub enum SelectedInstructionKind {
     PackedCmpEqU64x2,
     PackedCmpGtI64x2,
     PackedAbsI16x8,
+    PackedAbsI8x16,
+    PackedAbsI32x4,
     PackedSqrtF32x4,
     PackedSqrtF64x2,
     PackedLoad128 {
@@ -392,6 +395,7 @@ pub enum SelectedInstructionKind {
     PackedSubF32x4Reg,
     PackedMulF32x4Reg,
     PackedFmaF32x4Reg,
+    PackedFmaF64x2Reg,
     PackedAbsDiffI16x8Reg,
     PackedBitSelectI16x8Reg,
     PackedMulI16x8Reg,
@@ -482,6 +486,8 @@ pub enum SelectedInstructionKind {
     PackedCmpEqU64x2Reg,
     PackedCmpGtI64x2Reg,
     PackedAbsI16x8Reg,
+    PackedAbsI8x16Reg,
+    PackedAbsI32x4Reg,
     PackedSqrtF32x4Reg,
     PackedSqrtF64x2Reg,
     PackedMulAddI32x4Reg,
@@ -851,6 +857,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x4
             | $crate::SelectedInstructionKind::PackedMulF32x4
             | $crate::SelectedInstructionKind::PackedFmaF32x4
+            | $crate::SelectedInstructionKind::PackedFmaF64x2
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x8
             | $crate::SelectedInstructionKind::PackedMulI16x8
             | $crate::SelectedInstructionKind::PackedTblU8x16
@@ -931,6 +938,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedAbsI16x8
+            | $crate::SelectedInstructionKind::PackedAbsI8x16
+            | $crate::SelectedInstructionKind::PackedAbsI32x4
             | $crate::SelectedInstructionKind::PackedSqrtF32x4
             | $crate::SelectedInstructionKind::PackedSqrtF64x2
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
@@ -969,6 +978,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
+            | $crate::SelectedInstructionKind::PackedFmaF64x2Reg
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
             | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulI16x8Reg
@@ -1043,6 +1053,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
+            | $crate::SelectedInstructionKind::PackedAbsI8x16Reg
+            | $crate::SelectedInstructionKind::PackedAbsI32x4Reg
             | $crate::SelectedInstructionKind::PackedSqrtF32x4Reg
             | $crate::SelectedInstructionKind::PackedSqrtF64x2Reg
             | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg

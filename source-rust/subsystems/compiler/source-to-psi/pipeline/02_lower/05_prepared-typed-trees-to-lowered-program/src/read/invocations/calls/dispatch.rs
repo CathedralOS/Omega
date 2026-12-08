@@ -285,6 +285,12 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::AbsI16x8 => {
                 crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::AbsI16x8)
             }
+            PackedIntegerPrimitive::AbsI8x16 => {
+                crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::AbsI8x16)
+            }
+            PackedIntegerPrimitive::AbsI32x4 => {
+                crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::AbsI32x4)
+            }
             PackedIntegerPrimitive::WrappingAddU32x4 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::WrappingAddU32x4,
@@ -312,6 +318,9 @@ impl<'t> Program<'t> {
             ),
             PackedIntegerPrimitive::FmaF32x4 => crate::body::PackedIntegerOperation::FloatTernary(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4,
+            ),
+            PackedIntegerPrimitive::FmaF64x2 => crate::body::PackedIntegerOperation::FloatTernary(
+                semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,
             ),
             PackedIntegerPrimitive::CmpEqU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::CmpEqU8x16,

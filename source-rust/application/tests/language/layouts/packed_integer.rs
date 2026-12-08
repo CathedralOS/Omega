@@ -4373,3 +4373,162 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_vfmaddpd_vpabsb_vpabsd_ops_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/arch/aarch64.omg as arm;
+use {system}/arch/x86_64.omg as x86;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/simd/f64x4.omg as f64x4;
+use {system}/simd/f64x8.omg as f64x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    // 1. Single-rounding f64 FMA proof:
+    // (1 + 2^-52) * (1 - 2^-52) + (-1.0) = -2^-104 (0xb970_0000_0000_0000),
+    // whereas unfused (a * b) + (-1.0) rounds a*b to 1.0 and yields 0.0.
+    let one_plus_eps: f64 = |flt|::from_bits(4607182418800017409u64);
+    let one_minus_eps: f64 = |flt|::from_bits(4607182418800017406u64);
+    let neg_2_m104_bits: u64 = 13362180094408261632u64;
+
+    let fa: |simd|::Lanes<f64, 2> = |f64x2|::load(@[one_plus_eps, 3.5f64]);
+    let fb: |simd|::Lanes<f64, 2> = |f64x2|::load(@[one_minus_eps, -4.0f64]);
+    let fc: |simd|::Lanes<f64, 2> = |f64x2|::load(@[-1.0f64, 20.0f64]);
+    let fma2: |simd|::Lanes<f64, 2> = |f64x2|::fma(@fa, @fb, @fc);
+    // Chain a second FMA so register promotion exercises PackedFmaF64x2Reg.
+    let fma2_chain: |simd|::Lanes<f64, 2> = |f64x2|::fma(@fma2, @|f64x2|::splat(2.0f64), @fc);
+
+    let fa4: |simd|::Lanes<f64, 4> = |f64x4|::load(@[one_plus_eps, 2.0f64, -3.0f64, 0.5f64]);
+    let fb4: |simd|::Lanes<f64, 4> = |f64x4|::load(@[one_minus_eps, 5.0f64, 4.0f64, 8.0f64]);
+    let fc4: |simd|::Lanes<f64, 4> = |f64x4|::load(@[-1.0f64, 1.0f64, 12.0f64, -1.0f64]);
+    let fma4: |simd|::Lanes<f64, 4> = |f64x4|::fma(@fa4, @fb4, @fc4);
+
+    let fa8: |simd|::Lanes<f64, 8> = |f64x8|::from_halves(@fa4, @fa4);
+    let fb8: |simd|::Lanes<f64, 8> = |f64x8|::from_halves(@fb4, @fb4);
+    let fc8: |simd|::Lanes<f64, 8> = |f64x8|::from_halves(@fc4, @fc4);
+    let fma8: |simd|::Lanes<f64, 8> = |f64x8|::fma(@fa8, @fb8, @fc8);
+
+    let ok_fma: bool =
+        |flt|::to_bits(fma2.values[0]) == neg_2_m104_bits
+        && fma2.values[1] == 6.0f64
+        && fma2_chain.values[1] == 32.0f64
+        && |flt|::to_bits(fma4.values[0]) == neg_2_m104_bits
+        && fma4.values[1] == 11.0f64
+        && fma4.values[2] == 0.0f64
+        && fma4.values[3] == 3.0f64
+        && |flt|::to_bits(fma8.values[4]) == neg_2_m104_bits
+        && fma8.values[5] == 11.0f64
+        && fma8.values[7] == 3.0f64;
+
+    // 2. Hardware vpabsb via portable i8x16::wrapping_abs (with i8::MIN wraparound)
+    let sb: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
+        -128i8, -127i8, -1i8, 0i8, 1i8, 127i8, -42i8, 42i8,
+        -100i8, 100i8, -64i8, 64i8, -2i8, 2i8, -128i8, -7i8
+    ]);
+    let ab: |simd|::Lanes<i8, 16> = |i8x16|::wrapping_abs(@sb);
+    let ab_add: |simd|::Lanes<i8, 16> = |i8x16|::wrapping_add(@ab, @|i8x16|::splat(1i8));
+    let ok_absb: bool =
+        ab.values[0] == -128i8
+        && ab.values[1] == 127i8
+        && ab.values[2] == 1i8
+        && ab.values[3] == 0i8
+        && ab.values[5] == 127i8
+        && ab.values[6] == 42i8
+        && ab.values[8] == 100i8
+        && ab.values[14] == -128i8
+        && ab.values[15] == 7i8
+        && ab_add.values[0] == -127i8
+        && ab_add.values[6] == 43i8;
+
+    // 3. Hardware vpabsd via portable i32x4::wrapping_abs (with i32::MIN wraparound)
+    let sd: |simd|::Lanes<i32, 4> = |i32x4|::load(@[
+        -2147483648i32, -2147483647i32, 0i32, -42i32
+    ]);
+    let ad: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_abs(@sd);
+    let ad_add: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@ad, @|i32x4|::splat(1i32));
+    let ok_absd: bool =
+        ad.values[0] == -2147483648i32
+        && ad.values[1] == 2147483647i32
+        && ad.values[2] == 0i32
+        && ad.values[3] == 42i32
+        && ad_add.values[0] == -2147483647i32
+        && ad_add.values[3] == 43i32;
+
+    // 4. Per-architecture x86_64 & aarch64 wrappers
+    let xd_a: |x86|::M128d = |x86|::mm_setr_pd(one_plus_eps, 2.5f64);
+    let xd_b: |x86|::M128d = |x86|::mm_setr_pd(one_minus_eps, 4.0f64);
+    let xd_c: |x86|::M128d = |x86|::mm_setr_pd(-1.0f64, 3.0f64);
+    let xd_fma: |x86|::M128d = |x86|::mm_fmadd_pd(@xd_a, @xd_b, @xd_c);
+    let xb_in: |x86|::M128i = |x86|::M128i {
+        bytes: [128u8, 129u8, 255u8, 0u8, 1u8, 127u8, 214u8, 42u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 249u8]
+    };
+    let xb_abs: |x86|::M128i = |x86|::mm_abs_epi8(@xb_in);
+    let xi32_in: |x86|::M128i = |x86|::mm_setr_epi32(-2147483648i32, -99i32, 0i32, 17i32);
+    let xi32_abs: |x86|::M128i = |x86|::mm_abs_epi32(@xi32_in);
+
+    let af_a: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [one_plus_eps, 2.5f64] };
+    let af_b: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [one_minus_eps, 4.0f64] };
+    let af_acc: |arm|::Float64x2 = |arm|::Float64x2 { lanes: [-1.0f64, 3.0f64] };
+    let af_fma: |arm|::Float64x2 = |arm|::vfmaq_f64(@af_acc, @af_a, @af_b);
+    let ai8_in: |arm|::Int8x16 = |arm|::Int8x16 {
+        lanes: [-128i8, -127i8, -1i8, 0i8, 1i8, 127i8, -42i8, 42i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, -7i8]
+    };
+    let ai8_abs: |arm|::Int8x16 = |arm|::vabsq_s8(@ai8_in);
+    let ai32_in: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [-2147483648i32, -99i32, 0i32, 17i32] };
+    let ai32_abs: |arm|::Int32x4 = |arm|::vabsq_s32(@ai32_in);
+
+    let ok_arch: bool =
+        |flt|::to_bits(xd_fma.lanes[0]) == neg_2_m104_bits
+        && xd_fma.lanes[1] == 13.0f64
+        && xb_abs.bytes[0] == 128u8
+        && xb_abs.bytes[1] == 127u8
+        && xb_abs.bytes[2] == 1u8
+        && xb_abs.bytes[6] == 42u8
+        && xb_abs.bytes[15] == 7u8
+        && xi32_abs.bytes[3] == 128u8
+        && xi32_abs.bytes[4] == 99u8
+        && xi32_abs.bytes[12] == 17u8
+        && |flt|::to_bits(af_fma.lanes[0]) == neg_2_m104_bits
+        && af_fma.lanes[1] == 13.0f64
+        && ai8_abs.lanes[0] == -128i8
+        && ai8_abs.lanes[1] == 127i8
+        && ai8_abs.lanes[6] == 42i8
+        && ai8_abs.lanes[15] == 7i8
+        && ai32_abs.lanes[0] == -2147483648i32
+        && ai32_abs.lanes[1] == 99i32
+        && ai32_abs.lanes[3] == 17i32;
+
+    transition ok_fma && ok_absb && ok_absd && ok_arch {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

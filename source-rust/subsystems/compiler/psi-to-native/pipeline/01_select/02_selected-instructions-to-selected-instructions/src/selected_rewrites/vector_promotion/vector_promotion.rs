@@ -159,6 +159,9 @@ struct PackedRegKeys {
     cmpeq_f64x2_reg: Option<RegisterConstraintKey>,
     cmplt_f64x2_reg: Option<RegisterConstraintKey>,
     cmple_f64x2_reg: Option<RegisterConstraintKey>,
+    fma_f64x2_reg: Option<RegisterConstraintKey>,
+    abs_i8x16_reg: Option<RegisterConstraintKey>,
+    abs_i32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f32x4_reg: Option<RegisterConstraintKey>,
     sqrt_f64x2_reg: Option<RegisterConstraintKey>,
     shift_left_i16x8_reg: Option<RegisterConstraintKey>,
@@ -280,6 +283,9 @@ impl PackedRegKeys {
             cmpeq_f64x2_reg: keys.packed_cmpeq_f64x2_reg,
             cmplt_f64x2_reg: keys.packed_cmplt_f64x2_reg,
             cmple_f64x2_reg: keys.packed_cmple_f64x2_reg,
+            fma_f64x2_reg: keys.packed_fma_f64x2_reg,
+            abs_i8x16_reg: keys.packed_abs_i8x16_reg,
+            abs_i32x4_reg: keys.packed_abs_i32x4_reg,
             sqrt_f32x4_reg: keys.packed_sqrt_f32x4_reg,
             sqrt_f64x2_reg: keys.packed_sqrt_f64x2_reg,
             shift_left_i16x8_reg: keys.packed_shift_left_i16x8_reg,
@@ -554,11 +560,13 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
             in_count: 2,
             out_bytes: 16,
         }),
-        SelectedInstructionKind::PackedFmaF32x4 => Some(PackedOpSpec {
-            in_widths: [16, 16, 16],
-            in_count: 3,
-            out_bytes: 16,
-        }),
+        SelectedInstructionKind::PackedFmaF32x4 | SelectedInstructionKind::PackedFmaF64x2 => {
+            Some(PackedOpSpec {
+                in_widths: [16, 16, 16],
+                in_count: 3,
+                out_bytes: 16,
+            })
+        }
         SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
         | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
         | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
@@ -571,6 +579,8 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
         | SelectedInstructionKind::PackedAbsI16x8
+        | SelectedInstructionKind::PackedAbsI8x16
+        | SelectedInstructionKind::PackedAbsI32x4
         | SelectedInstructionKind::PackedSqrtF32x4
         | SelectedInstructionKind::PackedSqrtF64x2 => Some(PackedOpSpec {
             in_widths: [16, 0, 0],

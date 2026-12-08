@@ -994,7 +994,7 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes.is_empty()
         }
         (
-            SelectedInstructionKind::PackedFmaF32x4,
+            SelectedInstructionKind::PackedFmaF32x4 | SelectedInstructionKind::PackedFmaF64x2,
             MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,
@@ -1033,6 +1033,8 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | SelectedInstructionKind::PackedAbsI16x8
+            | SelectedInstructionKind::PackedAbsI8x16
+            | SelectedInstructionKind::PackedAbsI32x4
             | SelectedInstructionKind::PackedSqrtF32x4
             | SelectedInstructionKind::PackedSqrtF64x2
             | SelectedInstructionKind::PackedDeinterleave3U8x16
@@ -1534,6 +1536,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedSubF32x4
                 | SelectedInstructionKind::PackedMulF32x4
                 | SelectedInstructionKind::PackedFmaF32x4
+                | SelectedInstructionKind::PackedFmaF64x2
                 | SelectedInstructionKind::PackedAbsDiffI16x8
                 | SelectedInstructionKind::PackedMulI16x8
                 | SelectedInstructionKind::PackedTblU8x16
@@ -1613,6 +1616,8 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
                 | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
                 | SelectedInstructionKind::PackedAbsI16x8
+                | SelectedInstructionKind::PackedAbsI8x16
+                | SelectedInstructionKind::PackedAbsI32x4
                 | SelectedInstructionKind::PackedSqrtF32x4
                 | SelectedInstructionKind::PackedSqrtF64x2
         ),

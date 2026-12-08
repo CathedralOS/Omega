@@ -2397,14 +2397,25 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
-            SelectedInstructionKind::PackedFmaF32x4 => {
-                let reg_key = self
-                    .packed_keys
-                    .fma_f32x4_reg
-                    .ok_or_else(StructuralRewriteError::custody)?;
+            SelectedInstructionKind::PackedFmaF32x4 | SelectedInstructionKind::PackedFmaF64x2 => {
+                let (reg_kind, reg_key) = match inst.kind {
+                    SelectedInstructionKind::PackedFmaF32x4 => (
+                        SelectedInstructionKind::PackedFmaF32x4Reg,
+                        self.packed_keys
+                            .fma_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedFmaF64x2 => (
+                        SelectedInstructionKind::PackedFmaF64x2Reg,
+                        self.packed_keys
+                            .fma_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    _ => unreachable!(),
+                };
                 let (id, v) = self.emit_def_inst(
                     out,
-                    SelectedInstructionKind::PackedFmaF32x4Reg,
+                    reg_kind,
                     reg_key,
                     &[inputs[0], inputs[1], inputs[2]],
                     true,
@@ -2413,11 +2424,32 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
-            SelectedInstructionKind::PackedAbsI16x8 => {
+            SelectedInstructionKind::PackedAbsI16x8
+            | SelectedInstructionKind::PackedAbsI8x16
+            | SelectedInstructionKind::PackedAbsI32x4 => {
+                let (reg_kind, reg_key) = match inst.kind {
+                    SelectedInstructionKind::PackedAbsI16x8 => (
+                        SelectedInstructionKind::PackedAbsI16x8Reg,
+                        self.packed_keys.abs_i16x8_reg,
+                    ),
+                    SelectedInstructionKind::PackedAbsI8x16 => (
+                        SelectedInstructionKind::PackedAbsI8x16Reg,
+                        self.packed_keys
+                            .abs_i8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedAbsI32x4 => (
+                        SelectedInstructionKind::PackedAbsI32x4Reg,
+                        self.packed_keys
+                            .abs_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    _ => unreachable!(),
+                };
                 let (id, v) = self.emit_def_inst(
                     out,
-                    SelectedInstructionKind::PackedAbsI16x8Reg,
-                    self.packed_keys.abs_i16x8_reg,
+                    reg_kind,
+                    reg_key,
                     &[inputs[0]],
                     true,
                     inst.provenance.clone(),

@@ -135,10 +135,9 @@ public machine wrapping_neg(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32,
 }
 
 public machine wrapping_abs(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
-    let zero: |simd|::Lanes<i32, 4> = splat(0i32);
-    let neg: |simd|::Lanes<i32, 4> = wrapping_sub(@zero, input);
-    let is_neg: |mask|::Mask<u32, 4> = cmp_lt(input, @zero);
-    |mask|::select_i32x4(@is_neg, @neg, input)
+    mutable values: [i32; 4];
+    asm { vpabsd values, input.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine shift_right_arithmetic<const Count: u64>(

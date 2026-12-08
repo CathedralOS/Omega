@@ -488,6 +488,8 @@ fn encoded_effects(
         | Semantic::PackedWidenU8x8ToI16x8Reg
         | Semantic::PackedNarrowI16x8ToU8x8SaturatingReg
         | Semantic::PackedAbsI16x8Reg
+        | Semantic::PackedAbsI8x16Reg
+        | Semantic::PackedAbsI32x4Reg
         | Semantic::PackedSqrtF32x4Reg
         | Semantic::PackedSqrtF64x2Reg
         | Semantic::CopyI64
@@ -603,9 +605,9 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4"]);
             effects
         }
-        Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
-            plain(vec![0, 1, 2], vec![3])
-        }
+        Semantic::PackedFmaF32x4Reg
+        | Semantic::PackedFmaF64x2Reg
+        | Semantic::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::PackedAbsDiffI16x8Reg | Semantic::PackedMulHighRoundScaleI16x8Reg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
@@ -873,9 +875,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedCmpEqF64x2Reg
         | Semantic::PackedCmpLtF64x2Reg
         | Semantic::PackedCmpLeF64x2Reg => crate::encoder_resolved(5, Some(6)),
-        Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
-            crate::encoder_resolved(5, Some(10))
-        }
+        Semantic::PackedFmaF32x4Reg
+        | Semantic::PackedFmaF64x2Reg
+        | Semantic::PackedMulAddI32x4Reg => crate::encoder_resolved(5, Some(10)),
         Semantic::PackedAbsDiffI16x8Reg => crate::encoder_resolved(16, Some(18)),
         Semantic::PackedMulHighRoundScaleI16x8Reg => crate::encoder_resolved(22, Some(26)),
         Semantic::PackedBitSelectI16x8Reg => crate::encoder_resolved(12, Some(15)),
@@ -892,7 +894,9 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedFromGpr64ZeroExtend
         | Semantic::PackedToGpr64
         | Semantic::PackedWidenU8x8ToI16x8Reg
-        | Semantic::PackedAbsI16x8Reg => Size::ExactBytes(5),
+        | Semantic::PackedAbsI16x8Reg
+        | Semantic::PackedAbsI8x16Reg
+        | Semantic::PackedAbsI32x4Reg => Size::ExactBytes(5),
         Semantic::PackedHighToGpr64 => Size::ExactBytes(6),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
         Semantic::PackedShiftRightArithmeticI16x8Reg

@@ -307,7 +307,10 @@ fn declaration(
                 | MachineSemanticKind::PackedCmpGtI64x2
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
-        } else if matches!(semantic, MachineSemanticKind::PackedFmaF32x4) {
+        } else if matches!(
+            semantic,
+            MachineSemanticKind::PackedFmaF32x4 | MachineSemanticKind::PackedFmaF64x2
+        ) {
             MachineMemoryEffect::PackedTernary16BytesV1
         } else if matches!(
             semantic,
@@ -331,6 +334,8 @@ fn declaration(
         } else if matches!(
             semantic,
             MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedAbsI8x16
+                | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -425,6 +430,7 @@ fn declaration(
                 | MachineSemanticKind::PackedSubF32x4
                 | MachineSemanticKind::PackedMulF32x4
                 | MachineSemanticKind::PackedFmaF32x4
+                | MachineSemanticKind::PackedFmaF64x2
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
@@ -487,6 +493,8 @@ fn declaration(
                 | MachineSemanticKind::PackedCmpEqU64x2
                 | MachineSemanticKind::PackedCmpGtI64x2
                 | MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedAbsI8x16
+                | MachineSemanticKind::PackedAbsI32x4
                 | MachineSemanticKind::PackedSqrtF32x4
                 | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -973,7 +981,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedFmaF32x4 => {
+        S::PackedFmaF32x4 | S::PackedFmaF64x2 => {
             let mut effects = memory(
                 vec![0, 1, 2, 3],
                 vec![],
@@ -1118,6 +1126,8 @@ fn encoded_effects(
         | S::PackedWidenU8x8ToI16x8Reg
         | S::PackedNarrowI16x8ToU8x8SaturatingReg
         | S::PackedAbsI16x8Reg
+        | S::PackedAbsI8x16Reg
+        | S::PackedAbsI32x4Reg
         | S::PackedSqrtF32x4Reg
         | S::PackedSqrtF64x2Reg
         | S::PackedShiftRightArithmeticI32x4Reg
@@ -1170,7 +1180,9 @@ fn encoded_effects(
             effects.implicit_unit_defs = units("nzcv")?;
             effects
         }
-        S::PackedFmaF32x4Reg | S::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
+        S::PackedFmaF32x4Reg | S::PackedFmaF64x2Reg | S::PackedMulAddI32x4Reg => {
+            plain(vec![0, 1, 2], vec![3])
+        }
         S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
@@ -1294,6 +1306,8 @@ fn encoded_effects(
             effects
         }
         S::PackedAbsI16x8
+        | S::PackedAbsI8x16
+        | S::PackedAbsI32x4
         | S::PackedSqrtF32x4
         | S::PackedSqrtF64x2
         | S::PackedShiftRightArithmeticI16x8
@@ -1553,6 +1567,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => MachineSizeKnowledge::ExactBytes(16),
         MachineSemanticKind::PackedUdotU8x16ToU32x4
         | MachineSemanticKind::PackedFmaF32x4
+        | MachineSemanticKind::PackedFmaF64x2
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSizeKnowledge::ExactBytes(20)
@@ -1563,6 +1578,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulAddWordsToI32x4 => MachineSizeKnowledge::ExactBytes(24),
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedFmaF32x4Reg
+        | MachineSemanticKind::PackedFmaF64x2Reg
         | MachineSemanticKind::PackedMulAddI32x4Reg
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg
         | MachineSemanticKind::TrailingZerosU64
@@ -1593,6 +1609,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             }
         }
         MachineSemanticKind::PackedAbsI16x8
+        | MachineSemanticKind::PackedAbsI8x16
+        | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
         | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedShiftRightArithmeticI16x8

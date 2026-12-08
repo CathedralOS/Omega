@@ -353,16 +353,18 @@ pub(super) fn validate_encoded_effects(
     {
         return Err(());
     }
-    if matches!(declaration.semantic, MachineSemanticKind::PackedFmaF32x4)
-        && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
-            || !matches!(
-                encoded.memory,
-                MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
-            )
-            || declaration.call != crate::MachineCallEffect::NoneV1
-            || !constraint.implicit_uses.is_empty()
-            || !constraint.implicit_defs.is_empty()
-            || constraint.clobbers.is_empty())
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::PackedFmaF32x4 | MachineSemanticKind::PackedFmaF64x2
+    ) && (declaration.memory != crate::MachineMemoryEffect::PackedTernary16BytesV1
+        || !matches!(
+            encoded.memory,
+            MachineEncodedMemoryEffect::PackedTernary16BytesV1 { .. }
+        )
+        || declaration.call != crate::MachineCallEffect::NoneV1
+        || !constraint.implicit_uses.is_empty()
+        || !constraint.implicit_defs.is_empty()
+        || constraint.clobbers.is_empty())
     {
         return Err(());
     }
@@ -377,6 +379,8 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedShiftLeftU64x2
         | MachineSemanticKind::PackedShiftRightLogicalU64x2
         | MachineSemanticKind::PackedAbsI16x8
+        | MachineSemanticKind::PackedAbsI8x16
+        | MachineSemanticKind::PackedAbsI32x4
         | MachineSemanticKind::PackedSqrtF32x4
         | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -421,6 +425,8 @@ pub(super) fn validate_encoded_effects(
                     | MachineSemanticKind::PackedShiftLeftU64x2
                     | MachineSemanticKind::PackedShiftRightLogicalU64x2
                     | MachineSemanticKind::PackedAbsI16x8
+                    | MachineSemanticKind::PackedAbsI8x16
+                    | MachineSemanticKind::PackedAbsI32x4
                     | MachineSemanticKind::PackedSqrtF32x4
                     | MachineSemanticKind::PackedSqrtF64x2
                     | MachineSemanticKind::PackedDeinterleave3U8x16
