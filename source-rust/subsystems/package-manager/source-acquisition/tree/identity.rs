@@ -2,17 +2,17 @@
 // over sorted relative paths, normalized directory modes, file executable bits
 // and bytes, and symlink targets.
 
-use crate::SourceResolveError;
-use crate::identity::digest::format_sha256;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::identity::digest::format_sha256;
 
 pub(crate) struct SourceIdentityHasher {
-    hasher: crate::digest_encoder::DomainDigestEncoder,
+    hasher: crate::source_acquisition::digest_encoder::DomainDigestEncoder,
     byte_count: u64,
 }
 
 impl SourceIdentityHasher {
     pub(crate) fn new(entry_count: usize) -> Self {
-        let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(b"omega-source-tree-v4\0");
+        let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"omega-source-tree-v4\0");
         hasher.u64(entry_count as u64);
         Self {
             hasher,

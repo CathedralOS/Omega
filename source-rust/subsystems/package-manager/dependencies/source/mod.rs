@@ -50,7 +50,7 @@ pub use workspace_acquisition::{
 };
 pub(crate) use workspace_acquisition::{CatalogInput, CatalogPreparation};
 
-use source_acquisition::{
+use build_consent::source_acquisition::{
     ResolvedLocalSource, SourceContentDigest, SourceRelativePath, SourceResolveError,
 };
 use std::fmt;

@@ -167,7 +167,7 @@ fn external_local_lineage_is_canonical_nonportable_and_context_bound() {
 #[test]
 fn stored_external_local_lineage_recovers_only_an_absolute_normalized_path() {
     let context = ExternalSourceContext::derive(b"retained-package-input");
-    let path = crate::test_support::temp_root("absent-lineage");
+    let path = crate::source_acquisition::test_support::temp_root("absent-lineage");
     assert!(!path.try_exists().unwrap());
     let lineage = ExternalLocalLineage::from_canonical_path(
         path.to_str().unwrap().to_owned(),

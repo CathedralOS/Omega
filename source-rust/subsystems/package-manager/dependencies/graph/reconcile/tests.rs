@@ -5,7 +5,7 @@
 use super::*;
 use crate::declarations::PackageName;
 use crate::declarations::dependencies::read::DependencyProjections;
-use source_acquisition::{ExternalSourceContext, LocalSourceLimits};
+use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits};
 
 fn source(name: &str, product: &[&str], build: &[&str]) -> PackageSourceCustody {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -17,8 +17,8 @@ fn source(name: &str, product: &[&str], build: &[&str]) -> PackageSourceCustody 
     )
     .unwrap();
     let captured = acquired.source_capture();
-    let lineage = source_acquisition::SourceLineage::ExternalLocal(
-        source_acquisition::ExternalLocalLineage::from_canonical_path(
+    let lineage = build_consent::source_acquisition::SourceLineage::ExternalLocal(
+        build_consent::source_acquisition::ExternalLocalLineage::from_canonical_path(
             captured.canonical_live_root().to_str().unwrap().to_owned(),
             ExternalSourceContext::derive(b"graph-state-test"),
         )
@@ -37,8 +37,8 @@ fn source(name: &str, product: &[&str], build: &[&str]) -> PackageSourceCustody 
     PackageSourceCustody::from_resolved_parts(
         PackageKey::new(PackageName::parse(name).unwrap(), lineage),
         BuildDeclarationKind::Package,
-        source_acquisition::ImmutableSourceResolution::external_local(
-            source_acquisition::SourceContentDigest::derive(
+        build_consent::source_acquisition::ImmutableSourceResolution::external_local(
+            build_consent::source_acquisition::SourceContentDigest::derive(
                 captured.normalized().content_identity.as_bytes(),
             ),
         ),

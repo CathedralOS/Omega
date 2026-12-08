@@ -6,8 +6,8 @@ use super::{
     ExactGitObjectAvailability as Availability, ExactGitObjectKind as Kind, OPERATION,
     validate_requested_oid,
 };
-use crate::error::SourceResolveError;
-use crate::git::objects::identity::git_object_invalid;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::objects::identity::git_object_invalid;
 
 pub(super) fn response(
     oid: &str,

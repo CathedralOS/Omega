@@ -19,14 +19,14 @@ use super::platform::{
 #[cfg(test)]
 use super::tree::verify_cache_custody_root;
 use super::tree::{CacheCustodyKind, cache_custody_invalid};
-use crate::SourceResolveError;
-use crate::error::cache_invalid;
-use crate::limits::STAGING_SEQUENCE;
-use crate::snapshot::permissions::remove_unpublished;
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::error::cache_invalid;
+use crate::source_acquisition::limits::STAGING_SEQUENCE;
+use crate::source_acquisition::snapshot::permissions::remove_unpublished;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 #[cfg(test)]
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 use cap_fs_ext::DirExt;
 #[cfg(unix)]
 use cap_std::fs::DirBuilderExt as CapabilityDirBuilderExt;

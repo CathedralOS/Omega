@@ -11,7 +11,7 @@
 
 use super::frontier::RegisteredPackageRoot;
 use diagnostics::Diagnostic;
-use source_acquisition::capture::SourceFileSystem;
+use build_consent::source_acquisition::capture::SourceFileSystem;
 use source_admission::LoadedSource;
 use source_compiler::RetainedSourceParse;
 use source_compiler::{CompilationSources, CompileTimings};
@@ -223,7 +223,7 @@ pub(crate) fn retained_unit<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+    use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
     use std::collections::BTreeMap;
     use std::sync::Arc;
 

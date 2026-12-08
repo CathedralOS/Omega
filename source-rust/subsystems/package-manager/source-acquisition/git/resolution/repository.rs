@@ -7,14 +7,14 @@
 // canonical `config` bytes and restore them afterward (even if `fetch` fails)
 // so Git's internal config writes never poison a reusable cache entry.
 
-use crate::error::SourceResolveError;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::objects::authentication::{authenticate_git_commit, verify_exact_git_revision};
-use crate::git::objects::identity::is_object_id;
-use crate::git::objects::{ExactGitObjectAvailability, probe_exact_git_object};
-use crate::git::request::GitExecutionTransport;
-use crate::limits::LocalSourceLimits;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::objects::authentication::{authenticate_git_commit, verify_exact_git_revision};
+use crate::source_acquisition::git::objects::identity::is_object_id;
+use crate::source_acquisition::git::objects::{ExactGitObjectAvailability, probe_exact_git_object};
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::limits::LocalSourceLimits;
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::OsStr;
 use std::path::Path;

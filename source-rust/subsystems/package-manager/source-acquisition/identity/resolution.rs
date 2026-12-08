@@ -72,7 +72,7 @@ impl ImmutableSourceResolution {
     /// A path-independent commitment to the complete resolution, including the
     /// selected Git revision when two commits name the same tree.
     pub fn identity_digest(&self) -> [u8; 32] {
-        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
+        let mut digest = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(
             b"omega-immutable-source-resolution-v1\0",
         );
         match self {

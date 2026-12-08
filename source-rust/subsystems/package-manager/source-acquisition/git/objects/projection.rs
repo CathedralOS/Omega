@@ -9,10 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::error::{SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files};
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::limits::{LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
+use crate::source_acquisition::error::{SourceResolveError, git_tree_invalid, too_many_bytes, too_many_files};
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::limits::{LocalSourceLimits, SOURCE_DEPTH_ABSOLUTE_LIMIT};
 
 use super::AuthenticatedGitTreeGraph;
 use super::authentication::{authenticate_git_tree, authenticate_git_tree_graph};

@@ -10,14 +10,14 @@
 // rather than sharing a content-only member namespace.
 
 use super::GitMaterializedSource;
-use crate::error::SourceResolveError;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::objects::{AuthenticatedGitTreeInspection, GitTreeProjectionRequest};
-use crate::git::snapshot::publish_git_member_snapshot;
-use crate::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceProjectionCustody};
-use crate::limits::LocalSourceLimits;
-use crate::storage::RetainedStorageLane;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::objects::{AuthenticatedGitTreeInspection, GitTreeProjectionRequest};
+use crate::source_acquisition::git::snapshot::publish_git_member_snapshot;
+use crate::source_acquisition::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceProjectionCustody};
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::storage::RetainedStorageLane;
 
 pub(super) mod declarations;
 
@@ -30,7 +30,7 @@ pub(super) fn materialize_member(
     limits: LocalSourceLimits,
     root_declaration: GitWorkspaceDeclaration,
     member_declarations: Vec<GitWorkspaceDeclaration>,
-    selected_member_path: crate::SourceRelativePath,
+    selected_member_path: crate::source_acquisition::SourceRelativePath,
 ) -> Result<GitMaterializedSource, SourceResolveError> {
     let projection = inspection.project(
         executor,

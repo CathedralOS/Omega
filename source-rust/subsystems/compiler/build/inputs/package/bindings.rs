@@ -23,10 +23,10 @@ pub struct PackageSourceBinding {
     pub(super) canonical_name: String,
     pub(super) resolution: Option<[u8; 32]>,
     pub(super) source_root: PathBuf,
-    pub(super) local_lineage: Option<source_acquisition::ExternalLocalLineage>,
+    pub(super) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>,
     pub(super) preparing_source: Option<crate::CapturedLocalSource>,
     pub(super) canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
-    pub(super) captured_source: Option<Arc<source_acquisition::capture::CapturedSourceTree>>,
+    pub(super) captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     pub(super) captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
 }
 
@@ -63,7 +63,7 @@ impl PackageSourceBinding {
         &self,
         requested: &Self,
         entries: &super::PackageBuildEntries,
-        selected: Option<&Arc<source_acquisition::capture::CapturedSourceTree>>,
+        selected: Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     ) -> bool {
         self.identity == requested.identity
             && self.canonical_name == requested.canonical_name
@@ -92,7 +92,7 @@ impl PackageSourceBinding {
     /// Preserve its authored directory for comparing ownership across snapshots.
     pub fn with_local_lineage(
         mut self,
-        lineage: &source_acquisition::ExternalLocalLineage,
+        lineage: &build_consent::source_acquisition::ExternalLocalLineage,
     ) -> Self {
         self.local_lineage = Some(lineage.clone());
         self
@@ -100,7 +100,7 @@ impl PackageSourceBinding {
 
     pub fn with_resolution(
         mut self,
-        resolution: &source_acquisition::ImmutableSourceResolution,
+        resolution: &build_consent::source_acquisition::ImmutableSourceResolution,
     ) -> Self {
         self.resolution = Some(resolution.identity_digest());
         self
@@ -108,7 +108,7 @@ impl PackageSourceBinding {
 
     pub fn with_captured_source(
         mut self,
-        tree: Arc<source_acquisition::capture::CapturedSourceTree>,
+        tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
     ) -> Result<Self, String> {
         self.build_entries.require_capture(&tree)?;
         let input = source_snapshot::retained_source_input(&tree)?;

@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use crate::declarations::dependencies::edit::BuildFileReplacement;
-use source_acquisition::local::staging::{
+use build_consent::source_acquisition::local::staging::{
     StagedLocalSnapshot, stage_selected_local_source_replacement_in_lane,
 };
-use source_acquisition::{
+use build_consent::source_acquisition::{
     LocalSourceLimits, SourceRelativePath, SourceResolveError, SourceResolver,
 };
 
@@ -14,7 +14,7 @@ pub fn stage_build_dependency_edit(
     replacement: &BuildFileReplacement,
     storage: &SourceResolver,
     limits: LocalSourceLimits,
-    selected: Option<&source_acquisition::SourceCaptureRequest>,
+    selected: Option<&build_consent::source_acquisition::SourceCaptureRequest>,
 ) -> Result<StagedLocalSnapshot, SourceResolveError> {
     let root = replacement
         .build_path()
@@ -24,7 +24,7 @@ pub fn stage_build_dependency_edit(
     let relative_path = SourceRelativePath::parse("build.omg")
         .expect("the compiler build filename is a portable source path");
     storage.verify_path_identity()?;
-    let entire = source_acquisition::SourceCaptureRequest::entire_tree();
+    let entire = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
     let result = stage_selected_local_source_replacement_in_lane(
         root,
         &relative_path,

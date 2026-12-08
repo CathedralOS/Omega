@@ -309,11 +309,11 @@ fn capability(
     encoder.field_by("capability", &flow.capability, encode_nominal)?;
     encoder.field("kind", |encoder| {
         match flow.kind {
-            psi_effect_contracts::CapabilityFlowKind::Uses => encoder.tag("uses", 0),
-            psi_effect_contracts::CapabilityFlowKind::Returns => encoder.tag("returns", 1),
-            psi_effect_contracts::CapabilityFlowKind::Acquires => encoder.tag("acquires", 2),
-            psi_effect_contracts::CapabilityFlowKind::Stores => encoder.tag("stores", 3),
-            psi_effect_contracts::CapabilityFlowKind::Derives => encoder.tag("derives", 4),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Uses => encoder.tag("uses", 0),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Returns => encoder.tag("returns", 1),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Acquires => encoder.tag("acquires", 2),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Stores => encoder.tag("stores", 3),
+            terminal_psi::effect_contracts::CapabilityFlowKind::Derives => encoder.tag("derives", 4),
         }
         Ok(())
     })

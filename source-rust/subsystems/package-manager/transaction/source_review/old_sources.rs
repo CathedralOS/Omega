@@ -10,8 +10,8 @@ use crate::resolution::source::{
     PackageSourceCustody, RecordedGitPackage, recover_cached_external_local_source,
     recover_recorded_git_source,
 };
-use source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use source_acquisition::{GitSourceRequest, ImmutableSourceResolution, SourceResolver};
+use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
+use build_consent::source_acquisition::{GitSourceRequest, ImmutableSourceResolution, SourceResolver};
 
 pub(super) fn recover(
     subject: &CanonicalSourceClosureSubject,

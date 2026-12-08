@@ -12,11 +12,11 @@ use super::{
     LOCAL_CACHE_SNAPSHOTS, LocalSourceLimits, Path, SourceContentDigest,
     recover_cached_local_source_in_lane,
 };
-use crate::PrimaryGitChoices;
-use crate::SourceResolver;
-use crate::local::resolve_local_source_snapshot;
-use crate::snapshot::permissions::make_tree_owner_writable;
-use crate::test_support::{create_private_dir_all, temp_root};
+use crate::source_acquisition::PrimaryGitChoices;
+use crate::source_acquisition::SourceResolver;
+use crate::source_acquisition::local::resolve_local_source_snapshot;
+use crate::source_acquisition::snapshot::permissions::make_tree_owner_writable;
+use crate::source_acquisition::test_support::{create_private_dir_all, temp_root};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +43,7 @@ impl Fixture {
             .unwrap()
     }
 
-    fn capture(&self, storage: &SourceResolver) -> crate::ResolvedLocalSnapshot {
+    fn capture(&self, storage: &SourceResolver) -> crate::source_acquisition::ResolvedLocalSnapshot {
         resolve_local_source_snapshot(self.0.join("source"), storage, LocalSourceLimits::default())
             .unwrap()
     }
@@ -97,13 +97,13 @@ fn recovery_uses_only_the_published_origin_and_content_address() {
 
     // Park a genuine snapshot under the retired cache key. Its bytes and origin
     // still match, so this distinguishes an exact lookup from a fallback scan.
-    let mut old_key = crate::digest_encoder::DomainDigestEncoder::new(b"");
+    let mut old_key = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
     old_key.bytes(b"omega-local-source-snapshot-custody-v1");
-    old_key.bytes(&crate::tree::filesystem::raw_os_bytes(origin.as_os_str()));
+    old_key.bytes(&crate::source_acquisition::tree::filesystem::raw_os_bytes(origin.as_os_str()));
     old_key.bytes(identity.as_bytes());
     let name = format!(
         "source-{}",
-        crate::identity::digest::format_sha256(&old_key.finish())
+        crate::source_acquisition::identity::digest::format_sha256(&old_key.finish())
     );
     let parked = publication.with_file_name(name);
     fs::rename(publication, &parked).unwrap();

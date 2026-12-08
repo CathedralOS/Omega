@@ -13,7 +13,7 @@ mod availability;
 mod request;
 mod response;
 
-pub(in crate::git) use availability::{
+pub(in crate::source_acquisition::git) use availability::{
     ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object,
 };
 pub(crate) use request::PendingGitBatchRequest;
@@ -29,21 +29,21 @@ use std::path::Path;
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 
-use crate::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
 
-use crate::error::{SourceResolveError, cache_invalid};
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::git_command::reconciliation::reconcile_git_cache_operation_result;
-use crate::git::git_command::{GitCommandCapture, run_git_output};
-use crate::git::objects::GitTreeEntry;
-use crate::limits::LocalSourceLimits;
+use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
+use crate::source_acquisition::git::git_command::{GitCommandCapture, run_git_output};
+use crate::source_acquisition::git::objects::GitTreeEntry;
+use crate::source_acquisition::limits::LocalSourceLimits;
 #[cfg(test)]
-use crate::limits::STAGING_SEQUENCE;
-use crate::tree::filesystem::IoResultAt;
+use crate::source_acquisition::limits::STAGING_SEQUENCE;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
 use bounded_process::BoundedProcessInput;
 
-pub(in crate::git::objects) fn read_git_blobs_batch(
+pub(in crate::source_acquisition::git::objects) fn read_git_blobs_batch(
     executor: &GitExecutor,
     repository: &VerifiedGitRepository,
     entries: &mut [GitTreeEntry],

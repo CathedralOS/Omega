@@ -16,8 +16,8 @@ use crate::resolution::graph::PackageRootSourceRequest;
 use package_compilation::build_declarations::{BuildDeclaration, WorkspaceMemberPath};
 use project_build::build_execution::SourceBuildDeclaration;
 use package_compilation::CapturedLocalSource;
-use source_acquisition::git::resolution::{GitWorkspaceCatalog, GitWorkspaceSession};
-use source_acquisition::{ImmutableSourceResolution, LocalSourceLimits};
+use build_consent::source_acquisition::git::resolution::{GitWorkspaceCatalog, GitWorkspaceSession};
+use build_consent::source_acquisition::{ImmutableSourceResolution, LocalSourceLimits};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -88,7 +88,7 @@ pub struct AcquiredWorkspaceMembers {
 pub(super) struct ExecutedWorkspace {
     source: Arc<GitWorkspaceCatalog>,
     resolution: ImmutableSourceResolution,
-    acquisition: source_acquisition::GitSourceRequest,
+    acquisition: build_consent::source_acquisition::GitSourceRequest,
     root: SourceBuildDeclaration,
     root_inputs: Vec<CatalogInput>,
     members: Vec<(
@@ -114,7 +114,7 @@ impl AcquiredWorkspaceBuild {
 
     fn members(
         self,
-        storage: &source_acquisition::SourceResolver,
+        storage: &build_consent::source_acquisition::SourceResolver,
         root: SourceBuildDeclaration,
         root_inputs: Vec<CatalogInput>,
     ) -> Result<AcquiredWorkspaceMembers, String> {
@@ -146,7 +146,7 @@ impl AcquiredWorkspaceBuild {
                 entry == prefix
                     && matches!(
                         node,
-                        source_acquisition::capture::CapturedSourceNode::Directory
+                        build_consent::source_acquisition::capture::CapturedSourceNode::Directory
                     )
             }) {
                 return Err(format!(
@@ -170,7 +170,7 @@ impl AcquiredWorkspaceBuild {
                 .checked_add(projected.len())
                 .ok_or("workspace inventory entry count overflowed")?;
             for (_, node) in &projected {
-                if let source_acquisition::capture::CapturedSourceNode::File {
+                if let build_consent::source_acquisition::capture::CapturedSourceNode::File {
                     bytes: content,
                     ..
                 } = node
@@ -188,7 +188,7 @@ impl AcquiredWorkspaceBuild {
                     "workspace catalog exceeds its captured-inventory resource ceiling".into(),
                 );
             }
-            let expected = source_acquisition::capture::CapturedSourceTree::new(projected)
+            let expected = build_consent::source_acquisition::capture::CapturedSourceTree::new(projected)
                 .map_err(|error| error.to_string())?;
             let materialized = catalog
                 .materialize(storage, &source_relative_path(path))

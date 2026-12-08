@@ -1,19 +1,19 @@
 // Retained staging directories (`PendingMaterializedSnapshot`) and atomic
 // snapshot publication into the parent `snapshots` directory.
 
-use crate::SourceResolveError;
-use crate::custody::platform::same_capability_file_identity;
-use crate::custody::publication::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::platform::same_capability_file_identity;
+use crate::source_acquisition::custody::publication::{
     direct_cache_child_name, publish_cache_directory_from_open_parent,
 };
 #[cfg(test)]
-use crate::custody::tree::verify_cache_custody_root;
-use crate::custody::tree::{CacheCustodyKind, cache_custody_invalid};
-use crate::limits::STAGING_SEQUENCE;
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::custody::tree::verify_cache_custody_root;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::limits::STAGING_SEQUENCE;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 #[cfg(test)]
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::OsString;

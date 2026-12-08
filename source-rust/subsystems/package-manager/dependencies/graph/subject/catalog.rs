@@ -162,7 +162,7 @@ pub(super) fn validate(
                 });
             if !matches!(
                 dependency.observer.resolution(),
-                source_acquisition::ImmutableSourceResolution::Git { .. }
+                build_consent::source_acquisition::ImmutableSourceResolution::Git { .. }
             ) || !anchored
             {
                 return Err(Error::new(
@@ -260,7 +260,7 @@ mod tests {
     use crate::declarations::dependencies::read::{DependencyProjections, PackageSelection};
     use crate::declarations::{PackageKey, PackageName};
     use crate::resolution::source::PackageSourceNavigation;
-    use source_acquisition::{GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution};
+    use build_consent::source_acquisition::{GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution};
 
     fn source_graph(name: &str, locator: &str) -> CanonicalSourceClosureSubject {
         let request = GitSourceRequest::new(locator, Some("main".into())).unwrap();
@@ -308,7 +308,7 @@ mod tests {
                 )
                 .unwrap(),
                 navigation: PackageSourceNavigation::Member(
-                    source_acquisition::SourceRelativePath::parse("unselected").unwrap(),
+                    build_consent::source_acquisition::SourceRelativePath::parse("unselected").unwrap(),
                 ),
             },
             preparation: None,
@@ -403,7 +403,7 @@ mod tests {
         let pins = crate::resolution::graph::GitDependencyPins::new(
             &recovered,
             &[],
-            source_acquisition::git::resolution::GitExactRevisionAcquisition::Offline,
+            build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition::Offline,
         )
         .unwrap();
         let options = crate::resolution::graph::GitResolutionOptions {

@@ -9,13 +9,13 @@ use super::{
 };
 use crate::Hex;
 use crate::resolution::source::PackageSourceCustody;
-use source_acquisition::local::operations::{
+use build_consent::source_acquisition::local::operations::{
     capture_verified_package_source_snapshot, verify_package_source_snapshot,
 };
-use source_acquisition::local::resolution_observations::{
+use build_consent::source_acquisition::local::resolution_observations::{
     VerifiedPackageSourceEntry, VerifiedPackageSourceEntryKind,
 };
-use source_acquisition::{GitObjectIdAlgorithm, ImmutableSourceResolution, LocalSourceLimits};
+use build_consent::source_acquisition::{GitObjectIdAlgorithm, ImmutableSourceResolution, LocalSourceLimits};
 use std::collections::BTreeMap;
 
 pub(super) fn render_resolution(
@@ -125,11 +125,11 @@ pub(super) fn capture_snapshot(
 }
 
 fn captured_entries(
-    tree: &source_acquisition::capture::CapturedSourceTree,
+    tree: &build_consent::source_acquisition::capture::CapturedSourceTree,
     limits: LocalSourceLimits,
-) -> Result<Vec<VerifiedPackageSourceEntry>, source_acquisition::SourceResolveError> {
-    use source_acquisition::SourceResolveError;
-    use source_acquisition::capture::CapturedSourceNode;
+) -> Result<Vec<VerifiedPackageSourceEntry>, build_consent::source_acquisition::SourceResolveError> {
+    use build_consent::source_acquisition::SourceResolveError;
+    use build_consent::source_acquisition::capture::CapturedSourceNode;
     let mut entries = Vec::new();
     let mut payload_bytes = 0u64;
     for (path, node) in tree.entries() {

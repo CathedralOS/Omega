@@ -4,14 +4,14 @@
 #[cfg(unix)]
 use super::*;
 use super::{policy::*, reconciliation::*};
-use crate::error::SourceResolveError;
-use crate::git::executable::*;
-use crate::git::execution::ResolverExecutionPhase;
-use crate::git::request::GitExecutionTransport;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::executable::*;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::request::GitExecutionTransport;
 #[cfg(unix)]
-use crate::limits::*;
+use crate::source_acquisition::limits::*;
 #[cfg(unix)]
-use crate::test_support::*;
+use crate::source_acquisition::test_support::*;
 
 mod bounded;
 mod configuration;

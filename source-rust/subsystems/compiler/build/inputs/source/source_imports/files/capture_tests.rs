@@ -1,6 +1,6 @@
 use super::*;
 use crate::{BuildDeclarationKind, PackageDependencyBinding, PackageSourceBinding};
-use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use source_compiler::{CompileTimings, SourceInput, SourceSyntax};
 use std::sync::Arc;
 

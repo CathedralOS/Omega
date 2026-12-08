@@ -1,7 +1,7 @@
 // Package names, snake_case dependency aliases, and domain-separated `PackageKey` nominal identities.
 
 use semantic_vocabulary::PackageKeyIdentity;
-use source_acquisition::SourceLineage;
+use build_consent::source_acquisition::SourceLineage;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PackageName(String);

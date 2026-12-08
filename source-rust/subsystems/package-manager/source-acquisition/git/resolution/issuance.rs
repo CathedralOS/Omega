@@ -6,17 +6,17 @@
 // matches the validated `GitSourceRequest` and object formats, and records the
 // final `GitRetainedStorageCustody` measurement.
 
-use crate::custody::lock::CacheEntryLock;
-use crate::custody::tree::{verify_git_cache_custody, verify_git_cache_root_custody};
-use crate::error::{SourceResolveError, cache_invalid};
-use crate::git::objects::identity::git_object_algorithm;
-use crate::git::request::GitSourceRequest;
-use crate::limits::LocalSourceLimits;
-use crate::observations::resolved::{PendingResolvedGitSource, ResolvedGitSource};
-use crate::observations::storage::{
+use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::tree::{verify_git_cache_custody, verify_git_cache_root_custody};
+use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
+use crate::source_acquisition::git::objects::identity::git_object_algorithm;
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::observations::resolved::{PendingResolvedGitSource, ResolvedGitSource};
+use crate::source_acquisition::observations::storage::{
     git_retained_storage_custody, validate_git_retained_storage_custody,
 };
-use crate::tree::capture::{SourceTreePolicy, capture_local_source};
+use crate::source_acquisition::tree::capture::{SourceTreePolicy, capture_local_source};
 use std::path::Path;
 
 pub(super) fn finalize_git_resolution(

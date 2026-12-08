@@ -7,12 +7,12 @@ use super::{
     ExactGitObjectAvailability, ExactGitObjectKind, GitExecutor, OPERATION, SourceResolveError,
     VerifiedGitRepository, probe_exact_git_object, protocol,
 };
-use crate::git::executable::GitCapturedOutputBudget;
-use crate::git::executable::test_system_git_executor;
-use crate::git::request::GitExecutionTransport;
-use crate::limits::LocalSourceLimits;
-use crate::snapshot::permissions::make_tree_owner_writable;
-use crate::test_support::*;
+use crate::source_acquisition::git::executable::GitCapturedOutputBudget;
+use crate::source_acquisition::git::executable::test_system_git_executor;
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::snapshot::permissions::make_tree_owner_writable;
+use crate::source_acquisition::test_support::*;
 use std::path::PathBuf;
 use std::time::Duration;
 

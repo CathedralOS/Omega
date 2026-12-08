@@ -15,8 +15,8 @@ use super::{
     CANONICAL_DIRECTORY_MODE, GIT_CACHE_METADATA, GIT_SNAPSHOT_METADATA, git_snapshot_metadata,
     make_snapshot_read_only, make_tree_owner_writable, raw_os_bytes, resolve_materialized_source,
 };
-use crate::PrimaryGitChoices;
-use crate::test_support::{create_private_dir, create_private_dir_all};
+use crate::source_acquisition::PrimaryGitChoices;
+use crate::source_acquisition::test_support::{create_private_dir, create_private_dir_all};
 fn authenticated_single_file_member_tree(repository: &Path) -> (String, Vec<GitTreeEntry>) {
     let bytes = b"machine Main::main() {}\n".to_vec();
     let blob = run_test_git_with_input(repository, ["rev-parse", "HEAD:main.omg"], b"");

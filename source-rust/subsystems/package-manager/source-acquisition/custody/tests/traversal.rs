@@ -6,7 +6,7 @@ use super::{
     external_local_storage_lane, open_absolute_directory_nofollow, open_cache_custody_directory,
     resolve_local_source_snapshot, temp_root,
 };
-use crate::PrimaryGitChoices;
+use crate::source_acquisition::PrimaryGitChoices;
 use std::path::Path;
 
 #[cfg(unix)]

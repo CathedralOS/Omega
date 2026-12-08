@@ -3,6 +3,8 @@
 
 #![forbid(unsafe_code)]
 
+pub use machines::effect_contracts;
+
 /// A concrete program, its declared boundaries, and the evidence carried in its canonical encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Psi {

@@ -1,10 +1,10 @@
 //! A full commit fixes the object format and fetch target. A recorded tree, when supplied, must also match the commit.
 
-use crate::error::SourceResolveError;
-use crate::git::objects::authentication::verify_exact_git_revision;
-use crate::git::request::GitSourceRequest;
-use crate::identity::{GitCommitId, GitObjectIdAlgorithm, GitTreeId};
-use crate::observations::resolved::GitAcquisitionPin;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::objects::authentication::verify_exact_git_revision;
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::identity::{GitCommitId, GitObjectIdAlgorithm, GitTreeId};
+use crate::source_acquisition::observations::resolved::GitAcquisitionPin;
 
 use super::exact_revision::GitExactRevisionAcquisition;
 

@@ -8,7 +8,7 @@ use super::{
     SourceRelativePath, SourceResolveError, SourceResolver, create_git_source, fixture_storage,
     local_git_request, remove_fixture, run_test_git, run_test_git_with_input, temp_root,
 };
-use crate::ResolvedGitSource;
+use crate::source_acquisition::ResolvedGitSource;
 
 #[test]
 fn exact_old_workspace_declarations_survive_branch_drift_and_offline_recovery() {
@@ -227,10 +227,10 @@ impl Drop for Fixture {
 // verifying that `.gitmodules` manifests or gitlinks inside the selected member
 // reject even when root-level gitlinks remain inert.
 
-pub(in crate::git::tests::exact_workspace) const MISSING_COMMIT: &str =
+pub(in crate::source_acquisition::git::tests::exact_workspace) const MISSING_COMMIT: &str =
     "1111111111111111111111111111111111111111";
 
-pub(in crate::git::tests::exact_workspace) fn add_submodule(
+pub(in crate::source_acquisition::git::tests::exact_workspace) fn add_submodule(
     fixture: &mut Fixture,
     manifest: &str,
     link: &str,
@@ -277,7 +277,7 @@ pub(in crate::git::tests::exact_workspace) fn add_submodule(
 }
 
 #[test]
-pub(in crate::git::tests::exact_workspace) fn selected_member_submodule_metadata_or_gitlink_rejects()
+pub(in crate::source_acquisition::git::tests::exact_workspace) fn selected_member_submodule_metadata_or_gitlink_rejects()
  {
     for (manifest, link) in [
         ("packages/member/.gitmodules", "unavailable"),

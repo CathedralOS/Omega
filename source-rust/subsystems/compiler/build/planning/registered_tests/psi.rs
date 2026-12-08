@@ -34,7 +34,7 @@ pub(super) fn execute(
         Err(error) => return Err(EngineError::Unavailable(error.to_string())),
     };
     let (filesystem, windows_private_root) = prepare_filesystem(profile, inputs, expected)?;
-    let observation = retained_image_runtime::execute(
+    let observation = terminal_runtime::retained_image::execute(
         TerminalRuntimeRequest {
             entry: None,
             native_provider: None,

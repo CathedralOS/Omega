@@ -1,6 +1,6 @@
 // Adapter and locator parsing (`SourceAdapter` and `PackageSourceRequest`) for read-only package-source inspection.
 
-use source_acquisition::{GitSourceRequest, GitSourceRequestError, SourceResolveError};
+use build_consent::source_acquisition::{GitSourceRequest, GitSourceRequestError, SourceResolveError};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -24,7 +24,6 @@ wire = { path = "../../../../foundation/wire" }
 record-storage = { path = "../../../../foundation/record-storage" }
 cap-fs-ext = "4.0.3"
 cap-std = "4.0.3"
-source-acquisition = { path = "../../../package-manager/source-acquisition" }
 artifacts = { path = "../../foundation/measurements" }
 optimization-selections = { path = "../../foundation/optimization-selections" }
 arena = { path = "../../../../foundation/arena" }

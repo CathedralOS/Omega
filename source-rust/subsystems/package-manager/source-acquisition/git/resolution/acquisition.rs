@@ -12,25 +12,25 @@
 // (`may_preserve_cache`) or offline exact-revision misses while invalidating
 // entries that fail custody or object authentication.
 
-use crate::custody::lock::CacheEntryLock;
-use crate::custody::publication::{direct_cache_child_name, retained_cache_directory_exists};
-use crate::custody::tree::CacheCustodyKind;
-use crate::error::SourceResolveError;
-use crate::git::cache::creation::create_git_cache_entry;
-use crate::git::cache::identity::git_cache_identity;
-use crate::git::cache::invalidation::invalidate_git_cache_entry_from_open_parent;
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::cache::retry::{discard_incomplete_entry, may_preserve_cache};
-use crate::git::executable::GitExecutor;
-use crate::git::executable::selection::{PrimaryGitSelection, resolver_package_controlled_roots};
-use crate::git::git_command::reconciliation::{
+use crate::source_acquisition::custody::lock::CacheEntryLock;
+use crate::source_acquisition::custody::publication::{direct_cache_child_name, retained_cache_directory_exists};
+use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::error::SourceResolveError;
+use crate::source_acquisition::git::cache::creation::create_git_cache_entry;
+use crate::source_acquisition::git::cache::identity::git_cache_identity;
+use crate::source_acquisition::git::cache::invalidation::invalidate_git_cache_entry_from_open_parent;
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::cache::retry::{discard_incomplete_entry, may_preserve_cache};
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::executable::selection::{PrimaryGitSelection, resolver_package_controlled_roots};
+use crate::source_acquisition::git::git_command::reconciliation::{
     reconcile_git_cache_operation_result, reconcile_git_command_result,
 };
-use crate::git::objects::identity::{git_object_algorithm, is_object_id};
-use crate::git::request::GitSourceRequest;
-use crate::limits::LocalSourceLimits;
-use crate::observations::resolved::{PendingResolvedGitSource, ResolvedGitSource};
-use crate::storage::RetainedStorageLane;
+use crate::source_acquisition::git::objects::identity::{git_object_algorithm, is_object_id};
+use crate::source_acquisition::git::request::GitSourceRequest;
+use crate::source_acquisition::limits::LocalSourceLimits;
+use crate::source_acquisition::observations::resolved::{PendingResolvedGitSource, ResolvedGitSource};
+use crate::source_acquisition::storage::RetainedStorageLane;
 use cap_std::fs::Dir as CapabilityDirectory;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

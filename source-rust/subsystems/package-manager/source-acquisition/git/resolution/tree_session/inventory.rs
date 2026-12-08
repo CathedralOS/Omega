@@ -10,21 +10,21 @@
 // a routing identity for the in-memory tree.
 
 use super::GitWorkspaceSession;
-use crate::git::cache::identity::git_cache_identity;
-use crate::git::executable::selection::resolver_package_controlled_roots;
-use crate::git::objects::GitTreeEntryKind;
-use crate::git::objects::tree::git_path_from_bytes;
-use crate::git::resolution::acquisition::with_git_repository_from_retained_cache;
-use crate::git::resolution::selection::GitRevisionSelection;
-use crate::limits::CANONICAL_DIRECTORY_MODE;
-use crate::limits::{
+use crate::source_acquisition::git::cache::identity::git_cache_identity;
+use crate::source_acquisition::git::executable::selection::resolver_package_controlled_roots;
+use crate::source_acquisition::git::objects::GitTreeEntryKind;
+use crate::source_acquisition::git::objects::tree::git_path_from_bytes;
+use crate::source_acquisition::git::resolution::acquisition::with_git_repository_from_retained_cache;
+use crate::source_acquisition::git::resolution::selection::GitRevisionSelection;
+use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
+use crate::source_acquisition::limits::{
     GIT_TREE_GRAPH_ENTRY_LIMIT, SOURCE_BYTE_ABSOLUTE_LIMIT, SOURCE_DEPTH_ABSOLUTE_LIMIT,
 };
-use crate::local::resolution_observations::CapturedLocalSource;
-use crate::tree::ResolvedLocalSource;
-use crate::tree::capture::{SourceTreePolicy, excluded_from_capture};
-use crate::tree::identity::SourceIdentityHasher;
-use crate::{LocalSourceLimits, SourceResolveError, SourceResolver};
+use crate::source_acquisition::local::resolution_observations::CapturedLocalSource;
+use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::capture::{SourceTreePolicy, excluded_from_capture};
+use crate::source_acquisition::tree::identity::SourceIdentityHasher;
+use crate::source_acquisition::{LocalSourceLimits, SourceResolveError, SourceResolver};
 use std::sync::Arc;
 
 impl GitWorkspaceSession {
@@ -105,15 +105,15 @@ impl GitWorkspaceSession {
                     }
 
                     let node = match entry.kind {
-                        GitTreeEntryKind::Tree => crate::capture::CapturedSourceNode::Directory,
+                        GitTreeEntryKind::Tree => crate::source_acquisition::capture::CapturedSourceNode::Directory,
                         GitTreeEntryKind::File { executable, bytes } => {
-                            crate::capture::CapturedSourceNode::File {
+                            crate::source_acquisition::capture::CapturedSourceNode::File {
                                 bytes: Arc::from(bytes.as_slice()),
                                 executable,
                             }
                         }
                         GitTreeEntryKind::Symlink { target_bytes } => {
-                            crate::capture::CapturedSourceNode::Symlink {
+                            crate::source_acquisition::capture::CapturedSourceNode::Symlink {
                                 target: git_path_from_bytes(target_bytes.as_slice())?,
                             }
                         }
@@ -123,19 +123,19 @@ impl GitWorkspaceSession {
                     };
                     rows.push((entry.relative_path, node));
                 }
-                let tree = crate::capture::CapturedSourceTree::new(rows)
-                    .map_err(|error| crate::tree::filesystem::io_error(&root, error))?;
+                let tree = crate::source_acquisition::capture::CapturedSourceTree::new(rows)
+                    .map_err(|error| crate::source_acquisition::tree::filesystem::io_error(&root, error))?;
                 for (path, node) in tree.entries() {
-                    if matches!(node, crate::capture::CapturedSourceNode::Symlink { .. }) {
+                    if matches!(node, crate::source_acquisition::capture::CapturedSourceNode::Symlink { .. }) {
                         tree.canonicalize(path).map_err(|error| {
-                            crate::tree::filesystem::io_error(&root.join(path), error)
+                            crate::source_acquisition::tree::filesystem::io_error(&root.join(path), error)
                         })?;
                     }
                 }
                 let (byte_count, content_identity) = identity.finish();
                 Ok(CapturedLocalSource {
-                    selection_identity: crate::local::selection_identity(
-                        &crate::selection::SourceCaptureRequest::entire_tree(),
+                    selection_identity: crate::source_acquisition::local::selection_identity(
+                        &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
                     ),
                     requested_root: root.clone(),
                     normalized: ResolvedLocalSource {

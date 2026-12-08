@@ -74,7 +74,7 @@ impl<'closure> PackageCompilationScope<'closure> {
                 .with_resolution(custody.resolution())
                 .with_preparing_source(custody.preparing_source().cloned());
                 let binding = match (custody.preparing_source(), custody.key().source_lineage()) {
-                    (None, source_acquisition::SourceLineage::ExternalLocal(lineage)) => {
+                    (None, build_consent::source_acquisition::SourceLineage::ExternalLocal(lineage)) => {
                         binding.with_local_lineage(lineage)
                     }
                     _ => binding,

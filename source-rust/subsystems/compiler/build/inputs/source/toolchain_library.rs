@@ -9,8 +9,8 @@
 // (the complete frozen source-tree digest) so edits to a development library are never masked
 // by the cached path in `LIBRARY`.
 
-use source_acquisition::LocalSourceLimits;
-use source_acquisition::local::resolution_observations::CapturedLocalSource;
+use build_consent::source_acquisition::LocalSourceLimits;
+use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -127,7 +127,7 @@ pub fn snapshot() -> Result<CapturedLocalSource, String> {
 }
 
 fn capture(root: &Path, expected: Option<&str>) -> Result<CapturedLocalSource, String> {
-    let capture = source_acquisition::local::operations::capture_local_source_input(
+    let capture = build_consent::source_acquisition::local::operations::capture_local_source_input(
         root,
         LocalSourceLimits::default(),
     )
@@ -135,7 +135,7 @@ fn capture(root: &Path, expected: Option<&str>) -> Result<CapturedLocalSource, S
     if let Some((path, _)) = capture.tree().entries().find(|(_, node)| {
         matches!(
             node,
-            source_acquisition::capture::CapturedSourceNode::Symlink { .. }
+            build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { .. }
         )
     }) {
         return Err(format!(
@@ -217,7 +217,7 @@ mod tests {
         let member = selected
             .workspace_member(
                 std::path::Path::new("part"),
-                &source_acquisition::SourceCaptureRequest::entire_tree(),
+                &build_consent::source_acquisition::SourceCaptureRequest::entire_tree(),
             )
             .unwrap();
         assert_eq!(

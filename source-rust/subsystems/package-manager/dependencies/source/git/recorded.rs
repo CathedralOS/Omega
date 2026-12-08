@@ -9,10 +9,10 @@ use crate::resolution::source::{
     PackageSourceCustody, PackageSourceMaterialization, PackageSourceNavigation,
     PackageSourceSelectionEvidence, ResolvePackageSourceError,
 };
-use source_acquisition::git::resolution::{
+use build_consent::source_acquisition::git::resolution::{
     GitExactRevisionAcquisition, GitWorkspaceSession, resolve_git_source_at_revision_in_lane,
 };
-use source_acquisition::{
+use build_consent::source_acquisition::{
     GitSourceRequest, ImmutableSourceResolution, LocalSourceLimits, SourceResolver,
 };
 use std::sync::Arc;

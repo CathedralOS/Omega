@@ -39,9 +39,9 @@ use crate::resolution::graph::{
 };
 use crate::resolution::source::{AcquiredBuildSource, BuildSourceAcquisitions};
 use package_compilation::PackageCompilationInputError;
-use source_acquisition::PrimaryGitChoices;
-use source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use source_acquisition::{
+use build_consent::source_acquisition::PrimaryGitChoices;
+use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
+use build_consent::source_acquisition::{
     ExternalSourceContext, LocalSourceLimits, SourceResolveError, SourceResolver,
 };
 use std::fmt;
@@ -561,12 +561,12 @@ impl LocalProjectPreparation {
     }
 
     pub fn acquire_root(&self) -> Result<AcquiredBuildSource, PrepareLocalProjectError> {
-        self.acquire_selected_root(&source_acquisition::SourceCaptureRequest::entire_tree())
+        self.acquire_selected_root(&build_consent::source_acquisition::SourceCaptureRequest::entire_tree())
     }
 
     pub fn acquire_selected_root(
         &self,
-        selected: &source_acquisition::SourceCaptureRequest,
+        selected: &build_consent::source_acquisition::SourceCaptureRequest,
     ) -> Result<AcquiredBuildSource, PrepareLocalProjectError> {
         let acquired = AcquiredBuildSource::capture_selected_local(
             &self.canonical_root,

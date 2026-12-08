@@ -8,12 +8,12 @@ the original parent first, retains the handle at the moved path, and then
 recreates the original path to verify that the retained leaf comparison rejects.
 */
 
-use crate::custody::platform::retain_verified_windows_cache_ancestor;
-use crate::custody::tree::{
+use crate::source_acquisition::custody::platform::retain_verified_windows_cache_ancestor;
+use crate::source_acquisition::custody::tree::{
     CacheCustodyKind, verify_cache_custody_root, verify_retained_cache_custody_root,
 };
-use crate::test_support::temp_root;
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::test_support::temp_root;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 
 #[test]
 fn windows_ancestry_accepts_deep_concrete_directories() {

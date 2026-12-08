@@ -6,8 +6,8 @@ use crate::resolution::graph::{
     ResolvedSourceIdentity,
 };
 use crate::resolution::source::ResolvePackageSourceError;
-use source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use source_acquisition::{GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution};
+use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
+use build_consent::source_acquisition::{GitCommitId, GitSourceRequest, GitTreeId, ImmutableSourceResolution};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, Default)]

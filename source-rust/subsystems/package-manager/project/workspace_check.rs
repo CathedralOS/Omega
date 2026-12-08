@@ -4,7 +4,7 @@ use crate::resolution::source::{AcquiredBuildSource, LocalWorkspaceMembers};
 use package_compilation::build_declarations::BuildDeclaration;
 use diagnostics::Diagnostic;
 use package_compilation::build_execution::BuildSnapshotCapture;
-use source_acquisition::{ExternalSourceContext, LocalSourceLimits};
+use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -60,7 +60,7 @@ pub fn open_check_subjects<'a>(
             BuildSnapshotCapture::Scoped(selected) => Some(selected.clone()),
             _ => None,
         })
-        .unwrap_or_else(source_acquisition::SourceCaptureRequest::entire_tree);
+        .unwrap_or_else(build_consent::source_acquisition::SourceCaptureRequest::entire_tree);
     let opened = open_products_with(
         ProjectInput::File(root),
         profiles,

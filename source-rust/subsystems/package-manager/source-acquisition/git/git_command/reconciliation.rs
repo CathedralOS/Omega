@@ -2,7 +2,7 @@
 // budgets and cache custody checks (`GitCleanupFailed` outranks budget expiry;
 // namespace and invalidation errors outrank operation results).
 
-use crate::SourceResolveError;
+use crate::source_acquisition::SourceResolveError;
 
 pub(crate) fn reconcile_git_command_result<T>(
     result: Result<T, SourceResolveError>,

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::ResolvedLocalSource;
 
 #[derive(Debug)]
 pub(super) struct SourceEntry {
@@ -23,7 +23,7 @@ pub(super) enum SourceEntryKind {
 #[derive(Debug)]
 pub(crate) struct CapturedLocalTree {
     pub(crate) normalized: ResolvedLocalSource,
-    pub(crate) selected: crate::selection::SourceCaptureRequest,
+    pub(crate) selected: crate::source_acquisition::selection::SourceCaptureRequest,
     pub(crate) entries: Vec<CapturedLocalEntry>,
 }
 
@@ -53,13 +53,13 @@ impl SourceTreePolicy {
         opening: &cap_std::fs::Metadata,
         closing: &cap_std::fs::Metadata,
         path: &std::path::Path,
-    ) -> Result<(), crate::SourceResolveError> {
+    ) -> Result<(), crate::source_acquisition::SourceResolveError> {
         // Local directory timestamps and length can change when an excluded
         // name appears. Enumeration checks the selected names separately.
         if self == Self::LocalPackage && opening.is_dir() {
-            crate::tree::filesystem::require_same_entry(opening, closing, path)
+            crate::source_acquisition::tree::filesystem::require_same_entry(opening, closing, path)
         } else {
-            crate::tree::filesystem::require_unchanged_entry(opening, closing, path)
+            crate::source_acquisition::tree::filesystem::require_unchanged_entry(opening, closing, path)
         }
     }
 }

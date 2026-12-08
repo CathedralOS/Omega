@@ -10,7 +10,7 @@ pub(crate) enum PackageSourceSelectionEvidence {
     Root,
     GitWorkspace(GitWorkspaceSelectionEvidence),
     HistoricalGit {
-        _source: std::sync::Arc<source_acquisition::ResolvedGitSource>,
+        _source: std::sync::Arc<build_consent::source_acquisition::ResolvedGitSource>,
     },
 }
 

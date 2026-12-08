@@ -64,7 +64,7 @@ struct SourceClosureTraversal {
     limits: PackageSourceClosureLimits,
     accepted: BTreeMap<PackageKey, PackageSourceCustody>,
     acquired: BTreeMap<
-        (source_acquisition::SourceLineage, PackageSourceNavigation),
+        (build_consent::source_acquisition::SourceLineage, PackageSourceNavigation),
         PackageSourceCustody,
     >,
     observed: BTreeMap<PackageKey, Vec<ObservedCustody>>,
@@ -144,7 +144,7 @@ impl PendingSourceResolution {
 
     pub(crate) fn acquired_source(
         &self,
-        lineage: &source_acquisition::SourceLineage,
+        lineage: &build_consent::source_acquisition::SourceLineage,
         navigation: &PackageSourceNavigation,
     ) -> Option<&PackageSourceCustody> {
         self.owner

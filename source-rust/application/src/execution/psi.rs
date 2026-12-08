@@ -38,7 +38,7 @@ pub(super) fn execute(
             guest_arguments,
         );
     }
-    retained_image_runtime::execute(
+    terminal_runtime::retained_image::execute(
         TerminalRuntimeRequest {
             entry: None,
             filesystem,

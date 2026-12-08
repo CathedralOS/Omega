@@ -1,9 +1,9 @@
 // Windows direct-child custody verification tests
 // (`verify_retained_cache_child_custody_root`).
 
-use crate::custody::tree::{CacheCustodyKind, verify_retained_cache_child_custody_root};
-use crate::test_support::temp_root;
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, verify_retained_cache_child_custody_root};
+use crate::source_acquisition::test_support::temp_root;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 
 #[test]
 fn sibling_walk_rejects_a_different_retained_child_identity() {

@@ -24,7 +24,6 @@ terminal-psi = { path = "../../../compiler/psi" }
 target = { path = "../../../compiler/psi-to-native/targets/target" }
 semantic-vocabulary = { path = "../../../compiler/foundation/semantic-records" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
-psi-effect-contracts = { path = "../../../compiler/psi/machines/effect-contracts" }
 language-core = { path = "../../../compiler/foundation/language-core" }
 numerics = { path = "../../../compiler/foundation/numerics" }
 symbols = { path = "../../../compiler/foundation/declaration-identity" }

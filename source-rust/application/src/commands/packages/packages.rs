@@ -33,7 +33,7 @@ use package_manager::{
     PackageBuildSession, PackageCommand, PackageCommandError, PackageCommandKind,
     PackageCommandOptions, PackageCommandOutcome, PackageCommandStatus, discard_package_review,
 };
-use source_acquisition::PrimaryGitChoices;
+use build_consent::source_acquisition::PrimaryGitChoices;
 use std::path::Path;
 use transaction::{execute_package_command, inspect_packages};
 
@@ -145,7 +145,7 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
         }
     };
     let storage =
-        match source_acquisition::SourceResolver::for_current_user(PrimaryGitChoices::default()) {
+        match build_consent::source_acquisition::SourceResolver::for_current_user(PrimaryGitChoices::default()) {
             Ok(storage) => storage,
             Err(error) => {
                 eprintln!("cannot open private source resolver storage: {error}");
@@ -155,7 +155,7 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
     match package_manager::operations::inspect_source::inspect_package_source(
         request,
         &storage,
-        source_acquisition::LocalSourceLimits::default(),
+        build_consent::source_acquisition::LocalSourceLimits::default(),
     ) {
         Ok(report) => print!("{}", report.to_text()),
         Err(error) => {

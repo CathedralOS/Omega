@@ -3,7 +3,7 @@
 use super::core_relative_path;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
-use source_acquisition::capture::SourceFileSystem;
+use build_consent::source_acquisition::capture::SourceFileSystem;
 use source_admission::{SourceFile, SourceResolutionStratum};
 use source_compiler::SourceImportTarget;
 use source_provenance::DependencyScope;

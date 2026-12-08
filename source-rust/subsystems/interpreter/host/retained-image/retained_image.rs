@@ -6,8 +6,8 @@
 use terminal_interpreter::{
     TerminalNativeCodeLayout, TerminalNativeCodeLayoutEnvironment, TerminalNativeCodeRegion,
 };
-use terminal_runtime::embedding::{HostedTerminalProgram, execute_with_image_installation};
-use terminal_runtime::{TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest};
+use crate::embedding::{HostedTerminalProgram, execute_with_image_installation};
+use crate::{TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest};
 
 use native_artifact::RetainedNativeArtifact;
 
@@ -17,7 +17,7 @@ use native_artifact::RetainedNativeArtifact;
 /// ```compile_fail
 /// fn run_with_host_addresses(request: terminal_runtime::TerminalRuntimeRequest<'_>,
 ///                            addresses: Vec<(u64, u64)>) {
-///     retained_image_runtime::execute(request, Some(&addresses)).unwrap();
+///     terminal_runtime::retained_image::execute(request, Some(&addresses)).unwrap();
 /// }
 /// ```
 pub fn execute(
@@ -33,7 +33,7 @@ pub fn execute_sliced(
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     let Some(image) = image else {
-        return terminal_runtime::execute_sliced(request, quantum);
+        return crate::execute_sliced(request, quantum);
     };
     let host = HostedTerminalProgram::prepare(request)?;
     let layouts = inspect(image, host.request())?;

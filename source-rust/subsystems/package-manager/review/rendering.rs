@@ -5,7 +5,7 @@
 use crate::Hex;
 use crate::declarations::PackageKey;
 use crate::lock::PackageCheckedContext;
-use source_acquisition::{GitTransport, ImmutableSourceResolution, SourceLineage};
+use build_consent::source_acquisition::{GitTransport, ImmutableSourceResolution, SourceLineage};
 use std::fmt::{self, Write};
 
 /// Whether a Git lineage line names its fields (`user … host … port … path …`)

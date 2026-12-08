@@ -1,12 +1,12 @@
 // Capability-relative snapshot directory, file, and symlink construction under
 // an open staging root (`FollowSymlinks::No` and `create_new(true)`).
 
-use crate::SourceResolveError;
-use crate::custody::tree::{CacheCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, cache_custody_invalid};
 #[cfg(not(unix))]
-use crate::error::git_tree_invalid;
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::error::git_tree_invalid;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 #[cfg(unix)]
 use cap_std::fs::OpenOptionsExt as CapabilityOpenOptionsExt;

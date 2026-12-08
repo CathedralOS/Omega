@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 
 use cap_std::fs::{Dir as CapabilityDirectory, Metadata as CapabilityMetadata};
 
-use crate::SourceResolveError;
-use crate::custody::publication::direct_cache_child_name;
-use crate::custody::tree::CacheCustodyKind;
-use crate::limits::GIT_CACHE_SNAPSHOTS;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::publication::direct_cache_child_name;
+use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::limits::GIT_CACHE_SNAPSHOTS;
+use crate::source_acquisition::tree::filesystem::io_error;
 
 use super::custody::verify_retained_git_directory_identity;
-use crate::error::cache_invalid;
+use crate::source_acquisition::error::cache_invalid;
 
 pub(crate) struct RetainedGitSnapshots {
     pub(crate) path: PathBuf,

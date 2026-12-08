@@ -1,14 +1,14 @@
 //! Derive a package acquisition and its content identity from a frozen directory.
 use super::resolution_observations::CapturedLocalSource;
-use crate::SourceResolveError;
-use crate::capture::{CapturedSourceNode, CapturedSourceTree};
-use crate::limits::CANONICAL_DIRECTORY_MODE;
-use crate::tree::ResolvedLocalSource;
-use crate::tree::capture::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
+use crate::source_acquisition::tree::ResolvedLocalSource;
+use crate::source_acquisition::tree::capture::{
     SourceTreePolicy, canonical_relative_path_bytes, excluded_from_capture,
 };
-use crate::tree::filesystem::{io_error, raw_os_bytes};
-use crate::tree::identity::SourceIdentityHasher;
+use crate::source_acquisition::tree::filesystem::{io_error, raw_os_bytes};
+use crate::source_acquisition::tree::identity::SourceIdentityHasher;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ impl CapturedLocalSource {
     pub fn workspace_member(
         &self,
         member: &Path,
-        selection: &crate::selection::SourceCaptureRequest,
+        selection: &crate::source_acquisition::selection::SourceCaptureRequest,
     ) -> Result<Self, SourceResolveError> {
         let root = self.canonical_live_root().join(member);
         let covers_member = selection
@@ -99,7 +99,7 @@ impl CapturedLocalSource {
             },
             tree: Arc::new(tree),
             selection_identity: super::selection_identity(
-                &crate::selection::SourceCaptureRequest::entire_tree(),
+                &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
             ),
         })
     }
@@ -107,15 +107,15 @@ impl CapturedLocalSource {
 
 #[cfg(test)]
 mod tests {
-    use crate::LocalSourceLimits;
-    use crate::local::capture_local_source_input;
+    use crate::source_acquisition::LocalSourceLimits;
+    use crate::source_acquisition::local::capture_local_source_input;
     use std::fs;
     use std::path::Path;
 
     #[cfg(unix)]
     #[test]
     fn a_link_between_members_cannot_escape_the_projected_package() {
-        let root = crate::test_support::temp_root("workspace-link-between-members");
+        let root = crate::source_acquisition::test_support::temp_root("workspace-link-between-members");
         fs::create_dir_all(root.join("first")).unwrap();
         fs::create_dir_all(root.join("second")).unwrap();
         fs::write(root.join("second/source.omg"), "private sibling").unwrap();
@@ -123,7 +123,7 @@ mod tests {
         let catalog = capture_local_source_input(&root, LocalSourceLimits::default()).unwrap();
         let result = catalog.workspace_member(
             Path::new("first"),
-            &crate::selection::SourceCaptureRequest::entire_tree(),
+            &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
         );
         fs::remove_dir_all(&root).unwrap();
         assert!(
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn frozen_member_retains_ordinary_identity_and_its_original_bytes() {
-        let root = crate::test_support::temp_root("frozen-workspace-member");
+        let root = crate::source_acquisition::test_support::temp_root("frozen-workspace-member");
         let member = root.join("nested/alpha");
         fs::create_dir_all(member.join("units")).unwrap();
         fs::write(member.join("units/x.omg"), "original bytes").unwrap();
@@ -155,12 +155,12 @@ mod tests {
         let frozen = catalog
             .workspace_member(
                 Path::new("nested/alpha"),
-                &crate::selection::SourceCaptureRequest::entire_tree(),
+                &crate::source_acquisition::selection::SourceCaptureRequest::entire_tree(),
             )
             .unwrap();
         assert_eq!(frozen, standalone);
         assert!(frozen.tree().entries().any(|(path, node)| {
-            path == Path::new("font.bin") && matches!(node, crate::capture::CapturedSourceNode::File{bytes,..} if bytes.as_ref() == [0, 127, 255])
+            path == Path::new("font.bin") && matches!(node, crate::source_acquisition::capture::CapturedSourceNode::File{bytes,..} if bytes.as_ref() == [0, 127, 255])
         }));
         assert_eq!(
             &*frozen

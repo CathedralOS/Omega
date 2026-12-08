@@ -2,7 +2,7 @@
 // (executable mode bits on Unix; direct `git.exe` rather than `.cmd`/`.bat`
 // wrappers on Windows).
 
-use crate::SourceResolveError;
+use crate::source_acquisition::SourceResolveError;
 use std::path::Path;
 
 pub(super) fn verify_git_executable_launchability(path: &Path) -> Result<(), SourceResolveError> {

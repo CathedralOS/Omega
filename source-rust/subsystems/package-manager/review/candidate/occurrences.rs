@@ -19,7 +19,7 @@ use package_compilation::{
     ConsumedSourceUnit, IndependentComponentDescription, PackageCompilationInputError,
     PackageCompilationInputs, derive_source_consumption_commitment,
 };
-use source_acquisition::ImmutableSourceResolution;
+use build_consent::source_acquisition::ImmutableSourceResolution;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

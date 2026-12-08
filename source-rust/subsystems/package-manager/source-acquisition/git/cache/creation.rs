@@ -13,7 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 
-use crate::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions};
 #[cfg(unix)]
@@ -21,25 +21,25 @@ use cap_std::fs::{
     OpenOptionsExt as CapabilityOpenOptionsExt, PermissionsExt as CapabilityPermissionsExt,
 };
 
-use crate::SourceResolveError;
-use crate::custody::platform::verify_capability_cache_node_owner_and_mode;
-use crate::custody::publication::PendingCacheEntry;
-use crate::custody::tree::CacheCustodyKind;
-use crate::git::cache::replace_canonical_git_control_file;
-use crate::git::executable::GitExecutor;
-use crate::git::git_command::reconciliation::reconcile_git_cache_operation_result;
-use crate::git::git_command::{run_git, run_git_bytes_stdout};
-use crate::git::objects::identity::{git_object_algorithm, is_object_id};
-use crate::git::request::GitExecutionTransport;
-use crate::identity::GitObjectIdAlgorithm;
-use crate::limits::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::platform::verify_capability_cache_node_owner_and_mode;
+use crate::source_acquisition::custody::publication::PendingCacheEntry;
+use crate::source_acquisition::custody::tree::CacheCustodyKind;
+use crate::source_acquisition::git::cache::replace_canonical_git_control_file;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
+use crate::source_acquisition::git::git_command::{run_git, run_git_bytes_stdout};
+use crate::source_acquisition::git::objects::identity::{git_object_algorithm, is_object_id};
+use crate::source_acquisition::git::request::GitExecutionTransport;
+use crate::source_acquisition::identity::GitObjectIdAlgorithm;
+use crate::source_acquisition::limits::{
     GIT_CACHE_METADATA, GIT_CACHE_REPOSITORY, GIT_CONFIG_SHA1, GIT_CONFIG_SHA256, LocalSourceLimits,
 };
-use crate::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
 
 use super::identity::git_cache_metadata;
 use super::repository::VerifiedGitRepository;
-use crate::error::cache_invalid;
+use crate::source_acquisition::error::cache_invalid;
 
 pub(crate) fn create_git_cache_entry(
     executor: &GitExecutor,

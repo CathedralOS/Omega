@@ -221,7 +221,7 @@ pub(crate) mod activation_claims {
     use crate::extents::extent::diagnostic::ExtentDiagnostic;
     use crate::extents::extent::{Lineage, SplitBranch};
     use extent_contracts::ExtentLineageId;
-    use resource_bounds::{
+    use terminal_semantics::resource_bounds::{
         ActivationClaimBranch, ClaimBoundRow, aligned_claim_bound, compose_claim_bounds,
         validate_committed_within_bound,
     };

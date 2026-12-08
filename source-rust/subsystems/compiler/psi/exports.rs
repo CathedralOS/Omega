@@ -148,7 +148,7 @@ pub use language_core::inline_assembly::{
     AsmRegisterView, AsmSystemRegister as SystemRegister,
     AsmTargetApplicability as RegisterTargetApplicability, AssemblyHardwareEntry,
 };
-pub use psi_effect_contracts::{
+pub use crate::effect_contracts::{
     ContractDependency, PortableWriteEntry, PortableWriteFrameDependency,
     PortableWriteFrameMapping, PortableWriteFrameTarget, WriteFrameBinderMapping,
     WriteFrameDependency, WriteFrameTarget, commit_published_write_frame,

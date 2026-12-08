@@ -23,9 +23,9 @@ use crate::resolution::graph::{
 };
 use crate::resolution::source::{AcquiredBuildSource, BuildSourceAcquisitions};
 use crate::transaction::CommandStorage;
-use source_acquisition::SourceResolver;
-use source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use source_acquisition::{ExternalSourceContext, LocalSourceLimits};
+use build_consent::source_acquisition::SourceResolver;
+use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
+use build_consent::source_acquisition::{ExternalSourceContext, LocalSourceLimits};
 pub use sources::PackageInspectionSources;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -136,7 +136,7 @@ impl PreparedPackageInspection<'_> {
     }
 
     pub fn acquire_root(&self) -> Result<AcquiredBuildSource, PackageInspectionError> {
-        let entire = source_acquisition::SourceCaptureRequest::entire_tree();
+        let entire = build_consent::source_acquisition::SourceCaptureRequest::entire_tree();
         let selected = match self
             .build_snapshot
             .as_ref()

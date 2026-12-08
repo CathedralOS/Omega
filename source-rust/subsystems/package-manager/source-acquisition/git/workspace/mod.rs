@@ -1,7 +1,7 @@
 // Syntax-neutral declaration records and size ceilings for one declared Git
 // workspace member.
 
-use crate::SourceRelativePath;
+use crate::source_acquisition::SourceRelativePath;
 
 // `package-source` authenticates and reads declaration blobs from exact
 // repository paths into `GitWorkspaceDeclaration` records without parsing Omega

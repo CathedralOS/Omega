@@ -13,7 +13,7 @@ impl Drop for TemporaryDirectory {
 }
 
 fn temporary_directory() -> TemporaryDirectory {
-    let path = crate::test_support::temp_root("source-view");
+    let path = crate::source_acquisition::test_support::temp_root("source-view");
     std::fs::create_dir(&path).unwrap();
     TemporaryDirectory(std::fs::canonicalize(&path).unwrap())
 }

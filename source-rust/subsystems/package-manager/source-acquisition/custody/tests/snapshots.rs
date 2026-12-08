@@ -8,7 +8,7 @@ use super::{
     make_tree_owner_writable, open_verified_git_repository, primed_git_cache, remove_fixture,
     temp_root, write_snapshot_file_from_open_root,
 };
-use crate::test_support::{create_private_dir, create_private_dir_all};
+use crate::source_acquisition::test_support::{create_private_dir, create_private_dir_all};
 use std::path::Path;
 
 #[test]

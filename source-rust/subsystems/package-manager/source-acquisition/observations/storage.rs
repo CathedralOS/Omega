@@ -2,8 +2,8 @@
 // post-helper storage measurement and enforced entry, byte, and depth limits
 // accepted by the final capability-rooted cache traversal.
 
-use crate::custody::tree::{CacheCustodyMeasurement, git_cache_custody_byte_limit};
-use crate::limits::{CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT, LocalSourceLimits};
+use crate::source_acquisition::custody::tree::{CacheCustodyMeasurement, git_cache_custody_byte_limit};
+use crate::source_acquisition::limits::{CACHE_CUSTODY_DEPTH_LIMIT, CACHE_CUSTODY_ENTRY_LIMIT, LocalSourceLimits};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

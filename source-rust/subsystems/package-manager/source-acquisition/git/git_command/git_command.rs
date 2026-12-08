@@ -15,10 +15,10 @@ mod tests;
 
 use self::policy::sealed_git_command;
 use self::reconciliation::reconcile_git_command_result;
-use crate::SourceResolveError;
-use crate::git::executable::{GitCapturedOutputBudget, GitExecutor};
-use crate::git::execution::ResolverExecutionPhase;
-use crate::limits::{
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::git::executable::{GitCapturedOutputBudget, GitExecutor};
+use crate::source_acquisition::git::execution::ResolverExecutionPhase;
+use crate::source_acquisition::limits::{
     GIT_COMMAND_CLEANUP_TIMEOUT, GIT_STDERR_LIMIT, GIT_STDOUT_LIMIT, PROCESS_POLL_INTERVAL,
 };
 use bounded_process::BoundedProcessPrepared;
@@ -189,7 +189,7 @@ fn run_command_capture(
         .map_err(|error| project_error(operation, error))
 }
 
-pub(in crate::git::git_command) fn project_error(
+pub(in crate::source_acquisition::git::git_command) fn project_error(
     operation: &str,
     error: BoundedProcessRunError,
 ) -> SourceResolveError {

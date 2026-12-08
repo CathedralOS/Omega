@@ -15,7 +15,7 @@ pub mod normalized_build_settings;
 pub mod optimization_requests;
 
 pub use source::anonymous_owner::{AnonymousSourceCapture, CompletedAnonymousSource};
-pub use source_acquisition::local::resolution_observations::CapturedLocalSource;
+pub use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
 #[path = "build_execution/build_execution.rs"]
 pub mod build_execution;
 use wire::codec_bytes;
@@ -71,9 +71,9 @@ pub fn capture_selected_anonymous_compilation_source(
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| std::path::Path::new("."))
     };
-    let captured = source_acquisition::local::operations::capture_selected_local_source_input(
+    let captured = build_consent::source_acquisition::local::operations::capture_selected_local_source_input(
         root,
-        source_acquisition::LocalSourceLimits::default(),
+        build_consent::source_acquisition::LocalSourceLimits::default(),
         selected,
     )
     .map_err(|reason| {

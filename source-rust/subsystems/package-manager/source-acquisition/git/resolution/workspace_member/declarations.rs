@@ -2,15 +2,15 @@
 // declaration opening (`open_root`, `open_members`) under bounded member-count
 // and byte budgets without reading unrelated repository blobs.
 
-use crate::error::{too_many_bytes, too_many_files};
-use crate::git::cache::repository::VerifiedGitRepository;
-use crate::git::executable::GitExecutor;
-use crate::git::objects::{AuthenticatedGitTreeInspection, GitTreeEntry, GitTreeEntryKind};
-use crate::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits};
-use crate::{LocalSourceLimits, SourceRelativePath, SourceResolveError};
+use crate::source_acquisition::error::{too_many_bytes, too_many_files};
+use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
+use crate::source_acquisition::git::executable::GitExecutor;
+use crate::source_acquisition::git::objects::{AuthenticatedGitTreeInspection, GitTreeEntry, GitTreeEntryKind};
+use crate::source_acquisition::git::workspace::{GitWorkspaceDeclaration, GitWorkspaceDeclarationLimits};
+use crate::source_acquisition::{LocalSourceLimits, SourceRelativePath, SourceResolveError};
 use std::collections::BTreeSet;
 
-pub(in crate::git::resolution) fn open_root(
+pub(in crate::source_acquisition::git::resolution) fn open_root(
     inspection: &AuthenticatedGitTreeInspection,
     executor: &GitExecutor,
     repository: &VerifiedGitRepository,
@@ -42,7 +42,7 @@ pub(in crate::git::resolution) fn open_root(
     Ok(root_declaration)
 }
 
-pub(in crate::git::resolution) fn open_members(
+pub(in crate::source_acquisition::git::resolution) fn open_members(
     inspection: &AuthenticatedGitTreeInspection,
     executor: &GitExecutor,
     repository: &VerifiedGitRepository,

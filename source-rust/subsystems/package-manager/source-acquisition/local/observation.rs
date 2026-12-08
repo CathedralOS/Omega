@@ -10,9 +10,9 @@ use std::path::Path;
 
 use super::resolution_observations::{LocalSourceResolutionObservation, ResolvedLocalSource};
 use super::snapshot::LocalSnapshotAddress;
-use crate::identity::SourceContentDigest;
-use crate::identity::digest::format_sha256;
-use crate::limits::{
+use crate::source_acquisition::identity::SourceContentDigest;
+use crate::source_acquisition::identity::digest::format_sha256;
+use crate::source_acquisition::limits::{
     LOCAL_RESOLUTION_OBSERVATION_DOMAIN, LOCAL_RESOLUTION_OBSERVATION_SCHEMA_VERSION,
     LOCAL_SNAPSHOT_CUSTODY_POLICY, LOCAL_SNAPSHOT_POLICY, LocalSourceLimits,
 };
@@ -28,7 +28,7 @@ pub(super) fn issue_local_source_resolution_observation(
     let custody_identity = LocalSnapshotAddress::new(canonical_live_root, &content)
         .custody_identity()
         .to_owned();
-    let mut hasher = crate::digest_encoder::DomainDigestEncoder::new(b"");
+    let mut hasher = crate::source_acquisition::digest_encoder::DomainDigestEncoder::new(b"");
     hasher.bytes(LOCAL_RESOLUTION_OBSERVATION_DOMAIN);
     hash_u64(
         &mut hasher,
@@ -57,15 +57,15 @@ pub(super) fn issue_local_source_resolution_observation(
     }
 }
 
-fn hash_field(hasher: &mut crate::digest_encoder::DomainDigestEncoder, value: &[u8]) {
+fn hash_field(hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder, value: &[u8]) {
     hasher.bytes(value);
 }
 
-fn hash_u64(hasher: &mut crate::digest_encoder::DomainDigestEncoder, value: u64) {
+fn hash_u64(hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder, value: u64) {
     hasher.bytes(&value.to_le_bytes());
 }
 
-fn hash_path(hasher: &mut crate::digest_encoder::DomainDigestEncoder, path: &Path) {
+fn hash_path(hasher: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder, path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

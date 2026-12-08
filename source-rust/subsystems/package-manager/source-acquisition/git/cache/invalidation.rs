@@ -8,21 +8,21 @@ use std::path::Path;
 use cap_fs_ext::DirExt;
 use cap_std::fs::Dir as CapabilityDirectory;
 
-use crate::SourceResolveError;
-use crate::custody::platform::same_capability_file_identity;
+use crate::source_acquisition::SourceResolveError;
+use crate::source_acquisition::custody::platform::same_capability_file_identity;
 #[cfg(all(test, unix))]
-use crate::custody::publication::direct_cache_child_name;
+use crate::source_acquisition::custody::publication::direct_cache_child_name;
 #[cfg(unix)]
-use crate::custody::publication::synchronize_directory;
+use crate::source_acquisition::custody::publication::synchronize_directory;
 #[cfg(all(test, unix))]
-use crate::custody::tree::{CacheCustodyKind, verify_git_cache_root_custody};
-use crate::limits::GIT_CACHE_METADATA;
-use crate::tree::filesystem::IoResultAt;
-use crate::tree::filesystem::io_error;
+use crate::source_acquisition::custody::tree::{CacheCustodyKind, verify_git_cache_root_custody};
+use crate::source_acquisition::limits::GIT_CACHE_METADATA;
+use crate::source_acquisition::tree::filesystem::IoResultAt;
+use crate::source_acquisition::tree::filesystem::io_error;
 #[cfg(all(test, unix))]
-use crate::tree::filesystem::open_absolute_directory_nofollow;
+use crate::source_acquisition::tree::filesystem::open_absolute_directory_nofollow;
 
-use crate::error::cache_invalid;
+use crate::source_acquisition::error::cache_invalid;
 
 #[cfg(all(test, unix))]
 pub(crate) fn invalidate_git_cache_entry_from_retained_parent(

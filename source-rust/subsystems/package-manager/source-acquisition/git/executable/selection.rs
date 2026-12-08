@@ -10,7 +10,7 @@
 // is absent on the host.
 
 use super::validation::verify_git_executable_launchability;
-use crate::SourceResolveError;
+use crate::source_acquisition::SourceResolveError;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -176,7 +176,7 @@ impl ExcludedRoots {
                 }
                 Ok(ExcludedRoot {
                     path: path.clone(),
-                    canonical: crate::git::execution::canonicalize_exclusion_root(path).map_err(
+                    canonical: crate::source_acquisition::git::execution::canonicalize_exclusion_root(path).map_err(
                         |error| SourceResolveError::GitExecutableInvalid {
                             path: path.clone(),
                             message: error.to_string(),
@@ -237,13 +237,13 @@ mod tests {
     use super::Path;
     #[cfg(unix)]
     use super::{PathBuf, SourceResolveError, capture_primary_git_from_snapshot};
-    use crate::git::executable::validation::is_direct_windows_git_executable;
+    use crate::source_acquisition::git::executable::validation::is_direct_windows_git_executable;
     #[cfg(unix)]
-    use crate::test_support::temp_root;
+    use crate::source_acquisition::test_support::temp_root;
 
     #[test]
     fn an_uninspectable_exclusion_refuses_primary_git_selection() {
-        let future = crate::test_support::temp_root("git-exclusion-root");
+        let future = crate::source_acquisition::test_support::temp_root("git-exclusion-root");
         assert!(
             super::capture_primary_git_optional(None, None, std::slice::from_ref(&future))
                 .unwrap()

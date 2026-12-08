@@ -9,7 +9,7 @@ use super::{
     git_cache_identity, local_git_request, remove_fixture, resolve_git_source_at_revision_in_lane,
     resolve_git_source_in_lane, run_test_git, run_test_git_with_input, temp_root,
 };
-use crate::observations::resolved::ResolvedGitSource;
+use crate::source_acquisition::observations::resolved::ResolvedGitSource;
 
 #[test]
 fn an_authored_commit_supplies_its_authenticated_tree_offline() {
@@ -151,7 +151,7 @@ fn warm_exact_recovery_enforces_current_source_limits() {
 // mismatches and authored-vs-persisted commit conflicts reject before fetch.
 
 #[test]
-pub(in crate::git::tests::exact_revision) fn exact_tree_and_algorithm_mismatches_reject_without_selector_fallback()
+pub(in crate::source_acquisition::git::tests::exact_revision) fn exact_tree_and_algorithm_mismatches_reject_without_selector_fallback()
  {
     let fixture = Fixture::new("exact-revision-wrong-objects");
     let (_, other_tree) = fixture.advance();
@@ -181,7 +181,7 @@ pub(in crate::git::tests::exact_revision) fn exact_tree_and_algorithm_mismatches
 }
 
 #[test]
-pub(in crate::git::tests::exact_revision) fn authored_exact_commit_must_equal_persisted_commit_before_acquisition()
+pub(in crate::source_acquisition::git::tests::exact_revision) fn authored_exact_commit_must_equal_persisted_commit_before_acquisition()
  {
     let mut fixture = Fixture::new("exact-revision-authored-mismatch");
     let (advanced, _) = fixture.advance();
@@ -329,7 +329,7 @@ impl Drop for Fixture {
 // failures, cold selector discovery failures, incomplete exact caches, and
 // symlinked cache entries.
 
-pub(in crate::git::tests::exact_revision) fn ordinary(
+pub(in crate::source_acquisition::git::tests::exact_revision) fn ordinary(
     fixture: &Fixture,
 ) -> Result<ResolvedGitSource, SourceResolveError> {
     resolve_git_source_in_lane(
@@ -340,18 +340,18 @@ pub(in crate::git::tests::exact_revision) fn ordinary(
     )
 }
 
-pub(in crate::git::tests::exact_revision) fn reconnect(fixture: &mut Fixture, original: PathBuf) {
+pub(in crate::source_acquisition::git::tests::exact_revision) fn reconnect(fixture: &mut Fixture, original: PathBuf) {
     std::fs::rename(&fixture.repository, &original).unwrap();
     fixture.repository = original;
 }
 
-pub(in crate::git::tests::exact_revision) fn assert_transport_failure(error: SourceResolveError) {
+pub(in crate::source_acquisition::git::tests::exact_revision) fn assert_transport_failure(error: SourceResolveError) {
     assert!(matches!(error, SourceResolveError::Git { .. }), "{error:?}");
     assert!(!error.to_string().contains("source.identity"), "{error}");
 }
 
 #[test]
-pub(in crate::git::tests::exact_revision) fn cold_full_id_fetch_failure_retries_without_manual_cache_changes()
+pub(in crate::source_acquisition::git::tests::exact_revision) fn cold_full_id_fetch_failure_retries_without_manual_cache_changes()
  {
     let mut fixture = Fixture::new("retry-cold-full-id");
     fixture.request = local_git_request(&fixture.repository, &fixture.commit.to_hex());
@@ -370,7 +370,7 @@ pub(in crate::git::tests::exact_revision) fn cold_full_id_fetch_failure_retries_
 }
 
 #[test]
-pub(in crate::git::tests::exact_revision) fn cold_selector_discovery_failure_does_not_publish_an_entry()
+pub(in crate::source_acquisition::git::tests::exact_revision) fn cold_selector_discovery_failure_does_not_publish_an_entry()
  {
     let mut fixture = Fixture::new("retry-cold-selector");
     let original = fixture.repository.clone();
@@ -384,7 +384,7 @@ pub(in crate::git::tests::exact_revision) fn cold_selector_discovery_failure_doe
 }
 
 #[test]
-pub(in crate::git::tests::exact_revision) fn incomplete_exact_cache_is_untouched_offline_and_rebuilt_only_at_recorded_pin()
+pub(in crate::source_acquisition::git::tests::exact_revision) fn incomplete_exact_cache_is_untouched_offline_and_rebuilt_only_at_recorded_pin()
  {
     let mut fixture = Fixture::new("retry-incomplete-recorded");
     fixture
@@ -413,7 +413,7 @@ pub(in crate::git::tests::exact_revision) fn incomplete_exact_cache_is_untouched
 
 #[cfg(unix)]
 #[test]
-pub(in crate::git::tests::exact_revision) fn incomplete_entry_symlink_does_not_remove_its_target() {
+pub(in crate::source_acquisition::git::tests::exact_revision) fn incomplete_entry_symlink_does_not_remove_its_target() {
     let fixture = Fixture::new("retry-entry-symlink");
     let external = fixture.repository.join("not-cache");
     std::fs::create_dir(&external).unwrap();
