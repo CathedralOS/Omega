@@ -55,6 +55,9 @@ runtime-abi = { path = "targets/runtime-abi" }
 target = { path = "targets/target" }
 target-bound-program = { path = "representations/target-bound-program" }
 native-body-plan = { path = "representations/target-operations/body-plan" }
+abstract-operations = { path = "representations/abstract-operations" }
+numerics = { path = "../foundation/numerics" }
+target-vocabulary = { path = "representations/target-operations/target-vocabulary" }
 target-bound-proposal = { path = "representations/target-bound-program/proposal" }
 terminal-codec = { path = "../psi/artifact/codec" }
 terminal-psi = { path = "../psi" }
@@ -64,6 +67,7 @@ published-runtime-input = { path = "verification/runtime-publication" }
 semantic-vocabulary = { path = "../foundation/semantic-records" }
 
 [dev-dependencies]
+psi-publication-records = { path = "../psi/artifact/publication" }
 entry-planning = { path = "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 isa-aarch64 = { path = "targets/isa-aarch64" }

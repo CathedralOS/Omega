@@ -103,6 +103,7 @@ kind.
 | `PeByOrdinal` | `library: [u8; ObjectLength]`, `ordinal: u16`. |
 | `ElfVersioned` | `object: [u8; ObjectLength]`, `symbol: [u8; SymbolLength]`, `version: [u8; VersionLength]`. |
 | `MachODylibSymbol` | `install_name: [u8; ObjectLength]`, `symbol: [u8; SymbolLength]`. |
+| `WasmImport` | `module: [u8; ObjectLength]`, `name: [u8; SymbolLength]` (zero `VersionLength`). |
 
 The case defines each byte array's physical meaning; they are not Omega names,
 requirement keys, or independently replaceable fields. Quoted literals in
@@ -382,7 +383,7 @@ callee-saved general registers.
 ## Foreign shared-library exports
 
 `BuildProduct::SharedLibrary { name }` ([project role](declarations.md#project-role))
-builds a C-ABI shared library (`.dll`, `.so`, or `.dylib`) whose exported
+builds a C-ABI shared library or WebAssembly export artifact (`.dll`, `.so`, `.dylib`, or `.wasm`) whose exported
 functions and immutable data symbols are declared in `build.omg`, not via source
 attributes or environment variables. Packages still bind no executable roots
 ([entry roots](entry_roots.md#slots)), and Omega-to-Omega components keep
@@ -400,6 +401,7 @@ foreign side (never bare strings or mangled names):
 | `PeByOrdinal` | `ordinal: u16`, optional `export: [u8; SymbolLength]`, optional `section: [u8; SectionLength]`. |
 | `ElfVersioned` | `symbol: [u8; SymbolLength]`, `version: [u8; VersionLength]`, optional `section: [u8; SectionLength]`. |
 | `MachOSymbol` | `symbol: [u8; SymbolLength]`, optional `section: [u8; SectionLength]`. |
+| `WasmExport` | `name: [u8; SymbolLength]` (zero `VersionLength` and `SectionLength`). |
 
 Export names must be nonempty, NUL-free, and unique per image and target.
 Reflection never derives foreign ABI names automatically: renaming an Omega item
@@ -439,3 +441,11 @@ This adds no ambient mutable `static` storage
 ([constants](../language/constants.md#materialization)): per-instance state in
 foreign-loaded libraries travels via the foreign API's explicit context pointer
 or provisioned capabilities, never an unchecked `.data`/`.bss` global slab.
+
+### WebAssembly imports and exports
+
+`DllImport::WasmImport { module, name }` and `ForeignExport::WasmExport { name }` obey strict WebAssembly target validation:
+
+- **Target exclusivity:** `WasmImport` and `WasmExport` are valid only on the five WebAssembly profiles (`wasm32_wasi`, `wasm32_freestanding`, `wasm32_wasi_p2`, `wasm64_wasi`, `wasm64_freestanding`) and reject on ELF, Mach-O, and PE/COFF targets. Conversely, `PeByName`, `PeByOrdinal`, `ElfVersioned`, `MachODylibSymbol`, `MachOSymbol`, and `ForeignBinding::Syscall` reject on WebAssembly targets.
+- **Coordinate validation:** Both `module` and `name` must be nonempty, NUL-free, valid UTF-8 byte arrays matching WebAssembly binary name requirements, with zero length on unused coordinates (`VersionLength = 0` for `WasmImport`, and `VersionLength = 0`, `SectionLength = 0` for `WasmExport`).
+- **Uniqueness:** Exported `WasmExport` names (together with any `ProgramEntry` or `Build::export_provider` exports) must be unique within each emitted `.wasm` module or component.

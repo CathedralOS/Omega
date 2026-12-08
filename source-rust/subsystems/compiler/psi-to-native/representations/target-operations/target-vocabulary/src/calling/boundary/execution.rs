@@ -478,6 +478,10 @@ pub enum CompilerBuiltinExecution {
     ProgramImageRetainedSuffixStart,
     ProgramStorageEntry,
     HostedWriteByteI32,
+    WasmMemoryGrow,
+    WasmAtomicWait32,
+    WasmAtomicWait64,
+    WasmAtomicNotify,
     NearestIeeeFloatArithmetic {
         operation: IeeeFloatArithmeticOperation,
         format: semantic_vocabulary::IeeeFloatFormat,

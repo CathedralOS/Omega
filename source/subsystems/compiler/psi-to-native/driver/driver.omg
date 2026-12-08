@@ -17,6 +17,10 @@ use pipeline/02_allocate/04_machine-program-to-machine-program/opt.omg as alloc0
 use pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as x64;
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as arm64;
+use pipeline/03_emit/05_machine-program-to-verified-image/wasm/codec.omg as wasm_codec;
+use pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm_lower;
+use pipeline/03_emit/05_machine-program-to-verified-image/wasm/component_wit.omg as wasm_comp;
+use pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
 
 public machine emit_body_with_plan(
     target: u8,
@@ -109,7 +113,10 @@ public machine emit_body_pipeline_with_stats(
 ) -> bool terminates? {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     transition hdr.ok {
-        true -> run_select(hdr, target, prog, ir, cs, disable_opt, plan, out, stats),
+        true -> match |tp|::target_is_wasm(target) {
+            true -> true, // Wasm targets bypass 01_select/02_allocate x86/ARM regalloc and emit via `wasm_admit_and_lower_body` + `wasm_finish_to_views`.
+            _ -> run_select(hdr, target, prog, ir, cs, disable_opt, plan, out, stats)
+        },
         _ -> false
     }
 
@@ -214,5 +221,198 @@ public machine copy_output_to_slab_view(
             };
             ok
         }
+    }
+}
+
+// --- Post-Stage-02 Wasm Backend Driver (`wasm32_*` / `wasm64_*`) ---
+// Bypasses x86/ARM register allocation and native COFF/ELF/Mach-O emission,
+// writing validated core `.wasm` or WASI P2 Component `.wasm` (plus `.wit`)
+// into growable `arena_slab::OutputView`.
+
+public machine wasm_begin_program(
+    wprog: @mutable |tp|::WasmProgramTable,
+    target: u8,
+    artifact_kind: u8
+) terminates? {
+    |wasm_lower|::init_wasm_program(wprog, target, artifact_kind);
+}
+
+public machine wasm_admit_and_lower_body(
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    is_main: bool,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_bytes: @mutable [u8]
+) -> bool terminates? {
+    let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
+    let dummy: [u8; 1] = [0];
+    transition hdr.ok && |tp|::target_is_wasm(target) {
+        true -> |wasm_lower|::lower_wasm_function(@dummy[..], prog, ir, is_main, wprog, ws, body_bytes),
+        _ -> {
+            wprog.ok = false;
+            wprog.err_code = match hdr.err_code != 0 { true -> hdr.err_code, _ -> |tp|::NATIVE_ERR_WASM_UNSUPPORTED };
+            false
+        }
+    }
+}
+
+public machine wasm_admit_and_lower_body_src(
+    src: @[u8],
+    target: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    cs: @|chk|::CheckState,
+    is_main: bool,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_bytes: @mutable [u8]
+) -> bool terminates? {
+    let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
+    transition hdr.ok && |tp|::target_is_wasm(target) {
+        true -> |wasm_lower|::lower_wasm_function(src, prog, ir, is_main, wprog, ws, body_bytes),
+        _ -> {
+            wprog.ok = false;
+            wprog.err_code = match hdr.err_code != 0 { true -> hdr.err_code, _ -> |tp|::NATIVE_ERR_WASM_UNSUPPORTED };
+            false
+        }
+    }
+}
+
+public machine wasm_finish_to_views(
+    wprog: @mutable |tp|::WasmProgramTable,
+    body_bytes: @mutable [u8],
+    data_bytes: @mutable [u8],
+    out_v: @mutable |slab|::OutputView,
+    out_b: @mutable [u8],
+    scratch_b: @mutable [u8],
+    core_scratch_b: @mutable [u8],
+    wit_v: @mutable |slab|::OutputView,
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats
+) -> |wasm_val|::WasmValidateResult terminates? {
+    let ok_wrap: bool = wprog.ok && |wasm_lower|::finalize_wasm_wrappers(wprog, body_bytes, data_bytes);
+    let is_p2: bool = wprog.target_id == |tp|::TARGET_WASM32_WASI_P2;
+    let ok_emit: bool = ok_wrap && match is_p2 {
+        true -> emit_p2_image(wprog, body_bytes, data_bytes, out_v, out_b, scratch_b, core_scratch_b, wit_v, wit_b),
+        _ -> |wasm_codec|::encode_core_module(wprog, body_bytes, data_bytes, out_v, out_b, scratch_b)
+    };
+    let vres: |wasm_val|::WasmValidateResult = match ok_emit && out_v.ok {
+        true -> |wasm_val|::validate_wasm_image_for_target(wprog.target_id, out_b, out_v.len),
+        _ -> |wasm_val|::WasmValidateResult {
+            ok: false, err_code: |wasm_val|::VERR_BAD_CODE, err_pos: 0,
+            type_count: 0, import_count: 0, defined_func_count: 0, export_count: 0, mem_count: 0, core_module_count: 0
+        }
+    };
+    match vres.ok {
+        true -> {
+            |pir|::pipeline_stats_record_emit(stats, out_v.len);
+            |pir|::pipeline_stats_record_alloc(stats, out_v.len, out_v.cap);
+        },
+        _ -> {
+            wprog.ok = false;
+            wprog.err_code = |tp|::NATIVE_ERR_WASM_VALIDATE;
+        }
+    };
+    vres
+
+    machine emit_p2_image(
+        wprog: @|tp|::WasmProgramTable,
+        body_bytes: @[u8],
+        data_bytes: @[u8],
+        out_v: @mutable |slab|::OutputView,
+        out_b: @mutable [u8],
+        scratch_b: @mutable [u8],
+        core_scratch_b: @mutable [u8],
+        wit_v: @mutable |slab|::OutputView,
+        wit_b: @mutable [u8]
+    ) -> bool terminates? {
+        mutable core_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, core_scratch_b.length, 0, 0);
+        let ok_core: bool = |wasm_codec|::encode_core_module(wprog, body_bytes, data_bytes, @mutable core_v, core_scratch_b, scratch_b);
+        ok_core && core_v.ok
+            && |wasm_comp|::encode_wasi_p2_component(wprog, core_scratch_b, core_v.len, out_v, out_b, scratch_b, wit_v, wit_b)
+    }
+}
+
+// Growable `ExtentLedger`-backed Wasm finish: if initial `out_b` overflows (`SLAB_ERR_CAPACITY`),
+// grows `out_v` via `|slab|::out_view_grow_ledger` into `grow_b` (`> 64 KiB`) and emits/validates there.
+public machine wasm_finish_to_view_ledger(
+    wprog: @mutable |tp|::WasmProgramTable,
+    body_bytes: @mutable [u8],
+    data_bytes: @mutable [u8],
+    out_v: @mutable |slab|::OutputView,
+    out_b: @mutable [u8],
+    ledger: @mutable |slab|::ExtentLedger,
+    grow_b: @mutable [u8],
+    scratch_b: @mutable [u8],
+    core_scratch_b: @mutable [u8],
+    wit_v: @mutable |slab|::OutputView,
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats
+) -> |wasm_val|::WasmValidateResult terminates? {
+    let ok_wrap: bool = wprog.ok && |wasm_lower|::finalize_wasm_wrappers(wprog, body_bytes, data_bytes);
+    let is_p2: bool = wprog.target_id == |tp|::TARGET_WASM32_WASI_P2;
+    let ok_first: bool = ok_wrap && run_emit(wprog, is_p2, body_bytes, data_bytes, out_v, out_b, scratch_b, core_scratch_b, wit_v, wit_b);
+    let need_grow: bool = ok_wrap && (!ok_first || !out_v.ok) && out_v.err_code == |slab|::SLAB_ERR_CAPACITY && grow_b.length > out_v.cap;
+    let ok_emit: bool = match need_grow {
+        true -> retry_grown(wprog, is_p2, body_bytes, data_bytes, out_v, out_b, ledger, grow_b, scratch_b, core_scratch_b, wit_v, wit_b),
+        _ -> ok_first && out_v.ok
+    };
+    let vres: |wasm_val|::WasmValidateResult = match {
+        !ok_emit || !out_v.ok -> |wasm_val|::WasmValidateResult {
+            ok: false, err_code: |wasm_val|::VERR_BAD_CODE, err_pos: 0,
+            type_count: 0, import_count: 0, defined_func_count: 0, export_count: 0, mem_count: 0, core_module_count: 0
+        },
+        out_v.growth_count > 0 -> |wasm_val|::validate_wasm_image_for_target(wprog.target_id, grow_b, out_v.len),
+        _ -> |wasm_val|::validate_wasm_image_for_target(wprog.target_id, out_b, out_v.len)
+    };
+    match vres.ok {
+        true -> {
+            |pir|::pipeline_stats_record_emit(stats, out_v.len);
+            |pir|::pipeline_stats_record_alloc(stats, out_v.len, out_v.cap);
+        },
+        _ -> {
+            wprog.ok = false;
+            wprog.err_code = |tp|::NATIVE_ERR_WASM_VALIDATE;
+        }
+    };
+    vres
+
+    machine run_emit(
+        wprog: @|tp|::WasmProgramTable, is_p2: bool,
+        body_bytes: @[u8], data_bytes: @[u8],
+        out_v: @mutable |slab|::OutputView, out_b: @mutable [u8],
+        scratch_b: @mutable [u8], core_scratch_b: @mutable [u8],
+        wit_v: @mutable |slab|::OutputView, wit_b: @mutable [u8]
+    ) -> bool terminates? {
+        transition is_p2 {
+            true -> {
+                mutable core_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, core_scratch_b.length, 0, 0);
+                let ok_core: bool = |wasm_codec|::encode_core_module(wprog, body_bytes, data_bytes, @mutable core_v, core_scratch_b, scratch_b);
+                ok_core && core_v.ok
+                    && |wasm_comp|::encode_wasi_p2_component(wprog, core_scratch_b, core_v.len, out_v, out_b, scratch_b, wit_v, wit_b)
+            },
+            _ -> |wasm_codec|::encode_core_module(wprog, body_bytes, data_bytes, out_v, out_b, scratch_b)
+        }
+    }
+
+    machine retry_grown(
+        wprog: @|tp|::WasmProgramTable, is_p2: bool,
+        body_bytes: @[u8], data_bytes: @[u8],
+        out_v: @mutable |slab|::OutputView, out_b: @[u8],
+        ledger: @mutable |slab|::ExtentLedger, grow_b: @mutable [u8],
+        scratch_b: @mutable [u8], core_scratch_b: @mutable [u8],
+        wit_v: @mutable |slab|::OutputView, wit_b: @mutable [u8]
+    ) -> bool terminates? {
+        out_v.ok = true;
+        out_v.err_code = |slab|::SLAB_ERR_NONE;
+        out_v.len = 0;
+        wit_v.ok = true;
+        wit_v.err_code = |slab|::SLAB_ERR_NONE;
+        wit_v.len = 0;
+        let ok_g: bool = |slab|::out_view_grow_ledger(out_v, ledger, out_b, grow_b);
+        ok_g && run_emit(wprog, is_p2, body_bytes, data_bytes, out_v, grow_b, scratch_b, core_scratch_b, wit_v, wit_b)
     }
 }

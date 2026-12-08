@@ -1,0 +1,231 @@
+﻿//! Explicit Wasm import admission (`AdmittedNativeProviders`) and export planning.
+//!
+//! Zero ambient imports: every Wasm import emitted into Section 2 MUST originate
+//! from an explicitly admitted settlement/binding in `AdmittedNativeProviders`.
+
+use std::collections::BTreeMap;
+
+use diagnostics::Diagnostic;
+use provider_admission::AdmittedNativeProviders;
+use semantic_vocabulary::{BoundaryMachineId, ForeignLocatorCandidate, MachineId};
+use target::{ExecutableImageEmissionRequest, ForeignSharedLibraryExportTarget, NativeTarget};
+use target_vocabulary::{BoundarySettlementRealization, NormalizedForeignCallMechanism};
+use terminal_psi::{BoundaryMachineResult, BoundaryParameterKind, TerminalModule};
+use terminal_semantics::inhabitation::{Inhabitation, Status, TerminalContracts};
+
+use crate::wasm::codec::{FuncType, Import, ImportDesc, ValType};
+use crate::wasm::lower::scalar::scalar_to_val_type;
+use crate::wasm::validate::ExpectedWasmImport;
+
+#[derive(Debug, Clone)]
+pub struct AdmittedWasmImport {
+    pub boundary_id: BoundaryMachineId,
+    pub module: String,
+    pub name: String,
+    pub sig: FuncType,
+    pub func_idx: u32,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WasmImportPlan {
+    pub imports: Vec<Import>,
+    pub expected_imports: Vec<ExpectedWasmImport>,
+    pub entries: Vec<AdmittedWasmImport>,
+    by_boundary: crate::wasm::id_table::FlatIdMap<BoundaryMachineId, usize>,
+    by_module_name: BTreeMap<(String, String), u32>,
+}
+
+impl WasmImportPlan {
+    pub fn build(
+        providers: &AdmittedNativeProviders<'_>,
+        module: &TerminalModule,
+        native_target: &NativeTarget,
+        types: &mut Vec<FuncType>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut plan = Self::default();
+        let is_memory64 = native_target.pointer_size == 8;
+
+        for settlement in &providers.settlements {
+            if let BoundarySettlementRealization::NormalizedForeignCall(binding) =
+                &settlement.realization
+            {
+                if matches!(
+                    binding.mechanism,
+                    NormalizedForeignCallMechanism::FixedActivation(_)
+                ) {
+                    continue;
+                }
+                if let Some(locator) = binding.foreign_import_locator() {
+                    let (mod_name, field_name) = match locator.locator() {
+                        ForeignLocatorCandidate::WasmImport { module, name } => (
+                            String::from_utf8(module.clone()).map_err(|_| {
+                                vec![Diagnostic::error(
+                                    "wasm import module name is not valid UTF-8",
+                                )]
+                            })?,
+                            String::from_utf8(name.clone()).map_err(|_| {
+                                vec![Diagnostic::error(
+                                    "wasm import field name is not valid UTF-8",
+                                )]
+                            })?,
+                        ),
+                        other => {
+                            return Err(vec![Diagnostic::error(format!(
+                                "wasm target cannot admit non-wasm foreign locator {other:?}"
+                            ))]);
+                        }
+                    };
+                    let sig = func_type_for_boundary(settlement.boundary, module, is_memory64);
+                    plan.push_import(settlement.boundary, mod_name, field_name, sig, types);
+                }
+            }
+        }
+
+        Ok(plan)
+    }
+
+    fn push_import(
+        &mut self,
+        boundary_id: BoundaryMachineId,
+        module: String,
+        name: String,
+        sig: FuncType,
+        types: &mut Vec<FuncType>,
+    ) {
+        if self.by_boundary.contains_key(&boundary_id) {
+            return;
+        }
+        let key = (module.clone(), name.clone());
+        let func_idx = if let Some(&existing_fidx) = self.by_module_name.get(&key) {
+            existing_fidx
+        } else {
+            let type_idx = intern_type_vec(types, sig.clone());
+            let fidx = self.imports.len() as u32;
+            self.imports.push(Import {
+                module: module.clone(),
+                name: name.clone(),
+                desc: ImportDesc::Func(type_idx),
+            });
+            self.expected_imports.push(ExpectedWasmImport {
+                module: module.clone(),
+                name: name.clone(),
+                params: sig.params.clone(),
+                results: sig.results.clone(),
+            });
+            self.by_module_name.insert(key, fidx);
+            fidx
+        };
+
+        let entry_idx = self.entries.len();
+        self.entries.push(AdmittedWasmImport {
+            boundary_id,
+            module,
+            name,
+            sig,
+            func_idx,
+        });
+        self.by_boundary.insert(boundary_id, entry_idx);
+    }
+
+    pub fn get_by_boundary(&self, boundary: BoundaryMachineId) -> Option<&AdmittedWasmImport> {
+        self.by_boundary
+            .get(&boundary)
+            .map(|&idx| &self.entries[idx])
+    }
+
+    pub fn proc_exit_func(&self) -> Option<u32> {
+        self.entries
+            .iter()
+            .find(|e| {
+                (e.module == "wasi_snapshot_preview1" || e.module == "wasi_unstable")
+                    && e.name == "proc_exit"
+            })
+            .map(|e| e.func_idx)
+    }
+}
+
+pub fn intern_type_vec(types: &mut Vec<FuncType>, sig: FuncType) -> u32 {
+    if let Some(pos) = types.iter().position(|t| t == &sig) {
+        pos as u32
+    } else {
+        let pos = types.len() as u32;
+        types.push(sig);
+        pos
+    }
+}
+
+fn func_type_for_boundary(
+    boundary_id: BoundaryMachineId,
+    module: &TerminalModule,
+    is_memory64: bool,
+) -> FuncType {
+    let mut params = Vec::new();
+    let mut results = Vec::new();
+    let addr_ty = if is_memory64 {
+        ValType::I64
+    } else {
+        ValType::I32
+    };
+
+    if let Some(bm) = module.boundary_machine(boundary_id) {
+        let mut scalar_iter = bm.scalar_parameters.iter().copied();
+        for kind in &bm.parameter_order {
+            match kind {
+                BoundaryParameterKind::Scalar => {
+                    let s = scalar_iter.next();
+                    params.push(
+                        s.map(|sc| scalar_to_val_type(sc, is_memory64))
+                            .unwrap_or(ValType::I32),
+                    );
+                }
+                BoundaryParameterKind::Structural => {
+                    params.push(addr_ty);
+                }
+            }
+        }
+        match &bm.result {
+            BoundaryMachineResult::Unit => {}
+            BoundaryMachineResult::Scalar(q) => {
+                results.push(scalar_to_val_type(q.scalar_type, is_memory64));
+            }
+            BoundaryMachineResult::Structural(q) => {
+                let contracts = TerminalContracts::new(&module.types.structural_types);
+                let uninhabited = Inhabitation::prepare(&contracts)
+                    .is_ok_and(|inh| inh.status(q.structural_type) == Status::ProvedEmpty);
+                if !uninhabited {
+                    // Wasm C ABI returns pointer to sret or scalar result
+                    params.push(addr_ty);
+                }
+            }
+        }
+    }
+
+    FuncType { params, results }
+}
+
+/// Planned exports for the Wasm module.
+#[derive(Debug, Clone)]
+pub struct WasmExportSpec {
+    pub export_name: String,
+    pub machine_id: MachineId,
+}
+
+pub fn collect_foreign_exports(
+    image_request: &ExecutableImageEmissionRequest,
+) -> Vec<WasmExportSpec> {
+    let mut out = Vec::new();
+    if let ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) = image_request {
+        for exp in &shared.exports {
+            if let ForeignSharedLibraryExportTarget::Function { machine_id } = exp.target
+                && let Some(mid) = MachineId::new(machine_id)
+                && let Ok(name) = core::str::from_utf8(&exp.export_name)
+            {
+                out.push(WasmExportSpec {
+                    export_name: name.to_owned(),
+                    machine_id: mid,
+                });
+            }
+        }
+    }
+    out
+}

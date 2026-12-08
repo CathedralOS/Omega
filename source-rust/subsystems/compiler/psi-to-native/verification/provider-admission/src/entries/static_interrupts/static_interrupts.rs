@@ -147,6 +147,12 @@ pub(crate) fn admit(
     {
         return Ok(AdmittedInstalledInterruptCohort::empty(input.plan().psi));
     }
+    if request.profile.is_wasm() {
+        return Err(fail(format!(
+            "static interrupt installation is not supported on WebAssembly target `{}`",
+            request.profile.target_name()
+        )));
+    }
     let mut operations = module
         .machines
         .iter()

@@ -160,10 +160,16 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 "request 1 through 200 exact programs before preparing a producer".to_owned(),
             );
         }
-        if target != producer::host_target() || target == "unsupported" {
+        let wasm_target = samples::is_wasm_target(&target);
+        if (target != producer::host_target() && !wasm_target) || target == "unsupported" {
             return Err(format!(
-                "requested {target} does not match this hosted executor"
+                "requested {target} does not match this hosted executor or a supported Wasm target"
             ));
+        }
+        if wasm_target {
+            samples::discover_wasmtime().map_err(|reason| {
+                format!("wasmtime unavailable for --target {target}: {reason}")
+            })?;
         }
         for path in &selection {
             let project = samples::project_at(&root.join(path), &root)?;

@@ -11,6 +11,9 @@ mod physical_publication_tests;
 #[path = "verification/stage_validators.rs"]
 pub mod stage_validators;
 
+#[path = "wasm/src/lib.rs"]
+pub mod wasm;
+
 pub use driver::inputs::components::ComponentSourcePublication;
 pub use driver::inputs::published_application::{
     SavedProgramTarget, SourceNativeTarget, prepare_contained_saved_program, prepare_saved_program,

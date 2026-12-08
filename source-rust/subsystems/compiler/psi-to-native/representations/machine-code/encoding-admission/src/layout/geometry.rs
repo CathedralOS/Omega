@@ -491,10 +491,11 @@ fn instruction_size(
     }
 }
 
-pub const fn branch_size(architecture: Architecture) -> u64 {
+pub const fn branch_size(architecture: Architecture) -> Option<u64> {
     match architecture {
-        Architecture::X86_64 => 6,
-        Architecture::Aarch64 => 4,
+        Architecture::X86_64 => Some(6),
+        Architecture::Aarch64 => Some(4),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     }
 }
 

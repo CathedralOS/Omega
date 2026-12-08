@@ -265,6 +265,9 @@ pub(super) fn validate_branch_row(
                 .checked_add(bytes.len() as u64)
                 .ok_or(RelativeBranchError::OffsetOverflow)?,
             Architecture::Aarch64 => candidate.offset,
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                return Err(RelativeBranchError::ArtifactMismatch);
+            }
         };
         let displacement = i64::try_from(i128::from(target) - i128::from(reference))
             .map_err(|_| RelativeBranchError::OffsetOverflow)?;
@@ -315,6 +318,9 @@ pub(super) fn validate_branch_row(
     let reference = match architecture {
         Architecture::X86_64 => end,
         Architecture::Aarch64 => candidate.offset,
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(RelativeBranchError::ArtifactMismatch);
+        }
     };
     let displacement = i64::try_from(i128::from(taken) - i128::from(reference))
         .map_err(|_| RelativeBranchError::OffsetOverflow)?;

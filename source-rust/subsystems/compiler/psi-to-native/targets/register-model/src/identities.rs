@@ -714,6 +714,8 @@ const fn architecture_value(value: Architecture) -> u8 {
     match value {
         Architecture::Aarch64 => 0,
         Architecture::X86_64 => 1,
+        Architecture::Wasm32 => 2,
+        Architecture::Wasm64 => 3,
     }
 }
 
@@ -728,6 +730,8 @@ fn object_format(bytes: &mut Vec<u8>, value: ObjectFormat) {
             ObjectFormat::Elf => 0,
             ObjectFormat::MachO => 1,
             ObjectFormat::Coff => 2,
+            ObjectFormat::WasmModule => 3,
+            ObjectFormat::WasmComponent => 4,
         },
     );
 }

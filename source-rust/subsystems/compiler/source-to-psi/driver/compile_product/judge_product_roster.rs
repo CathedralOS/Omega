@@ -162,8 +162,11 @@ pub(super) fn prepare_roster(
         .symbols
         .toolchain_source_identities()
         .map_err(|reason| {
-        vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
-    })?;
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
+            ]
+        })?;
     let mut declaration_metadata = Vec::new();
     let mut entry_catalog = None;
     for name in build.calling_targets {
@@ -212,6 +215,28 @@ pub(super) fn prepare_roster(
             exported_machines.push(binding.implementation_symbol);
         }
     }
+    let mut address_model: Option<semantic_vocabulary::ScalarAddressModel> = None;
+    for name in build
+        .calling_targets
+        .iter()
+        .chain(build.realization_targets.iter())
+    {
+        let profile = crate::compile_product::source_targets::target_named(build.targets, name)
+            .map_err(|error| vec![error])?;
+        if let Some(model) = &profile.address_model {
+            match &address_model {
+                Some(existing) if existing.carrier.bits() != model.carrier.bits() => {
+                    return Err(vec![Diagnostic::error(format!(
+                        "source compilation cannot mix {}-bit and {}-bit target address widths in one lowering pass",
+                        existing.carrier.bits(),
+                        model.carrier.bits(),
+                    ))]);
+                }
+                Some(_) => {}
+                None => address_model = Some(model.clone()),
+            }
+        }
+    }
     let mut roster = source_roster::SourceCompilationRoster {
         declaration_metadata,
         entries: external_roots,
@@ -223,6 +248,7 @@ pub(super) fn prepare_roster(
         normalization: Default::default(),
         exported_data: Vec::new(),
         exported_machines,
+        address_model,
     };
     let preparation_compilation = roster.preparation_compilation()?;
     let mut details = if pass.timings.is_enabled() {

@@ -184,4 +184,35 @@ mod tests {
                 .all(|profile| !targets.profiles().contains(&profile))
         );
     }
+
+    #[test]
+    fn wasm_profiles_normalize_while_bare_wasm32_and_wasm64_reject() {
+        let targets = ExplicitTargetSet::from_caller_names([
+            "wasm64_freestanding",
+            "wasm32_wasi",
+            "wasm32_wasi_p2",
+            "wasm32_freestanding",
+            "wasm64_wasi",
+        ])
+        .expect("all concrete wasm profiles normalize");
+        assert_eq!(
+            targets.profiles(),
+            &[
+                TargetProfile::Wasm32Wasi,
+                TargetProfile::Wasm32Freestanding,
+                TargetProfile::Wasm32WasiP2,
+                TargetProfile::Wasm64Wasi,
+                TargetProfile::Wasm64Freestanding,
+            ]
+        );
+        for bare in ["wasm32", "wasm64"] {
+            let diagnostics = ExplicitTargetSet::from_caller_names([bare])
+                .expect_err("bare wasm architecture aliases must reject");
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(
+                diagnostics[0].refusal_kind,
+                Some(diagnostics::NativeRefusalKind::TargetProfileInvalid.into())
+            );
+        }
+    }
 }

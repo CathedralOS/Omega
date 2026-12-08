@@ -48,7 +48,7 @@ pub struct PhysicalArrival {
     calling_convention: Convention,
     policy: CallingPolicy,
     parameter_shapes: &'static [ValueShape],
-    result_shape: ValueShape,
+    result_shape: Option<ValueShape>,
     replay: Option<fn(CallingPolicy, &CallSignature) -> ValidatedBoundaryEntryPlan>,
     entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>,
 }
@@ -66,10 +66,14 @@ impl PhysicalArrival {
         self.parameter_shapes.len()
     }
 
+    pub const fn expects_result(&self) -> bool {
+        self.result_shape.is_some()
+    }
+
     fn replay(&self) -> Option<ValidatedBoundaryEntryPlan> {
         let signature = CallSignature {
             parameters: self.parameter_shapes.to_vec(),
-            result: Some(self.result_shape),
+            result: self.result_shape,
         };
         Some((self.replay?)(self.policy, &signature))
     }
@@ -90,7 +94,7 @@ const fn row(
     calling_convention: Convention,
     policy: CallingPolicy,
     parameter_shapes: &'static [ValueShape],
-    result_shape: ValueShape,
+    result_shape: Option<ValueShape>,
     replay: Option<fn(CallingPolicy, &CallSignature) -> ValidatedBoundaryEntryPlan>,
     entry_stack_closure: Option<fn(TargetProfile) -> Result<TargetEntryStackGuarantee, String>>,
 ) -> PhysicalArrival {
@@ -105,13 +109,13 @@ const fn row(
     }
 }
 
-const ARRIVALS: [PhysicalArrival; 7] = [
+const ARRIVALS: [PhysicalArrival; 12] = [
     row(
         Package::WindowsX64,
         Convention::MicrosoftX64,
         CallingPolicy::MicrosoftX64,
         &[],
-        INTEGER32,
+        Some(INTEGER32),
         Some(ordinary_arrival),
         None,
     ),
@@ -120,7 +124,7 @@ const ARRIVALS: [PhysicalArrival; 7] = [
         Convention::Aapcs64,
         CallingPolicy::Aapcs64,
         &[],
-        INTEGER32,
+        Some(INTEGER32),
         Some(ordinary_arrival),
         None,
     ),
@@ -129,7 +133,7 @@ const ARRIVALS: [PhysicalArrival; 7] = [
         Convention::SystemVAMD64,
         CallingPolicy::SystemVAMD64,
         &[INTEGER32, ADDRESS, ADDRESS, ADDRESS],
-        INTEGER32,
+        Some(INTEGER32),
         Some(ordinary_arrival),
         None,
     ),
@@ -138,7 +142,7 @@ const ARRIVALS: [PhysicalArrival; 7] = [
         Convention::Aapcs64,
         CallingPolicy::DarwinAapcs64,
         &[INTEGER32, ADDRESS, ADDRESS, ADDRESS],
-        INTEGER32,
+        Some(INTEGER32),
         Some(ordinary_arrival),
         None,
     ),
@@ -147,7 +151,7 @@ const ARRIVALS: [PhysicalArrival; 7] = [
         Convention::SystemVAMD64,
         CallingPolicy::SystemVAMD64,
         &[ADDRESS],
-        INTEGER32,
+        Some(INTEGER32),
         Some(linux_x86_64_arrival),
         None,
     ),
@@ -156,7 +160,7 @@ const ARRIVALS: [PhysicalArrival; 7] = [
         Convention::Aapcs64,
         CallingPolicy::Aapcs64,
         &[ADDRESS],
-        INTEGER32,
+        Some(INTEGER32),
         Some(linux_arm64_arrival),
         None,
     ),
@@ -165,9 +169,54 @@ const ARRIVALS: [PhysicalArrival; 7] = [
         Convention::MicrosoftX64,
         CallingPolicy::MicrosoftX64,
         &[ADDRESS, ADDRESS],
-        INTEGER64,
+        Some(INTEGER64),
         None,
         Some(close_uefi_entry_stack),
+    ),
+    row(
+        Package::Wasm32Wasi,
+        Convention::WasmCore,
+        CallingPolicy::Wasm32Core,
+        &[],
+        None,
+        Some(ordinary_arrival),
+        None,
+    ),
+    row(
+        Package::Wasm32Freestanding,
+        Convention::WasmCore,
+        CallingPolicy::Wasm32Core,
+        &[],
+        None,
+        Some(ordinary_arrival),
+        None,
+    ),
+    row(
+        Package::Wasm32WasiP2,
+        Convention::WasmCanonicalAbi,
+        CallingPolicy::WasmCanonicalAbi,
+        &[],
+        Some(INTEGER32),
+        Some(ordinary_arrival),
+        None,
+    ),
+    row(
+        Package::Wasm64Wasi,
+        Convention::WasmCore,
+        CallingPolicy::Wasm64Core,
+        &[],
+        None,
+        Some(ordinary_arrival),
+        None,
+    ),
+    row(
+        Package::Wasm64Freestanding,
+        Convention::WasmCore,
+        CallingPolicy::Wasm64Core,
+        &[],
+        None,
+        Some(ordinary_arrival),
+        None,
     ),
 ];
 

@@ -5,12 +5,12 @@ use register_model::{
 };
 
 pub fn execution_owner(physical: &ValidatedPhysicalRegisterModel) -> Option<&RegisterView> {
-    physical
-        .model()
-        .view_named(match physical.model().architecture {
-            target::Architecture::Aarch64 => "x19",
-            target::Architecture::X86_64 => "r12",
-        })
+    let name = match physical.model().architecture {
+        target::Architecture::Aarch64 => "x19",
+        target::Architecture::X86_64 => "r12",
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return None,
+    };
+    physical.model().view_named(name)
 }
 
 pub fn owner_pointer_type(view: &RegisterView) -> Option<semantic_vocabulary::ScalarType> {

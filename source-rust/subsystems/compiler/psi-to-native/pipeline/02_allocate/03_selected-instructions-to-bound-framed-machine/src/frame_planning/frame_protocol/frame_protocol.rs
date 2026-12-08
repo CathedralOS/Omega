@@ -193,6 +193,7 @@ fn plan_frame_protocol_effects(
                         .filter(|number| *number < 32)
                         .map(R::Aarch64V)
                 }),
+            Architecture::Wasm32 | Architecture::Wasm64 => None,
         }
         .ok_or("frame effect has an unsupported preserved register")?;
         registers.push(register);

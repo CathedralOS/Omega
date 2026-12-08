@@ -190,6 +190,8 @@ const fn architecture_name(architecture: Architecture) -> &'static str {
     match architecture {
         Architecture::Aarch64 => "AArch64",
         Architecture::X86_64 => "x86_64",
+        Architecture::Wasm32 => "wasm32",
+        Architecture::Wasm64 => "wasm64",
     }
 }
 

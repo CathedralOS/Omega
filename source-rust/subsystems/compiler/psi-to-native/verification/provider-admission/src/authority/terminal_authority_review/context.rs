@@ -47,7 +47,7 @@ pub(super) struct ReviewContext<'a> {
     pub(super) permission_policy: Option<&'a TerminalAuthorityPermissionPolicy>,
     mechanisms: Vec<(BoundaryMachineId, AdmittedMechanismRow<'a>)>,
     pub(super) installed_candidates: &'a [terminal_psi::ProviderCandidateConformance],
-    target_profile: target::TargetProfile,
+    pub(super) target_profile: target::TargetProfile,
     pub(super) engine: crate::ExecutionEngine,
     components: &'a [crate::NativeProviderSettlement<'a>],
     pub(super) installed_interrupts: &'a crate::AdmittedInstalledInterruptCohort,

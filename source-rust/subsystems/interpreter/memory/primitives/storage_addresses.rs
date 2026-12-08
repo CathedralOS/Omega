@@ -14,7 +14,7 @@ fn exhausted() -> TerminalInterpretError {
     TerminalInterpretError::StructuralIdentityExhausted
 }
 
-enum LocationEndpoint {
+pub(crate) enum LocationEndpoint {
     Primitive(PrimitiveStorageEndpoint),
     Frame(crate::storage::element_views::ElementViewHome),
 }
@@ -27,7 +27,7 @@ pub(crate) enum ScalarStorageAddressKey {
     Field(StructuralScalarRuntimeField),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ScalarStorageAddress {
     namespace: u64,
     root: u64,
@@ -125,15 +125,6 @@ fn encode(namespace: u64, root: u64, path: &[Coordinate]) -> Result<u64, Termina
         .ok_or_else(exhausted)
 }
 
-/// Code-entry identities occupy the even nonzero namespace (`bits * 2`),
-/// disjoint from odd storage-location identities (`bits * 2 + 1`).
-fn encode_machine_address(namespace: u64, machine: u64) -> Result<u64, TerminalInterpretError> {
-    let mut bits = 1;
-    append_code(&mut bits, namespace)?;
-    append_code(&mut bits, machine)?;
-    bits.checked_mul(2).ok_or_else(exhausted)
-}
-
 fn path_coordinates(
     path: &[StructuralPathSegment],
 ) -> Result<Vec<Coordinate>, TerminalInterpretError> {
@@ -161,17 +152,21 @@ impl TerminalExecution<'_> {
         if !scalar_type.is_address() {
             return Err(malformed());
         }
-        let namespace = self
+        let _ = self
             .local_structural_identities
             .exposure_namespace
             .ok_or_else(exhausted)?;
-        let encoded = encode_machine_address(namespace, machine.get())?;
+        let addr = self
+            .guest_address_table
+            .alloc_machine(machine)
+            .ok_or_else(exhausted)?;
+        let value = IntegerValue::Unsigned(u128::from(addr));
+        if !scalar_type.admits(value) {
+            return Err(exhausted());
+        }
         self.values.insert(
             result.id,
-            TerminalScalarValue::Integer {
-                scalar_type,
-                value: IntegerValue::Unsigned(u128::from(encoded)),
-            },
+            TerminalScalarValue::Integer { scalar_type, value },
         )?;
         Ok(())
     }
@@ -205,7 +200,7 @@ impl TerminalExecution<'_> {
         })
     }
 
-    fn storage_location_endpoint(
+    pub(crate) fn storage_location_endpoint(
         &self,
         source: &StructuralArgument,
         scalar_type: Option<ScalarType>,
@@ -653,8 +648,9 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let address = self.borrowed_storage_identity(source)?;
-        let encoded = encode(address.namespace, address.root, &address.path)?;
-        let value = IntegerValue::Unsigned(u128::from(encoded));
+        let integer_bits = integer.bits().unwrap_or(64);
+        let addr = self.record_exposed_storage_address(address, source, integer_bits)?;
+        let value = IntegerValue::Unsigned(u128::from(addr));
         if !integer.admits(value) {
             return Err(exhausted());
         }

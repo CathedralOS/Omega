@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub enum TerminalSealedNativeIntrinsic {
     Hosted(language_core::sealed_intrinsics::HostedOperation),
     FixedImage(language_core::sealed_intrinsics::FixedImageOperation),
+    Wasm(language_core::sealed_intrinsics::WasmOperation),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -601,7 +602,9 @@ mod tests {
         source_provenance::toolchain_owned_identity_digest(
             namespace,
             file.split('/').map(str::to_owned).collect(),
-            include_bytes!("../../../../../../source/library/core/authority/filesystem_authority.omg"),
+            include_bytes!(
+                "../../../../../../source/library/core/authority/filesystem_authority.omg"
+            ),
         )
         .unwrap()
     }
@@ -878,7 +881,9 @@ mod tests {
         ] {
             let proc_module = core_fixture(
                 "authority/process_authority.omg",
-                include_bytes!("../../../../../../source/library/core/authority/process_authority.omg"),
+                include_bytes!(
+                    "../../../../../../source/library/core/authority/process_authority.omg"
+                ),
                 proc_name,
                 &[],
             );

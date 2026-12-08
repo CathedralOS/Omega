@@ -1,0 +1,10 @@
+use calling.omg as abi;
+use targets/wasm32_wasi/calling.omg as wasm32_calling;
+
+// Canonical ABI calling policy for `wasm32_wasi_p2` Component Model imports and
+// exports over 32-bit WebAssembly linear memory.
+public Wasm32WasiP2Calling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |wasm32_calling|::wasm32_core_plan(signature)
+    }
+}

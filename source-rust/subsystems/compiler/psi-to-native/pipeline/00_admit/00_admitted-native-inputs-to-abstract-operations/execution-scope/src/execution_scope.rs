@@ -256,7 +256,37 @@ impl TargetReach {
                 assembly_hardware_entries.push(plan);
             }
             for block in &body.blocks {
+                if profile.is_wasm() && block.assembly_exit.is_some() {
+                    return Err(NativeExecutionScopeError::TargetContext(format!(
+                        "checked inline assembly exits are not supported on WebAssembly target `{target}`"
+                    )));
+                }
                 for operation in &block.operations {
+                    if profile.is_wasm() {
+                        if installed_helpers
+                            .binary_search_by_key(&(body.id, operation.id), |(op, _)| *op)
+                            .is_ok()
+                        {
+                            return Err(NativeExecutionScopeError::InstalledInterrupt(format!(
+                                "static interrupt handlers are not supported on WebAssembly target `{target}`"
+                            )));
+                        }
+                        if matches!(
+                            &operation.kind,
+                            OperationKind::ActivateTaskRegister { .. }
+                                | OperationKind::ReadTaskRegister { .. }
+                                | OperationKind::ReloadSegmentDescriptors { .. }
+                                | OperationKind::ReadSegmentSelector { .. }
+                                | OperationKind::GlobalDescriptorTable { .. }
+                                | OperationKind::FxState { .. }
+                                | OperationKind::PortWrite { .. }
+                                | OperationKind::RegisterAccess { .. }
+                        ) {
+                            return Err(NativeExecutionScopeError::TargetContext(format!(
+                                "raw inline assembly and hardware privilege operations are not supported on WebAssembly target `{target}`"
+                            )));
+                        }
+                    }
                     if let OperationKind::BoundaryCall { .. } = operation.kind {
                         if let Ok(position) = installed_helpers
                             .binary_search_by_key(&(body.id, operation.id), |(operation, _)| {

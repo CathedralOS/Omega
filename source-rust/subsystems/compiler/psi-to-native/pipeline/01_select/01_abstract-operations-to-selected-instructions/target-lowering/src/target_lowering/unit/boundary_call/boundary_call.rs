@@ -454,6 +454,7 @@ pub(crate) fn lower_boundary_call(
                     return Err(LoweringError::BoundaryRealizationMismatch(*boundary));
                 }
                 BoundaryRealization::ProgramImageRetainedSuffixStart
+                | BoundaryRealization::WasmIntrinsic
                 | BoundaryRealization::NearestIeeeFloatArithmetic(_)
                 | BoundaryRealization::AccessorScalarAccess(_)
                 | BoundaryRealization::EmptyRunRelease

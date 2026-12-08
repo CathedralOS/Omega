@@ -1392,6 +1392,9 @@ fn placed_scalar_return_has_the_expected_bytes_on_every_hosted_target() {
         let expected: &[u8] = match profile.native_target().architecture {
             target::Architecture::X86_64 => &[0xb8, 7, 0, 0, 0, 0xc3],
             target::Architecture::Aarch64 => &[0xe0, 0, 0x80, 0xd2, 0xc0, 3, 0x5f, 0xd6],
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("machine-code ELF/Mach-O/PE object test targets X86_64/Aarch64")
+            }
         };
         assert_eq!(ordinary, expected, "{profile:?}");
         assert_eq!(ordinary, emit(true), "{profile:?}");

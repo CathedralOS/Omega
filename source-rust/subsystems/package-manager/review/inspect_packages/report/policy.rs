@@ -348,6 +348,15 @@ pub(super) fn native_execution(
                             install_name.escape_ascii(),
                             symbol.escape_ascii()
                         )?,
+                        review_evidence::record::PackageReviewForeignLocator::WasmImport {
+                            module,
+                            name,
+                        } => writeln!(
+                            output,
+                            "wasm \"{}\" import \"{}\"",
+                            module.escape_ascii(),
+                            name.escape_ascii()
+                        )?,
                     },
                     review_evidence::record::PackagePolicyProviderBinding::Syscall {
                         number,

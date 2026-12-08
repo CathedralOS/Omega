@@ -3,6 +3,7 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {omega}/language/core/wasm_primitives.omg as wasm_prim;
 use arguments.omg;
 use families/windows/arguments_native.omg as windows_argv;
 use clock.omg;
@@ -77,9 +78,40 @@ use bindings/filesystem_windows.omg as build_fs_windows;
 use bindings/gui_windows.omg as build_gui_windows;
 use bindings/uefi.omg as build_uefi;
 
+use targets/wasm32_freestanding/virtual_memory_impl.omg as wasm32_freestanding_virtual_memory_impl;
+use targets/wasm32_freestanding/wait_wake_impl.omg as wasm32_freestanding_wait_wake_impl;
+
+use targets/wasm32_wasi/arguments_impl.omg as wasm32_wasi_arguments_impl;
+use targets/wasm32_wasi/clock_impl.omg as wasm32_wasi_clock_impl;
+use targets/wasm32_wasi/console_impl.omg as wasm32_wasi_console_impl;
+use targets/wasm32_wasi/filesystem_impl.omg as wasm32_wasi_filesystem_impl;
+use targets/wasm32_wasi/process_exit_impl.omg as wasm32_wasi_process_exit_impl;
+use targets/wasm32_wasi/virtual_memory_impl.omg as wasm32_wasi_virtual_memory_impl;
+use targets/wasm32_wasi/wait_wake_impl.omg as wasm32_wasi_wait_wake_impl;
+
+use targets/wasm32_wasi_p2/arguments_impl.omg as wasm32_wasi_p2_arguments_impl;
+use targets/wasm32_wasi_p2/clock_impl.omg as wasm32_wasi_p2_clock_impl;
+use targets/wasm32_wasi_p2/console_impl.omg as wasm32_wasi_p2_console_impl;
+use targets/wasm32_wasi_p2/filesystem_impl.omg as wasm32_wasi_p2_filesystem_impl;
+use targets/wasm32_wasi_p2/process_exit_impl.omg as wasm32_wasi_p2_process_exit_impl;
+use targets/wasm32_wasi_p2/virtual_memory_impl.omg as wasm32_wasi_p2_virtual_memory_impl;
+use targets/wasm32_wasi_p2/wait_wake_impl.omg as wasm32_wasi_p2_wait_wake_impl;
+
+use targets/wasm64_freestanding/virtual_memory_impl.omg as wasm64_freestanding_virtual_memory_impl;
+use targets/wasm64_freestanding/wait_wake_impl.omg as wasm64_freestanding_wait_wake_impl;
+
+use targets/wasm64_wasi/arguments_impl.omg as wasm64_wasi_arguments_impl;
+use targets/wasm64_wasi/clock_impl.omg as wasm64_wasi_clock_impl;
+use targets/wasm64_wasi/console_impl.omg as wasm64_wasi_console_impl;
+use targets/wasm64_wasi/filesystem_impl.omg as wasm64_wasi_filesystem_impl;
+use targets/wasm64_wasi/process_exit_impl.omg as wasm64_wasi_process_exit_impl;
+use targets/wasm64_wasi/virtual_memory_impl.omg as wasm64_wasi_virtual_memory_impl;
+use targets/wasm64_wasi/wait_wake_impl.omg as wasm64_wasi_wait_wake_impl;
+
 machine build<'selection>(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "system" };
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    configure_wasm_primitives(builder);
     configure_clock(builder);
     configure_filesystem_providers(builder);
     configure_macos_image(builder);
@@ -186,6 +218,142 @@ machine configure_filesystem_providers(builder: @mutable BuildPlan) {
     Build::select_provider::<|windows_gui_host|::WindowsGuiHost, |windows_gui_impl|::NativeWindowsGui>(builder, windows_arm64);
     Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsX64FilesystemTransfer>(builder, windows_x86_64);
     Build::select_provider::<|windows_filesystem_transfer|::WindowsFilesystemTransfer, |windows_filesystem_transfer|::WindowsArm64FilesystemTransfer>(builder, windows_arm64);
+
+    Build::select_provider::<|filesystem|::Filesystem, |wasm32_wasi_filesystem_impl|::Wasm32WasiFilesystem>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_open>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_open" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_read>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_read" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_write>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_pread>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pread" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_pwrite>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pwrite" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_close>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_close" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_sync>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_sync" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_datasync>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_datasync" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_filestat_get>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_get" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_filestat_set_size>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_set_size" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_filestat_set_times>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_set_times" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::fd_readdir>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_readdir" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_filestat_get>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_filestat_get" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_create_directory>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_create_directory" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_unlink_file>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_unlink_file" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_remove_directory>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_remove_directory" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_rename>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_rename" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_symlink>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_symlink" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_readlink>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_readlink" } });
+    Build::bind_native::<|wasm32_wasi_filesystem_impl|::Wasm32WasiFsIo::path_link>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_link" } });
+
+    Build::select_provider::<|filesystem|::Filesystem, |wasm64_wasi_filesystem_impl|::Wasm64WasiFilesystem>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_open>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_open" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_read>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_read" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_write>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_pread>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pread" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_pwrite>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_pwrite" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_close>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_close" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_sync>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_sync" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_datasync>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_datasync" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_filestat_get>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_get" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_filestat_set_size>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_set_size" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_filestat_set_times>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_filestat_set_times" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::fd_readdir>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_readdir" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_filestat_get>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_filestat_get" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_create_directory>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_create_directory" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_unlink_file>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_unlink_file" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_remove_directory>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_remove_directory" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_rename>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_rename" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_symlink>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_symlink" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_readlink>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_readlink" } });
+    Build::bind_native::<|wasm64_wasi_filesystem_impl|::Wasm64WasiFsIo::path_link>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "path_link" } });
+
+    Build::select_provider::<|filesystem|::Filesystem, |wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2Filesystem>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::get_directories>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/preopens@0.2.0", name: "get-directories" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::drop_descriptor>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[resource-drop]descriptor" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::drop_dir_stream>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[resource-drop]directory-entry-stream" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::open_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.open-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::open_at_query>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.open-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.read" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::write_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.write" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::sync_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.sync" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::sync_data_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.sync-data" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::set_size_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.set-size" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::stat_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.stat" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::stat_desc_for_write>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.stat" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::stat_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.stat-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::create_directory_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.create-directory-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::unlink_file_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.unlink-file-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::remove_directory_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.remove-directory-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::rename_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.rename-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::symlink_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.symlink-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::link_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.link-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::readlink_at>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.readlink-at" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::set_times_desc>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.set-times" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_directory>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]descriptor.read-directory" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_directory_entry>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:filesystem/types@0.2.0", name: "[method]directory-entry-stream.read-directory-entry" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::read_u32>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "read_u32" } });
+    Build::bind_native::<|wasm32_wasi_p2_filesystem_impl|::Wasm32WasiP2FsIo::copy_bytes>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "copy_bytes" } });
 }
 
 // Select `Clock` providers and bind their native sleep calls so applications
@@ -220,6 +388,22 @@ machine configure_clock(builder: @mutable BuildPlan) {
     Build::select_provider::<|clock|::Clock, |linux_arm64_clock|::LinuxArm64Clock>(builder, linux_arm64);
     Build::bind_native::<|linux_arm64_wait|::LinuxArmClockWait::nanosleep>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 101 });
+
+    Build::select_provider::<|clock|::Clock, |wasm32_wasi_clock_impl|::Wasm32WasiClock>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_clock_impl|::Wasm32WasiClockIo::poll_oneoff_clock>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "poll_oneoff" } });
+
+    Build::select_provider::<|clock|::Clock, |wasm64_wasi_clock_impl|::Wasm64WasiClock>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_clock_impl|::Wasm64WasiClockIo::poll_oneoff_clock>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "poll_oneoff" } });
+
+    Build::select_provider::<|clock|::Clock, |wasm32_wasi_p2_clock_impl|::Wasm32WasiP2Clock>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::subscribe_duration_clock>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:clocks/monotonic-clock@0.2.0", name: "subscribe-duration" } });
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_block_clock>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/poll@0.2.0", name: "[method]pollable.block" } });
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_drop_clock>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/poll@0.2.0", name: "[resource-drop]pollable" } });
 }
 
 // Select `TimeHost` providers and bind each target's native clock and sleep
@@ -287,6 +471,30 @@ machine configure_time_host(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::Syscall { number: 113 });
     Build::bind_native::<|linux_arm64_time_read|::LinuxArm64TimeRead::nanosleep>(builder, linux_arm64,
         |native|::ForeignBinding::Syscall { number: 101 });
+
+    Build::select_provider::<|time_host|::TimeHost, |wasm32_wasi_clock_impl|::Wasm32WasiTimeHost>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_clock_impl|::Wasm32WasiClockIo::clock_time_get>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "clock_time_get" } });
+    Build::bind_native::<|wasm32_wasi_clock_impl|::Wasm32WasiClockIo::poll_oneoff_time>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "poll_oneoff" } });
+
+    Build::select_provider::<|time_host|::TimeHost, |wasm64_wasi_clock_impl|::Wasm64WasiTimeHost>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_clock_impl|::Wasm64WasiClockIo::clock_time_get>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "clock_time_get" } });
+    Build::bind_native::<|wasm64_wasi_clock_impl|::Wasm64WasiClockIo::poll_oneoff_time>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "poll_oneoff" } });
+
+    Build::select_provider::<|time_host|::TimeHost, |wasm32_wasi_p2_clock_impl|::Wasm32WasiP2TimeHost>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::monotonic_now>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:clocks/monotonic-clock@0.2.0", name: "now" } });
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::wall_now>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:clocks/wall-clock@0.2.0", name: "now" } });
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::subscribe_duration_time>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:clocks/monotonic-clock@0.2.0", name: "subscribe-duration" } });
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_block_time>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/poll@0.2.0", name: "[method]pollable.block" } });
+    Build::bind_native::<|wasm32_wasi_p2_clock_impl|::Wasm32WasiP2ClockIo::pollable_drop_time>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/poll@0.2.0", name: "[resource-drop]pollable" } });
 }
 
 // Console providers and raw host bindings are selected for each hosted target.
@@ -420,6 +628,37 @@ machine configure_console(builder: @mutable BuildPlan) {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
 
+    Build::select_provider::<|console|::Console, |wasm32_wasi_console_impl|::Wasm32WasiConsole>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_console_impl|::Wasm32WasiConsoleIo::fd_write_stdout>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" } });
+    Build::bind_native::<|wasm32_wasi_console_impl|::Wasm32WasiConsoleIo::fd_read>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_read" } });
+
+    Build::select_provider::<|console|::Console, |wasm64_wasi_console_impl|::Wasm64WasiConsole>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_console_impl|::Wasm64WasiConsoleIo::fd_write_stdout>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" } });
+    Build::bind_native::<|wasm64_wasi_console_impl|::Wasm64WasiConsoleIo::fd_read>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_read" } });
+
+    Build::select_provider::<|console|::Console, |wasm32_wasi_p2_console_impl|::Wasm32WasiP2Console>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::get_stdout>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:cli/stdout@0.2.0", name: "get-stdout" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::get_stdin>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:cli/stdin@0.2.0", name: "get-stdin" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stdout>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/streams@0.2.0", name: "[method]output-stream.blocking-write-and-flush" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_output_stream_stdout>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/streams@0.2.0", name: "[resource-drop]output-stream" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_error_stdout>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/error@0.2.0", name: "[resource-drop]error" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::blocking_read_stdin>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/streams@0.2.0", name: "[method]input-stream.blocking-read" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_input_stream_stdin>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/streams@0.2.0", name: "[resource-drop]input-stream" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_error_stdin>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/error@0.2.0", name: "[resource-drop]error" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::copy_bytes_stdin>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "copy_bytes" } });
 }
 
 // Standard-error output providers and raw host bindings for each hosted target.
@@ -495,6 +734,24 @@ machine configure_stderr(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
+
+    Build::select_provider::<|stderr|::ErrorConsole, |wasm32_wasi_console_impl|::Wasm32WasiErrorConsole>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_console_impl|::Wasm32WasiConsoleIo::fd_write_stderr>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" } });
+
+    Build::select_provider::<|stderr|::ErrorConsole, |wasm64_wasi_console_impl|::Wasm64WasiErrorConsole>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_console_impl|::Wasm64WasiConsoleIo::fd_write_stderr>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "fd_write" } });
+
+    Build::select_provider::<|stderr|::ErrorConsole, |wasm32_wasi_p2_console_impl|::Wasm32WasiP2ErrorConsole>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::get_stderr>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:cli/stderr@0.2.0", name: "get-stderr" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::blocking_write_and_flush_stderr>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/streams@0.2.0", name: "[method]output-stream.blocking-write-and-flush" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_output_stream_stderr>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/streams@0.2.0", name: "[resource-drop]output-stream" } });
+    Build::bind_native::<|wasm32_wasi_p2_console_impl|::Wasm32WasiP2ConsoleIo::drop_error_stderr>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:io/error@0.2.0", name: "[resource-drop]error" } });
 }
 
 // Process command-line providers and Win32 Kernel32 bindings.
@@ -578,6 +835,29 @@ machine configure_arguments(builder: @mutable BuildPlan) {
     Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
+
+    Build::select_provider::<|arguments|::CommandLine, |wasm32_wasi_arguments_impl|::Wasm32WasiCommandLine>(builder, wasm32_wasi);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm32_wasi_arguments_impl|::Wasm32WasiArgumentReader>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_arguments_impl|::Wasm32WasiArgumentsIo::args_sizes_get>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "args_sizes_get" } });
+    Build::bind_native::<|wasm32_wasi_arguments_impl|::Wasm32WasiArgumentsIo::args_get>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "args_get" } });
+
+    Build::select_provider::<|arguments|::CommandLine, |wasm64_wasi_arguments_impl|::Wasm64WasiCommandLine>(builder, wasm64_wasi);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm64_wasi_arguments_impl|::Wasm64WasiArgumentReader>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_arguments_impl|::Wasm64WasiArgumentsIo::args_sizes_get>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "args_sizes_get" } });
+    Build::bind_native::<|wasm64_wasi_arguments_impl|::Wasm64WasiArgumentsIo::args_get>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "args_get" } });
+
+    Build::select_provider::<|arguments|::CommandLine, |wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2CommandLine>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentReader>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::get_arguments>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:cli/environment@0.2.0", name: "get-arguments" } });
+    Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::read_u32>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "read_u32" } });
+    Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::copy_bytes>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "__omega_cabi_mem", name: "copy_bytes" } });
 }
 
 machine configure_macos_gui(builder: @mutable BuildPlan) {
@@ -793,6 +1073,18 @@ machine configure_process_exit(builder: @mutable BuildPlan) {
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_arm64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, macos_x86_64);
     Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);
+
+    Build::select_provider::<|process|::ProcessExit, |wasm32_wasi_process_exit_impl|::Wasm32WasiProcessExit>(builder, wasm32_wasi);
+    Build::bind_native::<|wasm32_wasi_process_exit_impl|::Wasm32WasiProcessExitIo::proc_exit>(builder, wasm32_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "proc_exit" } });
+
+    Build::select_provider::<|process|::ProcessExit, |wasm64_wasi_process_exit_impl|::Wasm64WasiProcessExit>(builder, wasm64_wasi);
+    Build::bind_native::<|wasm64_wasi_process_exit_impl|::Wasm64WasiProcessExitIo::proc_exit>(builder, wasm64_wasi,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi_snapshot_preview1", name: "proc_exit" } });
+
+    Build::select_provider::<|process|::ProcessExit, |wasm32_wasi_p2_process_exit_impl|::Wasm32WasiP2ProcessExit>(builder, wasm32_wasi_p2);
+    Build::bind_native::<|wasm32_wasi_p2_process_exit_impl|::Wasm32WasiP2ProcessExitIo::exit>(builder, wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::WasmImport { module: "wasi:cli/exit@0.2.0", name: "exit" } });
 }
 
 // WaitWake and AtomicWaitWake providers and native bindings for all six hosted targets.
@@ -914,6 +1206,21 @@ machine configure_wait_wake(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "___ulock_wake"
         } });
+
+    Build::select_provider::<|core_wait|::WaitWake, |wasm32_wasi_wait_wake_impl|::Wasm32WasiWaitWake>(builder, wasm32_wasi);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |wasm32_wasi_wait_wake_impl|::Wasm32WasiAtomicWaitWake>(builder, wasm32_wasi);
+
+    Build::select_provider::<|core_wait|::WaitWake, |wasm32_freestanding_wait_wake_impl|::Wasm32FreestandingWaitWake>(builder, wasm32_freestanding);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |wasm32_freestanding_wait_wake_impl|::Wasm32FreestandingAtomicWaitWake>(builder, wasm32_freestanding);
+
+    Build::select_provider::<|core_wait|::WaitWake, |wasm64_wasi_wait_wake_impl|::Wasm64WasiWaitWake>(builder, wasm64_wasi);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |wasm64_wasi_wait_wake_impl|::Wasm64WasiAtomicWaitWake>(builder, wasm64_wasi);
+
+    Build::select_provider::<|core_wait|::WaitWake, |wasm64_freestanding_wait_wake_impl|::Wasm64FreestandingWaitWake>(builder, wasm64_freestanding);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |wasm64_freestanding_wait_wake_impl|::Wasm64FreestandingAtomicWaitWake>(builder, wasm64_freestanding);
+
+    Build::select_provider::<|core_wait|::WaitWake, |wasm32_wasi_p2_wait_wake_impl|::Wasm32WasiP2WaitWake>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|sys_wait|::AtomicWaitWake, |wasm32_wasi_p2_wait_wake_impl|::Wasm32WasiP2AtomicWaitWake>(builder, wasm32_wasi_p2);
 }
 
 // OS thread host providers and native bindings for all six hosted targets.
@@ -1181,4 +1488,30 @@ machine configure_virtual_memory(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "kernel32.dll", export: "VirtualFree"
         } });
+
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, wasm32_wasi);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, wasm32_freestanding);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, wasm64_wasi);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, wasm64_freestanding);
+    Build::select_provider::<|extent|::OsPageExtentProvider, |vm|::SystemOsPageExtentProvider>(builder, wasm32_wasi_p2);
+
+    Build::select_provider::<|vm|::VirtualMemoryHost, |wasm32_wasi_virtual_memory_impl|::Wasm32WasiVirtualMemory>(builder, wasm32_wasi);
+    Build::select_provider::<|vm|::VirtualMemoryHost, |wasm32_freestanding_virtual_memory_impl|::Wasm32FreestandingVirtualMemory>(builder, wasm32_freestanding);
+    Build::select_provider::<|vm|::VirtualMemoryHost, |wasm64_wasi_virtual_memory_impl|::Wasm64WasiVirtualMemory>(builder, wasm64_wasi);
+    Build::select_provider::<|vm|::VirtualMemoryHost, |wasm64_freestanding_virtual_memory_impl|::Wasm64FreestandingVirtualMemory>(builder, wasm64_freestanding);
+    Build::select_provider::<|vm|::VirtualMemoryHost, |wasm32_wasi_p2_virtual_memory_impl|::Wasm32WasiP2VirtualMemory>(builder, wasm32_wasi_p2);
+}
+
+machine configure_wasm_primitives(builder: @mutable BuildPlan) {
+    Build::select_provider::<|wasm_prim|::WasmMemory, |wasm_prim|::WasmMemoryNativeProvider>(builder, wasm32_wasi);
+    Build::select_provider::<|wasm_prim|::WasmMemory, |wasm_prim|::WasmMemoryNativeProvider>(builder, wasm32_freestanding);
+    Build::select_provider::<|wasm_prim|::WasmMemory, |wasm_prim|::WasmMemoryNativeProvider>(builder, wasm64_wasi);
+    Build::select_provider::<|wasm_prim|::WasmMemory, |wasm_prim|::WasmMemoryNativeProvider>(builder, wasm64_freestanding);
+    Build::select_provider::<|wasm_prim|::WasmMemory, |wasm_prim|::WasmMemoryNativeProvider>(builder, wasm32_wasi_p2);
+
+    Build::select_provider::<|wasm_prim|::WasmThreads, |wasm_prim|::WasmThreadsNativeProvider>(builder, wasm32_wasi);
+    Build::select_provider::<|wasm_prim|::WasmThreads, |wasm_prim|::WasmThreadsNativeProvider>(builder, wasm32_freestanding);
+    Build::select_provider::<|wasm_prim|::WasmThreads, |wasm_prim|::WasmThreadsNativeProvider>(builder, wasm64_wasi);
+    Build::select_provider::<|wasm_prim|::WasmThreads, |wasm_prim|::WasmThreadsNativeProvider>(builder, wasm64_freestanding);
+    Build::select_provider::<|wasm_prim|::WasmThreads, |wasm_prim|::WasmThreadsNativeProvider>(builder, wasm32_wasi_p2);
 }

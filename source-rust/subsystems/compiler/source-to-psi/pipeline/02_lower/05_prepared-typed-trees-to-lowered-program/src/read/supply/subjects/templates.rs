@@ -1989,4 +1989,3 @@ pub(super) fn symbols_of<T>(
 ) -> Vec<SymbolHandle> {
     rows.iter().map(symbol).collect()
 }
-

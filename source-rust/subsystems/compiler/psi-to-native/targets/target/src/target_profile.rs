@@ -27,6 +27,21 @@ pub enum TargetProfile {
     CrossPlatformCli,
     LocalUnchecked,
     AlphaBootstrap,
+    Wasm32Wasi,
+    Wasm32Freestanding,
+    Wasm32WasiP2,
+    Wasm64Wasi,
+    Wasm64Freestanding,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetPlatformFamily {
+    Linux,
+    Macos,
+    Windows,
+    Uefi,
+    Wasm,
+    CompilerAbstract,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +62,8 @@ pub enum ProgramEntryCallingConvention {
     MicrosoftX64,
     Aapcs64,
     SystemVAMD64,
+    WasmCore,
+    WasmCanonicalAbi,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
@@ -58,6 +75,11 @@ pub enum ProgramEntryPhysicalContractPackage {
     LinuxArm64,
     WindowsX64,
     WindowsArm64,
+    Wasm32Wasi,
+    Wasm32Freestanding,
+    Wasm32WasiP2,
+    Wasm64Wasi,
+    Wasm64Freestanding,
 }
 
 impl ProgramEntryPhysicalContractPackage {
@@ -70,6 +92,15 @@ impl ProgramEntryPhysicalContractPackage {
             Self::LinuxArm64 => "omega::language::system::targets::linux_arm64::entry",
             Self::WindowsX64 => "omega::language::system::targets::windows_x86_64::entry",
             Self::WindowsArm64 => "omega::language::system::targets::windows_arm64::entry",
+            Self::Wasm32Wasi => "omega::language::system::targets::wasm32_wasi::entry",
+            Self::Wasm32Freestanding => {
+                "omega::language::system::targets::wasm32_freestanding::entry"
+            }
+            Self::Wasm32WasiP2 => "omega::language::system::targets::wasm32_wasi_p2::entry",
+            Self::Wasm64Wasi => "omega::language::system::targets::wasm64_wasi::entry",
+            Self::Wasm64Freestanding => {
+                "omega::language::system::targets::wasm64_freestanding::entry"
+            }
         }
     }
 
@@ -99,6 +130,11 @@ impl ProgramEntryPhysicalContractPackage {
             Self::LinuxArm64 => source!("targets/linux_arm64/entry.omg"),
             Self::WindowsX64 => source!("targets/windows_x86_64/entry.omg"),
             Self::WindowsArm64 => source!("targets/windows_arm64/entry.omg"),
+            Self::Wasm32Wasi => source!("targets/wasm32_wasi/entry.omg"),
+            Self::Wasm32Freestanding => source!("targets/wasm32_freestanding/entry.omg"),
+            Self::Wasm32WasiP2 => source!("targets/wasm32_wasi_p2/entry.omg"),
+            Self::Wasm64Wasi => source!("targets/wasm64_wasi/entry.omg"),
+            Self::Wasm64Freestanding => source!("targets/wasm64_freestanding/entry.omg"),
         }
     }
 
@@ -111,6 +147,11 @@ impl ProgramEntryPhysicalContractPackage {
             Self::LinuxArm64 => "Linux ARM64",
             Self::WindowsX64 => "Windows x86-64",
             Self::WindowsArm64 => "Windows ARM64",
+            Self::Wasm32Wasi => "Wasm32 WASI",
+            Self::Wasm32Freestanding => "Wasm32 Freestanding",
+            Self::Wasm32WasiP2 => "Wasm32 WASI Preview 2",
+            Self::Wasm64Wasi => "Wasm64 WASI",
+            Self::Wasm64Freestanding => "Wasm64 Freestanding",
         }
     }
 }
@@ -247,9 +288,10 @@ impl From<ProgramEntrySlotDeclaration> for TargetRequiredRootSlotDeclaration {
 
 impl TargetProfile {
     pub fn admit_address_representation(self) -> Result<(), String> {
-        if self.address_model().is_some_and(|model| {
-            model != semantic_vocabulary::IntegerType::supported_address_representation()
-        }) {
+        if self
+            .address_model()
+            .is_some_and(|model| !matches!(model.bits(), Some(32 | 64)))
+        {
             return Err(format!(
                 "target `{}` address model has no supported Terminal representation",
                 self.target_name()
@@ -260,6 +302,9 @@ impl TargetProfile {
 
     pub fn address_model(self) -> Option<semantic_vocabulary::IntegerType> {
         match self {
+            Self::Wasm32Wasi | Self::Wasm32Freestanding | Self::Wasm32WasiP2 => {
+                semantic_vocabulary::IntegerType::address(32).ok()
+            }
             Self::LinuxArm64
             | Self::LinuxX64
             | Self::MacosArm64
@@ -267,13 +312,15 @@ impl TargetProfile {
             | Self::WindowsX64
             | Self::WindowsArm64
             | Self::UefiX64
+            | Self::Wasm64Wasi
+            | Self::Wasm64Freestanding
             // Alpha address operands are eight-byte offsets into its byte memory.
             | Self::AlphaBootstrap => semantic_vocabulary::IntegerType::address(64).ok(),
             Self::CrossPlatformCli | Self::LocalUnchecked => None,
         }
     }
 
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::LinuxArm64,
         Self::LinuxX64,
         Self::MacosArm64,
@@ -284,7 +331,37 @@ impl TargetProfile {
         Self::CrossPlatformCli,
         Self::LocalUnchecked,
         Self::AlphaBootstrap,
+        Self::Wasm32Wasi,
+        Self::Wasm32Freestanding,
+        Self::Wasm32WasiP2,
+        Self::Wasm64Wasi,
+        Self::Wasm64Freestanding,
     ];
+
+    pub const fn platform_family(self) -> TargetPlatformFamily {
+        match self {
+            Self::LinuxArm64 | Self::LinuxX64 => TargetPlatformFamily::Linux,
+            Self::MacosArm64 | Self::MacosX64 => TargetPlatformFamily::Macos,
+            Self::WindowsX64 | Self::WindowsArm64 => TargetPlatformFamily::Windows,
+            Self::UefiX64 => TargetPlatformFamily::Uefi,
+            Self::Wasm32Wasi
+            | Self::Wasm32Freestanding
+            | Self::Wasm32WasiP2
+            | Self::Wasm64Wasi
+            | Self::Wasm64Freestanding => TargetPlatformFamily::Wasm,
+            Self::CrossPlatformCli | Self::LocalUnchecked | Self::AlphaBootstrap => {
+                TargetPlatformFamily::CompilerAbstract
+            }
+        }
+    }
+
+    pub const fn is_wasm(self) -> bool {
+        matches!(self.platform_family(), TargetPlatformFamily::Wasm)
+    }
+
+    pub const fn is_64bit_wasm(self) -> bool {
+        matches!(self, Self::Wasm64Wasi | Self::Wasm64Freestanding)
+    }
 
     /// The one-byte profile tag that package and image identities hash.
     pub const fn identity_tag(self) -> u8 {
@@ -299,6 +376,11 @@ impl TargetProfile {
             Self::AlphaBootstrap => 8,
             Self::MacosX64 => 9,
             Self::WindowsArm64 => 10,
+            Self::Wasm32Wasi => 11,
+            Self::Wasm32Freestanding => 12,
+            Self::Wasm32WasiP2 => 13,
+            Self::Wasm64Wasi => 14,
+            Self::Wasm64Freestanding => 15,
         }
     }
 
@@ -314,6 +396,11 @@ impl TargetProfile {
             Self::CrossPlatformCli => "omega.target-profile.v1:cross_platform_cli",
             Self::LocalUnchecked => "omega.target-profile.v1:local_unchecked",
             Self::AlphaBootstrap => "omega.target-profile.v1:alpha_bootstrap",
+            Self::Wasm32Wasi => "omega.target-profile.v1:wasm32_wasi",
+            Self::Wasm32Freestanding => "omega.target-profile.v1:wasm32_freestanding",
+            Self::Wasm32WasiP2 => "omega.target-profile.v1:wasm32_wasi_p2",
+            Self::Wasm64Wasi => "omega.target-profile.v1:wasm64_wasi",
+            Self::Wasm64Freestanding => "omega.target-profile.v1:wasm64_freestanding",
         })
     }
 
@@ -345,7 +432,7 @@ impl TargetProfile {
         };
         Self::from_canonical_target_name(target_name).map_err(|_| {
             Diagnostic::error(format!(
-                "unknown target profile `{target_name}`; expected linux_arm64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, or alpha_bootstrap"
+                "unknown target profile `{target_name}`; expected linux_arm64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding"
             )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
         })
     }
@@ -379,6 +466,11 @@ impl TargetProfile {
             Self::CrossPlatformCli => "cross_platform_cli",
             Self::LocalUnchecked => "local_unchecked",
             Self::AlphaBootstrap => "alpha_bootstrap",
+            Self::Wasm32Wasi => "wasm32_wasi",
+            Self::Wasm32Freestanding => "wasm32_freestanding",
+            Self::Wasm32WasiP2 => "wasm32_wasi_p2",
+            Self::Wasm64Wasi => "wasm64_wasi",
+            Self::Wasm64Freestanding => "wasm64_freestanding",
         }
     }
 
@@ -394,6 +486,11 @@ impl TargetProfile {
             Self::CrossPlatformCli => "CrossPlatformCli",
             Self::LocalUnchecked => "LocalUnchecked",
             Self::AlphaBootstrap => "AlphaBootstrap",
+            Self::Wasm32Wasi => "Wasm32Wasi",
+            Self::Wasm32Freestanding => "Wasm32Freestanding",
+            Self::Wasm32WasiP2 => "Wasm32WasiP2",
+            Self::Wasm64Wasi => "Wasm64Wasi",
+            Self::Wasm64Freestanding => "Wasm64Freestanding",
         }
     }
 
@@ -409,6 +506,11 @@ impl TargetProfile {
             "CrossPlatformCli" => Some(Self::CrossPlatformCli),
             "LocalUnchecked" => Some(Self::LocalUnchecked),
             "AlphaBootstrap" => Some(Self::AlphaBootstrap),
+            "Wasm32Wasi" => Some(Self::Wasm32Wasi),
+            "Wasm32Freestanding" => Some(Self::Wasm32Freestanding),
+            "Wasm32WasiP2" => Some(Self::Wasm32WasiP2),
+            "Wasm64Wasi" => Some(Self::Wasm64Wasi),
+            "Wasm64Freestanding" => Some(Self::Wasm64Freestanding),
             _ => None,
         }
     }
@@ -425,6 +527,11 @@ impl TargetProfile {
             Self::CrossPlatformCli => "cross_platform_cli",
             Self::LocalUnchecked => "local_unchecked",
             Self::AlphaBootstrap => "alpha_bootstrap",
+            Self::Wasm32Wasi => "wasm32_wasi",
+            Self::Wasm32Freestanding => "wasm32_freestanding",
+            Self::Wasm32WasiP2 => "wasm32_wasi_p2",
+            Self::Wasm64Wasi => "wasm64_wasi",
+            Self::Wasm64Freestanding => "wasm64_freestanding",
         }
     }
 
@@ -463,6 +570,11 @@ impl TargetProfile {
             Self::WindowsArm64 => NativeTarget::windows_arm64(),
             Self::UefiX64 => NativeTarget::uefi_x64(),
             Self::CrossPlatformCli | Self::LocalUnchecked => NativeTarget::host(),
+            Self::Wasm32Wasi => NativeTarget::wasm32_wasi(),
+            Self::Wasm32Freestanding => NativeTarget::wasm32_freestanding(),
+            Self::Wasm32WasiP2 => NativeTarget::wasm32_wasi_p2(),
+            Self::Wasm64Wasi => NativeTarget::wasm64_wasi(),
+            Self::Wasm64Freestanding => NativeTarget::wasm64_freestanding(),
             Self::AlphaBootstrap => {
                 unreachable!("alpha_bootstrap has no Rust native realization")
             }
@@ -554,6 +666,51 @@ impl TargetProfile {
                 Some(ProgramEntryPhysicalContractPackage::WindowsArm64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
                 Some(ProgramEntryCallingConvention::Aapcs64),
+            ),
+            Self::Wasm32Wasi => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::wasm32_wasi::Wasm32WasiApplication"),
+                Some("targets::wasm32_wasi::Wasm32WasiPhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::Wasm32Wasi),
+                Some(ProgramEntryCallingConvention::WasmCore),
+                Some(ProgramEntryCallingConvention::WasmCore),
+            ),
+            Self::Wasm32Freestanding => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::wasm32_freestanding::Wasm32FreestandingApplication"),
+                Some("targets::wasm32_freestanding::Wasm32FreestandingPhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::Wasm32Freestanding),
+                Some(ProgramEntryCallingConvention::WasmCore),
+                Some(ProgramEntryCallingConvention::WasmCore),
+            ),
+            Self::Wasm32WasiP2 => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::wasm32_wasi_p2::Wasm32WasiP2Application"),
+                Some("targets::wasm32_wasi_p2::Wasm32WasiP2PhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::Wasm32WasiP2),
+                Some(ProgramEntryCallingConvention::WasmCanonicalAbi),
+                Some(ProgramEntryCallingConvention::WasmCanonicalAbi),
+            ),
+            Self::Wasm64Wasi => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::wasm64_wasi::Wasm64WasiApplication"),
+                Some("targets::wasm64_wasi::Wasm64WasiPhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::Wasm64Wasi),
+                Some(ProgramEntryCallingConvention::WasmCore),
+                Some(ProgramEntryCallingConvention::WasmCore),
+            ),
+            Self::Wasm64Freestanding => (
+                ProgramEntrySchema::HostedApplication,
+                NO_ARGUMENTS,
+                Some("targets::wasm64_freestanding::Wasm64FreestandingApplication"),
+                Some("targets::wasm64_freestanding::Wasm64FreestandingPhysicalEntry::enter"),
+                Some(ProgramEntryPhysicalContractPackage::Wasm64Freestanding),
+                Some(ProgramEntryCallingConvention::WasmCore),
+                Some(ProgramEntryCallingConvention::WasmCore),
             ),
             _ => (
                 ProgramEntrySchema::HostedApplication,
@@ -686,6 +843,9 @@ pub enum TargetWireIdentityError {
 /// The smallest initial-thread stack reserve a Windows executable declares.
 pub const WINDOWS_LOADER_STACK_RESERVE_BYTES: u64 = 0x10_0000;
 
+/// The minimum shadow stack reserve for WebAssembly linear-memory targets (1 MiB = 16 pages).
+pub const WASM_SHADOW_STACK_RESERVE_BYTES: u64 = 0x10_0000;
+
 /// The default initial-thread stack limit on Linux and macOS.
 pub const POSIX_LOADER_STACK_LIMIT_BYTES: u64 = 8 * 0x10_0000;
 
@@ -707,6 +867,10 @@ impl NativeTarget {
                 .checked_add(LOADER_STACK_HEADROOM_BYTES)?
                 .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)
                 .map(|bytes| bytes.max(WINDOWS_LOADER_STACK_RESERVE_BYTES)),
+            ObjectFormat::WasmModule | ObjectFormat::WasmComponent => frame_bytes
+                .checked_add(LOADER_STACK_HEADROOM_BYTES)?
+                .checked_next_multiple_of(LOADER_STACK_HEADROOM_BYTES)
+                .map(|bytes| bytes.max(WASM_SHADOW_STACK_RESERVE_BYTES)),
             ObjectFormat::Elf | ObjectFormat::MachO => Some(POSIX_LOADER_STACK_LIMIT_BYTES),
         }
     }
@@ -716,11 +880,15 @@ impl NativeTarget {
         bytes[0] = match self.architecture {
             Architecture::Aarch64 => 0,
             Architecture::X86_64 => 1,
+            Architecture::Wasm32 => 2,
+            Architecture::Wasm64 => 3,
         };
         bytes[1] = match self.object_format {
             ObjectFormat::Elf => 0,
             ObjectFormat::MachO => 1,
             ObjectFormat::Coff => 2,
+            ObjectFormat::WasmModule => 3,
+            ObjectFormat::WasmComponent => 4,
         };
         crate::codec_bytes::patch_encoded(&mut bytes, 2, (self.pointer_size as u64).to_le_bytes());
         crate::codec_bytes::patch_encoded(
@@ -736,11 +904,15 @@ impl NativeTarget {
         bytes[0] = match self.architecture {
             Architecture::Aarch64 => 1,
             Architecture::X86_64 => 2,
+            Architecture::Wasm32 => 3,
+            Architecture::Wasm64 => 4,
         };
         bytes[1] = match self.object_format {
             ObjectFormat::Elf => 1,
             ObjectFormat::MachO => 2,
             ObjectFormat::Coff => 3,
+            ObjectFormat::WasmModule => 4,
+            ObjectFormat::WasmComponent => 5,
         };
         crate::codec_bytes::patch_encoded(&mut bytes, 2, (self.pointer_size as u64).to_le_bytes());
         crate::codec_bytes::patch_encoded(
@@ -755,12 +927,16 @@ impl NativeTarget {
         let architecture = match encoded[0] {
             1 => Architecture::Aarch64,
             2 => Architecture::X86_64,
+            3 => Architecture::Wasm32,
+            4 => Architecture::Wasm64,
             tag => return Err(TargetWireIdentityError::UnknownArchitecture(tag)),
         };
         let object_format = match encoded[1] {
             1 => ObjectFormat::Elf,
             2 => ObjectFormat::MachO,
             3 => ObjectFormat::Coff,
+            4 => ObjectFormat::WasmModule,
+            5 => ObjectFormat::WasmComponent,
             tag => return Err(TargetWireIdentityError::UnknownObjectFormat(tag)),
         };
         let pointer_size = usize::try_from(u64::from_le_bytes(
@@ -876,6 +1052,51 @@ impl NativeTarget {
         Self {
             architecture: Architecture::X86_64,
             object_format: ObjectFormat::Coff,
+            pointer_size: 8,
+            pointer_alignment: 8,
+        }
+    }
+
+    pub fn wasm32_wasi() -> Self {
+        Self {
+            architecture: Architecture::Wasm32,
+            object_format: ObjectFormat::WasmModule,
+            pointer_size: 4,
+            pointer_alignment: 4,
+        }
+    }
+
+    pub fn wasm32_freestanding() -> Self {
+        Self {
+            architecture: Architecture::Wasm32,
+            object_format: ObjectFormat::WasmModule,
+            pointer_size: 4,
+            pointer_alignment: 4,
+        }
+    }
+
+    pub fn wasm32_wasi_p2() -> Self {
+        Self {
+            architecture: Architecture::Wasm32,
+            object_format: ObjectFormat::WasmComponent,
+            pointer_size: 4,
+            pointer_alignment: 4,
+        }
+    }
+
+    pub fn wasm64_wasi() -> Self {
+        Self {
+            architecture: Architecture::Wasm64,
+            object_format: ObjectFormat::WasmModule,
+            pointer_size: 8,
+            pointer_alignment: 8,
+        }
+    }
+
+    pub fn wasm64_freestanding() -> Self {
+        Self {
+            architecture: Architecture::Wasm64,
+            object_format: ObjectFormat::WasmModule,
             pointer_size: 8,
             pointer_alignment: 8,
         }
@@ -1278,6 +1499,11 @@ mod tests {
             NativeTarget::windows_x64(),
             NativeTarget::windows_arm64(),
             NativeTarget::uefi_x64(),
+            NativeTarget::wasm32_wasi(),
+            NativeTarget::wasm32_freestanding(),
+            NativeTarget::wasm32_wasi_p2(),
+            NativeTarget::wasm64_wasi(),
+            NativeTarget::wasm64_freestanding(),
             NativeTarget {
                 architecture: Architecture::Aarch64,
                 object_format: ObjectFormat::Elf,
@@ -1290,6 +1516,27 @@ mod tests {
                 Ok(target)
             );
         }
+        assert_eq!(
+            NativeTarget::wasm32_wasi().loader_stack_supply_bytes(0),
+            Some(super::WASM_SHADOW_STACK_RESERVE_BYTES)
+        );
+        assert_eq!(
+            TargetProfile::Wasm32Wasi
+                .address_model()
+                .and_then(|m| m.bits()),
+            Some(32)
+        );
+        assert_eq!(
+            TargetProfile::Wasm64Wasi
+                .address_model()
+                .and_then(|m| m.bits()),
+            Some(64)
+        );
+        assert!(
+            TargetProfile::Wasm32Wasi
+                .admit_address_representation()
+                .is_ok()
+        );
         assert_eq!(
             NativeTarget::from_wire_identity_bytes(&[
                 9, 1, 8, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,

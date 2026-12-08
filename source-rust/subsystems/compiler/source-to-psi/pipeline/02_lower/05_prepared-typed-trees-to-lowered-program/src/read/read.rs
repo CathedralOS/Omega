@@ -234,6 +234,11 @@ pub(crate) struct Program<'t> {
     calling_policy_boundaries: Vec<SymbolHandle>,
     /// Machines whose body a calling policy publishes; never replaced by a summary.
     calling_policy_bodies: Vec<MachineId>,
+    /// Machines prepared as owned-activation workers and their transitive callees;
+    /// never replaced by a summary so `caller_demand` has every checked frame.
+    pub(crate) prepared_activation_bodies: Vec<MachineId>,
+    pub(crate) reading_prepared_activation_body: bool,
+    pub(crate) prepared_activation_stubbed_dependency: bool,
     /// The typed-tree machine of each discovered `MachineId`.
     pub symbols: IdTable<MachineId, SymbolHandle>,
     pub signatures: IdTable<MachineId, Signature>,
@@ -269,6 +274,7 @@ pub(crate) struct Program<'t> {
     pub external_providers: crate::declare::external_providers::ExternalProviderNamespace,
     pub static_contracts: crate::callables::static_contracts::StaticContracts,
     pub declaration_metadata: Vec<SymbolHandle>,
+    pub(crate) address_type: semantic_vocabulary::IntegerType,
     pub declarations: IdTable<semantic_vocabulary::ContractId, DeclarationContract<'t>>,
     /// Maps per-call construction IDs to deduplicated headers after reading.
     pub declaration_aliases:
@@ -654,6 +660,39 @@ impl<'t> Program<'t> {
         Ok(())
     }
 
+    /// Maps `BuiltinTypeAtom::Address` to this target compilation's `address` width.
+    pub(in crate::read) fn address_carrier(&self) -> semantic_vocabulary::ClosedIntegerType {
+        semantic_vocabulary::ClosedIntegerType::address(self.address_type.bits().unwrap_or(64))
+            .unwrap_or_else(|_| {
+                semantic_vocabulary::ClosedIntegerType::supported_address_representation()
+            })
+    }
+
+    pub(in crate::read) fn atom_type(
+        &self,
+        atom: symbols::BuiltinTypeAtom,
+        machine: MachineId,
+    ) -> Checked<semantic_vocabulary::ScalarType> {
+        crate::read::types::atom_type_with_address(atom, machine, self.address_type)
+    }
+
+    pub(in crate::read) fn mathematical_address_context(
+        &self,
+    ) -> crate::read::logical::MathematicalAddressContext<'static> {
+        crate::read::logical::MathematicalAddressContext::Target(self.address_carrier())
+    }
+
+    pub(in crate::read) fn scope_address_context<'a>(
+        &self,
+        scope: &'a crate::read::contracts::ClauseScope<'a>,
+    ) -> crate::read::logical::MathematicalAddressContext<'a> {
+        scope
+            .logical
+            .map_or(self.mathematical_address_context(), |logical| {
+                logical.address
+            })
+    }
+
     #[cfg(test)]
     pub fn new(typed: &'t TypedTrees, rigid: bool) -> Self {
         Self::with_captures(
@@ -671,6 +710,15 @@ impl<'t> Program<'t> {
         self.shared.exact_toolchain_sources(self.typed)
     }
 
+    pub(crate) fn retain_prepared_activation_body(&mut self, body: MachineId) {
+        if !self.prepared_activation_bodies.contains(&body) {
+            self.prepared_activation_bodies.push(body);
+            if self.requirements.contains(&body) {
+                self.prepared_activation_stubbed_dependency = true;
+            }
+        }
+    }
+
     pub fn with_captures(
         typed: &'t TypedTrees,
         rigid: bool,
@@ -681,8 +729,12 @@ impl<'t> Program<'t> {
             publication: terminal_codec::TerminalPublication::Portable,
             purpose,
             declaration_metadata: Vec::new(),
+            address_type: semantic_vocabulary::IntegerType::supported_address_representation(),
             calling_policy_boundaries: Vec::new(),
             calling_policy_bodies: Vec::new(),
+            prepared_activation_bodies: Vec::new(),
+            reading_prepared_activation_body: false,
+            prepared_activation_stubbed_dependency: false,
             predicate_definitions: std::iter::repeat_with(|| None)
                 .take(typed.mathematical_definitions().len())
                 .collect(),

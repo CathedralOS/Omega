@@ -23,7 +23,12 @@ const fn declared_elf_interpreter_default_path(target: TargetProfile) -> Option<
         | TargetProfile::UefiX64
         | TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked
-        | TargetProfile::AlphaBootstrap => None,
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding => None,
     }
 }
 

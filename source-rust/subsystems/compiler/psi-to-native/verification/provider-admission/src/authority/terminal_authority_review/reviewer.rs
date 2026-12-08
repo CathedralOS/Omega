@@ -474,6 +474,12 @@ impl<'a> Reviewer<'a> {
             }
             Err(_) => None,
         };
+        ensure_target_admits_leaf(
+            self.context.target_profile,
+            requirement,
+            mechanism,
+            exercised.as_ref(),
+        )?;
         let permitted = self
             .context
             .permission_policy
@@ -558,5 +564,126 @@ impl<'a> Reviewer<'a> {
             ));
         }
         Ok(())
+    }
+}
+
+fn ensure_target_admits_leaf(
+    target_profile: target::TargetProfile,
+    requirement: &str,
+    mechanism: TerminalMechanismIdentity,
+    exercised: Option<&semantic_vocabulary::TerminalAuthorityDisposition>,
+) -> Result<(), String> {
+    if !target_profile.is_wasm() {
+        return Ok(());
+    }
+    if matches!(
+        mechanism,
+        TerminalMechanismIdentity::Syscall(_) | TerminalMechanismIdentity::CheckedPhysical(_)
+    ) {
+        return Err(format!(
+            "WebAssembly target `{}` does not support native physical mechanism for `{requirement}`",
+            target_profile.target_name(),
+        ));
+    }
+    if let Some(exercised) = exercised {
+        for &class in exercised.classes() {
+            if matches!(
+                class,
+                semantic_vocabulary::TerminalAuthorityClass::MachineControl
+                    | semantic_vocabulary::TerminalAuthorityClass::PortIo
+                    | semantic_vocabulary::TerminalAuthorityClass::InterruptControl
+                    | semantic_vocabulary::TerminalAuthorityClass::InterruptEntry
+                    | semantic_vocabulary::TerminalAuthorityClass::RootMemoryAccess
+            ) {
+                return Err(format!(
+                    "WebAssembly target `{}` does not support privileged authority `{class:?}` required by `{requirement}`",
+                    target_profile.target_name(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod wasm_admission_tests {
+    use super::ensure_target_admits_leaf;
+    use crate::authority::terminal_authority_policy::current_terminal_authority_policy;
+    use language_core::BuiltinFunction;
+    use native_intrinsics::CompilerIntrinsicExecutionIdentity;
+    use target::TargetProfile;
+    use terminal_authority_receipts::{
+        CheckedPhysicalTerminalMechanismIdentity, CheckedSyscallArgumentContractIdentity,
+        NormalizedForeignTerminalMechanismIdentity, SyscallTerminalMechanismIdentity,
+        TerminalMechanismIdentity,
+    };
+
+    #[test]
+    fn wasm_target_rejects_syscall_checked_physical_and_hardware_authority_while_admitting_portable()
+     {
+        let policy = current_terminal_authority_policy();
+        let wasm = TargetProfile::Wasm32Wasi;
+
+        // Syscall and checked physical operations are rejected on Wasm.
+        let syscall = TerminalMechanismIdentity::Syscall(SyscallTerminalMechanismIdentity::new(
+            TargetProfile::LinuxX64,
+            60,
+            CheckedSyscallArgumentContractIdentity::from_digest([1; 32]),
+        ));
+        assert!(
+            ensure_target_admits_leaf(wasm, "Exit::exit", syscall, None)
+                .unwrap_err()
+                .contains("WebAssembly")
+        );
+
+        let physical = TerminalMechanismIdentity::CheckedPhysical(
+            CheckedPhysicalTerminalMechanismIdentity::port_write(TargetProfile::LinuxX64, 0x3f8),
+        );
+        assert!(
+            ensure_target_admits_leaf(wasm, "Io::out", physical, None)
+                .unwrap_err()
+                .contains("WebAssembly")
+        );
+
+        // Hardware-privileged builtins (PortIo, MachineControl, InterruptControl) are rejected.
+        for builtin in [
+            BuiltinFunction::AsmPortIn,
+            BuiltinFunction::AsmReadCr3,
+            BuiltinFunction::AsmDisableInterrupts,
+        ] {
+            let mech = TerminalMechanismIdentity::CompilerIntrinsic(
+                CompilerIntrinsicExecutionIdentity::BuiltinFunction(builtin),
+            );
+            let exercised = policy.classify(mech).unwrap();
+            assert!(
+                ensure_target_admits_leaf(wasm, "Hw::op", mech, Some(&exercised))
+                    .unwrap_err()
+                    .contains("privileged authority"),
+                "{builtin:?}"
+            );
+        }
+
+        // Portable fence intrinsic and Wasm import mechanism are admitted.
+        let fence = TerminalMechanismIdentity::CompilerIntrinsic(
+            CompilerIntrinsicExecutionIdentity::BuiltinFunction(BuiltinFunction::AsmFullFence),
+        );
+        let fence_exercised = policy.classify(fence).unwrap();
+        ensure_target_admits_leaf(wasm, "Sync::fence", fence, Some(&fence_exercised)).unwrap();
+
+        let locator = target::normalize_foreign_locator(
+            semantic_vocabulary::ForeignLocatorCandidate::WasmImport {
+                module: b"wasi_snapshot_preview1".to_vec(),
+                name: b"proc_exit".to_vec(),
+            },
+            wasm,
+        )
+        .unwrap();
+        let wasm_import = TerminalMechanismIdentity::NormalizedForeign(
+            NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                &locator,
+                build_providers::plans::BoundaryCallingPlanCommitment::from_digest([0; 32]),
+            ),
+        );
+        ensure_target_admits_leaf(wasm, "ProcessExit::exit", wasm_import, None).unwrap();
     }
 }

@@ -232,3 +232,72 @@ fn linux_realpath_and_darwin_private_filesystem_require_matching_grants() {
         );
     }
 }
+
+#[test]
+fn wasi_streams_and_private_filesystem_respect_isolated_grants() {
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let requirement = identities.intern("Wasi::op");
+    let mut leaf =
+        |target: TargetProfile, module: &str, name: &str, exercised: Option<&[Class]>| {
+            let locator = target::normalize_foreign_locator(
+                ForeignLocatorCandidate::WasmImport {
+                    module: module.as_bytes().to_vec(),
+                    name: name.as_bytes().to_vec(),
+                },
+                target,
+            )
+            .unwrap();
+            let identity = identities.intern(&format!("{module}::{name}"));
+            TerminalAuthorityClosureLeaf::new(
+                build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+                requirement,
+                identity,
+                build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+                NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+                    &locator,
+                    BoundaryCallingPlanCommitment::from_digest([3; 32]),
+                )
+                .into(),
+                TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+                exercised.map(|classes| {
+                    TerminalAuthorityDisposition::from_classes(classes.iter().copied())
+                }),
+                None,
+            )
+            .unwrap()
+        };
+
+    let wasi_plain =
+        IsolatedExecutionGrant::captured_process(TargetProfile::Wasm32Wasi, false, false);
+    let wasi_private =
+        IsolatedExecutionGrant::captured_process(TargetProfile::Wasm32Wasi, true, true);
+    let fd_write = leaf(
+        TargetProfile::Wasm32Wasi,
+        "wasi_snapshot_preview1",
+        "fd_write",
+        Some(&[Class::ProcessOutput]),
+    );
+    let path_open = leaf(
+        TargetProfile::Wasm32Wasi,
+        "wasi_snapshot_preview1",
+        "path_open",
+        Some(&PortableFilesystemAuthorityFacet::ALL.map(Class::from)),
+    );
+    let arbitrary = leaf(TargetProfile::Wasm32Wasi, "env", "host_escape", None);
+    wasi_plain.check(&fd_write, "Wasi::stdout").unwrap();
+    assert!(wasi_plain.check(&path_open, "Wasi::open").is_err());
+    assert!(wasi_plain.check(&arbitrary, "Env::escape").is_err());
+    wasi_private.check(&path_open, "Wasi::open").unwrap();
+    assert!(wasi_private.check(&arbitrary, "Env::escape").is_err());
+
+    // Freestanding targets never receive ambient WASI grants.
+    let free_grant =
+        IsolatedExecutionGrant::captured_process(TargetProfile::Wasm32Freestanding, true, true);
+    let free_fd_write = leaf(
+        TargetProfile::Wasm32Freestanding,
+        "wasi_snapshot_preview1",
+        "fd_write",
+        Some(&[Class::ProcessOutput]),
+    );
+    assert!(free_grant.check(&free_fd_write, "Wasi::stdout").is_err());
+}

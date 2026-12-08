@@ -249,6 +249,17 @@ fn produce(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProducerAuthorizationRequired),
         ]
     })?;
+    if proposal.target_profile().is_wasm() {
+        let native_target = admission.providers.target();
+        return produce_wasm(
+            artifact,
+            proposal,
+            native_target,
+            realization,
+            admission.providers.selected_provider_plans,
+            &request.image_request,
+        );
+    }
     let planning = image::plan_callables::NativeProgramPlanningRequest {
         clock,
         proposal,
@@ -287,6 +298,93 @@ fn produce(
     )?;
     observation.complete();
     Ok(Produced::Image(image, stage_replay))
+}
+
+fn produce_wasm(
+    artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    proposal: &TerminalNativeRealizationProposal,
+    native_target: target::NativeTarget,
+    realization: AdmittedRealization<'_>,
+    selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
+    image_request: &target::ExecutableImageEmissionRequest,
+) -> Result<Produced, Vec<Diagnostic>> {
+    let target_profile = proposal.target_profile();
+    let entry_machine = realization
+        .entry_settlement
+        .as_ref()
+        .and_then(|s| s.physical_entry_machine());
+    let plan = realization.admitted.input.plan();
+    let module = realization.admitted.input.module();
+
+    let product_name_owned = match image_request {
+        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => Some(
+            shared
+                .file_name
+                .strip_suffix(".wasm")
+                .unwrap_or(&shared.file_name),
+        ),
+        _ => proposal.application().name.as_deref(),
+    };
+    let emitted = crate::wasm::emit_wasm_module(crate::wasm::WasmEmitRequest {
+        plan,
+        module,
+        target_profile,
+        native_target,
+        providers: &realization.admitted.providers,
+        entry_machine,
+        image_request,
+        emit_name_section: true,
+        product_name: product_name_owned,
+    })?;
+
+    let runtime_provisions = realization.runtime_provisions.map(|provisions| {
+        native_artifact::TerminalRuntimeProvisions::from_plan(
+            provisions
+                .map_adapters(runtime::foreign_adapters::compile)
+                .map_adapters(native_artifact::emit_runtime_adapter),
+        )
+    });
+    let image_providers = native_artifact::NativeImageProviders::from_admission(
+        realization.admitted.providers,
+        selected_provider_plans,
+    )?;
+    let file_name = match image_request {
+        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => {
+            if shared.file_name.ends_with(".wasm") {
+                shared.file_name.clone()
+            } else {
+                format!("{}.wasm", shared.file_name)
+            }
+        }
+        _ => {
+            let base = proposal.application().name.as_deref().unwrap_or("program");
+            if base.ends_with(".wasm") {
+                base.to_owned()
+            } else {
+                format!("{base}.wasm")
+            }
+        }
+    };
+
+    let wasm_artifact =
+        native_artifact::WasmNativeArtifact::from_emitted(native_artifact::WasmArtifactInput {
+            psi: std::sync::Arc::clone(artifact),
+            target_profile,
+            target: native_target,
+            file_name,
+            wasm_bytes: emitted.wasm_bytes,
+            wit_text: emitted.wit_text,
+            exported_symbols: emitted.exported_symbols,
+            is_memory64: emitted.is_memory64,
+            providers: image_providers,
+        })
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+
+    let replay = NativeStageReplay::from_bodies(None, Vec::new()).map_err(|d| vec![d])?;
+    Ok(Produced::Image(
+        native_artifact::FinishedNativeImage::from_wasm(wasm_artifact, runtime_provisions),
+        replay,
+    ))
 }
 
 pub(crate) struct AdmittedRealization<'request> {

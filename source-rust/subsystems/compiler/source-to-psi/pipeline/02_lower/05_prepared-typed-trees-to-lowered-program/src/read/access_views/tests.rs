@@ -188,9 +188,12 @@ fn require_mutable_access_view_place_resolves_captures_and_rejects_non_assignabl
         symbols: symbols.finish(),
         ..Default::default()
     };
-    let marker = typed.expression_table.insert(
-        crate::source_state::expression::ExpressionNode::Boolean(true),
-    );
+    let marker =
+        typed
+            .expression_table
+            .insert(crate::source_state::expression::ExpressionNode::Boolean(
+                true,
+            ));
     let mut_capture = typed.expression_table.insert_match_subject(marker);
     let imm_capture = typed.expression_table.insert_match_subject(marker);
     let missing_capture = typed.expression_table.insert_match_subject(marker);

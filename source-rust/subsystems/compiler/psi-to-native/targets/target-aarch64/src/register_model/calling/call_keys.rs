@@ -15,6 +15,7 @@ pub fn aarch64_preservation_convention_for_target(
         // Apple and Windows both reserve x18 for the platform; the
         // convention carries Darwin's name because Apple introduced it.
         ObjectFormat::MachO | ObjectFormat::Coff => "darwin-aapcs64",
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => return None,
     };
     model.model().convention_named(name)
 }

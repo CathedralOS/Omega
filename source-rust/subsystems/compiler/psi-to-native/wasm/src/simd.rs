@@ -1,0 +1,1667 @@
+//! M3 WebAssembly Fixed-Width SIMD (`0xFD` prefix, `v128`) instruction
+//! helpers and lowering for all `PackedInteger*` and `PackedFloat*` operations.
+
+use crate::wasm::codec::module::{BlockType, Instruction, MemArg, ValType};
+use semantic_vocabulary::{
+    PackedFloatBinaryOperation, PackedFloatTernaryOperation, PackedFloatUnaryOperation,
+    PackedIntegerBinaryOperation, PackedIntegerTernaryOperation, PackedIntegerUnaryOperation,
+};
+
+// `0xFD` SIMD subopcodes (WebAssembly Fixed-Width SIMD spec).
+pub const SUBOP_V128_LOAD: u32 = 0x00;
+pub const SUBOP_V128_LOAD8X8_S: u32 = 0x01;
+pub const SUBOP_V128_LOAD8X8_U: u32 = 0x02;
+pub const SUBOP_V128_LOAD16X4_S: u32 = 0x03;
+pub const SUBOP_V128_LOAD16X4_U: u32 = 0x04;
+pub const SUBOP_V128_LOAD32X2_S: u32 = 0x05;
+pub const SUBOP_V128_LOAD32X2_U: u32 = 0x06;
+pub const SUBOP_V128_LOAD8_SPLAT: u32 = 0x07;
+pub const SUBOP_V128_LOAD16_SPLAT: u32 = 0x08;
+pub const SUBOP_V128_LOAD32_SPLAT: u32 = 0x09;
+pub const SUBOP_V128_LOAD64_SPLAT: u32 = 0x0A;
+pub const SUBOP_V128_STORE: u32 = 0x0B;
+pub const SUBOP_V128_CONST: u32 = 0x0C;
+pub const SUBOP_I8X16_SHUFFLE: u32 = 0x0D;
+pub const SUBOP_I8X16_SWIZZLE: u32 = 0x0E;
+
+pub const SUBOP_I8X16_SPLAT: u32 = 0x0F;
+pub const SUBOP_I16X8_SPLAT: u32 = 0x10;
+pub const SUBOP_I32X4_SPLAT: u32 = 0x11;
+pub const SUBOP_I64X2_SPLAT: u32 = 0x12;
+pub const SUBOP_F32X4_SPLAT: u32 = 0x13;
+pub const SUBOP_F64X2_SPLAT: u32 = 0x14;
+
+pub const SUBOP_I8X16_EXTRACT_LANE_S: u32 = 0x15;
+pub const SUBOP_I8X16_EXTRACT_LANE_U: u32 = 0x16;
+pub const SUBOP_I8X16_REPLACE_LANE: u32 = 0x17;
+pub const SUBOP_I16X8_EXTRACT_LANE_S: u32 = 0x18;
+pub const SUBOP_I16X8_EXTRACT_LANE_U: u32 = 0x19;
+pub const SUBOP_I16X8_REPLACE_LANE: u32 = 0x1A;
+pub const SUBOP_I32X4_EXTRACT_LANE: u32 = 0x1B;
+pub const SUBOP_I32X4_REPLACE_LANE: u32 = 0x1C;
+pub const SUBOP_I64X2_EXTRACT_LANE: u32 = 0x1D;
+pub const SUBOP_I64X2_REPLACE_LANE: u32 = 0x1E;
+pub const SUBOP_F32X4_EXTRACT_LANE: u32 = 0x1F;
+pub const SUBOP_F32X4_REPLACE_LANE: u32 = 0x20;
+pub const SUBOP_F64X2_EXTRACT_LANE: u32 = 0x21;
+pub const SUBOP_F64X2_REPLACE_LANE: u32 = 0x22;
+
+pub const SUBOP_I8X16_EQ: u32 = 0x23;
+pub const SUBOP_I8X16_GT_S: u32 = 0x27;
+pub const SUBOP_I16X8_EQ: u32 = 0x2D;
+pub const SUBOP_I16X8_GT_S: u32 = 0x31;
+pub const SUBOP_I32X4_EQ: u32 = 0x37;
+pub const SUBOP_I32X4_GT_S: u32 = 0x3B;
+pub const SUBOP_F32X4_EQ: u32 = 0x41;
+pub const SUBOP_F32X4_LT: u32 = 0x43;
+pub const SUBOP_F32X4_LE: u32 = 0x45;
+pub const SUBOP_F64X2_EQ: u32 = 0x47;
+pub const SUBOP_F64X2_LT: u32 = 0x49;
+pub const SUBOP_F64X2_LE: u32 = 0x4B;
+
+pub const SUBOP_V128_NOT: u32 = 0x4D;
+pub const SUBOP_V128_AND: u32 = 0x4E;
+pub const SUBOP_V128_ANDNOT: u32 = 0x4F;
+pub const SUBOP_V128_OR: u32 = 0x50;
+pub const SUBOP_V128_XOR: u32 = 0x51;
+pub const SUBOP_V128_BITSELECT: u32 = 0x52;
+pub const SUBOP_V128_ANY_TRUE: u32 = 0x53;
+
+pub const SUBOP_V128_LOAD8_LANE: u32 = 0x54;
+pub const SUBOP_V128_LOAD16_LANE: u32 = 0x55;
+pub const SUBOP_V128_LOAD32_LANE: u32 = 0x56;
+pub const SUBOP_V128_LOAD64_LANE: u32 = 0x57;
+pub const SUBOP_V128_STORE8_LANE: u32 = 0x58;
+pub const SUBOP_V128_STORE16_LANE: u32 = 0x59;
+pub const SUBOP_V128_STORE32_LANE: u32 = 0x5A;
+pub const SUBOP_V128_STORE64_LANE: u32 = 0x5B;
+pub const SUBOP_V128_LOAD32_ZERO: u32 = 0x5C;
+pub const SUBOP_V128_LOAD64_ZERO: u32 = 0x5D;
+
+pub const SUBOP_I8X16_ABS: u32 = 0x60;
+pub const SUBOP_I8X16_BITMASK: u32 = 0x64;
+pub const SUBOP_I8X16_NARROW_I16X8_U: u32 = 0x66;
+pub const SUBOP_I8X16_ADD: u32 = 0x6E;
+pub const SUBOP_I8X16_ADD_SAT_S: u32 = 0x6F;
+pub const SUBOP_I8X16_ADD_SAT_U: u32 = 0x70;
+pub const SUBOP_I8X16_SUB: u32 = 0x71;
+pub const SUBOP_I8X16_SUB_SAT_S: u32 = 0x72;
+pub const SUBOP_I8X16_SUB_SAT_U: u32 = 0x73;
+pub const SUBOP_I8X16_MIN_S: u32 = 0x76;
+pub const SUBOP_I8X16_MIN_U: u32 = 0x77;
+pub const SUBOP_I8X16_MAX_S: u32 = 0x78;
+pub const SUBOP_I8X16_MAX_U: u32 = 0x79;
+pub const SUBOP_I8X16_AVGR_U: u32 = 0x7B;
+
+pub const SUBOP_I16X8_ABS: u32 = 0x80;
+pub const SUBOP_I16X8_Q15MULR_SAT_S: u32 = 0x82;
+pub const SUBOP_I16X8_NARROW_I32X4_S: u32 = 0x85;
+pub const SUBOP_I16X8_EXTEND_LOW_I8X16_U: u32 = 0x89;
+pub const SUBOP_I16X8_EXTEND_HIGH_I8X16_U: u32 = 0x8A;
+pub const SUBOP_I16X8_SHL: u32 = 0x8B;
+pub const SUBOP_I16X8_SHR_S: u32 = 0x8C;
+pub const SUBOP_I16X8_SHR_U: u32 = 0x8D;
+pub const SUBOP_I16X8_ADD: u32 = 0x8E;
+pub const SUBOP_I16X8_ADD_SAT_S: u32 = 0x8F;
+pub const SUBOP_I16X8_ADD_SAT_U: u32 = 0x90;
+pub const SUBOP_I16X8_SUB: u32 = 0x91;
+pub const SUBOP_I16X8_SUB_SAT_S: u32 = 0x92;
+pub const SUBOP_I16X8_SUB_SAT_U: u32 = 0x93;
+pub const SUBOP_I16X8_MUL: u32 = 0x95;
+pub const SUBOP_I16X8_MIN_S: u32 = 0x96;
+pub const SUBOP_I16X8_MIN_U: u32 = 0x97;
+pub const SUBOP_I16X8_MAX_S: u32 = 0x98;
+pub const SUBOP_I16X8_MAX_U: u32 = 0x99;
+pub const SUBOP_I16X8_AVGR_U: u32 = 0x9B;
+pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_S: u32 = 0x9C;
+pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_S: u32 = 0x9D;
+pub const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0x9E;
+pub const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0x9F;
+
+pub const SUBOP_I32X4_ABS: u32 = 0xA0;
+pub const SUBOP_I32X4_EXTEND_LOW_I16X8_S: u32 = 0xA7;
+pub const SUBOP_I32X4_EXTEND_HIGH_I16X8_S: u32 = 0xA8;
+pub const SUBOP_I32X4_SHL: u32 = 0xAB;
+pub const SUBOP_I32X4_SHR_S: u32 = 0xAC;
+pub const SUBOP_I32X4_SHR_U: u32 = 0xAD;
+pub const SUBOP_I32X4_ADD: u32 = 0xAE;
+pub const SUBOP_I32X4_SUB: u32 = 0xB1;
+pub const SUBOP_I32X4_MUL: u32 = 0xB5;
+pub const SUBOP_I32X4_MIN_S: u32 = 0xB6;
+pub const SUBOP_I32X4_MIN_U: u32 = 0xB7;
+pub const SUBOP_I32X4_MAX_S: u32 = 0xB8;
+pub const SUBOP_I32X4_MAX_U: u32 = 0xB9;
+pub const SUBOP_I32X4_DOT_I16X8_S: u32 = 0xBA;
+
+pub const SUBOP_I64X2_SHL: u32 = 0xCB;
+pub const SUBOP_I64X2_SHR_U: u32 = 0xCD;
+pub const SUBOP_I64X2_ADD: u32 = 0xCE;
+pub const SUBOP_I64X2_SUB: u32 = 0xD1;
+pub const SUBOP_I64X2_EQ: u32 = 0xD6;
+pub const SUBOP_I64X2_GT_S: u32 = 0xDA;
+
+pub const SUBOP_F32X4_SQRT: u32 = 0xE3;
+pub const SUBOP_F32X4_ADD: u32 = 0xE4;
+pub const SUBOP_F32X4_SUB: u32 = 0xE5;
+pub const SUBOP_F32X4_MUL: u32 = 0xE6;
+pub const SUBOP_F32X4_DIV: u32 = 0xE7;
+pub const SUBOP_F32X4_MIN: u32 = 0xE8;
+pub const SUBOP_F32X4_MAX: u32 = 0xE9;
+pub const SUBOP_F64X2_SQRT: u32 = 0xEF;
+pub const SUBOP_F64X2_ADD: u32 = 0xF0;
+pub const SUBOP_F64X2_SUB: u32 = 0xF1;
+pub const SUBOP_F64X2_MUL: u32 = 0xF2;
+pub const SUBOP_F64X2_DIV: u32 = 0xF3;
+pub const SUBOP_F64X2_MIN: u32 = 0xF4;
+pub const SUBOP_F64X2_MAX: u32 = 0xF5;
+pub const SUBOP_I32X4_TRUNC_SAT_F32X4_S: u32 = 0xF8;
+pub const SUBOP_F32X4_CONVERT_I32X4_S: u32 = 0xFA;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SimdCapabilities {
+    pub v128_enabled: bool,
+}
+
+pub const fn v128_val_type() -> ValType {
+    ValType::V128
+}
+
+/// Encodes a `0xFD` Wasm SIMD instruction through `Instruction::Prefixed`.
+pub fn simd_instruction(
+    subopcode: u32,
+    memarg: Option<MemArg>,
+    lane_or_imm: Option<Vec<u8>>,
+) -> Instruction {
+    Instruction::Prefixed {
+        prefix: 0xFD,
+        subopcode,
+        memarg,
+        lane_or_imm,
+    }
+}
+
+pub fn simd_op(subopcode: u32) -> Instruction {
+    simd_instruction(subopcode, None, None)
+}
+
+pub fn v128_load(offset: u64) -> Instruction {
+    simd_instruction(SUBOP_V128_LOAD, Some(MemArg::new(1, offset)), None)
+}
+
+pub fn v128_load32_zero(offset: u64) -> Instruction {
+    simd_instruction(SUBOP_V128_LOAD32_ZERO, Some(MemArg::new(1, offset)), None)
+}
+
+pub fn v128_load64_zero(offset: u64) -> Instruction {
+    simd_instruction(SUBOP_V128_LOAD64_ZERO, Some(MemArg::new(1, offset)), None)
+}
+
+pub fn v128_load32_splat(offset: u64) -> Instruction {
+    simd_instruction(SUBOP_V128_LOAD32_SPLAT, Some(MemArg::new(1, offset)), None)
+}
+
+pub fn v128_store(offset: u64) -> Instruction {
+    simd_instruction(SUBOP_V128_STORE, Some(MemArg::new(1, offset)), None)
+}
+
+pub fn v128_store32_lane(offset: u64, lane: u8) -> Instruction {
+    simd_instruction(
+        SUBOP_V128_STORE32_LANE,
+        Some(MemArg::new(1, offset)),
+        Some(vec![lane]),
+    )
+}
+
+pub fn v128_store64_lane(offset: u64, lane: u8) -> Instruction {
+    simd_instruction(
+        SUBOP_V128_STORE64_LANE,
+        Some(MemArg::new(1, offset)),
+        Some(vec![lane]),
+    )
+}
+
+pub fn v128_const(bytes: [u8; 16]) -> Instruction {
+    simd_instruction(SUBOP_V128_CONST, None, Some(bytes.to_vec()))
+}
+
+pub fn i8x16_shuffle(lanes: [u8; 16]) -> Instruction {
+    simd_instruction(SUBOP_I8X16_SHUFFLE, None, Some(lanes.to_vec()))
+}
+
+pub fn emit_addr_offset_const(
+    addr_local: u32,
+    off: u64,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::LocalGet(addr_local));
+    if off != 0 {
+        if is_memory64 {
+            out.push(Instruction::I64Const(off as i64));
+            out.push(Instruction::I64Add);
+        } else {
+            out.push(Instruction::I32Const(off as i32));
+            out.push(Instruction::I32Add);
+        }
+    }
+}
+
+pub fn emit_addr_scaled_offset(
+    addr_local: u32,
+    index_addr_local: u32,
+    byte_scale: u64,
+    byte_disp: i64,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    out.push(Instruction::LocalGet(addr_local));
+    out.push(Instruction::LocalGet(index_addr_local));
+    if is_memory64 {
+        if byte_scale != 1 {
+            out.push(Instruction::I64Const(byte_scale as i64));
+            out.push(Instruction::I64Mul);
+        }
+        out.push(Instruction::I64Add);
+        if byte_disp != 0 {
+            out.push(Instruction::I64Const(byte_disp));
+            out.push(Instruction::I64Add);
+        }
+    } else {
+        if byte_scale != 1 {
+            out.push(Instruction::I32Const(byte_scale as i32));
+            out.push(Instruction::I32Mul);
+        }
+        out.push(Instruction::I32Add);
+        if byte_disp != 0 {
+            out.push(Instruction::I32Const(byte_disp as i32));
+            out.push(Instruction::I32Add);
+        }
+    }
+}
+
+pub trait SimdScratchAlloc {
+    fn alloc_local(&mut self, ty: ValType) -> u32;
+    fn is_memory64(&self) -> bool;
+}
+
+/// Emits Wasm `0xFD` instructions for `PackedIntegerUnaryOperation`.
+/// `src_ptr` and `dst_ptr` must be locals of target address type (`i32` / `i64`).
+pub fn emit_packed_integer_unary(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedIntegerUnaryOperation,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    match op {
+        PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I16X8_SHR_S),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::WidenU8x8ToI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load64_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::NarrowI16x8ToU8x8Saturating => {
+            let v = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::LocalTee(v),
+                Instruction::LocalGet(v),
+                simd_op(SUBOP_I8X16_NARROW_I16X8_U),
+                v128_store64_lane(0, 0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::WidenU8x4ToI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load32_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::NarrowI16x8ToU8x4Saturating => {
+            let v = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::LocalTee(v),
+                Instruction::LocalGet(v),
+                simd_op(SUBOP_I8X16_NARROW_I16X8_U),
+                v128_store32_lane(0, 0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::LoadI16x4ZeroExtend => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load64_zero(0),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::AbsI16x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I16X8_ABS),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I32X4_SHR_S),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::WidenI16x4ToI32x4
+        | PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => {
+            let load_op = if matches!(op, PackedIntegerUnaryOperation::WidenI16x4ToI32x4) {
+                v128_load64_zero(0)
+            } else {
+                v128_load(0)
+            };
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                load_op,
+                simd_op(SUBOP_I32X4_EXTEND_LOW_I16X8_S),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I32X4_EXTEND_HIGH_I16X8_S),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => {
+            let v = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::LocalTee(v),
+                Instruction::LocalGet(v),
+                simd_op(SUBOP_I16X8_NARROW_I32X4_S),
+                v128_store64_lane(0, 0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => {
+            let v = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load32_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                Instruction::LocalTee(v),
+                Instruction::LocalGet(v),
+                i8x16_shuffle([0, 1, 0, 1, 2, 3, 2, 3, 4, 5, 4, 5, 6, 7, 6, 7]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count } => {
+            if count == 0 {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(0),
+                    v128_store(0),
+                ]);
+            } else {
+                let v = alloc.alloc_local(ValType::V128);
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(src_ptr),
+                    v128_load(0),
+                    Instruction::LocalTee(v),
+                    Instruction::I32Const(i32::from(count)),
+                    simd_op(SUBOP_I32X4_SHR_S),
+                    Instruction::LocalGet(v),
+                    Instruction::I32Const(32 - i32::from(count)),
+                    simd_op(SUBOP_I32X4_SHL),
+                    Instruction::I32Const(31),
+                    simd_op(SUBOP_I32X4_SHR_U),
+                    simd_op(SUBOP_I32X4_ADD),
+                    v128_store(0),
+                ]);
+            }
+        }
+        PackedIntegerUnaryOperation::MovemaskU8x16 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I8X16_BITMASK),
+                Instruction::I32Store(MemArg::new(1, 0)),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftLeftU32x4 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I32X4_SHL),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftRightLogicalU32x4 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I32X4_SHR_U),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::LoadLeU32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::Deinterleave3U8x16 => {
+            emit_deinterleave3_u8x16(alloc, src_ptr, dst_ptr, out);
+        }
+        PackedIntegerUnaryOperation::Interleave3U8x16 => {
+            emit_interleave3_u8x16(alloc, src_ptr, dst_ptr, out);
+        }
+        PackedIntegerUnaryOperation::Deinterleave4U8x16 => {
+            emit_deinterleave4_u8x16(alloc, src_ptr, dst_ptr, out);
+        }
+        PackedIntegerUnaryOperation::Interleave4U8x16 => {
+            emit_interleave4_u8x16(alloc, src_ptr, dst_ptr, out);
+        }
+        PackedIntegerUnaryOperation::Interleave4U8x8 => {
+            emit_interleave4_u8x8(alloc, src_ptr, dst_ptr, out);
+        }
+        PackedIntegerUnaryOperation::ShiftLeftI16x8 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I16X8_SHL),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftRightLogicalI16x8 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I16X8_SHR_U),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftLeftU64x2 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I64X2_SHL),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftRightLogicalU64x2 { count } => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::I32Const(i32::from(count)),
+                simd_op(SUBOP_I64X2_SHR_U),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::AbsI8x16 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I8X16_ABS),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::AbsI32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I32X4_ABS),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftLeftBytesU8x16 { count } => {
+            let shift = usize::from(count.min(16));
+            let mask: [u8; 16] =
+                std::array::from_fn(|i| if i >= shift { (i - shift) as u8 } else { 16 });
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                v128_const([0; 16]),
+                i8x16_shuffle(mask),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShiftRightBytesU8x16 { count } => {
+            let shift = usize::from(count.min(16));
+            let mask: [u8; 16] = std::array::from_fn(|i| {
+                if i + shift < 16 {
+                    (i + shift) as u8
+                } else {
+                    16
+                }
+            });
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                v128_const([0; 16]),
+                i8x16_shuffle(mask),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerUnaryOperation::ShuffleU32x4 { control } => {
+            let v = alloc.alloc_local(ValType::V128);
+            let mask: [u8; 16] = std::array::from_fn(|i| {
+                let lane = (control >> (2 * (i / 4))) & 0x03;
+                lane * 4 + (i % 4) as u8
+            });
+            out.extend([
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::LocalSet(v),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(v),
+                Instruction::LocalGet(v),
+                i8x16_shuffle(mask),
+                v128_store(0),
+            ]);
+        }
+    }
+}
+
+/// Emits Wasm `0xFD` instructions for `PackedIntegerBinaryOperation`.
+pub fn emit_packed_integer_binary(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedIntegerBinaryOperation,
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    match op {
+        PackedIntegerBinaryOperation::WrappingAddI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB, out);
+        }
+        PackedIntegerBinaryOperation::WrappingMulI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MUL, out);
+        }
+        PackedIntegerBinaryOperation::WrappingAddU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD, out);
+        }
+        PackedIntegerBinaryOperation::MinI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MIN_S, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::BitAndI16x8
+        | PackedIntegerBinaryOperation::BitAndU8x16
+        | PackedIntegerBinaryOperation::BitAndU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_AND, out);
+        }
+        PackedIntegerBinaryOperation::BitAndNotI16x8
+        | PackedIntegerBinaryOperation::BitAndNotU32x4 => {
+            // Semantics: !left & right == v128.andnot(right, left).
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                simd_op(SUBOP_V128_ANDNOT),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::WrappingAddU32x4
+        | PackedIntegerBinaryOperation::WrappingAddI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_ADD, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_SUB, out);
+        }
+        PackedIntegerBinaryOperation::WrappingMulI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MUL, out);
+        }
+        PackedIntegerBinaryOperation::BitXorU64x2 | PackedIntegerBinaryOperation::BitXorU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_XOR, out);
+        }
+        PackedIntegerBinaryOperation::BitOrU8x16 | PackedIntegerBinaryOperation::BitOrU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_V128_OR, out);
+        }
+        PackedIntegerBinaryOperation::CmpEqU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_EQ, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::ShuffleBytesU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SWIZZLE, out);
+        }
+        PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating => {
+            emit_simple_binop(
+                left_ptr,
+                right_ptr,
+                dst_ptr,
+                SUBOP_I16X8_NARROW_I32X4_S,
+                out,
+            );
+        }
+        PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
+            emit_simple_binop(
+                left_ptr,
+                right_ptr,
+                dst_ptr,
+                SUBOP_I8X16_NARROW_I16X8_U,
+                out,
+            );
+        }
+        PackedIntegerBinaryOperation::AbsDiffI16x8 => {
+            let l = alloc.alloc_local(ValType::V128);
+            let r = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalSet(l),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalSet(r),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(l),
+                Instruction::LocalGet(r),
+                simd_op(SUBOP_I16X8_MAX_S),
+                Instruction::LocalGet(l),
+                Instruction::LocalGet(r),
+                simd_op(SUBOP_I16X8_MIN_S),
+                simd_op(SUBOP_I16X8_SUB),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::ShuffleI16x8 { lanes } => {
+            let mut mask = [0u8; 16];
+            for (k, &lane) in lanes.iter().enumerate() {
+                mask[2 * k] = lane * 2;
+                mask[2 * k + 1] = lane * 2 + 1;
+            }
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle(mask),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackLowDoublewordsU32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackHighDoublewordsU32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackLowQuadwordsU32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UnpackHighQuadwordsU32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                i8x16_shuffle([8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::ConcatU8x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(left_ptr),
+                v128_load64_zero(0),
+                Instruction::LocalGet(right_ptr),
+                v128_load64_zero(0),
+                i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => {
+            let l = alloc.alloc_local(ValType::V128);
+            let r = alloc.alloc_local(ValType::V128);
+            let lo = alloc.alloc_local(ValType::V128);
+            let hi = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalSet(l),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalSet(r),
+                // Partial dots for bytes 0..7 -> 4 partial i32s: [d0a, d0b, d1a, d1b]
+                Instruction::LocalGet(l),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                Instruction::LocalGet(r),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                simd_op(SUBOP_I32X4_DOT_I16X8_S),
+                Instruction::LocalSet(lo),
+                // Partial dots for bytes 8..15 -> 4 partial i32s: [d2a, d2b, d3a, d3b]
+                Instruction::LocalGet(l),
+                simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
+                Instruction::LocalGet(r),
+                simd_op(SUBOP_I16X8_EXTEND_HIGH_I8X16_U),
+                simd_op(SUBOP_I32X4_DOT_I16X8_S),
+                Instruction::LocalSet(hi),
+                // Pairwise sum: [d0a+d0b, d1a+d1b, d2a+d2b, d3a+d3b]
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(lo),
+                Instruction::LocalGet(hi),
+                i8x16_shuffle([0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]),
+                Instruction::LocalGet(lo),
+                Instruction::LocalGet(hi),
+                i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31]),
+                simd_op(SUBOP_I32X4_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::ClmulStepU64x2 => {
+            emit_clmul_step_u64x2(alloc, left_ptr, right_ptr, dst_ptr, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB, out);
+        }
+        PackedIntegerBinaryOperation::MinU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MIN_U, out);
+        }
+        PackedIntegerBinaryOperation::MaxU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MAX_U, out);
+        }
+        PackedIntegerBinaryOperation::MinI8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MIN_S, out);
+        }
+        PackedIntegerBinaryOperation::MaxI8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MAX_S, out);
+        }
+        PackedIntegerBinaryOperation::AvgU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_AVGR_U, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddI8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_ADD_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubI8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubU8x16 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_SUB_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::CmpEqI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_EQ, out);
+        }
+        PackedIntegerBinaryOperation::MaxI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MAX_S, out);
+        }
+        PackedIntegerBinaryOperation::MinU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MIN_U, out);
+        }
+        PackedIntegerBinaryOperation::MaxU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MAX_U, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingAddU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_ADD_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::SaturatingSubU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_SUB_SAT_U, out);
+        }
+        PackedIntegerBinaryOperation::AvgU16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_AVGR_U, out);
+        }
+        PackedIntegerBinaryOperation::MulHighRoundScaleI16x8 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_Q15MULR_SAT_S, out);
+        }
+        PackedIntegerBinaryOperation::MulHighI16x8 | PackedIntegerBinaryOperation::MulHighU16x8 => {
+            let (extmul_lo, extmul_hi) = if matches!(op, PackedIntegerBinaryOperation::MulHighI16x8)
+            {
+                (
+                    SUBOP_I32X4_EXTMUL_LOW_I16X8_S,
+                    SUBOP_I32X4_EXTMUL_HIGH_I16X8_S,
+                )
+            } else {
+                (
+                    SUBOP_I32X4_EXTMUL_LOW_I16X8_U,
+                    SUBOP_I32X4_EXTMUL_HIGH_I16X8_U,
+                )
+            };
+            let l = alloc.alloc_local(ValType::V128);
+            let r = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalSet(l),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalSet(r),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(l),
+                Instruction::LocalGet(r),
+                simd_op(extmul_lo),
+                Instruction::LocalGet(l),
+                Instruction::LocalGet(r),
+                simd_op(extmul_hi),
+                i8x16_shuffle([2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31]),
+                v128_store(0),
+            ]);
+        }
+        PackedIntegerBinaryOperation::MulAddWordsToI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_DOT_I16X8_S, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_SUB, out);
+        }
+        PackedIntegerBinaryOperation::CmpEqU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_EQ, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::MinI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MIN_S, out);
+        }
+        PackedIntegerBinaryOperation::MinU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MIN_U, out);
+        }
+        PackedIntegerBinaryOperation::MaxI32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MAX_S, out);
+        }
+        PackedIntegerBinaryOperation::MaxU32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MAX_U, out);
+        }
+        PackedIntegerBinaryOperation::WrappingAddU64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_ADD, out);
+        }
+        PackedIntegerBinaryOperation::WrappingSubU64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_SUB, out);
+        }
+        PackedIntegerBinaryOperation::CmpEqU64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_EQ, out);
+        }
+        PackedIntegerBinaryOperation::CmpGtI64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I64X2_GT_S, out);
+        }
+        PackedIntegerBinaryOperation::AlignRightBytesU8x16 { count } => {
+            let shift = count.min(15);
+            let mask: [u8; 16] = std::array::from_fn(|i| (i as u8) + shift);
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                i8x16_shuffle(mask),
+                v128_store(0),
+            ]);
+        }
+    }
+}
+
+/// Emits Wasm `0xFD` instructions for `PackedIntegerTernaryOperation`.
+pub fn emit_packed_integer_ternary(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedIntegerTernaryOperation,
+    a_ptr: u32,
+    b_ptr: u32,
+    c_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    match op {
+        PackedIntegerTernaryOperation::TableLookup2U8x16 => {
+            let idx = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                Instruction::LocalSet(idx),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                Instruction::LocalGet(idx),
+                simd_op(SUBOP_I8X16_SWIZZLE),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                Instruction::LocalGet(idx),
+                v128_const([16; 16]),
+                simd_op(SUBOP_I8X16_SUB),
+                simd_op(SUBOP_I8X16_SWIZZLE),
+                simd_op(SUBOP_V128_OR),
+                v128_store(0),
+            ]);
+        }
+    }
+}
+
+/// Emits Wasm `0xFD` instructions for `PackedFloatUnaryOperation`.
+pub fn emit_packed_float_unary(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedFloatUnaryOperation,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    match op {
+        PackedFloatUnaryOperation::SplatF32x8 => {
+            let v = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(src_ptr),
+                v128_load32_splat(0),
+                Instruction::LocalSet(v),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(v),
+                v128_store(0),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(v),
+                v128_store(16),
+            ]);
+        }
+        PackedFloatUnaryOperation::HsumF32x8 => {
+            let v = alloc.alloc_local(ValType::V128);
+            let s = alloc.alloc_local(ValType::V128);
+            out.extend([
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                Instruction::LocalGet(src_ptr),
+                v128_load(16),
+                simd_op(SUBOP_F32X4_ADD),
+                Instruction::LocalTee(v),
+                Instruction::LocalGet(v),
+                // vhaddps(v, v) step 1: [v0+v1, v2+v3, ...]
+                i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 4, 5, 6, 7, 12, 13, 14, 15]),
+                // Wait: v[0] + v[1] and v[2] + v[3]
+                Instruction::LocalSet(s),
+            ]);
+            out.extend([
+                Instruction::LocalGet(v),
+                Instruction::LocalGet(v),
+                i8x16_shuffle([0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11]),
+                Instruction::LocalGet(s),
+                simd_op(SUBOP_F32X4_ADD),
+                Instruction::LocalSet(s), // lane0 = v0+v1, lane1 = v2+v3
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(s),
+                Instruction::LocalGet(s),
+                Instruction::LocalGet(s),
+                i8x16_shuffle([4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3]),
+                simd_op(SUBOP_F32X4_ADD),
+                v128_store32_lane(0, 0),
+            ]);
+        }
+        PackedFloatUnaryOperation::SqrtF32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F32X4_SQRT),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::SqrtF64x2 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F64X2_SQRT),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F32X4_CONVERT_I32X4_S),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load(0),
+                simd_op(SUBOP_I32X4_TRUNC_SAT_F32X4_S),
+                v128_store(0),
+            ]);
+        }
+    }
+}
+
+/// Emits Wasm `0xFD` instructions for `PackedFloatBinaryOperation`.
+pub fn emit_packed_float_binary(
+    alloc: &mut impl SimdScratchAlloc,
+    op: PackedFloatBinaryOperation,
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    match op {
+        PackedFloatBinaryOperation::AddF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_ADD, out);
+        }
+        PackedFloatBinaryOperation::SubF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_SUB, out);
+        }
+        PackedFloatBinaryOperation::MulF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_MUL, out);
+        }
+        PackedFloatBinaryOperation::DivF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_DIV, out);
+        }
+        PackedFloatBinaryOperation::AddF32x8 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_ADD, out);
+        }
+        PackedFloatBinaryOperation::SubF32x8 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_SUB, out);
+        }
+        PackedFloatBinaryOperation::MulF32x8 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_MUL, out);
+        }
+        PackedFloatBinaryOperation::AddF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_ADD, out);
+        }
+        PackedFloatBinaryOperation::SubF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_SUB, out);
+        }
+        PackedFloatBinaryOperation::MulF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_MUL, out);
+        }
+        PackedFloatBinaryOperation::DivF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_DIV, out);
+        }
+        PackedFloatBinaryOperation::CmpEqF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_EQ, out);
+        }
+        PackedFloatBinaryOperation::CmpLtF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LT, out);
+        }
+        PackedFloatBinaryOperation::CmpLeF32x4 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F32X4_LE, out);
+        }
+        PackedFloatBinaryOperation::CmpEqF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_EQ, out);
+        }
+        PackedFloatBinaryOperation::CmpLtF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_LT, out);
+        }
+        PackedFloatBinaryOperation::CmpLeF64x2 => {
+            emit_simple_binop(left_ptr, right_ptr, dst_ptr, SUBOP_F64X2_LE, out);
+        }
+        PackedFloatBinaryOperation::MinF32x4
+        | PackedFloatBinaryOperation::MaxF32x4
+        | PackedFloatBinaryOperation::MinF64x2
+        | PackedFloatBinaryOperation::MaxF64x2 => {
+            let (minmax_subop, eq_subop) = match op {
+                PackedFloatBinaryOperation::MinF32x4 => (SUBOP_F32X4_MIN, SUBOP_F32X4_EQ),
+                PackedFloatBinaryOperation::MaxF32x4 => (SUBOP_F32X4_MAX, SUBOP_F32X4_EQ),
+                PackedFloatBinaryOperation::MinF64x2 => (SUBOP_F64X2_MIN, SUBOP_F64X2_EQ),
+                PackedFloatBinaryOperation::MaxF64x2 => (SUBOP_F64X2_MAX, SUBOP_F64X2_EQ),
+                _ => unreachable!(),
+            };
+            let a = alloc.alloc_local(ValType::V128);
+            let b = alloc.alloc_local(ValType::V128);
+            // IEEE-754 minNum/maxNum with -0.0 < +0.0:
+            // bitselect(bitselect(min_or_max(a, b), a, b == b), b, a == a)
+            out.extend([
+                Instruction::LocalGet(left_ptr),
+                v128_load(0),
+                Instruction::LocalSet(a),
+                Instruction::LocalGet(right_ptr),
+                v128_load(0),
+                Instruction::LocalSet(b),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(b),
+                simd_op(minmax_subop),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(b),
+                Instruction::LocalGet(b),
+                simd_op(eq_subop),
+                simd_op(SUBOP_V128_BITSELECT),
+                Instruction::LocalGet(b),
+                Instruction::LocalGet(a),
+                Instruction::LocalGet(a),
+                simd_op(eq_subop),
+                simd_op(SUBOP_V128_BITSELECT),
+                v128_store(0),
+            ]);
+        }
+    }
+}
+
+/// Emits Wasm `0xFD` instructions for `PackedFloatTernaryOperation`.
+pub fn emit_packed_float_ternary(
+    _alloc: &mut impl SimdScratchAlloc,
+    op: PackedFloatTernaryOperation,
+    a_ptr: u32,
+    b_ptr: u32,
+    c_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    match op {
+        PackedFloatTernaryOperation::FmaF32x4 => {
+            // a * b + c
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F32X4_MUL),
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F32X4_ADD),
+                v128_store(0),
+            ]);
+        }
+        PackedFloatTernaryOperation::FmaF32x8 => {
+            // In PackedFloatTernaryOperation::FmaF32x8, operand 0 (`a_ptr`) is the accumulator,
+            // and operands 1, 2 (`b_ptr`, `c_ptr`) are multiplied: `b * c + a`.
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(b_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(c_ptr),
+                    v128_load(off),
+                    simd_op(SUBOP_F32X4_MUL),
+                    Instruction::LocalGet(a_ptr),
+                    v128_load(off),
+                    simd_op(SUBOP_F32X4_ADD),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedFloatTernaryOperation::FmaF64x2 => {
+            // a * b + c
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(a_ptr),
+                v128_load(0),
+                Instruction::LocalGet(b_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F64X2_MUL),
+                Instruction::LocalGet(c_ptr),
+                v128_load(0),
+                simd_op(SUBOP_F64X2_ADD),
+                v128_store(0),
+            ]);
+        }
+    }
+}
+
+fn emit_simple_binop(
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    subop: u32,
+    out: &mut Vec<Instruction>,
+) {
+    out.extend([
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(left_ptr),
+        v128_load(0),
+        Instruction::LocalGet(right_ptr),
+        v128_load(0),
+        simd_op(subop),
+        v128_store(0),
+    ]);
+}
+
+fn emit_256_binop(
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    subop: u32,
+    out: &mut Vec<Instruction>,
+) {
+    for off in [0u64, 16u64] {
+        out.extend([
+            Instruction::LocalGet(dst_ptr),
+            Instruction::LocalGet(left_ptr),
+            v128_load(off),
+            Instruction::LocalGet(right_ptr),
+            v128_load(off),
+            simd_op(subop),
+            v128_store(off),
+        ]);
+    }
+}
+
+fn emit_deinterleave3_u8x16(
+    alloc: &mut impl SimdScratchAlloc,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let c0 = alloc.alloc_local(ValType::V128);
+    let c1 = alloc.alloc_local(ValType::V128);
+    let c2 = alloc.alloc_local(ValType::V128);
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(c0),
+        Instruction::LocalGet(src_ptr),
+        v128_load(16),
+        Instruction::LocalSet(c1),
+        Instruction::LocalGet(src_ptr),
+        v128_load(32),
+        Instruction::LocalSet(c2),
+        // Channel 0 -> dst + 0
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(c0),
+        Instruction::LocalGet(c1),
+        i8x16_shuffle([0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 0, 0, 0, 0, 0]),
+        Instruction::LocalGet(c2),
+        i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17, 20, 23, 26, 29]),
+        v128_store(0),
+        // Channel 1 -> dst + 16
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(c0),
+        Instruction::LocalGet(c1),
+        i8x16_shuffle([1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 0, 0, 0, 0, 0]),
+        Instruction::LocalGet(c2),
+        i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18, 21, 24, 27, 30]),
+        v128_store(16),
+        // Channel 2 -> dst + 32
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(c0),
+        Instruction::LocalGet(c1),
+        i8x16_shuffle([2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 0, 0, 0, 0, 0, 0]),
+        Instruction::LocalGet(c2),
+        i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 19, 22, 25, 28, 31]),
+        v128_store(32),
+    ]);
+}
+
+fn emit_interleave3_u8x16(
+    alloc: &mut impl SimdScratchAlloc,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let r = alloc.alloc_local(ValType::V128);
+    let g = alloc.alloc_local(ValType::V128);
+    let b = alloc.alloc_local(ValType::V128);
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(r),
+        Instruction::LocalGet(src_ptr),
+        v128_load(16),
+        Instruction::LocalSet(g),
+        Instruction::LocalGet(src_ptr),
+        v128_load(32),
+        Instruction::LocalSet(b),
+        // Chunk 0 -> dst + 0
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(r),
+        Instruction::LocalGet(g),
+        i8x16_shuffle([0, 16, 0, 1, 17, 0, 2, 18, 0, 3, 19, 0, 4, 20, 0, 5]),
+        Instruction::LocalGet(b),
+        i8x16_shuffle([0, 1, 16, 3, 4, 17, 6, 7, 18, 9, 10, 19, 12, 13, 20, 15]),
+        v128_store(0),
+        // Chunk 1 -> dst + 16
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(r),
+        Instruction::LocalGet(g),
+        i8x16_shuffle([21, 0, 6, 22, 0, 7, 23, 0, 8, 24, 0, 9, 25, 0, 10, 26]),
+        Instruction::LocalGet(b),
+        i8x16_shuffle([0, 21, 2, 3, 22, 5, 6, 23, 8, 9, 24, 11, 12, 25, 14, 15]),
+        v128_store(16),
+        // Chunk 2 -> dst + 32
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(r),
+        Instruction::LocalGet(g),
+        i8x16_shuffle([0, 11, 27, 0, 12, 28, 0, 13, 29, 0, 14, 30, 0, 15, 31, 0]),
+        Instruction::LocalGet(b),
+        i8x16_shuffle([26, 1, 2, 27, 4, 5, 28, 7, 8, 29, 10, 11, 30, 13, 14, 31]),
+        v128_store(32),
+    ]);
+}
+
+fn emit_deinterleave4_u8x16(
+    alloc: &mut impl SimdScratchAlloc,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let c0 = alloc.alloc_local(ValType::V128);
+    let c1 = alloc.alloc_local(ValType::V128);
+    let c2 = alloc.alloc_local(ValType::V128);
+    let c3 = alloc.alloc_local(ValType::V128);
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(c0),
+        Instruction::LocalGet(src_ptr),
+        v128_load(16),
+        Instruction::LocalSet(c1),
+        Instruction::LocalGet(src_ptr),
+        v128_load(32),
+        Instruction::LocalSet(c2),
+        Instruction::LocalGet(src_ptr),
+        v128_load(48),
+        Instruction::LocalSet(c3),
+    ]);
+    for c in 0..4u8 {
+        out.extend([
+            Instruction::LocalGet(dst_ptr),
+            Instruction::LocalGet(c0),
+            Instruction::LocalGet(c1),
+            i8x16_shuffle([
+                c,
+                c + 4,
+                c + 8,
+                c + 12,
+                16 + c,
+                16 + c + 4,
+                16 + c + 8,
+                16 + c + 12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ]),
+            Instruction::LocalGet(c2),
+            Instruction::LocalGet(c3),
+            i8x16_shuffle([
+                c,
+                c + 4,
+                c + 8,
+                c + 12,
+                16 + c,
+                16 + c + 4,
+                16 + c + 8,
+                16 + c + 12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ]),
+            i8x16_shuffle([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]),
+            v128_store(u64::from(c) * 16),
+        ]);
+    }
+}
+
+fn emit_interleave4_u8x16(
+    alloc: &mut impl SimdScratchAlloc,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let c0 = alloc.alloc_local(ValType::V128);
+    let c1 = alloc.alloc_local(ValType::V128);
+    let c2 = alloc.alloc_local(ValType::V128);
+    let c3 = alloc.alloc_local(ValType::V128);
+    let p02_lo = alloc.alloc_local(ValType::V128);
+    let p02_hi = alloc.alloc_local(ValType::V128);
+    let p13_lo = alloc.alloc_local(ValType::V128);
+    let p13_hi = alloc.alloc_local(ValType::V128);
+    const PAIR_LO: [u8; 16] = [0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23];
+    const PAIR_HI: [u8; 16] = [8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31];
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load(0),
+        Instruction::LocalSet(c0),
+        Instruction::LocalGet(src_ptr),
+        v128_load(16),
+        Instruction::LocalSet(c1),
+        Instruction::LocalGet(src_ptr),
+        v128_load(32),
+        Instruction::LocalSet(c2),
+        Instruction::LocalGet(src_ptr),
+        v128_load(48),
+        Instruction::LocalSet(c3),
+        Instruction::LocalGet(c0),
+        Instruction::LocalGet(c2),
+        i8x16_shuffle(PAIR_LO),
+        Instruction::LocalSet(p02_lo),
+        Instruction::LocalGet(c0),
+        Instruction::LocalGet(c2),
+        i8x16_shuffle(PAIR_HI),
+        Instruction::LocalSet(p02_hi),
+        Instruction::LocalGet(c1),
+        Instruction::LocalGet(c3),
+        i8x16_shuffle(PAIR_LO),
+        Instruction::LocalSet(p13_lo),
+        Instruction::LocalGet(c1),
+        Instruction::LocalGet(c3),
+        i8x16_shuffle(PAIR_HI),
+        Instruction::LocalSet(p13_hi),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(p02_lo),
+        Instruction::LocalGet(p13_lo),
+        i8x16_shuffle(PAIR_LO),
+        v128_store(0),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(p02_lo),
+        Instruction::LocalGet(p13_lo),
+        i8x16_shuffle(PAIR_HI),
+        v128_store(16),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(p02_hi),
+        Instruction::LocalGet(p13_hi),
+        i8x16_shuffle(PAIR_LO),
+        v128_store(32),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(p02_hi),
+        Instruction::LocalGet(p13_hi),
+        i8x16_shuffle(PAIR_HI),
+        v128_store(48),
+    ]);
+}
+
+fn emit_interleave4_u8x8(
+    alloc: &mut impl SimdScratchAlloc,
+    src_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let p02 = alloc.alloc_local(ValType::V128);
+    let p13 = alloc.alloc_local(ValType::V128);
+    const PAIR_LO: [u8; 16] = [0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23];
+    const PAIR_HI: [u8; 16] = [8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31];
+    out.extend([
+        Instruction::LocalGet(src_ptr),
+        v128_load64_zero(0),
+        Instruction::LocalGet(src_ptr),
+        v128_load64_zero(16),
+        i8x16_shuffle(PAIR_LO),
+        Instruction::LocalSet(p02),
+        Instruction::LocalGet(src_ptr),
+        v128_load64_zero(8),
+        Instruction::LocalGet(src_ptr),
+        v128_load64_zero(24),
+        i8x16_shuffle(PAIR_LO),
+        Instruction::LocalSet(p13),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(p02),
+        Instruction::LocalGet(p13),
+        i8x16_shuffle(PAIR_LO),
+        v128_store(0),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(p02),
+        Instruction::LocalGet(p13),
+        i8x16_shuffle(PAIR_HI),
+        v128_store(16),
+    ]);
+}
+
+fn emit_clmul_step_u64x2(
+    alloc: &mut impl SimdScratchAlloc,
+    left_ptr: u32,
+    right_ptr: u32,
+    dst_ptr: u32,
+    out: &mut Vec<Instruction>,
+) {
+    let a = alloc.alloc_local(ValType::I64);
+    let b = alloc.alloc_local(ValType::I64);
+    let lo = alloc.alloc_local(ValType::I64);
+    let hi = alloc.alloc_local(ValType::I64);
+    let bit = alloc.alloc_local(ValType::I64);
+
+    out.extend([
+        Instruction::I64Const(0),
+        Instruction::LocalSet(lo),
+        Instruction::I64Const(0),
+        Instruction::LocalSet(hi),
+    ]);
+
+    for half_off in [0u64, 8u64] {
+        out.extend([
+            Instruction::LocalGet(left_ptr),
+            Instruction::I64Load(MemArg::new(1, half_off)),
+            Instruction::LocalSet(a),
+            Instruction::LocalGet(right_ptr),
+            Instruction::I64Load(MemArg::new(1, half_off)),
+            Instruction::LocalSet(b),
+            // i = 0
+            Instruction::LocalGet(b),
+            Instruction::I64Const(1),
+            Instruction::I64And,
+            Instruction::I64Const(0),
+            Instruction::I64Ne,
+            Instruction::If(BlockType::Empty),
+            Instruction::LocalGet(lo),
+            Instruction::LocalGet(a),
+            Instruction::I64Xor,
+            Instruction::LocalSet(lo),
+            Instruction::End,
+            // i = 1..64
+            Instruction::I64Const(1),
+            Instruction::LocalSet(bit),
+            Instruction::Loop(BlockType::Empty),
+            Instruction::LocalGet(b),
+            Instruction::LocalGet(bit),
+            Instruction::I64ShrU,
+            Instruction::I64Const(1),
+            Instruction::I64And,
+            Instruction::I64Const(0),
+            Instruction::I64Ne,
+            Instruction::If(BlockType::Empty),
+            Instruction::LocalGet(lo),
+            Instruction::LocalGet(a),
+            Instruction::LocalGet(bit),
+            Instruction::I64Shl,
+            Instruction::I64Xor,
+            Instruction::LocalSet(lo),
+            Instruction::LocalGet(hi),
+            Instruction::LocalGet(a),
+            Instruction::I64Const(64),
+            Instruction::LocalGet(bit),
+            Instruction::I64Sub,
+            Instruction::I64ShrU,
+            Instruction::I64Xor,
+            Instruction::LocalSet(hi),
+            Instruction::End,
+            Instruction::LocalGet(bit),
+            Instruction::I64Const(1),
+            Instruction::I64Add,
+            Instruction::LocalTee(bit),
+            Instruction::I64Const(64),
+            Instruction::I64LtU,
+            Instruction::BrIf(0),
+            Instruction::End,
+        ]);
+    }
+
+    out.extend([
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(lo),
+        Instruction::I64Store(MemArg::new(1, 0)),
+        Instruction::LocalGet(dst_ptr),
+        Instruction::LocalGet(hi),
+        Instruction::I64Store(MemArg::new(1, 8)),
+    ]);
+}

@@ -19,7 +19,8 @@ use crate::source_state::{
 use arena::IdTable;
 use arena::{Arena, HandleSpan};
 use semantic_vocabulary::{
-    ContentPlaceVersion, MachineId, Proposition, PropositionId, ScalarType, ValueId,
+    ClosedIntegerType, ContentPlaceVersion, MachineId, Proposition, PropositionId, ScalarType,
+    ValueId,
 };
 use symbols::{SymbolHandle, SymbolPath};
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
@@ -267,6 +268,7 @@ fn validate_arithmetic_policies(
 #[derive(Clone, Copy)]
 pub(in crate::read) enum MathematicalAddressContext<'a> {
     Ordinary,
+    Target(ClosedIntegerType),
     Binding(Option<&'a CallableAddressModel>),
 }
 
@@ -277,14 +279,10 @@ impl<'a> MathematicalAddressContext<'a> {
             .map_or(Self::Ordinary, |logical| logical.address)
     }
 
-    pub(in crate::read) fn carrier(
-        self,
-        machine: MachineId,
-    ) -> Checked<semantic_vocabulary::ClosedIntegerType> {
+    pub(in crate::read) fn carrier(self, machine: MachineId) -> Checked<ClosedIntegerType> {
         match self {
-            Self::Ordinary => {
-                Ok(semantic_vocabulary::ClosedIntegerType::supported_address_representation())
-            }
+            Self::Ordinary => Ok(ClosedIntegerType::supported_address_representation()),
+            Self::Target(carrier) => Ok(carrier),
             Self::Binding(Some(model)) if model.is_mathematical() => Ok(model.carrier),
             Self::Binding(Some(_)) => Err(identity(
                 machine,
@@ -1126,8 +1124,8 @@ fn scalar_type_inner(
 }
 
 mod inputs;
-pub(crate) use inputs::projected_arrival;
 #[cfg(test)]
 use inputs::collect_nominal_contract_keys;
+pub(crate) use inputs::projected_arrival;
 #[cfg(test)]
 mod tests;

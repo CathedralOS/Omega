@@ -56,6 +56,7 @@ struct Allocation {
 pub(in crate::execution::host_imports) struct AllocationValues {
     allocations: Vec<Allocation>,
     next_address: u64,
+    wasm_next_page: u64,
     host_addresses: Vec<u64>,
     account: Option<build_model::accounting::EvaluationInvocationAccount>,
 }
@@ -138,6 +139,109 @@ impl AllocationValues {
         });
         self.next_address = next;
         Ok(address)
+    }
+
+    pub(in crate::execution::host_imports) fn wasm_grow_pages(
+        &mut self,
+        delta_pages: u64,
+        is_32bit: bool,
+        issuer: u64,
+    ) -> Result<i64, TerminalEffectRejection> {
+        // Page 0 (`0..65536`) is reserved for Wasm linear memory guard / shadow stack so
+        // `old_pages >= 1` always holds for `Wasm32WasiVirtualMemory` / `Wasm64WasiVirtualMemory`.
+        let old_pages = self.wasm_next_page.max(1);
+        if delta_pages == 0 {
+            self.wasm_next_page = old_pages;
+            return i64::try_from(old_pages)
+                .map_err(|_| TerminalEffectRejection::new("wasm page count overflow"));
+        }
+        let Some(new_pages) = old_pages.checked_add(delta_pages) else {
+            return Ok(-1);
+        };
+        let max_pages = if is_32bit { 4096u64 } else { 65536u64 };
+        if new_pages > max_pages {
+            return Ok(-1);
+        }
+        let Some(length) = delta_pages.checked_mul(65536) else {
+            return Ok(-1);
+        };
+        let Ok(capacity) = usize::try_from(length) else {
+            return Ok(-1);
+        };
+        let Some(address) = old_pages.checked_mul(65536) else {
+            return Ok(-1);
+        };
+        let Some(end) = address.checked_add(length) else {
+            return Ok(-1);
+        };
+        if self
+            .host_addresses
+            .iter()
+            .any(|host| (address..end).contains(host))
+        {
+            return Err(TerminalEffectRejection::new(
+                "wasm memory growth would cover an opaque host address",
+            ));
+        }
+        let charge = match &self.account {
+            Some(account) => match account.reserve_storage(1, length) {
+                Ok(lease) => Some(lease),
+                Err(_) => return Ok(-1),
+            },
+            None => None,
+        };
+        let mut bytes = Vec::new();
+        if self.allocations.try_reserve(1).is_err() || bytes.try_reserve_exact(capacity).is_err() {
+            return Ok(-1);
+        }
+        bytes.resize(capacity, 0);
+        // Keep `allocations` sorted by `address` for `backing_for_range` binary search.
+        let insert_at = self
+            .allocations
+            .partition_point(|allocation| allocation.address < address);
+        self.allocations.insert(
+            insert_at,
+            Allocation {
+                address,
+                length,
+                issuer,
+                backing: terminal_interpreter::TerminalProviderBacking::new(bytes),
+                charge,
+            },
+        );
+        self.wasm_next_page = new_pages;
+        Ok(old_pages as i64)
+    }
+
+    pub(in crate::execution::host_imports) fn read_backing_bytes(
+        &self,
+        address: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, TerminalEffectRejection> {
+        let len_u64 = u64::try_from(len)
+            .map_err(|_| TerminalEffectRejection::new("allocation read length overflow"))?;
+        let Some(allocation) = self.backing_for_range(address, len_u64) else {
+            return Ok(None);
+        };
+        let offset = usize::try_from(address - allocation.address)
+            .map_err(|_| TerminalEffectRejection::new("allocation read offset overflow"))?;
+        allocation.backing.read_slice(offset, len).map(Some)
+    }
+
+    pub(in crate::execution::host_imports) fn write_backing_bytes(
+        &self,
+        address: u64,
+        bytes: &[u8],
+    ) -> Result<bool, TerminalEffectRejection> {
+        let len_u64 = u64::try_from(bytes.len())
+            .map_err(|_| TerminalEffectRejection::new("allocation write length overflow"))?;
+        let Some(allocation) = self.backing_for_range(address, len_u64) else {
+            return Ok(false);
+        };
+        let offset = usize::try_from(address - allocation.address)
+            .map_err(|_| TerminalEffectRejection::new("allocation write offset overflow"))?;
+        allocation.backing.write_slice(offset, bytes)?;
+        Ok(true)
     }
 
     // Null names no storage, so it carries no provenance either way.
@@ -289,7 +393,16 @@ impl TerminalEffectHandler for AllocationImport {
             .values
             .lock()
             .map_err(|_| TerminalEffectRejection::new("allocation lifecycle store was poisoned"))?;
-        let address_type = IntegerType::address(64).map_err(|_| invalid())?;
+        let address_bits = match &self.signature.result {
+            terminal_psi::BoundaryMachineResult::Scalar(scalar) => match scalar.scalar_type {
+                semantic_vocabulary::ScalarType::Integer(int) if int.is_address() => {
+                    int.bits().unwrap_or(64)
+                }
+                _ => 64,
+            },
+            _ => 64,
+        };
+        let address_type = IntegerType::address(address_bits).map_err(|_| invalid())?;
         match self.operation {
             AllocationOperation::Allocate => {
                 let unsigned =

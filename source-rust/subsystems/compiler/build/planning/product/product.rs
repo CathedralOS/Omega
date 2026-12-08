@@ -9,12 +9,14 @@ pub use outgoing_operations::{
 };
 
 use super::super::PlannedProduct;
-use package_compilation::build_declarations::BuildDeclaration;
 use compiler::{NativeApplicationSettings, Program, SourceNativeTarget, StageSource};
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use package_compilation::optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
+use package_compilation::build_declarations::BuildDeclaration;
+use package_compilation::optimization_requests::{
+    OptimizationRollback, OptimizationRollbackReceipt,
+};
 use retained_product_selections::RetainedProviderSelection;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_compiler::compile_product::source_targets::SourceTarget;
@@ -456,6 +458,11 @@ impl<'a> ProductStage<'a> {
                         let install_name = format!("@rpath/{file}").into_bytes();
                         (file, install_name)
                     }
+                    target::ObjectFormat::WasmModule | target::ObjectFormat::WasmComponent => {
+                        let file = format!("{}.wasm", library.name.as_str());
+                        let bytes = file.as_bytes().to_vec();
+                        (file, bytes)
+                    }
                 };
                 let exports = build
                     .native_export_requests
@@ -487,6 +494,9 @@ impl<'a> ProductStage<'a> {
                                 symbol,
                                 section,
                             } => (symbol.clone(), None, section.clone()),
+                            semantic_vocabulary::ForeignExportCandidate::WasmExport { name } => {
+                                (name.clone(), None, Vec::new())
+                            }
                         };
                         target::ForeignSharedLibraryExportRequest {
                             declaration_path,

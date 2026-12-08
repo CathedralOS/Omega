@@ -1,0 +1,4 @@
+// The `wasm64_freestanding` system target definition (standalone 64-bit
+// `memory64` WebAssembly module with zero ambient imports; checked
+// implementations live under `system/targets/wasm64_freestanding/`). Target
+// filtering keeps non-selected implementations inert.

@@ -84,17 +84,16 @@ fn clause_term_classifies_handoffs_violations_and_unsupported_capabilities() {
     let zero = typed
         .expression_table
         .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
-    let math_div =
-        typed
-            .expression_table
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                operator: BinaryOperator::Divide,
-                policy: ArithmeticDomain::Exact,
-                policy_operands: None,
-                negation: false,
-                left: typed_literal,
-                right: zero,
-            }));
+    let math_div = typed
+        .expression_table
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Divide,
+            policy: ArithmeticDomain::Exact,
+            policy_operands: None,
+            negation: false,
+            left: typed_literal,
+            right: zero,
+        }));
 
     let old_call =
         typed
@@ -373,12 +372,13 @@ fn clause_term_classifies_scalar_recast_trapping_and_result_violations() {
         }));
 
     // Constrained i32 type adding a declared domain for `scalar_domain_cast_type`.
-    let i32_ref = typed.type_reference_table.insert(
-        crate::source_state::types::TypeReferenceNode::Named {
-            name: Identifier::generated("i32"),
-            symbol: i32_symbol,
-        },
-    );
+    let i32_ref =
+        typed
+            .type_reference_table
+            .insert(crate::source_state::types::TypeReferenceNode::Named {
+                name: Identifier::generated("i32"),
+                symbol: i32_symbol,
+            });
     let domain_id = typed.semantic_domains.intern("Positive");
     let constraint = typed.type_reference_table.insert_constraints([
         crate::source_state::types::TypeConstraintNode::Domain(

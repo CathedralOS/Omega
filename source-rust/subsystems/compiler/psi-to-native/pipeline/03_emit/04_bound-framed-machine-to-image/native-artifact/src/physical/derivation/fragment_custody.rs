@@ -194,6 +194,9 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                         )
                         .ok_or("table entry bytes disagree with its selected binding")?;
                     }
+                    target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                        return Err("WebAssembly does not support native table call inspection");
+                    }
                 }
             } else {
                 let kernel = record
@@ -227,6 +230,9 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
                             bytes,
                         )
                         .ok_or("kernel entry bytes disagree with its selected binding")?;
+                    }
+                    target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                        return Err("WebAssembly does not support native system call inspection");
                     }
                 }
             }

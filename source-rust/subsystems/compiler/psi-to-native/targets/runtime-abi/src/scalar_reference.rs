@@ -23,14 +23,18 @@ pub struct ScalarReferenceLayout {
 }
 
 impl ScalarReferenceLayout {
-    pub const NATIVE: Self = Self {
-        address_byte_offset: 0,
-        address_byte_size: 8,
-        codec_byte_offset: 8,
-        codec_byte_size: 8,
-        byte_size: 16,
-        alignment: 8,
-    };
+    pub const NATIVE: Self = Self::for_pointer_width(8);
+
+    pub const fn for_pointer_width(pointer_size: u32) -> Self {
+        Self {
+            address_byte_offset: 0,
+            address_byte_size: pointer_size,
+            codec_byte_offset: 8,
+            codec_byte_size: 8,
+            byte_size: 16,
+            alignment: 8,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +44,9 @@ pub enum ScalarStorageCodec {
         sign: IntegerSign,
     },
     Boolean,
-    Address, // Canonical 64-bit address storage; grants no integer arithmetic authority.
+    Address {
+        byte_size: u8,
+    }, // Canonical 32-bit or 64-bit address storage; grants no integer arithmetic authority.
     IeeeFloat(IeeeFloatFormat),
     Callable {
         contract: semantic_vocabulary::CallableContractId,
@@ -58,8 +64,12 @@ impl ScalarStorageCodec {
         match scalar {
             ClosedScalarType::Callable(contract) => Some(Self::Callable { contract }),
             ClosedScalarType::Boolean => Some(Self::Boolean),
-            ClosedScalarType::Integer(integer) if integer.is_address() && integer.bits() == 64 => {
-                Some(Self::Address)
+            ClosedScalarType::Integer(integer)
+                if integer.is_address() && matches!(integer.bits(), 32 | 64) =>
+            {
+                Some(Self::Address {
+                    byte_size: (integer.bits() / 8) as u8,
+                })
             }
             ClosedScalarType::Integer(integer)
                 if integer.carrier() == IntegerCarrier::Fixed && integer.bits() <= 64 =>
@@ -76,9 +86,9 @@ impl ScalarStorageCodec {
 
     pub const fn byte_size(self) -> u8 {
         match self {
-            Self::Integer { byte_size, .. } => byte_size,
+            Self::Integer { byte_size, .. } | Self::Address { byte_size } => byte_size,
             Self::Boolean => 1,
-            Self::Address | Self::IeeeFloat(IeeeFloatFormat::Binary64) | Self::Callable { .. } => 8,
+            Self::IeeeFloat(IeeeFloatFormat::Binary64) | Self::Callable { .. } => 8,
             Self::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
         }
     }
@@ -94,7 +104,9 @@ impl ScalarStorageCodec {
                 sign: IntegerSign::Signed,
             } => Some(self.byte_size() as u64 | 256),
             Self::Boolean => Some(1025),
-            Self::Address => Some(2056),
+            Self::Address { byte_size: 8 } => Some(2056),
+            Self::Address { byte_size: 4 } => Some(2052),
+            Self::Address { .. } => None,
             Self::IeeeFloat(IeeeFloatFormat::Binary32) => Some(516),
             Self::IeeeFloat(IeeeFloatFormat::Binary64) => Some(520),
             Self::Callable { contract } => match contract.get().checked_mul(4096) {
@@ -116,7 +128,8 @@ impl ScalarStorageCodec {
                 sign: IntegerSign::Signed,
             }),
             1025 => Some(Self::Boolean),
-            2056 => Some(Self::Address),
+            2056 => Some(Self::Address { byte_size: 8 }),
+            2052 => Some(Self::Address { byte_size: 4 }),
             516 => Some(Self::IeeeFloat(IeeeFloatFormat::Binary32)),
             520 => Some(Self::IeeeFloat(IeeeFloatFormat::Binary64)),
             word if word & 4095 == 3080 => semantic_vocabulary::CallableContractId::new(word >> 12)
@@ -165,7 +178,11 @@ mod tests {
             let address = ClosedScalarType::Integer(ClosedIntegerType::address(bits).unwrap());
             assert_eq!(
                 ScalarStorageCodec::from_closed_scalar(address),
-                (bits == 64).then_some(ScalarStorageCodec::Address)
+                match bits {
+                    32 => Some(ScalarStorageCodec::Address { byte_size: 4 }),
+                    64 => Some(ScalarStorageCodec::Address { byte_size: 8 }),
+                    _ => None,
+                }
             );
         }
         for (scalar, expected) in [
@@ -243,7 +260,23 @@ mod tests {
                 assert!((1..=8).contains(&codec.byte_size()));
             }
         }
-        assert_eq!(admitted, 20);
+        assert_eq!(admitted, 21);
+        assert_eq!(
+            ScalarStorageCodec::decode(2052),
+            Some(ScalarStorageCodec::Address { byte_size: 4 })
+        );
+        assert_eq!(ScalarStorageCodec::Address { byte_size: 4 }.byte_size(), 4);
+        assert_eq!(
+            super::ScalarReferenceLayout::for_pointer_width(4),
+            super::ScalarReferenceLayout {
+                address_byte_offset: 0,
+                address_byte_size: 4,
+                codec_byte_offset: 8,
+                codec_byte_size: 8,
+                byte_size: 16,
+                alignment: 8,
+            }
+        );
         assert_eq!(ScalarStorageCodec::decode(u64::MAX), None);
     }
 }

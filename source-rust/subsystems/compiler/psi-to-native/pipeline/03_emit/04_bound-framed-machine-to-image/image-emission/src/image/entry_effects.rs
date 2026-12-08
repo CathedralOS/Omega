@@ -242,6 +242,12 @@ pub(crate) fn validate_body_call_target(
     let kind = match architecture {
         target::Architecture::X86_64 => native_object::RelocationKind::X86_64Relative32,
         target::Architecture::Aarch64 => native_object::RelocationKind::Aarch64Branch26,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+            return Err(Diagnostic::error(
+                "WebAssembly targets do not support native relative call entry relocations",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+        }
     };
     image::validate_relative_relocation_target(kind, final_text, field, 0, target)
 }

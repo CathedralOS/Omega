@@ -1,0 +1,10 @@
+use calling.omg as abi;
+use targets/wasm64_wasi/calling.omg as wasm64_calling;
+
+// 64-bit (`memory64`) WebAssembly linear ABI calling policy for
+// `wasm64_freestanding` explicit imports and exports.
+public Wasm64FreestandingCalling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |wasm64_calling|::wasm64_core_plan(signature)
+    }
+}

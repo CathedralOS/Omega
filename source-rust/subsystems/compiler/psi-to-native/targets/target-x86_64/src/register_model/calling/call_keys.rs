@@ -15,6 +15,7 @@ pub fn x86_64_preservation_convention_for_target(
     let name = match target.object_format {
         ObjectFormat::Elf | ObjectFormat::MachO => "system-v-amd64",
         ObjectFormat::Coff => "microsoft-x64",
+        ObjectFormat::WasmModule | ObjectFormat::WasmComponent => return None,
     };
     model.model().convention_named(name)
 }

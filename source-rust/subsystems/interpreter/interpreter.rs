@@ -92,9 +92,10 @@ pub use boundary::effects::storage_inputs::{
 pub use boundary::effects::{
     AdmittedTargetLayouts, ProviderInstallationSelection, TerminalAbandonedEffect,
     TerminalCallStorageRequirements, TerminalDescriptorTableState, TerminalEffect,
-    TerminalEffectHandler, TerminalEffectRejection, TerminalProcessorStateEnvironment,
-    TerminalRuntimeSupplies, TerminalRuntimeSupplyRequest, TerminalTargetContext,
-    TerminalX86FlagsEnvironment, admit_target_layouts, terminal_target_context,
+    TerminalEffectHandler, TerminalEffectRejection, TerminalGuestMemory,
+    TerminalProcessorStateEnvironment, TerminalRuntimeSupplies, TerminalRuntimeSupplyRequest,
+    TerminalTargetContext, TerminalX86FlagsEnvironment, admit_target_layouts,
+    terminal_target_context,
 };
 pub use boundary::errors::{
     ProviderInstallationError, TerminalArtifactInterpretError, TerminalInterpretError,

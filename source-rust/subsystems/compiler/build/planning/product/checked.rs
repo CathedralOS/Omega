@@ -3,8 +3,8 @@ use super::ProductStage;
 use super::outgoing_operations::{
     CheckedEntry, CheckedEntryOutgoingOperations, query_checked_entry,
 };
-use package_compilation::build_declarations::BuildDeclaration;
 use diagnostics::Diagnostic;
+use package_compilation::build_declarations::BuildDeclaration;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use target::TargetProfile;
 
@@ -151,7 +151,7 @@ impl ProductStage<'_> {
     pub fn check_targets(
         &self,
         requested: &[TargetProfile],
-        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        mut declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
         if requested.is_empty()
@@ -214,86 +214,128 @@ impl ProductStage<'_> {
             });
         }
 
-        let calling_targets = checked
+        let checked_64 = checked
             .iter()
-            .map(|profile| profile.target_name())
+            .copied()
+            .filter(|profile| profile.native_target().pointer_size == 8)
             .collect::<Vec<_>>();
-        source.product.calling_targets = &calling_targets;
+        let checked_32 = checked
+            .iter()
+            .copied()
+            .filter(|profile| profile.native_target().pointer_size == 4)
+            .collect::<Vec<_>>();
+        let partitions: Vec<Vec<target::TargetProfile>> =
+            match (checked_64.is_empty(), checked_32.is_empty()) {
+                (false, false) => vec![checked_64, checked_32],
+                (false, true) => vec![checked_64],
+                (true, false) => vec![checked_32],
+                (true, true) => vec![checked],
+            };
+        let multi_partition = partitions.len() > 1;
         let mut source_advisories = Vec::new();
-        let published = source_compiler::publish_product_source(
-            source,
-            Some(&mut source_advisories),
-            declaration_usage,
-            timings,
-        )?;
-        let published_psi = Some(published.artifact().clone());
-        let publications = checked
-            .iter()
-            .map(|&target| (target, published.for_target(target.target_name())))
-            .collect::<Vec<_>>();
-        let enabled = timings.is_enabled();
-        let prepared = timings.record_result(
-            artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
-            || {
-                Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
-                    publications
-                        .into_par_iter()
-                        .map(|(target, publication)| {
-                            let mut target_timings = if enabled {
-                                source_compiler::CompileTimings::enabled()
-                            } else {
-                                source_compiler::CompileTimings::default()
-                            };
-                            let selected = requested.contains(&target);
-                            let result = publication
-                                .and_then(|publication| {
-                                    self.published_program(target, publication, Vec::new())
-                                })
-                                .and_then(|program| program.check_target(None, &mut target_timings))
-                                .and_then(|row| {
-                                    if selected {
-                                        row.into_complete().map(|(advisories, program)| {
-                                            (advisories, Some(program))
-                                        })
-                                    } else {
-                                        Ok((row.advisories, None))
-                                    }
-                                });
-                            (target_timings, target, selected, result)
-                        })
-                        .collect::<Vec<_>>()
-                }))
-            },
-        )?;
+        let mut published_psi = None;
         let mut deployments = Vec::with_capacity(requested.len());
         let mut unrequested_rows = Ok(Vec::new());
-        for (target_timings, target, selected, result) in prepared {
-            timings.extend(&target_timings);
-            if selected {
-                let (result, program) = match result {
-                    Ok((advisories, program)) => (Ok(advisories), program),
-                    Err(errors) => (Err(errors), None),
-                };
-                deployments.push(CheckedDeployment {
-                    target,
-                    result,
-                    program,
-                });
+        let enabled = timings.is_enabled();
+
+        for (partition_index, partition) in partitions.into_iter().enumerate() {
+            let part_realization_targets = if multi_partition {
+                requested
+                    .iter()
+                    .copied()
+                    .filter(|&target| needs_target_check(target) && partition.contains(&target))
+                    .map(|target| target.target_name())
+                    .collect::<Vec<_>>()
             } else {
-                unrequested_rows = unrequested_rows.and_then(|mut advisories| {
-                    let (row_advisories, _) = result.map_err(|mut diagnostics| {
-                        for diagnostic in &mut diagnostics {
-                            diagnostic.message = format!(
-                                "the `{}` Build row: {}",
-                                target.target_name(),
-                                diagnostic.message
-                            );
-                        }
-                        diagnostics
-                    })?;
-                    advisories.extend(row_advisories);
-                    Ok(advisories)
-                });
+                realization_targets.clone()
+            };
+            let calling_targets = partition
+                .iter()
+                .map(|profile| profile.target_name())
+                .collect::<Vec<_>>();
+            let mut part_source = self.source();
+            part_source.product.realization_targets = &part_realization_targets;
+            part_source.product.calling_targets = &calling_targets;
+            let mut part_advisories = Vec::new();
+            let published = source_compiler::publish_product_source(
+                part_source,
+                Some(&mut part_advisories),
+                declaration_usage.as_deref_mut(),
+                timings,
+            )?;
+            if partition_index == 0 {
+                source_advisories = part_advisories;
+            }
+            if !multi_partition {
+                published_psi = Some(published.artifact().clone());
+            }
+            let publications = partition
+                .iter()
+                .map(|&target| (target, published.for_target(target.target_name())))
+                .collect::<Vec<_>>();
+            let prepared = timings.record_result(
+                artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
+                || {
+                    Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
+                        publications
+                            .into_par_iter()
+                            .map(|(target, publication)| {
+                                let mut target_timings = if enabled {
+                                    source_compiler::CompileTimings::enabled()
+                                } else {
+                                    source_compiler::CompileTimings::default()
+                                };
+                                let selected = requested.contains(&target);
+                                let result = publication
+                                    .and_then(|publication| {
+                                        self.published_program(target, publication, Vec::new())
+                                    })
+                                    .and_then(|program| {
+                                        program.check_target(None, &mut target_timings)
+                                    })
+                                    .and_then(|row| {
+                                        if selected {
+                                            row.into_complete().map(|(advisories, program)| {
+                                                (advisories, Some(program))
+                                            })
+                                        } else {
+                                            Ok((row.advisories, None))
+                                        }
+                                    });
+                                (target_timings, target, selected, result)
+                            })
+                            .collect::<Vec<_>>()
+                    }))
+                },
+            )?;
+            for (target_timings, target, selected, result) in prepared {
+                timings.extend(&target_timings);
+                if selected {
+                    let (result, program) = match result {
+                        Ok((advisories, program)) => (Ok(advisories), program),
+                        Err(errors) => (Err(errors), None),
+                    };
+                    deployments.push(CheckedDeployment {
+                        target,
+                        result,
+                        program,
+                    });
+                } else {
+                    unrequested_rows = unrequested_rows.and_then(|mut advisories| {
+                        let (row_advisories, _) = result.map_err(|mut diagnostics| {
+                            for diagnostic in &mut diagnostics {
+                                diagnostic.message = format!(
+                                    "the `{}` Build row: {}",
+                                    target.target_name(),
+                                    diagnostic.message
+                                );
+                            }
+                            diagnostics
+                        })?;
+                        advisories.extend(row_advisories);
+                        Ok(advisories)
+                    });
+                }
             }
         }
         for &target in requested {

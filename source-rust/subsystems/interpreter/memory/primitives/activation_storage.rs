@@ -10,9 +10,9 @@ use crate::storage::byte_sequences::{
 use crate::storage::runtime_rows::RuntimeRows;
 use build_model::accounting::EvaluationInvocationAccount;
 use access_vocabulary::extent_contracts::ActivationClaimSiteId;
-use terminal_semantics::resource_bounds::ActivationClaimBranch;
 use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
+use terminal_semantics::resource_bounds::ActivationClaimBranch;
 
 pub(crate) mod ledger {
     use crate::boundary::errors::{TerminalInterpretError, malformed};

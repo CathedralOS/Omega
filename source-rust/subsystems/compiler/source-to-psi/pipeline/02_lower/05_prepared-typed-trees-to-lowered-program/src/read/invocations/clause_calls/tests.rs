@@ -119,8 +119,7 @@ fn synthesized_comparison_and_nonterminating_dispatch_classify_handoff_and_viola
 #[test]
 fn clause_calls_classify_retired_coercion_compiler_ops_and_terminal_dispatch() {
     use crate::source_state::statement::{
-        StatementNode, TableTransition, TransitionExit, TransitionGuardNode,
-        TransitionTargetNode,
+        StatementNode, TableTransition, TransitionExit, TransitionGuardNode, TransitionTargetNode,
     };
     use crate::source_state::types::TypeReferenceHandle;
 
@@ -202,9 +201,7 @@ fn clause_calls_classify_retired_coercion_compiler_ops_and_terminal_dispatch() {
     // Terminal transition target in predicate dispatch -> Violation.
     let term_err = program
         .dispatch_proposition(id, &scope, pred_sym)
-        .expect_err(
-            "terminal transition target in predicate dispatch must reject as Violation",
-        );
+        .expect_err("terminal transition target in predicate dispatch must reject as Violation");
     assert_eq!(term_err.reason, RefusalReason::Violation);
     assert!(
         term_err
@@ -283,17 +280,16 @@ fn qualified_local_in_predicate_dispatch_preserves_and_restores_unfolding_qualif
     let x_init = name_expr(&mut typed, param_x, "x");
     let y_read = name_expr(&mut typed, local_y, "y");
     let x_read = name_expr(&mut typed, param_x, "x");
-    let eq_expr =
-        typed
-            .expression_table
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                operator: BinaryOperator::Equal,
-                left: y_read,
-                right: x_read,
-                policy: ArithmeticDomain::Exact,
-                policy_operands: None,
-                negation: false,
-            }));
+    let eq_expr = typed
+        .expression_table
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Equal,
+            left: y_read,
+            right: x_read,
+            policy: ArithmeticDomain::Exact,
+            policy_operands: None,
+            negation: false,
+        }));
     let check_stmts = typed.statement_table.insert_statements([
         StatementNode::LocalData(TableLocalData {
             role: language_core::LocalBindingRole::Value,
@@ -545,17 +541,16 @@ fn synthesized_comparison_and_shared_reference_projection_accept_nested_fields()
     let b_name = name_expr(&mut typed, param_b, "b");
     let a_x = member_expr(&mut typed, a_name, pair_x, "x");
     let b_x = member_expr(&mut typed, b_name, pair_x, "x");
-    let body_eq =
-        typed
-            .expression_table
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                operator: BinaryOperator::Equal,
-                left: a_x,
-                right: b_x,
-                policy: numerics::arithmetic::ArithmeticDomain::Exact,
-                policy_operands: None,
-                negation: false,
-            }));
+    let body_eq = typed
+        .expression_table
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Equal,
+            left: a_x,
+            right: b_x,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            policy_operands: None,
+            negation: false,
+        }));
     let eq_params = typed.state_parameters.insert_many([
         StateParameter {
             symbol: param_a,
@@ -1102,7 +1097,7 @@ fn value_static_parameter_and_lifetime_record_unfold_in_clause_calls() {
 
 #[test]
 fn bind_clause_local_classifies_type_mismatches_as_violation_and_unprojected_record_as_unsupported()
- {
+{
     use crate::source_state::TypedTrees;
     use crate::source_state::expression::{ExpressionNode, TableNamePath};
     use crate::source_state::statement::TableLocalData;

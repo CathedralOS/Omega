@@ -698,6 +698,122 @@ public machine out_view_put_u32_le(view: @mutable OutputView, bytes: @mutable [u
     }
 }
 
+public machine out_view_put_u8(view: @mutable OutputView, bytes: @mutable [u8], pos: u64, b: u8) -> bool terminates? {
+    transition view.ok && pos < view.len && pos < bytes.length {
+        true -> do_p8(bytes, pos, b),
+        _ -> fail_p8(view)
+    }
+    machine do_p8(bytes: @mutable [u8], pos: u64, b: u8) -> bool
+    requires pos < bytes.length terminates? {
+        bytes[pos] = b;
+        true
+    }
+    machine fail_p8(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
+public machine out_view_push_u64_le(view: @mutable OutputView, bytes: @mutable [u8], v: u64) -> bool terminates? {
+    out_view_push_u32_le(view, bytes, (v & 4294967295) as u32)
+        && out_view_push_u32_le(view, bytes, ((v >> 32) & 4294967295) as u32)
+}
+
+public machine out_view_push_leb_u64(view: @mutable OutputView, bytes: @mutable [u8], v: u64) -> bool terminates? {
+    step(view, bytes, v, 0)
+    machine step(view: @mutable OutputView, bytes: @mutable [u8], rem: u64, n: u64) -> bool terminates? {
+        let low: u8 = (rem & 127) as u8;
+        let next: u64 = rem >> 7;
+        transition {
+            !view.ok || n >= 10 -> false,
+            next == 0 -> out_view_push_u8(view, bytes, low),
+            _ -> cont_leb(view, bytes, next, n, low)
+        }
+    }
+    machine cont_leb(view: @mutable OutputView, bytes: @mutable [u8], next: u64, n: u64, low: u8) -> bool
+    requires n < 10 terminates? {
+        transition out_view_push_u8(view, bytes, low | 128) {
+            true -> step(view, bytes, next, n + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine out_view_push_leb_u32(view: @mutable OutputView, bytes: @mutable [u8], v: u32) -> bool terminates? {
+    out_view_push_leb_u64(view, bytes, v as u64)
+}
+
+public machine out_view_push_sleb_u64(view: @mutable OutputView, bytes: @mutable [u8], raw_bits: u64) -> bool terminates? {
+    // Encodes signed 64-bit integer from two's-complement u64 bit pattern.
+    step(view, bytes, raw_bits, 0)
+    machine step(view: @mutable OutputView, bytes: @mutable [u8], cur: u64, n: u64) -> bool terminates? {
+        let low: u8 = (cur & 127) as u8;
+        let sign_bit: bool = (low & 64) != 0;
+        let neg: bool = (cur & 9223372036854775808) != 0;
+        let shifted: u64 = match neg {
+            true -> (cur >> 7) | 18302628885633695744,
+            _ -> cur >> 7
+        };
+        let done: bool = (shifted == 0 && !sign_bit) || (shifted == 18446744073709551615 && sign_bit);
+        transition {
+            !view.ok || n >= 10 -> false,
+            done -> out_view_push_u8(view, bytes, low),
+            _ -> cont_sleb(view, bytes, shifted, n, low)
+        }
+    }
+    machine cont_sleb(view: @mutable OutputView, bytes: @mutable [u8], shifted: u64, n: u64, low: u8) -> bool
+    requires n < 10 terminates? {
+        transition out_view_push_u8(view, bytes, low | 128) {
+            true -> step(view, bytes, shifted, n + 1),
+            _ -> false
+        }
+    }
+}
+
+public machine out_view_push_sleb_u32(view: @mutable OutputView, bytes: @mutable [u8], raw_bits: u32) -> bool terminates? {
+    let neg: bool = (raw_bits & 2147483648) != 0;
+    let ext: u64 = match neg {
+        true -> (raw_bits as u64) | 18446744069414584320,
+        _ -> raw_bits as u64
+    };
+    out_view_push_sleb_u64(view, bytes, ext)
+}
+
+public machine out_view_push_str(view: @mutable OutputView, bytes: @mutable [u8], s: @[u8], s_len: u64) -> bool terminates? {
+    transition s_len <= 4294967295 {
+        true -> { out_view_push_leb_u32(view, bytes, s_len as u32) && out_view_append_slice(view, bytes, s, s_len) },
+        _ -> fail_str(view)
+    }
+    machine fail_str(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
+public machine out_view_has_room(view: @OutputView, extra: u64) -> bool terminates? {
+    view.ok && extra <= view.cap && view.len <= view.cap - extra
+}
+
+public machine out_view_grow_ledger(
+    view: @mutable OutputView,
+    ledger: @mutable ExtentLedger,
+    src_bytes: @[u8],
+    dst_bytes: @mutable [u8]
+) -> bool terminates? {
+    let ext: SlabExtent = extent_grant(ledger, dst_bytes.length);
+    transition ext.in_use {
+        true -> out_view_grow_copy(view, src_bytes, dst_bytes, ext.id),
+        _ -> fail_gl(view)
+    }
+    machine fail_gl(view: @mutable OutputView) -> bool terminates? {
+        view.ok = false;
+        view.err_code = SLAB_ERR_CAPACITY;
+        false
+    }
+}
+
 public machine out_view_grow_copy(
     view: @mutable OutputView,
     src_bytes: @[u8],

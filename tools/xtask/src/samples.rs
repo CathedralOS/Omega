@@ -7,6 +7,15 @@ mod file_outputs;
 mod foreign_fixture;
 mod rejection;
 pub(crate) mod summary;
+mod wasm;
+
+pub(crate) fn is_wasm_target(target: &str) -> bool {
+    wasm::is_wasm_target(target)
+}
+
+pub(crate) fn discover_wasmtime() -> Result<PathBuf, String> {
+    wasm::discover_wasmtime()
+}
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -1496,6 +1505,10 @@ fn verify_sample_in_mode(
         return Ok("checked".to_owned());
     }
 
+    if mode == GateMode::Full && is_wasm_target(target) {
+        wasm::discover_wasmtime()
+            .map_err(|reason| format!("wasmtime unavailable for --target {target}: {reason}"))?;
+    }
     let input = project.directory.join("input.txt");
     let has_input = input
         .try_exists()

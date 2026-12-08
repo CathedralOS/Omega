@@ -2,6 +2,7 @@
 //! File publication installs finished Psi, native and component files and returns the
 //! receipts for the exact installed products. Receipts are issued after staging.
 
+mod components_wasm;
 mod output;
 pub mod output_directory;
 
@@ -10,12 +11,12 @@ pub use native_artifact::{
     ExecutablePublicationReceipt, FinishedNativeImage, NativeForeignAdapterImage,
     NativePackagePublicationReceipt, NativePublicationEvidenceDigest,
     NativePublicationInputsDigest, PackagePublicationComponent, RetainedDynamicElfArtifact,
-    RetainedNativeArtifact, TerminalRuntimeHostProvision, TerminalRuntimeProvisions,
-    executable_installation_evidence_digest,
+    RetainedNativeArtifact, RetainedWasmArtifact, TerminalRuntimeHostProvision,
+    TerminalRuntimeProvisions, executable_installation_evidence_digest,
 };
 use native_artifact::{
     DynamicElfPublicationReceipt, NativeComponentProduct, NativeComponentPublicationReceipt,
-    PreparedDynamicElfPublication, PreparedExecutablePublication,
+    PreparedDynamicElfPublication, PreparedExecutablePublication, WasmPublicationReceipt,
     publish_macos_application_package,
 };
 pub use output::{
@@ -166,6 +167,20 @@ fn publish_dynamic_elf(
     Ok((receipt, receipts))
 }
 
+fn publish_wasm(
+    artifact: &RetainedWasmArtifact,
+    components: &[Arc<NativeComponentProduct>],
+    build_dir: &Path,
+) -> Result<
+    (
+        WasmPublicationReceipt,
+        Vec<NativeComponentPublicationReceipt>,
+    ),
+    String,
+> {
+    components_wasm::publish_wasm_with_companions(artifact, components, build_dir)
+}
+
 fn publish_flat_native_files<'file>(
     output_path: &Path,
     output: &[u8],
@@ -291,5 +306,17 @@ mod tests {
             std::fs::read(directory.path().join(companion.0)).unwrap(),
             companion.1
         );
+    }
+
+    #[test]
+    fn flat_wasm_publication_installs_wasm_binary() {
+        let directory = TemporaryDirectory::create("wasm-flat-publication", false).unwrap();
+        let output = directory.path().join("program.wasm");
+        let wasm_bytes = b"\0asm\x01\0\0\0";
+        let target = target::TargetProfile::Wasm32Freestanding.native_target();
+
+        let receipts = publish_flat_native_files(&output, wasm_bytes, target, [], &[]).unwrap();
+        assert!(receipts.is_empty());
+        assert_eq!(std::fs::read(&output).unwrap(), wasm_bytes);
     }
 }

@@ -377,6 +377,9 @@ pub fn validate_row(
                         isa_aarch64::AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET,
                     ),
                 },
+                Architecture::Wasm32 | Architecture::Wasm64 => {
+                    return Err(Error::ArtifactMismatch);
+                }
             };
             let matched = matches!(&row.state,
                 SelectedFormEncodingState::UnresolvedImageAddress { fixup }
@@ -578,6 +581,7 @@ fn validate_baseline(
             };
             decoded_row_footprint!(decoded, |_| { Error::ArtifactMismatch })
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
     Ok(())
@@ -745,6 +749,7 @@ fn validate_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         let decoded = decoded_effects_footprint(machine, &effects)?;
         if bytes != expected_bytes || footprint != &decoded {
@@ -829,6 +834,7 @@ fn validate_scalar_call(
             .map_err(|_| Error::ArtifactMismatch)?;
             decoded_effects_footprint(machine, validated.effects())?
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
     Ok(())
@@ -878,6 +884,7 @@ fn validate_normalized_foreign_call(
                 ),
                 Error::Aarch64
             ),
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         admit_decoded_footprint(instruction, machine, bytes.len(), retained, &decoded)?;
         return Ok(());
@@ -916,6 +923,7 @@ fn validate_normalized_foreign_call(
                 ),
                 |_| Error::ArtifactMismatch
             ),
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
         return Ok(());
@@ -1021,6 +1029,7 @@ fn validate_normalized_foreign_call(
             .map_err(|_| Error::ArtifactMismatch)?;
             decoded_effects_footprint(machine, validated.effects())?
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
     Ok(())

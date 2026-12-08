@@ -388,27 +388,32 @@ pub fn validate_relocation_free_object(
         }
         import_symbols.insert(import.symbol, coordinate);
     }
-    let expected_fixed_kind = match object.target.architecture {
-        target::Architecture::X86_64 => {
-            NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
-        }
-        target::Architecture::Aarch64 => {
-            NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
-        }
-    };
-    for field in &object.unresolved_fixed_activation_calls {
-        if field.state
-            != machine_code::NormalizedForeignCallResolutionState::UnresolvedFixedActivationFieldV1
-            || field.kind != expected_fixed_kind
-            || field.field_byte_width != 4
-            || field.addend != 0
-            || !field.callback_materializations.is_empty()
-            || field
-                .field_section_offset
-                .checked_add(4)
-                .is_none_or(|end| end > object.text_section.byte_count)
-        {
-            return Err(RelocationFreeObjectError::InvalidFixedActivationField);
+    if !object.unresolved_fixed_activation_calls.is_empty() {
+        let expected_fixed_kind = match object.target.architecture {
+            target::Architecture::X86_64 => {
+                NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
+            }
+            target::Architecture::Aarch64 => {
+                NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
+            }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                return Err(RelocationFreeObjectError::InvalidFixedActivationField);
+            }
+        };
+        for field in &object.unresolved_fixed_activation_calls {
+            if field.state
+                != machine_code::NormalizedForeignCallResolutionState::UnresolvedFixedActivationFieldV1
+                || field.kind != expected_fixed_kind
+                || field.field_byte_width != 4
+                || field.addend != 0
+                || !field.callback_materializations.is_empty()
+                || field
+                    .field_section_offset
+                    .checked_add(4)
+                    .is_none_or(|end| end > object.text_section.byte_count)
+            {
+                return Err(RelocationFreeObjectError::InvalidFixedActivationField);
+            }
         }
     }
     let mut used_imports = BTreeSet::new();

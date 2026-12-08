@@ -4,7 +4,7 @@
 use crate::source_state::machine::Machine;
 use crate::source_state::signature::StateSignature;
 use crate::source_tables::ServiceReachRowTable;
-use language_core::sealed_intrinsics::{FixedImageOperation, SealedIntrinsic};
+use language_core::sealed_intrinsics::{FixedImageOperation, SealedIntrinsic, WasmOperation};
 use semantic_vocabulary::ExternalBindingIdentity;
 use semantic_vocabulary::MachineId;
 use semantic_vocabulary::ServiceReachRowId;
@@ -421,7 +421,7 @@ fn has_native_provider_owner(typed: &crate::source_state::TypedTrees, machine: &
             typed
                 .symbols
                 .sealed_declaration(machine.symbol, machine.name.as_str()),
-            Some(SealedIntrinsic::FixedImageRealization(_))
+            Some(SealedIntrinsic::FixedImageRealization(_) | SealedIntrinsic::WasmRealization(_))
         ),
         _ => false,
     }
@@ -472,6 +472,13 @@ fn native_binding(
             Some(SealedIntrinsic::FixedImageRealization(actual)),
             Some(SealedIntrinsic::FixedImageRequirement(expected)),
         ) if actual == expected => terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(actual),
+        (
+            Some(SealedIntrinsic::WasmRealization(actual)),
+            Some(SealedIntrinsic::WasmRequirement(expected)),
+        ) if actual == expected => {
+            let _: WasmOperation = actual;
+            terminal_psi::TerminalSealedNativeIntrinsic::Wasm(actual)
+        }
         _ => {
             return Err(foreign(
                 context,

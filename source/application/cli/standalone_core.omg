@@ -21,14 +21,20 @@ use {system}/filesystem_host.omg as fshost;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/diagnostics.omg as diag;
 use cli/target_names.omg as tn;
+use cli/wasm_emit.omg as we;
 
-public const TGT_NONE: u8           = 0;
-public const TGT_LINUX_X86_64: u8   = 1;
-public const TGT_LINUX_ARM64: u8    = 2;
-public const TGT_MACOS_ARM64: u8    = 3;
-public const TGT_WINDOWS_X86_64: u8 = 4;
-public const TGT_WINDOWS_ARM64: u8  = 5;
-public const TGT_MACOS_X86_64: u8   = 6;
+public const TGT_NONE: u8                 = 0;
+public const TGT_LINUX_X86_64: u8         = 1;
+public const TGT_LINUX_ARM64: u8          = 2;
+public const TGT_MACOS_ARM64: u8          = 3;
+public const TGT_WINDOWS_X86_64: u8       = 4;
+public const TGT_WINDOWS_ARM64: u8        = 5;
+public const TGT_MACOS_X86_64: u8         = 6;
+public const TGT_WASM32_WASI: u8          = 7;
+public const TGT_WASM32_FREESTANDING: u8  = 8;
+public const TGT_WASM32_WASI_P2: u8       = 9;
+public const TGT_WASM64_WASI: u8          = 10;
+public const TGT_WASM64_FREESTANDING: u8  = 11;
 
 public const CHK_BUILD_UNKNOWN_TARGET: u8 = 77;
 public const CHK_BUILD_DUP_ENTRY: u8      = 78;
@@ -58,9 +64,9 @@ public data BuildConfig {
     product_name_len: u64;
     entry_src_start: u64;
     entry_src_len: u64;
-    bound_targets: u8;            // Bitmask (1 << TGT_*) of bound ProgramEntry targets
-    target_entry_start: [u64; 7];
-    target_entry_len: [u64; 7];
+    bound_targets: u16;           // Bitmask (1 << TGT_*) of bound ProgramEntry targets
+    target_entry_start: [u64; 12];
+    target_entry_len: [u64; 12];
     provider_count: u64;
     native_bind_count: u64;
     admitted_unsafe_mask: u64;
@@ -245,6 +251,11 @@ public machine reset_build_config(cfg: @mutable BuildConfig) terminates? {
     cfg.target_entry_start[4] = 0; cfg.target_entry_len[4] = 0;
     cfg.target_entry_start[5] = 0; cfg.target_entry_len[5] = 0;
     cfg.target_entry_start[6] = 0; cfg.target_entry_len[6] = 0;
+    cfg.target_entry_start[7] = 0; cfg.target_entry_len[7] = 0;
+    cfg.target_entry_start[8] = 0; cfg.target_entry_len[8] = 0;
+    cfg.target_entry_start[9] = 0; cfg.target_entry_len[9] = 0;
+    cfg.target_entry_start[10] = 0; cfg.target_entry_len[10] = 0;
+    cfg.target_entry_start[11] = 0; cfg.target_entry_len[11] = 0;
 }
 
 // --- Span matching helpers ---
@@ -278,10 +289,22 @@ public machine target_bit(tgt: u8) -> u8 terminates? {
     |tn|::target_bit(tgt)
 }
 
+public machine target_bit16(tgt: u8) -> u16 terminates? {
+    |tn|::target_bit16(tgt)
+}
+
+public machine target_is_wasm(tgt: u8) -> bool terminates? {
+    |tn|::target_is_wasm(tgt)
+}
+
+public machine target_addr_bytes(tgt: u8) -> u8 terminates? {
+    |tn|::target_addr_bytes(tgt)
+}
+
 public machine validate_build_target(cfg: @BuildConfig, target: u8) -> u8 terminates? {
     transition {
-        target < 1 || target > 6 -> CHK_BUILD_UNKNOWN_TARGET,
-        (cfg.bound_targets & target_bit(target)) == 0 -> CHK_BUILD_MISSING_ENTRY,
+        target < 1 || target > 11 -> CHK_BUILD_UNKNOWN_TARGET,
+        (cfg.bound_targets & target_bit16(target)) == 0 -> CHK_BUILD_MISSING_ENTRY,
         _ -> 0
     }
 }
@@ -1597,12 +1620,17 @@ public machine cli_build_emit_code(
     out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     |emit|::reset_output(out);
+    |fir|::set_flat_ir_addr_bytes(ir, target_addr_bytes(target));
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    let result: u64 = match target >= 1 && target <= 6 && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) {
-        true -> walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
+    let result: u64 = match {
+        target_is_wasm(target) && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) -> |we|::cli_build_wasm_emit_code_outbuf(
+            src, target, ts, prog, @mutable mt, ir, cs, out
+        ),
+        target >= 1 && target <= 6 && |index|::scan_file(src, ts, prog) && |driver|::prepare_private_progress(src, 0, 0, 0, false, ts, prog, ir, cs) -> walk(src, target, ts, prog, @mutable mt, 1, 0, ir, cs, out),
         _ -> 0
     };
+    |fir|::set_flat_ir_addr_bytes(ir, 8);
     prog.private_progress_checked = false;
     result
     machine walk(src: @[u8], target: u8, ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mt: @mutable |mcor|::MonoTable, did: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> u64 terminates? {

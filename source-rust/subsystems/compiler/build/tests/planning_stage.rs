@@ -3,8 +3,8 @@
 #[path = "../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 
-use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::BuildExecutionInputs;
+use package_compilation::build_declarations::BuildDeclaration;
 use package_manager::{
     operations::begin_local_project_preparation, resolution::source::ExecutedSourceResolution,
 };
@@ -570,8 +570,8 @@ machine build(builder: @mutable BuildPlan) suspends? blocks? {
 
 #[test]
 fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
-    use project_build::build_execution::RestrictedBuildGrants;
     use package_compilation::build_execution::{RestrictedBuildOperation, RestrictedBuildRequest};
+    use project_build::build_execution::RestrictedBuildGrants;
     use std::sync::{Arc, Mutex};
 
     struct Consent(Arc<Mutex<Vec<RestrictedBuildRequest>>>);
@@ -613,7 +613,8 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
         false,
     )
     .unwrap();
-    let sponsor = build_consent::filesystem_authority::FilesystemSponsor::new(staging.path()).unwrap();
+    let sponsor =
+        build_consent::filesystem_authority::FilesystemSponsor::new(staging.path()).unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let _prepared = prepare(
         PlanningRequest {
@@ -645,7 +646,9 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
 
 #[test]
 fn the_invoker_supplies_a_library_before_the_build_runs() {
-    use package_compilation::build_declarations::{BuildDependencySource, DependencyPurpose, ProjectName};
+    use package_compilation::build_declarations::{
+        BuildDependencySource, DependencyPurpose, ProjectName,
+    };
     use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
 
     configure_library();
@@ -788,10 +791,10 @@ fn a_build_cannot_call_a_dependency_it_registers_itself() {
 
 #[test]
 fn authored_queries_describe_the_deferred_product_before_build_returns() {
-    use project_build::build_execution::host::bindings::BuildProductQuery;
-    use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
     use package_compilation::source_imports::ProductQueryDependency;
     use project_build::PlanningServices;
+    use project_build::build_execution::host::bindings::BuildProductQuery;
+    use project_build::build_execution::{CompileFailure, TerminalBuildActivation};
     use source_compiler::publication::TerminalBuildQueryOperation;
 
     #[derive(Default)]
@@ -1263,4 +1266,201 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
     assert!(evaluate_single_build(bad_duplicate_symbol).is_err());
+}
+
+#[test]
+fn wasm_foreign_locators_validate_and_reject_mismatched_targets() {
+    use semantic_vocabulary::{ForeignExportCandidate, ForeignLocatorCandidate};
+
+    configure_library();
+    let evaluate_for_target = |target: TargetProfile, source: &str| -> Result<_, String> {
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "wasm-locator-build-eval",
+            false,
+        )
+        .unwrap();
+        let root = temp.path().join("build.omg");
+        std::fs::write(&root, source).unwrap();
+        let project = begin_local_project_preparation(&root, &[target], true)
+            .map_err(|e| format!("{e:?}"))?;
+        let acquired = project.acquire_root().map_err(|e| format!("{e:?}"))?;
+        let prepared = prepare(
+            PlanningRequest {
+                root: &acquired.entry_path(),
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        interpret(prepared, &mut ())
+            .map_err(|e| format!("{e:?}"))?
+            .complete(None)
+            .map_err(|e| format!("{e:?}"))
+    };
+
+    // Positive: WasmExport and WasmImport succeed on Wasm targets.
+    let valid_wasm = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
+    Build::export_native::<Plugin::run>(
+        builder,
+        wasm32_wasi,
+        |native|::ForeignExport::WasmExport { name: "run" },
+    );
+    Build::bind_native::<Host::log>(
+        builder,
+        wasm32_wasi_p2,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::WasmImport {
+                module: "env",
+                name: "log",
+            },
+        },
+    );
+}
+"#;
+    let evaluated = evaluate_for_target(TargetProfile::Wasm32Wasi, valid_wasm)
+        .expect("valid WasmExport and WasmImport evaluate on Wasm targets");
+    assert_eq!(
+        evaluated.configuration.native_export_requests[0].locator,
+        ForeignExportCandidate::WasmExport {
+            name: b"run".to_vec(),
+        }
+    );
+    assert_eq!(
+        evaluated.configuration.native_binding_requests[0].locator,
+        NativeBindingLocator::Import(ForeignLocatorCandidate::WasmImport {
+            module: b"env".to_vec(),
+            name: b"log".to_vec(),
+        })
+    );
+
+    // Negative twin 1: empty WasmExport name rejects.
+    let empty_export = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
+    Build::export_native::<Plugin::run>(
+        builder,
+        wasm32_wasi,
+        |native|::ForeignExport::WasmExport { name: "" },
+    );
+}
+"#;
+    assert!(evaluate_for_target(TargetProfile::Wasm32Wasi, empty_export).is_err());
+
+    // Negative twin 2: WasmExport on non-Wasm target rejects.
+    let wasm_on_linux = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
+    Build::export_native::<Plugin::run>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::WasmExport { name: "run" },
+    );
+}
+"#;
+    assert!(evaluate_for_target(TargetProfile::LinuxX64, wasm_on_linux).is_err());
+
+    // Negative twin 3: ELF locator on Wasm target rejects.
+    let elf_on_wasm = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "wasm_plugin" };
+    Build::export_native::<Plugin::run>(
+        builder,
+        wasm32_wasi,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "run",
+            version: "",
+            section: "",
+        },
+    );
+}
+"#;
+    assert!(evaluate_for_target(TargetProfile::Wasm32Wasi, elf_on_wasm).is_err());
+}
+
+#[test]
+fn wasm_targets_bind_program_entry_and_partition_mixed_width_check_targets() {
+    configure_library();
+    let check_partition = |name: &str,
+                           bound_targets: &[(&str, TargetProfile)],
+                           expect_shared_psi: bool| {
+        let temp =
+            platform_custody::temporary_directory::TemporaryDirectory::create(name, false).unwrap();
+        let mut binds = String::new();
+        let mut profiles = Vec::new();
+        for (target_name, profile) in bound_targets {
+            binds.push_str(&format!(
+                "    Build::bind(build, {target_name}::ProgramEntry, |app|::main);\n"
+            ));
+            profiles.push(*profile);
+        }
+        let build_path = temp.path().join("build.omg");
+        std::fs::write(
+            &build_path,
+            format!(
+                "use main.omg as app;\n\nmachine build(build: @mutable BuildPlan) {{\n    build.product = BuildProduct::Application {{ name: \"{name}\" }};\n{binds}}}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(temp.path().join("main.omg"), "machine main() {}\n").unwrap();
+        let build_out = temp.path().join(".omega-build");
+        let product = package_manager::project::open_product(
+            &build_path,
+            profiles[0],
+            true,
+            &build_out,
+            None,
+        )
+        .unwrap();
+        let stage = product.product_stage(&profiles).unwrap();
+        let mut timings = source_compiler::CompileTimings::default();
+        let checked = stage
+            .check_targets(&profiles, None, &mut timings)
+            .unwrap_or_else(|err| panic!("{name} check_targets failed: {err:?}"));
+        assert_eq!(
+            checked.published_psi().is_some(),
+            expect_shared_psi,
+            "{name}"
+        );
+        for profile in profiles {
+            checked
+                .for_target(profile)
+                .unwrap_or_else(|err| panic!("{name} {profile:?}: {err:?}"));
+        }
+    };
+
+    // Homogeneous 32-bit targets share a single 32-bit PublishedPsi.
+    check_partition(
+        "wasm_homogeneous_32",
+        &[
+            ("wasm32_wasi", TargetProfile::Wasm32Wasi),
+            ("wasm32_freestanding", TargetProfile::Wasm32Freestanding),
+            ("wasm32_wasi_p2", TargetProfile::Wasm32WasiP2),
+        ],
+        true,
+    );
+
+    // Mixed 32-bit + 64-bit targets partition cleanly by pointer width.
+    check_partition(
+        "wasm_mixed_32_64",
+        &[
+            ("wasm32_wasi", TargetProfile::Wasm32Wasi),
+            ("wasm64_wasi", TargetProfile::Wasm64Wasi),
+            ("wasm64_freestanding", TargetProfile::Wasm64Freestanding),
+            ("linux_x86_64", TargetProfile::LinuxX64),
+        ],
+        false,
+    );
 }

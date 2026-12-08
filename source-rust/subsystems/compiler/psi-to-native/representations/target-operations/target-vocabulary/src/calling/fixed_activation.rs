@@ -205,6 +205,11 @@ impl FixedActivationCall {
             target::TargetProfile::CrossPlatformCli => 7,
             target::TargetProfile::LocalUnchecked => 8,
             target::TargetProfile::AlphaBootstrap => 9,
+            target::TargetProfile::Wasm32Wasi => 10,
+            target::TargetProfile::Wasm32Freestanding => 11,
+            target::TargetProfile::Wasm32WasiP2 => 12,
+            target::TargetProfile::Wasm64Wasi => 13,
+            target::TargetProfile::Wasm64Freestanding => 14,
         });
         match self.action {
             Action::Prepare {
@@ -382,6 +387,7 @@ impl FixedCallFrame {
                     (None, base, base + 8, base + 16, base + 32)
                 }
                 target::Architecture::Aarch64 => (Some(0), 16, 24, 32, 48),
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => (None, 0, 8, 16, 32),
             };
         let mut home = |shape: calling_conventions::ValueShape| {
             let width = match shape.class {
@@ -414,7 +420,9 @@ impl FixedCallFrame {
                     u64::from(frame_bytes) + 8,
                 )
             }
-            target::Architecture::Aarch64 => (aligned, aligned, u64::from(aligned)),
+            target::Architecture::Aarch64
+            | target::Architecture::Wasm32
+            | target::Architecture::Wasm64 => (aligned, aligned, u64::from(aligned)),
         };
         (frame_bytes <= i32::MAX as u32 - 16).then_some(Self {
             lr_slot,

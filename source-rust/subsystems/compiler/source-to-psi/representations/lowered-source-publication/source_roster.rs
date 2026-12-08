@@ -123,6 +123,9 @@ pub struct SourceCompilationRoster {
     /// Exported `BuildProduct::SharedLibrary` machines and `PrivateCallbackSlot`
     /// targets that drive provider resolution alongside `entries`.
     pub exported_machines: Vec<symbols::SymbolHandle>,
+    /// Unified target address representation when the active compilation targets
+    /// share a single address width (`32` or `64`); `None` uses the default.
+    pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
 }
 
 impl SourceCompilationRoster {

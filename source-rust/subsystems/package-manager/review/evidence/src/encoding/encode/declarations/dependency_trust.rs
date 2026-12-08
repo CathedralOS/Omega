@@ -95,6 +95,17 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationTargetProfile::LocalUnchecked => {
                 encoder.tag("local_unchecked", 6)
             }
+            PackageReviewRepresentationTargetProfile::Wasm32Wasi => encoder.tag("wasm32_wasi", 9),
+            PackageReviewRepresentationTargetProfile::Wasm32Freestanding => {
+                encoder.tag("wasm32_freestanding", 10)
+            }
+            PackageReviewRepresentationTargetProfile::Wasm32WasiP2 => {
+                encoder.tag("wasm32_wasi_p2", 11)
+            }
+            PackageReviewRepresentationTargetProfile::Wasm64Wasi => encoder.tag("wasm64_wasi", 12),
+            PackageReviewRepresentationTargetProfile::Wasm64Freestanding => {
+                encoder.tag("wasm64_freestanding", 13)
+            }
         };
         Ok(())
     });
@@ -102,6 +113,8 @@ pub(crate) fn encode_representation_target(
         match target.architecture() {
             PackageReviewRepresentationArchitecture::Aarch64 => encoder.tag("aarch64", 0),
             PackageReviewRepresentationArchitecture::X86_64 => encoder.tag("x86_64", 1),
+            PackageReviewRepresentationArchitecture::Wasm32 => encoder.tag("wasm32", 2),
+            PackageReviewRepresentationArchitecture::Wasm64 => encoder.tag("wasm64", 3),
         };
         Ok(())
     });
@@ -110,6 +123,10 @@ pub(crate) fn encode_representation_target(
             PackageReviewRepresentationObjectFormat::Elf => encoder.tag("elf", 0),
             PackageReviewRepresentationObjectFormat::MachO => encoder.tag("mach_o", 1),
             PackageReviewRepresentationObjectFormat::Coff => encoder.tag("coff", 2),
+            PackageReviewRepresentationObjectFormat::WasmModule => encoder.tag("wasm_module", 3),
+            PackageReviewRepresentationObjectFormat::WasmComponent => {
+                encoder.tag("wasm_component", 4)
+            }
         };
         Ok(())
     });
@@ -369,5 +386,8 @@ pub(crate) const fn calling_policy_tag(policy: PackageReviewBoundaryCallingPolic
         PackageReviewBoundaryCallingPolicy::LinuxSyscallX86_64 => 3,
         PackageReviewBoundaryCallingPolicy::LinuxSyscallAarch64 => 4,
         PackageReviewBoundaryCallingPolicy::DarwinAapcs64 => 5,
+        PackageReviewBoundaryCallingPolicy::Wasm32Core => 6,
+        PackageReviewBoundaryCallingPolicy::Wasm64Core => 7,
+        PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi => 8,
     }
 }

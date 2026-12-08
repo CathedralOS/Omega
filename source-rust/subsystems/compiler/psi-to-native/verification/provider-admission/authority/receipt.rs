@@ -587,11 +587,15 @@ fn terminal_authority_closure_review_identity(
     digest.byte(match target.architecture {
         target::Architecture::Aarch64 => 0,
         target::Architecture::X86_64 => 1,
+        target::Architecture::Wasm32 => 2,
+        target::Architecture::Wasm64 => 3,
     });
     digest.byte(match target.object_format {
         target::ObjectFormat::Elf => 0,
         target::ObjectFormat::MachO => 1,
         target::ObjectFormat::Coff => 2,
+        target::ObjectFormat::WasmModule => 3,
+        target::ObjectFormat::WasmComponent => 4,
     });
     digest.raw(&(target.pointer_size as u64).to_be_bytes());
     digest.raw(&(target.pointer_alignment as u64).to_be_bytes());

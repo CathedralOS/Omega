@@ -88,6 +88,7 @@ fn run() -> Result<bool, String> {
             ForeignLocatorCandidate::MachODylibSymbol { install_name, .. } => install_name,
             ForeignLocatorCandidate::PeByName { library, .. }
             | ForeignLocatorCandidate::PeByOrdinal { library, .. } => library,
+            ForeignLocatorCandidate::WasmImport { module, .. } => module,
         };
         libraries
             .iter()

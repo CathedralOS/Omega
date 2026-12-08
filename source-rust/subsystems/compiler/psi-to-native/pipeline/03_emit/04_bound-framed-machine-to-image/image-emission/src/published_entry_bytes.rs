@@ -36,6 +36,7 @@ pub fn verify_entry_bridge_bytes(
     let decoded = match bridge.request().target.architecture {
         Architecture::X86_64 => target_x86_64::decode_x86_64_generated_entry(bytes, call),
         Architecture::Aarch64 => target_aarch64::decode_aarch64_generated_entry(bytes, call),
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ReplayMismatch),
     }
     .map_err(Error::GeneratedEntryEffects)?;
     if decoded.effects != *bridge.adapter_effects()

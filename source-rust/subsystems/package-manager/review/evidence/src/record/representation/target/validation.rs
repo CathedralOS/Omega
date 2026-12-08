@@ -27,11 +27,15 @@ impl Target {
         let architecture = match target.architecture {
             Architecture::Aarch64 => target::Architecture::Aarch64,
             Architecture::X86_64 => target::Architecture::X86_64,
+            Architecture::Wasm32 => target::Architecture::Wasm32,
+            Architecture::Wasm64 => target::Architecture::Wasm64,
         };
         let object_format = match target.object_format {
             ObjectFormat::Elf => target::ObjectFormat::Elf,
             ObjectFormat::MachO => target::ObjectFormat::MachO,
             ObjectFormat::Coff => target::ObjectFormat::Coff,
+            ObjectFormat::WasmModule => target::ObjectFormat::WasmModule,
+            ObjectFormat::WasmComponent => target::ObjectFormat::WasmComponent,
         };
         if architecture != expected.architecture
             || object_format != expected.object_format

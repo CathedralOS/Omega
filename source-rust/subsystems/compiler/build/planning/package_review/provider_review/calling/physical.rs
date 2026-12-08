@@ -46,6 +46,8 @@ pub(super) fn project(
                 MachineRegime::Aarch64A64 { exception_level } => {
                     PackagePolicyMachineRegime::Aarch64A64 { exception_level }
                 }
+                MachineRegime::Wasm32Linear => PackagePolicyMachineRegime::Wasm32Linear,
+                MachineRegime::Wasm64Linear => PackagePolicyMachineRegime::Wasm64Linear,
             },
             interrupted_state: state_set(plan.state.interrupted_state),
             saved_state: state_set(plan.state.saved_state),

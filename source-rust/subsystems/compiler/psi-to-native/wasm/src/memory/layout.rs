@@ -1,0 +1,533 @@
+﻿//! Wasm target-aware structural and scalar storage layout resolution.
+//!
+//! Computes exact byte sizes, alignments, struct field offsets, tagged-union
+//! (`Sum` / `Mixed` / `TargetSum`) tag & payload offsets, fat slice descriptors,
+//! and `ScalarReferenceLayout` using the target's pointer width (`4` on `wasm32`,
+//! `8` on `wasm64`).
+
+use crate::wasm::id_table::FlatIdMap;
+
+use runtime_abi::ScalarReferenceLayout;
+use semantic_vocabulary::{
+    IeeeFloatFormat, ScalarType, StructuralCaseId, StructuralFieldId, StructuralTypeId,
+};
+use target::NativeTarget;
+use terminal_psi::{
+    ArrayExtent, ByteSequenceCarrier, StructuralCaseDeclaration, StructuralFieldDeclaration,
+    StructuralRecordStorage, StructuralSumStorage, StructuralTypeDeclaration, StructuralTypeShape,
+};
+
+use super::arena::align_up;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmFieldLayout {
+    pub id: StructuralFieldId,
+    pub offset: u64,
+    pub size: u64,
+    pub align: u64,
+    pub field_type: terminal_psi::StructuralFieldType,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmSumCaseLayout {
+    pub id: StructuralCaseId,
+    pub ordinal: usize,
+    pub tag_value: i64,
+    pub fields: Vec<WasmFieldLayout>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WasmTypeLayoutKind {
+    Empty,
+    Scalar(ScalarType),
+    PointerSized,
+    /// Fat descriptor `(ptr: addr_width, len: addr_width)`: 8 bytes on wasm32, 16 on wasm64.
+    FatDescriptor,
+    /// `ScalarReferenceLayout`: `(addr, codec)` â€” 16 bytes on wasm32, 16 bytes on wasm64.
+    Reference(ScalarReferenceLayout),
+    /// Fixed/owned byte array or fixed element array.
+    FixedBytes {
+        element_size: u64,
+        element_align: u64,
+        count: u64,
+    },
+    Record {
+        fields: Vec<WasmFieldLayout>,
+    },
+    Sum {
+        tag_offset: u64,
+        tag_size: u64,
+        tag_signed: bool,
+        shared_fields: Vec<WasmFieldLayout>,
+        cases: Vec<WasmSumCaseLayout>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmTypeLayout {
+    pub id: StructuralTypeId,
+    pub size: u64,
+    pub align: u64,
+    pub kind: WasmTypeLayoutKind,
+}
+
+pub struct WasmLayouts {
+    pub pointer_size: u64,
+    pub pointer_align: u64,
+    pub reference_layout: ScalarReferenceLayout,
+    pub is_memory64: bool,
+    layouts: FlatIdMap<StructuralTypeId, WasmTypeLayout>,
+}
+
+impl WasmLayouts {
+    pub fn build(declarations: &[StructuralTypeDeclaration], target: &NativeTarget) -> Self {
+        let pointer_size = (target.pointer_size as u64).max(4);
+        let pointer_align = (target.pointer_alignment as u64).max(4);
+        let is_memory64 = pointer_size == 8;
+        let reference_layout = ScalarReferenceLayout::for_pointer_width(pointer_size as u32);
+
+        let by_id: FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration> =
+            declarations.iter().map(|d| (d.id, d)).collect();
+        let mut engine = Self {
+            pointer_size,
+            pointer_align,
+            reference_layout,
+            is_memory64,
+            layouts: FlatIdMap::new(),
+        };
+        let mut visiting = Vec::new();
+        for decl in declarations {
+            engine.resolve(decl.id, &by_id, &mut visiting);
+        }
+        engine
+    }
+
+    pub fn get(&self, id: StructuralTypeId) -> Option<&WasmTypeLayout> {
+        self.layouts.get(&id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_layout(&mut self, layout: WasmTypeLayout) {
+        self.layouts.insert(layout.id, layout);
+    }
+
+    pub fn fat_descriptor_size(&self) -> u64 {
+        self.pointer_size * 2
+    }
+
+    pub fn fat_descriptor_align(&self) -> u64 {
+        self.pointer_align
+    }
+
+    pub fn scalar_size_align(&self, scalar: ScalarType) -> (u64, u64) {
+        match scalar {
+            ScalarType::Boolean => (1, 1),
+            ScalarType::Integer(int) => {
+                if int.is_address() {
+                    (self.pointer_size, self.pointer_align)
+                } else {
+                    match int.bits().unwrap_or(64) {
+                        0..=8 => (1, 1),
+                        9..=16 => (2, 2),
+                        17..=32 => (4, 4),
+                        33..=64 => (8, 8),
+                        bits => {
+                            let bytes = u64::from(bits).div_ceil(8).next_power_of_two().min(8);
+                            (bytes, bytes)
+                        }
+                    }
+                }
+            }
+            ScalarType::IeeeFloat(fmt) => match fmt {
+                IeeeFloatFormat::Binary32 => (4, 4),
+                IeeeFloatFormat::Binary64 => (8, 8),
+            },
+            ScalarType::Callable(_) => (4, 4),
+        }
+    }
+
+    pub(crate) fn field_size_align(
+        &mut self,
+        ft: &terminal_psi::StructuralFieldType,
+        by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
+        visiting: &mut Vec<StructuralTypeId>,
+    ) -> (u64, u64) {
+        use terminal_psi::StructuralFieldType;
+        match ft {
+            StructuralFieldType::Scalar(s) | StructuralFieldType::Atomic(s) => {
+                self.scalar_size_align(*s)
+            }
+            StructuralFieldType::AtomicBoundedInteger(b)
+            | StructuralFieldType::BoundedInteger(b) => {
+                self.scalar_size_align(ScalarType::Integer(b.integer_type()))
+            }
+            StructuralFieldType::RefinedScalar(r) => self.scalar_size_align(r.carrier()),
+            StructuralFieldType::IeeeFloat(f) => self.scalar_size_align(ScalarType::IeeeFloat(*f)),
+            StructuralFieldType::ByteSequence(carrier)
+            | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
+                self.byte_sequence_size_align(*carrier)
+            }
+            StructuralFieldType::Structural(id) => {
+                let layout = self.resolve(*id, by_id, visiting);
+                (layout.size, layout.align)
+            }
+            StructuralFieldType::Erased { .. } => (0, 1),
+        }
+    }
+
+    fn byte_sequence_size_align(&self, carrier: ByteSequenceCarrier) -> (u64, u64) {
+        match carrier {
+            ByteSequenceCarrier::BorrowedView { .. } | ByteSequenceCarrier::BoundedView { .. } => {
+                (self.fat_descriptor_size(), self.fat_descriptor_align())
+            }
+            ByteSequenceCarrier::BoundedOwned { capacity } => {
+                let len_size = self.pointer_size;
+                let total = len_size + capacity;
+                (align_up(total, self.pointer_align), self.pointer_align)
+            }
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        id: StructuralTypeId,
+        by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
+        visiting: &mut Vec<StructuralTypeId>,
+    ) -> WasmTypeLayout {
+        if let Some(existing) = self.layouts.get(&id) {
+            return existing.clone();
+        }
+        if visiting.contains(&id) {
+            return WasmTypeLayout {
+                id,
+                size: self.pointer_size,
+                align: self.pointer_align,
+                kind: WasmTypeLayoutKind::PointerSized,
+            };
+        }
+        visiting.push(id);
+        let computed = match by_id.get(&id) {
+            None => WasmTypeLayout {
+                id,
+                size: 0,
+                align: 1,
+                kind: WasmTypeLayoutKind::Empty,
+            },
+            Some(decl) => self.compute_decl(decl, by_id, visiting),
+        };
+        visiting.pop();
+        self.layouts.insert(id, computed.clone());
+        computed
+    }
+
+    fn compute_decl(
+        &mut self,
+        decl: &StructuralTypeDeclaration,
+        by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
+        visiting: &mut Vec<StructuralTypeId>,
+    ) -> WasmTypeLayout {
+        match &decl.shape {
+            StructuralTypeShape::PrimitiveScalar(s) => {
+                let (size, align) = self.scalar_size_align(*s);
+                WasmTypeLayout {
+                    id: decl.id,
+                    size,
+                    align,
+                    kind: WasmTypeLayoutKind::Scalar(*s),
+                }
+            }
+            StructuralTypeShape::AtomicCell(cell) => {
+                let scalar = cell.scalar_type();
+                let (size, align) = self.scalar_size_align(scalar);
+                WasmTypeLayout {
+                    id: decl.id,
+                    size,
+                    align,
+                    kind: WasmTypeLayoutKind::Scalar(scalar),
+                }
+            }
+            StructuralTypeShape::Reference { .. } => WasmTypeLayout {
+                id: decl.id,
+                size: self.reference_layout.byte_size as u64,
+                align: self.reference_layout.alignment as u64,
+                kind: WasmTypeLayoutKind::Reference(self.reference_layout),
+            },
+            StructuralTypeShape::ElementView { .. } => WasmTypeLayout {
+                id: decl.id,
+                size: self.fat_descriptor_size(),
+                align: self.fat_descriptor_align(),
+                kind: WasmTypeLayoutKind::FatDescriptor,
+            },
+            StructuralTypeShape::ByteSequence(carrier) => {
+                let (size, align) = self.byte_sequence_size_align(*carrier);
+                let kind = match carrier {
+                    ByteSequenceCarrier::BorrowedView { .. }
+                    | ByteSequenceCarrier::BoundedView { .. } => WasmTypeLayoutKind::FatDescriptor,
+                    ByteSequenceCarrier::BoundedOwned { capacity } => {
+                        WasmTypeLayoutKind::FixedBytes {
+                            element_size: 1,
+                            element_align: 1,
+                            count: *capacity,
+                        }
+                    }
+                };
+                WasmTypeLayout {
+                    id: decl.id,
+                    size,
+                    align,
+                    kind,
+                }
+            }
+            StructuralTypeShape::FixedArray { element, length } => {
+                let elem = self.resolve(*element, by_id, visiting);
+                let count = match length {
+                    ArrayExtent::Literal(n) => *n,
+                    _ => 0,
+                };
+                let stride = align_up(elem.size, elem.align.max(1));
+                let total = stride.saturating_mul(count);
+                WasmTypeLayout {
+                    id: decl.id,
+                    size: total,
+                    align: elem.align.max(1),
+                    kind: WasmTypeLayoutKind::FixedBytes {
+                        element_size: stride,
+                        element_align: elem.align.max(1),
+                        count,
+                    },
+                }
+            }
+            StructuralTypeShape::Record { fields, storage } => {
+                self.compute_record(decl.id, fields, storage, by_id, visiting)
+            }
+            StructuralTypeShape::Sum { cases } => {
+                self.compute_conventional_sum(decl.id, &[], cases, by_id, visiting)
+            }
+            StructuralTypeShape::Mixed { fields, cases } => {
+                self.compute_conventional_sum(decl.id, fields, cases, by_id, visiting)
+            }
+            StructuralTypeShape::TargetSum {
+                storage,
+                fields,
+                cases,
+            } => match storage {
+                StructuralSumStorage::Resolved(geo) => {
+                    let tag_offset = geo.tag_byte_offset;
+                    let tag_size = geo.tag.byte_size.max(1);
+                    let max_align = geo.storage.byte_alignment.max(1);
+                    let mut shared_layouts = Vec::with_capacity(fields.len());
+                    for (i, f) in fields.iter().enumerate() {
+                        let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
+                        let off = geo.common_field_offsets.get(i).copied().unwrap_or(0);
+                        shared_layouts.push(WasmFieldLayout {
+                            id: f.id,
+                            offset: off,
+                            size: sz,
+                            align: al.max(1),
+                            field_type: f.field_type.clone(),
+                        });
+                    }
+                    let mut case_layouts = Vec::with_capacity(cases.len());
+                    for (ord, c) in cases.iter().enumerate() {
+                        let tag_val = geo
+                            .case_tag_values
+                            .as_ref()
+                            .and_then(|vals| vals.get(ord).copied())
+                            .map(|v| v as i64)
+                            .unwrap_or(ord as i64);
+                        let offsets = geo
+                            .case_field_offsets
+                            .get(ord)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let mut cfields = Vec::with_capacity(c.fields.len());
+                        for (fi, f) in c.fields.iter().enumerate() {
+                            let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
+                            let off = offsets.get(fi).copied().unwrap_or(geo.payload_byte_offset);
+                            cfields.push(WasmFieldLayout {
+                                id: f.id,
+                                offset: off,
+                                size: sz,
+                                align: al.max(1),
+                                field_type: f.field_type.clone(),
+                            });
+                        }
+                        case_layouts.push(WasmSumCaseLayout {
+                            id: c.id,
+                            ordinal: ord,
+                            tag_value: tag_val,
+                            fields: cfields,
+                        });
+                    }
+                    WasmTypeLayout {
+                        id: decl.id,
+                        size: geo.storage.byte_size,
+                        align: max_align,
+                        kind: WasmTypeLayoutKind::Sum {
+                            tag_offset,
+                            tag_size,
+                            tag_signed: false,
+                            shared_fields: shared_layouts,
+                            cases: case_layouts,
+                        },
+                    }
+                }
+                _ => self.compute_conventional_sum(decl.id, fields, cases, by_id, visiting),
+            },
+            StructuralTypeShape::Opaque | StructuralTypeShape::BorrowingOpaque { .. } => {
+                WasmTypeLayout {
+                    id: decl.id,
+                    size: self.pointer_size,
+                    align: self.pointer_align,
+                    kind: WasmTypeLayoutKind::PointerSized,
+                }
+            }
+            StructuralTypeShape::TypeParameter => WasmTypeLayout {
+                id: decl.id,
+                size: 0,
+                align: 1,
+                kind: WasmTypeLayoutKind::Empty,
+            },
+        }
+    }
+
+    fn layout_fields_seq(
+        &mut self,
+        start_offset: u64,
+        fields: &[StructuralFieldDeclaration],
+        by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
+        visiting: &mut Vec<StructuralTypeId>,
+    ) -> (Vec<WasmFieldLayout>, u64, u64) {
+        let mut cursor = start_offset;
+        let mut max_align = 1u64;
+        let mut out = Vec::with_capacity(fields.len());
+        for f in fields {
+            if f.relevance.is_erased() {
+                out.push(WasmFieldLayout {
+                    id: f.id,
+                    offset: cursor,
+                    size: 0,
+                    align: 1,
+                    field_type: f.field_type.clone(),
+                });
+                continue;
+            }
+            let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
+            let al = al.max(1);
+            cursor = align_up(cursor, al);
+            out.push(WasmFieldLayout {
+                id: f.id,
+                offset: cursor,
+                size: sz,
+                align: al,
+                field_type: f.field_type.clone(),
+            });
+            cursor += sz;
+            max_align = max_align.max(al);
+        }
+        (out, cursor, max_align)
+    }
+
+    fn compute_record(
+        &mut self,
+        id: StructuralTypeId,
+        fields: &[StructuralFieldDeclaration],
+        storage: &StructuralRecordStorage,
+        by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
+        visiting: &mut Vec<StructuralTypeId>,
+    ) -> WasmTypeLayout {
+        if let StructuralRecordStorage::Authored(authored) = storage {
+            let mut max_align = authored.byte_alignment.max(1);
+            let mut max_end = authored.byte_size;
+            let mut out = Vec::with_capacity(fields.len());
+            for f in fields {
+                let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
+                let off = f
+                    .storage
+                    .as_ref()
+                    .and_then(|s| s.byte_offset())
+                    .unwrap_or(0);
+                out.push(WasmFieldLayout {
+                    id: f.id,
+                    offset: off,
+                    size: sz,
+                    align: al.max(1),
+                    field_type: f.field_type.clone(),
+                });
+                max_end = max_end.max(off + sz);
+                max_align = max_align.max(al);
+            }
+            return WasmTypeLayout {
+                id,
+                size: align_up(max_end, max_align),
+                align: max_align,
+                kind: WasmTypeLayoutKind::Record { fields: out },
+            };
+        }
+
+        let (field_layouts, end, max_align) = self.layout_fields_seq(0, fields, by_id, visiting);
+        WasmTypeLayout {
+            id,
+            size: align_up(end, max_align),
+            align: max_align,
+            kind: WasmTypeLayoutKind::Record {
+                fields: field_layouts,
+            },
+        }
+    }
+
+    fn compute_conventional_sum(
+        &mut self,
+        id: StructuralTypeId,
+        shared_fields: &[StructuralFieldDeclaration],
+        cases: &[StructuralCaseDeclaration],
+        by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
+        visiting: &mut Vec<StructuralTypeId>,
+    ) -> WasmTypeLayout {
+        // Conventional sum layout: 4-byte i32 tag at offset 0.
+        let mut max_align = 4u64;
+        let (shared_layouts, shared_end, shared_align) =
+            self.layout_fields_seq(4, shared_fields, by_id, visiting);
+        max_align = max_align.max(shared_align);
+
+        let payload_base = shared_end;
+        let mut payload_max_end = payload_base;
+        let mut payload_max_align = 1u64;
+        let mut per_case_raw = Vec::with_capacity(cases.len());
+        for (ord, c) in cases.iter().enumerate() {
+            let (cfields, cend, cal) = self.layout_fields_seq(0, &c.fields, by_id, visiting);
+            payload_max_align = payload_max_align.max(cal);
+            per_case_raw.push((c, ord, cfields, cend));
+        }
+
+        let aligned_payload_start = align_up(payload_base, payload_max_align);
+        let mut case_layouts = Vec::with_capacity(cases.len());
+        for (c, ord, mut cfields, cend) in per_case_raw {
+            for f in &mut cfields {
+                f.offset += aligned_payload_start;
+            }
+            payload_max_end = payload_max_end.max(aligned_payload_start + cend);
+            case_layouts.push(WasmSumCaseLayout {
+                id: c.id,
+                ordinal: ord,
+                tag_value: ord as i64,
+                fields: cfields,
+            });
+        }
+        max_align = max_align.max(payload_max_align);
+        let total_size = align_up(payload_max_end.max(4), max_align);
+
+        WasmTypeLayout {
+            id,
+            size: total_size,
+            align: max_align,
+            kind: WasmTypeLayoutKind::Sum {
+                tag_offset: 0,
+                tag_size: 4,
+                tag_signed: true,
+                shared_fields: shared_layouts,
+                cases: case_layouts,
+            },
+        }
+    }
+}

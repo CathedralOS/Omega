@@ -4,6 +4,8 @@
 pub enum Architecture {
     Aarch64,
     X86_64,
+    Wasm32,
+    Wasm64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +13,8 @@ pub enum ObjectFormat {
     Elf,
     MachO,
     Coff,
+    WasmModule,
+    WasmComponent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +103,8 @@ pub enum NativeCallingConvention {
     SystemVAMD64,
     Aapcs64,
     DarwinAapcs64,
+    WasmCore,
+    WasmCanonicalAbi,
 }
 
 impl NativeCallingConvention {
@@ -108,6 +114,20 @@ impl NativeCallingConvention {
             (Architecture::X86_64, ObjectFormat::Elf | ObjectFormat::MachO) => Self::SystemVAMD64,
             (Architecture::Aarch64, ObjectFormat::Elf | ObjectFormat::Coff) => Self::Aapcs64,
             (Architecture::Aarch64, ObjectFormat::MachO) => Self::DarwinAapcs64,
+            (Architecture::Wasm32 | Architecture::Wasm64, ObjectFormat::WasmModule) => {
+                Self::WasmCore
+            }
+            (Architecture::Wasm32 | Architecture::Wasm64, ObjectFormat::WasmComponent) => {
+                Self::WasmCanonicalAbi
+            }
+            (
+                Architecture::Wasm32 | Architecture::Wasm64,
+                ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff,
+            )
+            | (
+                Architecture::Aarch64 | Architecture::X86_64,
+                ObjectFormat::WasmModule | ObjectFormat::WasmComponent,
+            ) => Self::WasmCore,
         }
     }
 
@@ -118,6 +138,7 @@ impl NativeCallingConvention {
             Self::MicrosoftX64 => &[X86Rax],
             Self::SystemVAMD64 => &[X86Rax, X86Rdx],
             Self::Aapcs64 | Self::DarwinAapcs64 => &[Aarch64X(0), Aarch64X(1)],
+            Self::WasmCore | Self::WasmCanonicalAbi => &[],
         }
     }
 }
@@ -133,6 +154,9 @@ pub fn target_platform(name: &str) -> Option<(Architecture, ObjectFormat)> {
         "macos_arm64" => (Aarch64, MachO),
         "windows_x86_64" | "uefi_x86_64" => (X86_64, Coff),
         "windows_arm64" => (Aarch64, Coff),
+        "wasm32_wasi" | "wasm32_freestanding" => (Wasm32, WasmModule),
+        "wasm32_wasi_p2" => (Wasm32, WasmComponent),
+        "wasm64_wasi" | "wasm64_freestanding" => (Wasm64, WasmModule),
         _ => return None,
     })
 }

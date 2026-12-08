@@ -75,6 +75,12 @@ impl Names<'_> {
                     install_name.escape_ascii(),
                     symbol.escape_ascii()
                 )?,
+                PackageReviewForeignLocator::WasmImport { module, name } => writeln!(
+                    output,
+                    " -> wasm \"{}\" import \"{}\"",
+                    module.escape_ascii(),
+                    name.escape_ascii()
+                )?,
             },
             PackagePolicyProviderBinding::Syscall { number, .. } => {
                 writeln!(output, " -> syscall {number}")?

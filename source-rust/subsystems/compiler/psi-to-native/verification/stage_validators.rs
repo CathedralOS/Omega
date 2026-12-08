@@ -57,6 +57,7 @@ impl StageValidator {
         let object = match artifact {
             RequestedNativeArtifact::Direct(native) => native.object(),
             RequestedNativeArtifact::DynamicElf(native) => native.object(),
+            RequestedNativeArtifact::Wasm(_) => return Ok(false),
         };
         let mut applicable = match self {
             Self::TargetOperationCorrespondence => {

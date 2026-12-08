@@ -3,7 +3,7 @@
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ScalarType};
 use terminal_check_tables::Checked;
 
-use super::{DomainSpelling, atom_type, foreign_at, scalar_atom};
+use super::{DomainSpelling, foreign_at, scalar_atom};
 use crate::Unserved;
 use crate::body::{Policy, Qualification, ValueType};
 use crate::read::Program;
@@ -159,7 +159,7 @@ impl Program<'_> {
                     return Err(foreign_at(id, "scalar type reference without a symbol"));
                 }
                 match typed.symbols.builtin_type_atom(*symbol) {
-                    Some(atom) => atom_type(atom, id),
+                    Some(atom) => self.atom_type(atom, id),
                     None => Err(crate::reject(
                         id,
                         no_span,

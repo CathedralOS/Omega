@@ -1,0 +1,4 @@
+// The `wasm32_wasi_p2` system target definition (WASI Preview 2 Component
+// Model / WIT on 32-bit WebAssembly; checked implementations live under
+// `system/targets/wasm32_wasi_p2/`). Target filtering keeps non-selected
+// implementations inert.

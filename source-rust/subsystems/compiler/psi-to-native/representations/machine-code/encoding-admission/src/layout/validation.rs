@@ -531,6 +531,7 @@ fn validate_branch(
                 .encoded
                 .clone()
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         if actual.source_block != block.id
             || actual.target_edge != successor.psi_edge
@@ -571,7 +572,7 @@ fn validate_branch(
     } else if widened {
         8
     } else {
-        branch_size(architecture)
+        branch_size(architecture).ok_or(Error::ArtifactMismatch)?
     };
     let branch_end = instruction_offset
         .checked_add(branch_size)
@@ -582,6 +583,7 @@ fn validate_branch(
     let displacement = match architecture {
         Architecture::X86_64 => checked_delta(taken_offset, branch_end)?,
         Architecture::Aarch64 => checked_delta(taken_offset, instruction_offset)?,
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     let (register_reads, effects) = match architecture {
         Architecture::X86_64 => {
@@ -692,6 +694,7 @@ fn validate_branch(
                 decoded.footprint().encoded.clone(),
             )
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     if effects != machine.alternative.encoded {
         return Err(Error::ArtifactMismatch);

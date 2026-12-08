@@ -45,6 +45,9 @@ pub fn evaluate_call_plan(
         }
         CallingPolicy::LinuxSyscallX86_64 => evaluate_linux_syscall_x86_64(&runtime_signature)?,
         CallingPolicy::LinuxSyscallAarch64 => evaluate_linux_syscall_aarch64(&runtime_signature)?,
+        CallingPolicy::Wasm32Core | CallingPolicy::Wasm64Core | CallingPolicy::WasmCanonicalAbi => {
+            evaluate_wasm_call(policy, &runtime_signature)?
+        }
     };
     let mut runtime_parameters = plan.parameters.into_iter();
     plan.parameters = signature
@@ -896,6 +899,49 @@ fn reserve_indirect_copies(
         }
     }
     Ok(())
+}
+
+fn evaluate_wasm_call(
+    policy: CallingPolicy,
+    signature: &CallSignature,
+) -> Result<CallPlan, PlanDiagnostic> {
+    let mut stack_offset = 0u32;
+    let mut parameters = Vec::with_capacity(signature.parameters.len());
+    for shape in signature.parameters.iter().copied() {
+        let mut locations = Vec::new();
+        if borrowed_class(shape.class) {
+            stack_offset = align_up(stack_offset, 8)?;
+            locations.push(ValueLocation::indirect(
+                IndirectPointerLocation::Stack {
+                    stack_byte_offset: stack_offset,
+                    alignment: 8,
+                },
+                None,
+                shape.byte_size,
+                shape.alignment,
+            ));
+            stack_offset = stack_end(stack_offset, 8)?;
+        } else {
+            stack_offset = align_up(stack_offset, u32::from(shape.alignment))?;
+            locations.push(stack_location(stack_offset, shape));
+            stack_offset = stack_end(stack_offset, shape.byte_size)?;
+        }
+        parameters.push(ValuePlacement { shape, locations });
+    }
+    let result = signature.result.map(|shape| ValuePlacement {
+        shape,
+        locations: vec![stack_location(0, shape)],
+    });
+    Ok(CallPlan {
+        policy,
+        parameters,
+        result,
+        callback_materializations: Vec::new(),
+        ordinary_clobbers: RegisterSet::default(),
+        stack_alignment: 16,
+        shadow_bytes: 0,
+        entry_control: EntryControl::CallReturn,
+    })
 }
 
 fn evaluate_linux_syscall_x86_64(signature: &CallSignature) -> Result<CallPlan, PlanDiagnostic> {

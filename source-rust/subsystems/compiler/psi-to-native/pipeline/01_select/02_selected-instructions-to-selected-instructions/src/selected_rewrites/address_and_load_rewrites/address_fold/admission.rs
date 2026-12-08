@@ -58,6 +58,7 @@ pub(crate) fn admitted_offset(
     match architecture {
         target::Architecture::Aarch64 => combined.is_multiple_of(scale) && combined / scale <= 4095,
         target::Architecture::X86_64 => combined <= i32::MAX as u32,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
     }
 }
 

@@ -178,6 +178,8 @@ pub const fn stack_commit_granule_bytes(target: NativeTarget) -> Option<u64> {
         | (Architecture::Aarch64, ObjectFormat::Elf)
         | (Architecture::Aarch64, ObjectFormat::Coff) => Some(4_096),
         (Architecture::Aarch64, ObjectFormat::MachO) => Some(16_384),
+        (Architecture::Wasm32 | Architecture::Wasm64, _)
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => None,
     }
 }
 
@@ -225,6 +227,8 @@ pub const fn frame_unwind_policy(target: NativeTarget) -> Option<FrameUnwindPoli
                 },
             })
         }
+        (Architecture::Wasm32 | Architecture::Wasm64, _)
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => None,
     }
 }
 

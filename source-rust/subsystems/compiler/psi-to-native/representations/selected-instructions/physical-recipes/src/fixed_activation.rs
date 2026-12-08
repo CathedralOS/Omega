@@ -95,6 +95,9 @@ impl FixedControlLayout {
                     (fpcr + WORD, fpcr, d_regs)
                 }
                 CallingPolicy::LinuxSyscallX86_64 => (CONTEXT_BYTES, MXCSR, 0),
+                CallingPolicy::Wasm32Core
+                | CallingPolicy::Wasm64Core
+                | CallingPolicy::WasmCanonicalAbi => (0, 0, 0),
             };
         let caller_context = 0;
         let worker_context = caller_context + context_bytes;

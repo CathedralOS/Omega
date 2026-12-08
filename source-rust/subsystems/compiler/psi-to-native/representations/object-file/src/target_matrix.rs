@@ -47,6 +47,10 @@ pub fn object_target_policy(target: NativeTarget) -> ObjectTargetPolicy {
         (Architecture::X86_64, ObjectFormat::MachO) => {
             row("_main", "__TEXT,__text", "__DATA,__data", "__DATA,__bss", 1)
         }
+        (Architecture::Wasm32 | Architecture::Wasm64, _)
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent) => {
+            row("_start", ".text", ".data", ".bss", 1)
+        }
     }
 }
 

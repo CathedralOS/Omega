@@ -86,3 +86,19 @@ Physical contracts commit to exact target-contract source bytes via domain-separ
 [Installed content](../resources/content_custody.md#installed-introduction-schemas) reuses these slots: only statically enumerable `EnvironmentToProgram` parameter occurrences may introduce domain-authorized fresh roots, while ordinary calls require existing lineage. Installation evidence never acts as a second source-authorization mechanism.
 
 The compiler checks [WCSU](../resources/storage.md#stack-demand-and-backing) against target StackPlan supply. Ordinary build files do not set stack size—overriding target supply is deployment policy. Insufficient fixed supply reports the responsible call chain and requires changing the program, not flipping a build knob.
+
+## WebAssembly entry roots and shadow stack
+
+Each WebAssembly target profile owns a distinct `ProgramEntry` slot checked against that target's entry contract:
+
+| Target slot | Published entry | Contract |
+| --- | --- | --- |
+| `wasm32_wasi::ProgramEntry` | `_start() -> ()` | Parameterless, resultless machine under `ProgramStorageEntry::enter`; `ProcessExit` maps to WASI `proc_exit`. |
+| `wasm64_wasi::ProgramEntry` | `_start() -> ()` | Same hosted WASI Preview 1 contract on `Address(64)` (`memory64`) linear memory. |
+| `wasm32_wasi_p2::ProgramEntry` | `wasi:cli/run@0.2.0` (`run() -> result`) | Component Model CLI entry lowered through `WasmCanonicalAbi`. |
+| `wasm32_freestanding::ProgramEntry` | Host-configured executable root | Freestanding module entry with no WASI runtime or ambient imports. |
+| `wasm64_freestanding::ProgramEntry` | Host-configured executable root | Freestanding `memory64` module entry with no WASI runtime or ambient imports. |
+
+For `BuildProduct::SharedLibrary` on any WebAssembly target, `build.omg` binds no `ProgramEntry` root and instead declares foreign exports through `Build::export_native` with `ForeignExport::WasmExport { name }` (or component exports through `Build::export_provider`). Each export passes external-root admission and emits a typed entry in the `.wasm` export section.
+
+Because WebAssembly's native call stack is opaque and unaddressable, the backend spills address-taken locals, aggregates, and borrowed views onto a downward-growing shadow stack in linear memory tracked by a mutable global `$__stack_pointer` (`i32` on `Address(32)` targets, `i64` on `Address(64)` targets). The compiler verifies shadow-stack WCSU across the closed call graph against the target's linear-memory stack supply and rejects insufficient supply with the offending call chain. Fixed activations (`park`/`step`) lower to explicit linear-memory state-machine frames inside the caller's byte view rather than swapping a hardware stack pointer.

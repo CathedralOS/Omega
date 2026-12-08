@@ -380,6 +380,9 @@ pub fn plan_native_entry_bridge(
             MachineRegister::X86R8,
             MachineRegister::X86R9,
         ],
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(Error::UnsupportedValueTransport);
+        }
     };
     let volatile = |register| inbound.ordinary_clobbers.contains(register);
     let mut scratch = candidates
@@ -405,6 +408,9 @@ pub fn plan_native_entry_bridge(
     let model = match request.target.architecture {
         Architecture::Aarch64 => target_aarch64::validated_aarch64_physical_register_model(),
         Architecture::X86_64 => target_x86_64::validated_x86_64_physical_register_model(),
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(Error::UnsupportedValueTransport);
+        }
     };
     let mut encoding = Encoding {
         architecture: request.target.architecture,

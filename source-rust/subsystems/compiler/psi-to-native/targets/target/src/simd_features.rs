@@ -42,7 +42,12 @@ pub const fn target_profile_baseline_features(
         ),
         TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked
-        | TargetProfile::AlphaBootstrap => None,
+        | TargetProfile::AlphaBootstrap
+        | TargetProfile::Wasm32Wasi
+        | TargetProfile::Wasm32Freestanding
+        | TargetProfile::Wasm32WasiP2
+        | TargetProfile::Wasm64Wasi
+        | TargetProfile::Wasm64Freestanding => None,
     }
 }
 

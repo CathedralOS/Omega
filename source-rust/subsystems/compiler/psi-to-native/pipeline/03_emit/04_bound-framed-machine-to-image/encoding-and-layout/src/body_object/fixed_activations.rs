@@ -184,6 +184,7 @@ pub fn resolved_text<'a>(
                 field.opcode_section_offset == field.field_section_offset
                     && field.next_instruction_section_offset == field.field_section_offset
             }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
         };
         if field.field_byte_width != 4
             || field.addend != 0
@@ -245,6 +246,9 @@ fn resolve_call(
             text[field..end].copy_from_slice(&instruction.to_le_bytes());
             Ok(())
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
+            "WebAssembly does not use machine call fields",
+        )),
     }
 }
 
@@ -293,6 +297,9 @@ fn resolve_branch(
             text[field..end].copy_from_slice(&instruction.to_le_bytes());
             Ok(())
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
+            "WebAssembly does not use machine branch fields",
+        )),
     }
 }
 
@@ -345,6 +352,9 @@ fn retarget_call(
             text[field..end].copy_from_slice(&instruction.to_le_bytes());
             Ok(())
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => Err(Error::Mismatch(
+            "WebAssembly does not use machine call retargeting",
+        )),
     }
 }
 

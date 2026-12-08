@@ -54,6 +54,7 @@ pub(super) fn encode_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         return validated_encoded_draft(
             instruction,
@@ -142,6 +143,7 @@ pub(super) fn encode_scalar_call(
                 },
             )
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     validated_encoded_draft(
         instruction,
@@ -191,6 +193,7 @@ pub(super) fn encode_normalized_foreign_call(
                 .map_err(Error::Aarch64)?;
                 selected_encoded_parts!(encoded)
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         validate_operand_footprint(instruction, machine, &effects, &reads, &writes)?;
         return validated_encoded_draft(
@@ -232,6 +235,7 @@ pub(super) fn encode_normalized_foreign_call(
                 .map_err(|_| Error::ArtifactMismatch)?;
                 selected_encoded_parts!(encoded)
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         validate_operand_footprint(instruction, machine, &effects, &reads, &writes)?;
         return validated_encoded_draft(
@@ -390,6 +394,7 @@ pub(super) fn encode_normalized_foreign_call(
                 .collect();
             selected_unresolved_fixup!(encoded, target_fixup, kind, state, callbacks)
         }
+        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
     };
     validated_encoded_draft(
         instruction,

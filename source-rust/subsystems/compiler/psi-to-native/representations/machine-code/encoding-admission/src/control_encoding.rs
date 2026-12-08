@@ -197,6 +197,7 @@ pub(crate) fn validate(
                     }
                 }
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
         if *row != expected || row.footprint.encoded != machine.alternative.encoded {
             return Err(Error::ArtifactMismatch);

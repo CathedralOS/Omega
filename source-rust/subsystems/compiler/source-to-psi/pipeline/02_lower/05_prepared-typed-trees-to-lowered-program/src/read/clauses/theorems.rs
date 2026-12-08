@@ -159,12 +159,15 @@ impl Program<'_> {
         machine: &crate::source_state::machine::Machine,
     ) -> Checked<()> {
         if !machine.conformance_bounds.is_empty()
-            || typed.machine_type_parameters(machine).iter().any(|parameter| {
-                !matches!(
-                    parameter.kind,
-                    crate::source_state::data::TypeParameterKind::Proof { .. }
-                )
-            })
+            || typed
+                .machine_type_parameters(machine)
+                .iter()
+                .any(|parameter| {
+                    !matches!(
+                        parameter.kind,
+                        crate::source_state::data::TypeParameterKind::Proof { .. }
+                    )
+                })
         {
             return Err(refuse_at(
                 id,
@@ -964,9 +967,7 @@ impl Program<'_> {
         if !declared.requires.is_empty() || !declared.erased.is_empty() {
             return Err(refuse_at(
                 id,
-                Unserved::Declaration(
-                    "logical sum subject has an invariant or an erased payload",
-                ),
+                Unserved::Declaration("logical sum subject has an invariant or an erased payload"),
             ));
         }
         let mut shape = proof_admission::DataSubjectShape {
@@ -1255,9 +1256,8 @@ impl Program<'_> {
         self.sibling_operations = previous_siblings;
         let (sources, premises, codomain) = peeled?;
 
-        let expected =
-            data_subjects::flatten(&sources, &premises, &[codomain])
-                .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
+        let expected = data_subjects::flatten(&sources, &premises, &[codomain])
+            .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
         self.evidence_field_citations
             .push(terminal_check_tables::EvidenceFieldCitation {
                 owner: id,

@@ -50,6 +50,7 @@ pub(super) enum PsiTermination {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct NativeTermination {
+    pub target: target::TargetProfile,
     pub status: ProcessExitObservation,
     pub can_exit: bool,
 }
@@ -80,7 +81,8 @@ impl NativeTermination {
         let (matches, ambiguous) = match psi {
             PsiTermination::Returned => (Some(returned), self.can_exit),
             PsiTermination::Crashed(cause) => (
-                self.status.matches_crash_presentation(*cause),
+                self.status
+                    .matches_crash_presentation_for_target(self.target, *cause),
                 self.can_exit && self.status.code().is_some(),
             ),
             PsiTermination::Exited(code) if self.can_exit => (
@@ -88,7 +90,10 @@ impl NativeTermination {
                 // Another native i32 can have the same low byte even when Psi's status fits in it.
                 cfg!(unix)
                     || returned
-                    || self.status.matches_crash_presentation(CrashCause::Trap) == Some(true),
+                    || self
+                        .status
+                        .matches_crash_presentation_for_target(self.target, CrashCause::Trap)
+                        == Some(true),
             ),
             PsiTermination::Exited(_) => return Some(false),
         };

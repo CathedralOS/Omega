@@ -766,6 +766,21 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
             .adapter
             .prepare_original_storage(boundary, requests)
     }
+    fn uses_wasm_guest_memory(&self, boundary: BoundaryMachineId) -> bool {
+        self.bindings
+            .get(&boundary)
+            .is_some_and(|binding| binding.adapter.uses_wasm_guest_memory(boundary))
+    }
+
+    fn handle_effect_with_wasm_memory(
+        &mut self,
+        effect: &TerminalEffect,
+        guest_memory: &mut dyn crate::TerminalGuestMemory,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        self.adapter_for(effect)?
+            .handle_effect_with_wasm_memory(effect, guest_memory)
+    }
+
     fn handle_effect_with_buffers(
         &mut self,
         effect: &TerminalEffect,

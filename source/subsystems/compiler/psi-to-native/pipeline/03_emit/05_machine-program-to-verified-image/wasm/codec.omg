@@ -1,0 +1,987 @@
+/*
+Core WebAssembly binary encoder (`\0asm\x01\0\0\0`), LEB128/UTF-8 primitives,
+instruction opcodes (scalar, `memory64`, `0xFD` SIMD, `0xFE` Atomics), and
+canonical section 1..=12 + `"name"` assembly into growable `arena_slab::OutputView`.
+*/
+
+use {compiler_foundation}/arena_slab.omg as slab;
+use representations/target_program.omg as tp;
+
+// Section IDs in canonical Wasm module binary order (DataCount=12 before Code=10):
+public const SEC_CUSTOM: u8    = 0;
+public const SEC_TYPE: u8      = 1;
+public const SEC_IMPORT: u8    = 2;
+public const SEC_FUNC: u8      = 3;
+public const SEC_TABLE: u8     = 4;
+public const SEC_MEMORY: u8    = 5;
+public const SEC_GLOBAL: u8    = 6;
+public const SEC_EXPORT: u8    = 7;
+public const SEC_START: u8     = 8;
+public const SEC_ELEM: u8      = 9;
+public const SEC_CODE: u8      = 10;
+public const SEC_DATA: u8      = 11;
+public const SEC_DATACOUNT: u8 = 12;
+
+public const BLOCK_EMPTY: u8   = 64;  // 0x40
+public const VAL_FUNCREF: u8   = 112; // 0x70
+
+// Standard linear memory globals:
+public const GLOBAL_STACK_POINTER: u32 = 0;
+public const GLOBAL_HEAP_CURSOR: u32   = 1;
+public const GLOBAL_INIT_ONCE: u32     = 2;
+
+// Core control & variable instructions:
+public const OP_UNREACHABLE: u8   = 0;   // 0x00
+public const OP_NOP: u8           = 1;   // 0x01
+public const OP_BLOCK: u8         = 2;   // 0x02
+public const OP_LOOP: u8          = 3;   // 0x03
+public const OP_IF: u8            = 4;   // 0x04
+public const OP_ELSE: u8          = 5;   // 0x05
+public const OP_END: u8           = 11;  // 0x0B
+public const OP_BR: u8            = 12;  // 0x0C
+public const OP_BR_IF: u8         = 13;  // 0x0D
+public const OP_BR_TABLE: u8      = 14;  // 0x0E
+public const OP_RETURN: u8        = 15;  // 0x0F
+public const OP_CALL: u8          = 16;  // 0x10
+public const OP_CALL_INDIRECT: u8 = 17;  // 0x11
+public const OP_DROP: u8          = 26;  // 0x1A
+public const OP_SELECT: u8        = 27;  // 0x1B
+public const OP_LOCAL_GET: u8     = 32;  // 0x20
+public const OP_LOCAL_SET: u8     = 33;  // 0x21
+public const OP_LOCAL_TEE: u8     = 34;  // 0x22
+public const OP_GLOBAL_GET: u8    = 35;  // 0x23
+public const OP_GLOBAL_SET: u8    = 36;  // 0x24
+
+// Memory load/store opcodes:
+public const OP_I32_LOAD: u8      = 40;  // 0x28
+public const OP_I64_LOAD: u8      = 41;  // 0x29
+public const OP_F32_LOAD: u8      = 42;  // 0x2A
+public const OP_F64_LOAD: u8      = 43;  // 0x2B
+public const OP_I32_LOAD8_S: u8   = 44;  // 0x2C
+public const OP_I32_LOAD8_U: u8   = 45;  // 0x2D
+public const OP_I32_LOAD16_S: u8  = 46;  // 0x2E
+public const OP_I32_LOAD16_U: u8  = 47;  // 0x2F
+public const OP_I64_LOAD8_S: u8   = 48;  // 0x30
+public const OP_I64_LOAD8_U: u8   = 49;  // 0x31
+public const OP_I64_LOAD16_S: u8  = 50;  // 0x32
+public const OP_I64_LOAD16_U: u8  = 51;  // 0x33
+public const OP_I64_LOAD32_S: u8  = 52;  // 0x34
+public const OP_I64_LOAD32_U: u8  = 53;  // 0x35
+public const OP_I32_STORE: u8     = 54;  // 0x36
+public const OP_I64_STORE: u8     = 55;  // 0x37
+public const OP_F32_STORE: u8     = 56;  // 0x38
+public const OP_F64_STORE: u8     = 57;  // 0x39
+public const OP_I32_STORE8: u8    = 58;  // 0x3A
+public const OP_I32_STORE16: u8   = 59;  // 0x3B
+public const OP_I64_STORE8: u8    = 60;  // 0x3C
+public const OP_I64_STORE16: u8   = 61;  // 0x3D
+public const OP_I64_STORE32: u8   = 62;  // 0x3E
+public const OP_MEMORY_SIZE: u8   = 63;  // 0x3F
+public const OP_MEMORY_GROW: u8   = 64;  // 0x40
+
+// Constants & scalar numeric opcodes:
+public const OP_I32_CONST: u8     = 65;  // 0x41
+public const OP_I64_CONST: u8     = 66;  // 0x42
+public const OP_F32_CONST: u8     = 67;  // 0x43
+public const OP_F64_CONST: u8     = 68;  // 0x44
+
+public const OP_I32_EQZ: u8       = 69;  // 0x45
+public const OP_I32_EQ: u8        = 70;  // 0x46
+public const OP_I32_NE: u8        = 71;  // 0x47
+public const OP_I32_LT_S: u8      = 72;  // 0x48
+public const OP_I32_LT_U: u8      = 73;  // 0x49
+public const OP_I32_GT_S: u8      = 74;  // 0x4A
+public const OP_I32_GT_U: u8      = 75;  // 0x4B
+public const OP_I32_LE_S: u8      = 76;  // 0x4C
+public const OP_I32_LE_U: u8      = 77;  // 0x4D
+public const OP_I32_GE_S: u8      = 78;  // 0x4E
+public const OP_I32_GE_U: u8      = 79;  // 0x4F
+
+public const OP_I64_EQZ: u8       = 80;  // 0x50
+public const OP_I64_EQ: u8        = 81;  // 0x51
+public const OP_I64_NE: u8        = 82;  // 0x52
+public const OP_I64_LT_S: u8      = 83;  // 0x53
+public const OP_I64_LT_U: u8      = 84;  // 0x54
+public const OP_I64_GT_S: u8      = 85;  // 0x55
+public const OP_I64_GT_U: u8      = 86;  // 0x56
+public const OP_I64_LE_S: u8      = 87;  // 0x57
+public const OP_I64_LE_U: u8      = 88;  // 0x58
+public const OP_I64_GE_S: u8      = 89;  // 0x59
+public const OP_I64_GE_U: u8      = 90;  // 0x5A
+
+public const OP_F32_EQ: u8        = 91;  // 0x5B
+public const OP_F32_NE: u8        = 92;  // 0x5C
+public const OP_F32_LT: u8        = 93;  // 0x5D
+public const OP_F32_GT: u8        = 94;  // 0x5E
+public const OP_F32_LE: u8        = 95;  // 0x5F
+public const OP_F32_GE: u8        = 96;  // 0x60
+
+public const OP_F64_EQ: u8        = 97;  // 0x61
+public const OP_F64_NE: u8        = 98;  // 0x62
+public const OP_F64_LT: u8        = 99;  // 0x63
+public const OP_F64_GT: u8        = 100; // 0x64
+public const OP_F64_LE: u8        = 101; // 0x65
+public const OP_F64_GE: u8        = 102; // 0x66
+
+public const OP_I32_CLZ: u8       = 103; // 0x67
+public const OP_I32_CTZ: u8       = 104; // 0x68
+public const OP_I32_POPCNT: u8    = 105; // 0x69
+public const OP_I32_ADD: u8       = 106; // 0x6A
+public const OP_I32_SUB: u8       = 107; // 0x6B
+public const OP_I32_MUL: u8       = 108; // 0x6C
+public const OP_I32_DIV_S: u8     = 109; // 0x6D
+public const OP_I32_DIV_U: u8     = 110; // 0x6E
+public const OP_I32_REM_S: u8     = 111; // 0x6F
+public const OP_I32_REM_U: u8     = 112; // 0x70
+public const OP_I32_AND: u8       = 113; // 0x71
+public const OP_I32_OR: u8        = 114; // 0x72
+public const OP_I32_XOR: u8       = 115; // 0x73
+public const OP_I32_SHL: u8       = 116; // 0x74
+public const OP_I32_SHR_S: u8     = 117; // 0x75
+public const OP_I32_SHR_U: u8     = 118; // 0x76
+
+public const OP_I64_CLZ: u8       = 121; // 0x79
+public const OP_I64_CTZ: u8       = 122; // 0x7A
+public const OP_I64_POPCNT: u8    = 123; // 0x7B
+public const OP_I64_ADD: u8       = 124; // 0x7C
+public const OP_I64_SUB: u8       = 125; // 0x7D
+public const OP_I64_MUL: u8       = 126; // 0x7E
+public const OP_I64_DIV_S: u8     = 127; // 0x7F
+public const OP_I64_DIV_U: u8     = 128; // 0x80
+public const OP_I64_REM_S: u8     = 129; // 0x81
+public const OP_I64_REM_U: u8     = 130; // 0x82
+public const OP_I64_AND: u8       = 131; // 0x83
+public const OP_I64_OR: u8        = 132; // 0x84
+public const OP_I64_XOR: u8       = 133; // 0x85
+public const OP_I64_SHL: u8       = 134; // 0x86
+public const OP_I64_SHR_S: u8     = 135; // 0x87
+public const OP_I64_SHR_U: u8     = 136; // 0x88
+
+public const OP_F32_ABS: u8       = 139; // 0x8B
+public const OP_F32_NEG: u8       = 140; // 0x8C
+public const OP_F32_SQRT: u8      = 145; // 0x91
+public const OP_F32_ADD: u8       = 146; // 0x92
+public const OP_F32_SUB: u8       = 147; // 0x93
+public const OP_F32_MUL: u8       = 148; // 0x94
+public const OP_F32_DIV: u8       = 149; // 0x95
+public const OP_F32_MIN: u8       = 150; // 0x96
+public const OP_F32_MAX: u8       = 151; // 0x97
+
+public const OP_F64_ABS: u8       = 153; // 0x99
+public const OP_F64_NEG: u8       = 154; // 0x9A
+public const OP_F64_SQRT: u8      = 159; // 0x9F
+public const OP_F64_ADD: u8       = 160; // 0xA0
+public const OP_F64_SUB: u8       = 161; // 0xA1
+public const OP_F64_MUL: u8       = 162; // 0xA2
+public const OP_F64_DIV: u8       = 163; // 0xA3
+public const OP_F64_MIN: u8       = 164; // 0xA4
+public const OP_F64_MAX: u8       = 165; // 0xA5
+
+// Conversions:
+public const OP_I32_WRAP_I64: u8       = 167; // 0xA7
+public const OP_I32_TRUNC_F32_S: u8    = 168; // 0xA8
+public const OP_I32_TRUNC_F32_U: u8    = 169; // 0xA9
+public const OP_I32_TRUNC_F64_S: u8    = 170; // 0xAA
+public const OP_I32_TRUNC_F64_U: u8    = 171; // 0xAB
+public const OP_I64_EXTEND_I32_S: u8   = 172; // 0xAC
+public const OP_I64_EXTEND_I32_U: u8   = 173; // 0xAD
+public const OP_I64_TRUNC_F32_S: u8    = 174; // 0xAE
+public const OP_I64_TRUNC_F32_U: u8    = 175; // 0xAF
+public const OP_I64_TRUNC_F64_S: u8    = 176; // 0xB0
+public const OP_I64_TRUNC_F64_U: u8    = 177; // 0xB1
+public const OP_F32_CONVERT_I32_S: u8  = 178; // 0xB2
+public const OP_F32_CONVERT_I32_U: u8  = 179; // 0xB3
+public const OP_F32_CONVERT_I64_S: u8  = 180; // 0xB4
+public const OP_F32_CONVERT_I64_U: u8  = 181; // 0xB5
+public const OP_F32_DEMOTE_F64: u8     = 182; // 0xB6
+public const OP_F64_CONVERT_I32_S: u8  = 183; // 0xB7
+public const OP_F64_CONVERT_I32_U: u8  = 184; // 0xB8
+public const OP_F64_CONVERT_I64_S: u8  = 185; // 0xB9
+public const OP_F64_CONVERT_I64_U: u8  = 186; // 0xBA
+public const OP_F64_PROMOTE_F32: u8    = 187; // 0xBB
+public const OP_I32_REINTERPRET_F32: u8 = 188; // 0xBC
+public const OP_I64_REINTERPRET_F64: u8 = 189; // 0xBD
+public const OP_F32_REINTERPRET_I32: u8 = 190; // 0xBE
+public const OP_F64_REINTERPRET_I64: u8 = 191; // 0xBF
+
+public const OP_I32_EXTEND8_S: u8      = 192; // 0xC0
+public const OP_I32_EXTEND16_S: u8     = 193; // 0xC1
+public const OP_I64_EXTEND8_S: u8      = 194; // 0xC2
+public const OP_I64_EXTEND16_S: u8     = 195; // 0xC3
+public const OP_I64_EXTEND32_S: u8     = 196; // 0xC4
+
+public const PFX_MISC: u8    = 252; // 0xFC
+public const PFX_SIMD: u8    = 253; // 0xFD
+public const PFX_ATOMIC: u8  = 254; // 0xFE
+
+// 0xFC saturating/bulk-memory sub-opcodes:
+public const MISC_I32_TRUNC_SAT_F32_S: u32 = 0;
+public const MISC_I32_TRUNC_SAT_F32_U: u32 = 1;
+public const MISC_I32_TRUNC_SAT_F64_S: u32 = 2;
+public const MISC_I32_TRUNC_SAT_F64_U: u32 = 3;
+public const MISC_I64_TRUNC_SAT_F32_S: u32 = 4;
+public const MISC_I64_TRUNC_SAT_F32_U: u32 = 5;
+public const MISC_I64_TRUNC_SAT_F64_S: u32 = 6;
+public const MISC_I64_TRUNC_SAT_F64_U: u32 = 7;
+public const MISC_MEMORY_INIT: u32         = 8;
+public const MISC_DATA_DROP: u32           = 9;
+public const MISC_MEMORY_COPY: u32         = 10;
+public const MISC_MEMORY_FILL: u32         = 11;
+
+// 0xFD SIMD sub-opcodes (subset covering lowered Omega SIMD ops):
+public const SIMD_V128_LOAD: u32           = 0;
+public const SIMD_V128_STORE: u32          = 11;
+public const SIMD_V128_CONST: u32          = 12;
+public const SIMD_I8X16_SHUFFLE: u32       = 13;
+public const SIMD_I8X16_SWIZZLE: u32       = 14;
+public const SIMD_I8X16_SPLAT: u32         = 15;
+public const SIMD_I16X8_SPLAT: u32         = 16;
+public const SIMD_I32X4_SPLAT: u32         = 17;
+public const SIMD_I64X2_SPLAT: u32         = 18;
+public const SIMD_F32X4_SPLAT: u32         = 19;
+public const SIMD_F64X2_SPLAT: u32         = 20;
+public const SIMD_I8X16_EXTRACT_U: u32     = 22;
+public const SIMD_I8X16_REPLACE: u32       = 23;
+public const SIMD_I16X8_EXTRACT_U: u32     = 25;
+public const SIMD_I16X8_REPLACE: u32       = 26;
+public const SIMD_I32X4_EXTRACT: u32       = 27;
+public const SIMD_I32X4_REPLACE: u32       = 28;
+public const SIMD_I8X16_EQ: u32            = 35;
+public const SIMD_I8X16_GT_S: u32          = 39;
+public const SIMD_I16X8_GT_S: u32          = 49;
+public const SIMD_V128_AND: u32            = 78;
+public const SIMD_V128_ANDNOT: u32         = 79;
+public const SIMD_V128_OR: u32             = 80;
+public const SIMD_V128_XOR: u32            = 81;
+public const SIMD_V128_BITSELECT: u32      = 82;
+public const SIMD_I8X16_BITMASK: u32       = 100;
+public const SIMD_I8X16_NARROW_I16X8_U: u32 = 102;
+public const SIMD_I8X16_ADD: u32           = 110;
+public const SIMD_I16X8_EXTEND_LOW_I8X16_U: u32 = 125;
+public const SIMD_I16X8_ABS: u32           = 128;
+public const SIMD_I16X8_NARROW_I32X4_S: u32 = 133;
+public const SIMD_I16X8_SHR_S: u32         = 140;
+public const SIMD_I16X8_ADD: u32           = 142;
+public const SIMD_I16X8_SUB: u32           = 145;
+public const SIMD_I16X8_MUL: u32           = 149;
+public const SIMD_I16X8_MIN_S: u32         = 150;
+public const SIMD_I32X4_SHL: u32           = 171;
+public const SIMD_I32X4_SHR_S: u32         = 172;
+public const SIMD_I32X4_SHR_U: u32         = 173;
+public const SIMD_I32X4_ADD: u32           = 174;
+public const SIMD_I32X4_SUB: u32           = 177;
+public const SIMD_I32X4_MUL: u32           = 181;
+public const SIMD_I32X4_EXTEND_LOW_I16X8_S: u32 = 167;
+public const SIMD_F32X4_ADD: u32           = 228;
+public const SIMD_F32X4_SUB: u32           = 229;
+public const SIMD_F32X4_MUL: u32           = 230;
+public const SIMD_F32X4_DIV: u32           = 231;
+
+// 0xFE Atomic sub-opcodes:
+public const ATOMIC_NOTIFY: u32            = 0;
+public const ATOMIC_WAIT32: u32            = 1;
+public const ATOMIC_WAIT64: u32            = 2;
+public const ATOMIC_FENCE: u32             = 3;
+public const ATOMIC_I32_LOAD: u32          = 16;
+public const ATOMIC_I64_LOAD: u32          = 17;
+public const ATOMIC_I32_LOAD8_U: u32       = 18;
+public const ATOMIC_I32_LOAD16_U: u32      = 19;
+public const ATOMIC_I64_LOAD8_U: u32       = 20;
+public const ATOMIC_I64_LOAD16_U: u32      = 21;
+public const ATOMIC_I64_LOAD32_U: u32      = 22;
+public const ATOMIC_I32_STORE: u32         = 23;
+public const ATOMIC_I64_STORE: u32         = 24;
+public const ATOMIC_I32_STORE8: u32        = 25;
+public const ATOMIC_I32_STORE16: u32       = 26;
+public const ATOMIC_I64_STORE8: u32        = 27;
+public const ATOMIC_I64_STORE16: u32       = 28;
+public const ATOMIC_I64_STORE32: u32       = 29;
+public const ATOMIC_I32_RMW_ADD: u32       = 30;
+public const ATOMIC_I64_RMW_ADD: u32       = 31;
+public const ATOMIC_I32_RMW_SUB: u32       = 37;
+public const ATOMIC_I64_RMW_SUB: u32       = 38;
+public const ATOMIC_I32_RMW_AND: u32       = 44;
+public const ATOMIC_I64_RMW_AND: u32       = 45;
+public const ATOMIC_I32_RMW_OR: u32        = 51;
+public const ATOMIC_I64_RMW_OR: u32        = 52;
+public const ATOMIC_I32_RMW_XOR: u32       = 58;
+public const ATOMIC_I64_RMW_XOR: u32       = 59;
+public const ATOMIC_I32_RMW_XCHG: u32      = 65;
+public const ATOMIC_I64_RMW_XCHG: u32      = 66;
+public const ATOMIC_I32_RMW_CMPXCHG: u32   = 72;
+public const ATOMIC_I64_RMW_CMPXCHG: u32   = 73;
+
+// --- Low-level instruction emission helpers ---
+
+public machine emit_u8(v: @mutable |slab|::OutputView, b: @mutable [u8], x: u8) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, x)
+}
+
+public machine emit_block(v: @mutable |slab|::OutputView, b: @mutable [u8], op: u8, bt: u8) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, op) && |slab|::out_view_push_u8(v, b, bt)
+}
+
+public machine emit_u32_op(v: @mutable |slab|::OutputView, b: @mutable [u8], op: u8, arg: u32) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, op) && |slab|::out_view_push_leb_u32(v, b, arg)
+}
+
+public machine emit_i32_const(v: @mutable |slab|::OutputView, b: @mutable [u8], bits: u32) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, OP_I32_CONST) && |slab|::out_view_push_sleb_u32(v, b, bits)
+}
+
+public machine emit_i64_const(v: @mutable |slab|::OutputView, b: @mutable [u8], bits: u64) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, OP_I64_CONST) && |slab|::out_view_push_sleb_u64(v, b, bits)
+}
+
+public machine emit_f32_const_bits(v: @mutable |slab|::OutputView, b: @mutable [u8], bits: u32) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, OP_F32_CONST) && |slab|::out_view_push_u32_le(v, b, bits)
+}
+
+public machine emit_f64_const_bits(v: @mutable |slab|::OutputView, b: @mutable [u8], bits: u64) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, OP_F64_CONST) && |slab|::out_view_push_u64_le(v, b, bits)
+}
+
+public machine emit_mem_op(v: @mutable |slab|::OutputView, b: @mutable [u8], op: u8, align_pow2: u32, offset: u64) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, op)
+        && |slab|::out_view_push_leb_u32(v, b, align_pow2)
+        && |slab|::out_view_push_leb_u64(v, b, offset)
+}
+
+public machine emit_call_indirect(v: @mutable |slab|::OutputView, b: @mutable [u8], type_idx: u32, table_idx: u32) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, OP_CALL_INDIRECT)
+        && |slab|::out_view_push_leb_u32(v, b, type_idx)
+        && |slab|::out_view_push_leb_u32(v, b, table_idx)
+}
+
+public machine emit_misc_op(v: @mutable |slab|::OutputView, b: @mutable [u8], sub: u32) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, PFX_MISC) && |slab|::out_view_push_leb_u32(v, b, sub)
+}
+
+public machine emit_memory_copy(v: @mutable |slab|::OutputView, b: @mutable [u8]) -> bool terminates? {
+    emit_misc_op(v, b, MISC_MEMORY_COPY)
+        && |slab|::out_view_push_u8(v, b, 0)
+        && |slab|::out_view_push_u8(v, b, 0)
+}
+
+public machine emit_memory_fill(v: @mutable |slab|::OutputView, b: @mutable [u8]) -> bool terminates? {
+    emit_misc_op(v, b, MISC_MEMORY_FILL)
+        && |slab|::out_view_push_u8(v, b, 0)
+}
+
+public machine emit_memory_init(v: @mutable |slab|::OutputView, b: @mutable [u8], seg_idx: u32) -> bool terminates? {
+    emit_misc_op(v, b, MISC_MEMORY_INIT)
+        && |slab|::out_view_push_leb_u32(v, b, seg_idx)
+        && |slab|::out_view_push_u8(v, b, 0)
+}
+
+public machine emit_data_drop(v: @mutable |slab|::OutputView, b: @mutable [u8], seg_idx: u32) -> bool terminates? {
+    emit_misc_op(v, b, MISC_DATA_DROP)
+        && |slab|::out_view_push_leb_u32(v, b, seg_idx)
+}
+
+public machine emit_simd_op(v: @mutable |slab|::OutputView, b: @mutable [u8], sub: u32) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, PFX_SIMD) && |slab|::out_view_push_leb_u32(v, b, sub)
+}
+
+public machine emit_simd_mem(v: @mutable |slab|::OutputView, b: @mutable [u8], sub: u32, align_pow2: u32, offset: u64) -> bool terminates? {
+    emit_simd_op(v, b, sub)
+        && |slab|::out_view_push_leb_u32(v, b, align_pow2)
+        && |slab|::out_view_push_leb_u64(v, b, offset)
+}
+
+public machine emit_simd_lane(v: @mutable |slab|::OutputView, b: @mutable [u8], sub: u32, lane: u8) -> bool terminates? {
+    emit_simd_op(v, b, sub) && |slab|::out_view_push_u8(v, b, lane)
+}
+
+public machine emit_simd_const(v: @mutable |slab|::OutputView, b: @mutable [u8], lo: u64, hi: u64) -> bool terminates? {
+    emit_simd_op(v, b, SIMD_V128_CONST)
+        && |slab|::out_view_push_u64_le(v, b, lo)
+        && |slab|::out_view_push_u64_le(v, b, hi)
+}
+
+public machine emit_atomic_fence(v: @mutable |slab|::OutputView, b: @mutable [u8]) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, PFX_ATOMIC)
+        && |slab|::out_view_push_leb_u32(v, b, ATOMIC_FENCE)
+        && |slab|::out_view_push_u8(v, b, 0)
+}
+
+public machine emit_atomic_mem(v: @mutable |slab|::OutputView, b: @mutable [u8], sub: u32, align_pow2: u32, offset: u64) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, PFX_ATOMIC)
+        && |slab|::out_view_push_leb_u32(v, b, sub)
+        && |slab|::out_view_push_leb_u32(v, b, align_pow2)
+        && |slab|::out_view_push_leb_u64(v, b, offset)
+}
+
+// Emit compressed Wasm function local declarations into `v` (up to 5 type groups).
+public machine emit_local_groups(
+    v: @mutable |slab|::OutputView,
+    b: @mutable [u8],
+    n_i32: u16,
+    n_i64: u16,
+    n_f32: u16,
+    n_f64: u16,
+    n_v128: u16
+) -> bool terminates? {
+    let groups: u32 = (match n_i32 > 0 { true -> 1u32, _ -> 0u32 })
+        + (match n_i64 > 0 { true -> 1u32, _ -> 0u32 })
+        + (match n_f32 > 0 { true -> 1u32, _ -> 0u32 })
+        + (match n_f64 > 0 { true -> 1u32, _ -> 0u32 })
+        + (match n_v128 > 0 { true -> 1u32, _ -> 0u32 });
+    let ok0: bool = |slab|::out_view_push_leb_u32(v, b, groups);
+    let ok1: bool = ok0 && emit_grp(v, b, n_i32, |tp|::WASM_VAL_I32);
+    let ok2: bool = ok1 && emit_grp(v, b, n_i64, |tp|::WASM_VAL_I64);
+    let ok3: bool = ok2 && emit_grp(v, b, n_f32, |tp|::WASM_VAL_F32);
+    let ok4: bool = ok3 && emit_grp(v, b, n_f64, |tp|::WASM_VAL_F64);
+    ok4 && emit_grp(v, b, n_v128, |tp|::WASM_VAL_V128)
+
+    machine emit_grp(v: @mutable |slab|::OutputView, b: @mutable [u8], cnt: u16, ty: u8) -> bool terminates? {
+        transition cnt > 0 {
+            true -> { |slab|::out_view_push_leb_u32(v, b, cnt as u32) && |slab|::out_view_push_u8(v, b, ty) },
+            _ -> true
+        }
+    }
+}
+
+// Wrap payload in canonical Wasm section header (`id + uleb(len) + payload`).
+public machine emit_section(
+    dst_v: @mutable |slab|::OutputView,
+    dst_b: @mutable [u8],
+    sec_id: u8,
+    sec_v: @|slab|::OutputView,
+    sec_b: @[u8]
+) -> bool terminates? {
+    transition sec_v.ok && sec_v.len <= 4294967295 {
+        true -> {
+            |slab|::out_view_push_u8(dst_v, dst_b, sec_id)
+                && |slab|::out_view_push_leb_u32(dst_v, dst_b, sec_v.len as u32)
+                && |slab|::out_view_append_slice(dst_v, dst_b, sec_b, sec_v.len)
+        },
+        _ -> false
+    }
+}
+
+// Append bytes from `pool[off..off+len]` into `v`.
+machine push_pool_bytes(
+    v: @mutable |slab|::OutputView,
+    b: @mutable [u8],
+    pool: @[u8],
+    off: u64,
+    len: u64
+) -> bool terminates? {
+    step(v, b, pool, off, len, 0)
+    machine step(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64, i: u64) -> bool terminates? {
+        transition i < len && off <= pool.length && i < pool.length - off {
+            true -> emit_one(v, b, pool, off, len, i),
+            _ -> { i == len }
+        }
+    }
+    machine emit_one(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64, i: u64) -> bool
+    requires off <= pool.length, i < pool.length - off terminates? {
+        transition |slab|::out_view_push_u8(v, b, pool[off + i]) {
+            true -> step(v, b, pool, off, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine push_pool_name(
+    v: @mutable |slab|::OutputView,
+    b: @mutable [u8],
+    pool: @[u8],
+    off: u64,
+    len: u64
+) -> bool terminates? {
+    transition len <= 4294967295 {
+        true -> { |slab|::out_view_push_leb_u32(v, b, len as u32) && push_pool_bytes(v, b, pool, off, len) },
+        _ -> false
+    }
+}
+
+machine has_passive_data(prog: @|tp|::WasmProgramTable) -> bool terminates? {
+    walk(prog, 0)
+    machine walk(prog: @|tp|::WasmProgramTable, i: u32) -> bool terminates? {
+        transition i < prog.data_count && i < 32 {
+            true -> check_one(prog, i),
+            _ -> false
+        }
+    }
+    machine check_one(prog: @|tp|::WasmProgramTable, i: u32) -> bool
+    requires i < 32 terminates? {
+        transition prog.data_segs[i].passive {
+            true -> true,
+            _ -> walk(prog, i + 1)
+        }
+    }
+}
+
+// Assemble a complete canonical core `.wasm` module into `out_v` / `out_b`.
+// `scratch_b` receives one section at a time so every section length is exact minimal LEB128.
+public machine encode_core_module(
+    prog: @|tp|::WasmProgramTable,
+    body_bytes: @[u8],
+    data_bytes: @[u8],
+    out_v: @mutable |slab|::OutputView,
+    out_b: @mutable [u8],
+    scratch_b: @mutable [u8]
+) -> bool terminates? {
+    // 1. Magic `\0asm` + version `\x01\x00\x00\x00`
+    let hdr_ok: bool = |slab|::out_view_push_u8(out_v, out_b, 0)
+        && |slab|::out_view_push_u8(out_v, out_b, 97)
+        && |slab|::out_view_push_u8(out_v, out_b, 115)
+        && |slab|::out_view_push_u8(out_v, out_b, 109)
+        && |slab|::out_view_push_u8(out_v, out_b, 1)
+        && |slab|::out_view_push_u8(out_v, out_b, 0)
+        && |slab|::out_view_push_u8(out_v, out_b, 0)
+        && |slab|::out_view_push_u8(out_v, out_b, 0);
+    transition hdr_ok {
+        true -> emit_all_sections(prog, body_bytes, data_bytes, out_v, out_b, scratch_b),
+        _ -> false
+    }
+
+    machine emit_all_sections(
+        prog: @|tp|::WasmProgramTable,
+        body_bytes: @[u8],
+        data_bytes: @[u8],
+        out_v: @mutable |slab|::OutputView,
+        out_b: @mutable [u8],
+        sb: @mutable [u8]
+    ) -> bool terminates? {
+        let s1: bool = emit_type_sec(prog, out_v, out_b, sb);
+        let s2: bool = s1 && emit_import_sec(prog, out_v, out_b, sb);
+        let s3: bool = s2 && emit_func_sec(prog, out_v, out_b, sb);
+        let s4: bool = s3 && emit_table_sec(prog, out_v, out_b, sb);
+        let s5: bool = s4 && emit_memory_sec(prog, out_v, out_b, sb);
+        let s6: bool = s5 && emit_global_sec(prog, out_v, out_b, sb);
+        let s7: bool = s6 && emit_export_sec(prog, out_v, out_b, sb);
+        let s8: bool = s7 && emit_start_sec(prog, out_v, out_b, sb);
+        let s9: bool = s8 && emit_elem_sec(prog, out_v, out_b, sb);
+        let s12: bool = s9 && emit_datacount_sec(prog, out_v, out_b, sb);
+        let s10: bool = s12 && emit_code_sec(prog, body_bytes, out_v, out_b, sb);
+        let s11: bool = s10 && emit_data_sec(prog, data_bytes, out_v, out_b, sb);
+        s11 && emit_name_sec(prog, out_v, out_b, sb)
+    }
+
+    machine emit_type_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.type_count == 0 {
+            true -> true,
+            _ -> do_types(prog, ov, ob, sb)
+        }
+        machine do_types(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, prog.type_count) && walk_t(prog, @mutable sv, sb, 0);
+            ok && emit_section(ov, ob, SEC_TYPE, @sv, sb)
+        }
+        machine walk_t(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < prog.type_count && i < 64 {
+                true -> step_t(prog, sv, sb, i),
+                _ -> { i >= prog.type_count }
+            }
+        }
+        machine step_t(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool
+        requires i < 64 terminates? {
+            let ft: |tp|::WasmFuncType = prog.types[i];
+            let ok0: bool = |slab|::out_view_push_u8(sv, sb, 96) // 0x60 functype
+                && |slab|::out_view_push_leb_u32(sv, sb, ft.param_count as u32)
+                && push_params(sv, sb, ft, 0)
+                && |slab|::out_view_push_leb_u32(sv, sb, ft.result_count as u32)
+                && push_results(sv, sb, ft, 0);
+            transition ok0 {
+                true -> walk_t(prog, sv, sb, i + 1),
+                _ -> false
+            }
+        }
+        machine push_params(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8) -> bool terminates? {
+            transition k < ft.param_count && k < 16 {
+                true -> p_one(sv, sb, ft, k),
+                _ -> { k >= ft.param_count }
+            }
+            machine p_one(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8) -> bool
+            requires k < 16 terminates? {
+                transition |slab|::out_view_push_u8(sv, sb, ft.params[k]) {
+                    true -> push_params(sv, sb, ft, k + 1),
+                    _ -> false
+                }
+            }
+        }
+        machine push_results(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8) -> bool terminates? {
+            transition k < ft.result_count && k < 4 {
+                true -> r_one(sv, sb, ft, k),
+                _ -> { k >= ft.result_count }
+            }
+            machine r_one(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8) -> bool
+            requires k < 4 terminates? {
+                transition |slab|::out_view_push_u8(sv, sb, ft.results[k]) {
+                    true -> push_results(sv, sb, ft, k + 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_import_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.import_count == 0 {
+            true -> true,
+            _ -> do_imps(prog, ov, ob, sb)
+        }
+        machine do_imps(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, prog.import_count) && walk_i(prog, @mutable sv, sb, 0);
+            ok && emit_section(ov, ob, SEC_IMPORT, @sv, sb)
+        }
+        machine walk_i(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < prog.import_count && i < 32 {
+                true -> step_i(prog, sv, sb, i),
+                _ -> { i >= prog.import_count }
+            }
+        }
+        machine step_i(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool
+        requires i < 32 terminates? {
+            let imp: |tp|::WasmImportEntry = prog.imports[i];
+            let ok: bool = push_pool_name(sv, sb, @prog.name_pool[..], imp.mod_off as u64, imp.mod_len as u64)
+                && push_pool_name(sv, sb, @prog.name_pool[..], imp.name_off as u64, imp.name_len as u64)
+                && |slab|::out_view_push_u8(sv, sb, 0) // ImportKind::Func
+                && |slab|::out_view_push_leb_u32(sv, sb, imp.type_idx);
+            transition ok {
+                true -> walk_i(prog, sv, sb, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_func_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.func_count == 0 {
+            true -> true,
+            _ -> do_fns(prog, ov, ob, sb)
+        }
+        machine do_fns(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, prog.func_count) && walk_f(prog, @mutable sv, sb, 0);
+            ok && emit_section(ov, ob, SEC_FUNC, @sv, sb)
+        }
+        machine walk_f(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < prog.func_count && i < 64 {
+                true -> step_f(prog, sv, sb, i),
+                _ -> { i >= prog.func_count }
+            }
+        }
+        machine step_f(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool
+        requires i < 64 terminates? {
+            transition |slab|::out_view_push_leb_u32(sv, sb, prog.funcs[i].type_idx) {
+                true -> walk_f(prog, sv, sb, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_table_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.table_count == 0 {
+            true -> true,
+            _ -> do_tbl(prog, ov, ob, sb)
+        }
+        machine do_tbl(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let sz: u32 = match prog.table_count <= 64 { true -> prog.table_count + 1, _ -> 65u32 };
+            let ok: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, 1)
+                && |slab|::out_view_push_u8(@mutable sv, sb, VAL_FUNCREF)
+                && |slab|::out_view_push_u8(@mutable sv, sb, 1) // has min & max
+                && |slab|::out_view_push_leb_u32(@mutable sv, sb, sz)
+                && |slab|::out_view_push_leb_u32(@mutable sv, sb, sz);
+            ok && emit_section(ov, ob, SEC_TABLE, @sv, sb)
+        }
+    }
+
+    machine emit_memory_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let m64: bool = |tp|::target_is_wasm64(prog.target_id);
+        let has_max: bool = prog.max_pages > 0;
+        let flags: u8 = match {
+            m64 && prog.has_shared_mem -> 7u8, // memory64 + max + shared
+            m64 && has_max             -> 5u8, // memory64 + max
+            m64                        -> 4u8, // memory64
+            prog.has_shared_mem        -> 3u8, // shared + max
+            has_max                    -> 1u8, // max
+            _                          -> 0u8
+        };
+        let max_p: u64 = match {
+            prog.max_pages > 0 -> prog.max_pages,
+            prog.has_shared_mem && prog.initial_pages <= 65536 -> prog.initial_pages + 64,
+            prog.has_shared_mem -> 65536,
+            _ -> 0
+        };
+        let ok0: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, 1)
+            && |slab|::out_view_push_u8(@mutable sv, sb, flags)
+            && |slab|::out_view_push_leb_u64(@mutable sv, sb, prog.initial_pages);
+        let ok1: bool = ok0 && match has_max || prog.has_shared_mem {
+            true -> |slab|::out_view_push_leb_u64(@mutable sv, sb, max_p),
+            _ -> true
+        };
+        ok1 && emit_section(ov, ob, SEC_MEMORY, @sv, sb)
+    }
+
+    machine emit_global_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let m64: bool = |tp|::target_is_wasm64(prog.target_id);
+        let addr_ty: u8 = match m64 { true -> |tp|::WASM_VAL_I64, _ -> |tp|::WASM_VAL_I32 };
+        let gcount: u32 = match prog.has_shared_mem { true -> 3u32, _ -> 2u32 };
+        let ok0: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, gcount)
+            && emit_addr_global(@mutable sv, sb, addr_ty, m64, prog.stack_base)
+            && emit_addr_global(@mutable sv, sb, addr_ty, m64, prog.heap_base);
+        let ok1: bool = ok0 && match prog.has_shared_mem {
+            true -> |slab|::out_view_push_u8(@mutable sv, sb, |tp|::WASM_VAL_I32)
+                && |slab|::out_view_push_u8(@mutable sv, sb, 1) // mutable
+                && emit_i32_const(@mutable sv, sb, 0)
+                && |slab|::out_view_push_u8(@mutable sv, sb, OP_END),
+            _ -> true
+        };
+        ok1 && emit_section(ov, ob, SEC_GLOBAL, @sv, sb)
+
+        machine emit_addr_global(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ty: u8, m64: bool, val: u64) -> bool terminates? {
+            let ok_hdr: bool = |slab|::out_view_push_u8(sv, sb, ty) && |slab|::out_view_push_u8(sv, sb, 1);
+            let ok_init: bool = ok_hdr && match m64 {
+                true -> emit_i64_const(sv, sb, val),
+                _ -> emit_i32_const(sv, sb, (val & 4294967295) as u32)
+            };
+            ok_init && |slab|::out_view_push_u8(sv, sb, OP_END)
+        }
+    }
+
+    machine emit_export_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.export_count == 0 {
+            true -> true,
+            _ -> do_exps(prog, ov, ob, sb)
+        }
+        machine do_exps(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, prog.export_count) && walk_e(prog, @mutable sv, sb, 0);
+            ok && emit_section(ov, ob, SEC_EXPORT, @sv, sb)
+        }
+        machine walk_e(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < prog.export_count && i < 32 {
+                true -> step_e(prog, sv, sb, i),
+                _ -> { i >= prog.export_count }
+            }
+        }
+        machine step_e(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool
+        requires i < 32 terminates? {
+            let ex: |tp|::WasmExportEntry = prog.exports[i];
+            let ok: bool = push_pool_name(sv, sb, @prog.name_pool[..], ex.name_off as u64, ex.name_len as u64)
+                && |slab|::out_view_push_u8(sv, sb, ex.kind)
+                && |slab|::out_view_push_leb_u32(sv, sb, ex.index);
+            transition ok {
+                true -> walk_e(prog, sv, sb, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_start_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.init_func_idx == 4294967295 {
+            true -> true,
+            _ -> do_start(prog.init_func_idx, ov, ob, sb)
+        }
+        machine do_start(idx: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            |slab|::out_view_push_leb_u32(@mutable sv, sb, idx) && emit_section(ov, ob, SEC_START, @sv, sb)
+        }
+    }
+
+    machine emit_elem_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.table_count == 0 {
+            true -> true,
+            _ -> do_elem(prog, ov, ob, sb)
+        }
+        machine do_elem(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok: bool = |slab|::out_view_push_leb_u32(@mutable sv, sb, 1)
+                && |slab|::out_view_push_u8(@mutable sv, sb, 0) // active table 0
+                && emit_i32_const(@mutable sv, sb, 1) // start at slot 1 (slot 0 reserved null)
+                && |slab|::out_view_push_u8(@mutable sv, sb, OP_END)
+                && |slab|::out_view_push_leb_u32(@mutable sv, sb, prog.table_count)
+                && walk_el(prog, @mutable sv, sb, 0);
+            ok && emit_section(ov, ob, SEC_ELEM, @sv, sb)
+        }
+        machine walk_el(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < prog.table_count && i < 64 {
+                true -> step_el(prog, sv, sb, i),
+                _ -> { i >= prog.table_count }
+            }
+        }
+        machine step_el(prog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool
+        requires i < 64 terminates? {
+            transition |slab|::out_view_push_leb_u32(sv, sb, prog.table_funcs[i]) {
+                true -> walk_el(prog, sv, sb, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_datacount_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition has_passive_data(prog) {
+            true -> do_dc(prog.data_count, ov, ob, sb),
+            _ -> true
+        }
+        machine do_dc(cnt: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            |slab|::out_view_push_leb_u32(@mutable sv, sb, cnt) && emit_section(ov, ob, SEC_DATACOUNT, @sv, sb)
+        }
+    }
+
+    machine emit_code_sec(prog: @|tp|::WasmProgramTable, body_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.func_count == 0 {
+            true -> true,
+            _ -> do_code(prog, body_bytes, ov, ob, sb)
+        }
+        machine do_code(prog: @|tp|::WasmProgramTable, body_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+            // Stream Section 10 directly if larger than scratch, or use scratch when fits!
+            // Compute exact Code payload size first so arbitrary-size Code sections never overflow scratch_b!
+            let payload_len: u64 = calc_code_payload_len(prog);
+            let ok0: bool = |slab|::out_view_push_u8(ov, ob, SEC_CODE)
+                && |slab|::out_view_push_leb_u64(ov, ob, payload_len)
+                && |slab|::out_view_push_leb_u32(ov, ob, prog.func_count);
+            ok0 && walk_c(prog, body_bytes, ov, ob, 0)
+        }
+        machine uleb_len(v: u64) -> u64 terminates? {
+            step_u(v, 0)
+            machine step_u(rem: u64, n: u64) -> u64 terminates? {
+                transition {
+                    n >= 9 -> 10,
+                    rem < 128 -> { n + 1 },
+                    _ -> step_u(rem >> 7, n + 1)
+                }
+            }
+        }
+        machine calc_code_payload_len(prog: @|tp|::WasmProgramTable) -> u64 terminates? {
+            let hdr: u64 = uleb_len(prog.func_count as u64);
+            sum_c(prog, 0, hdr)
+            machine sum_c(prog: @|tp|::WasmProgramTable, i: u32, acc: u64) -> u64 terminates? {
+                transition i < prog.func_count && i < 64 {
+                    true -> add_one(prog, i, acc),
+                    _ -> acc
+                }
+            }
+            machine add_one(prog: @|tp|::WasmProgramTable, i: u32, acc: u64) -> u64
+            requires i < 64 terminates? {
+                let blen: u64 = prog.funcs[i].body_len;
+                let ulen: u64 = uleb_len(blen);
+                let entry: u64 = match blen <= 268435456 && ulen <= 10 { true -> ulen + blen, _ -> 268435466u64 };
+                transition acc <= 268435456 && entry <= 268435456 - acc {
+                    true -> sum_c(prog, i + 1, acc + entry),
+                    _ -> acc
+                }
+            }
+        }
+        machine walk_c(prog: @|tp|::WasmProgramTable, body_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < prog.func_count && i < 64 {
+                true -> step_c(prog, body_bytes, ov, ob, i),
+                _ -> { i >= prog.func_count }
+            }
+        }
+        machine step_c(prog: @|tp|::WasmProgramTable, body_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], i: u32) -> bool
+        requires i < 64 terminates? {
+            let fe: |tp|::WasmFuncEntry = prog.funcs[i];
+            let ok: bool = |slab|::out_view_push_leb_u64(ov, ob, fe.body_len)
+                && push_pool_bytes(ov, ob, body_bytes, fe.body_off, fe.body_len);
+            transition ok {
+                true -> walk_c(prog, body_bytes, ov, ob, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_data_sec(prog: @|tp|::WasmProgramTable, data_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        transition prog.data_count == 0 {
+            true -> true,
+            _ -> do_data(prog, data_bytes, ov, ob)
+        }
+        machine uleb_len_d(v: u64) -> u64 terminates? {
+            step_ud(v, 0)
+            machine step_ud(rem: u64, n: u64) -> u64 terminates? {
+                transition {
+                    n >= 9 -> 10,
+                    rem < 128 -> { n + 1 },
+                    _ -> step_ud(rem >> 7, n + 1)
+                }
+            }
+        }
+        machine emit_seg_hdr(ds: |tp|::WasmDataSeg, m64: bool, hb: @mutable [u8]) -> u64
+        requires hb.length == 16 terminates? {
+            mutable hv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 16, 0, 0);
+            let ok0: bool = match ds.passive {
+                true -> |slab|::out_view_push_u8(@mutable hv, hb, 1),
+                _ -> |slab|::out_view_push_u8(@mutable hv, hb, 0)
+                    && match m64 {
+                        true -> emit_i64_const(@mutable hv, hb, ds.offset),
+                        _ -> emit_i32_const(@mutable hv, hb, (ds.offset & 4294967295) as u32)
+                    }
+                    && |slab|::out_view_push_u8(@mutable hv, hb, OP_END)
+            };
+            match ok0 && hv.ok && hv.len <= 16 { true -> hv.len, _ -> 0u64 }
+        }
+        machine calc_data_payload_len(prog: @|tp|::WasmProgramTable, m64: bool) -> u64 terminates? {
+            let cnt_len: u64 = uleb_len_d(prog.data_count as u64);
+            sum_d(prog, m64, 0, cnt_len)
+            machine sum_d(prog: @|tp|::WasmProgramTable, m64: bool, i: u32, acc: u64) -> u64 terminates? {
+                transition i < prog.data_count && i < 32 {
+                    true -> add_d(prog, m64, i, acc),
+                    _ -> acc
+                }
+            }
+            machine add_d(prog: @|tp|::WasmProgramTable, m64: bool, i: u32, acc: u64) -> u64
+            requires i < 32 terminates? {
+                let ds: |tp|::WasmDataSeg = prog.data_segs[i];
+                mutable hb: [u8; 16];
+                let hlen: u64 = emit_seg_hdr(ds, m64, @mutable hb[..]);
+                let dlen: u64 = ds.len as u64;
+                let ulen: u64 = uleb_len_d(dlen);
+                let entry: u64 = match hlen <= 16 && ulen <= 10 && dlen <= 268435456 {
+                    true -> { hlen + ulen + dlen },
+                    _ -> 268435482u64
+                };
+                transition acc <= 268435456 && entry <= 268435456 - acc {
+                    true -> sum_d(prog, m64, i + 1, acc + entry),
+                    _ -> acc
+                }
+            }
+        }
+        machine do_data(prog: @|tp|::WasmProgramTable, data_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+            let m64: bool = |tp|::target_is_wasm64(prog.target_id);
+            let payload_len: u64 = calc_data_payload_len(prog, m64);
+            let ok0: bool = |slab|::out_view_push_u8(ov, ob, SEC_DATA)
+                && |slab|::out_view_push_leb_u64(ov, ob, payload_len)
+                && |slab|::out_view_push_leb_u32(ov, ob, prog.data_count);
+            ok0 && walk_d(prog, data_bytes, ov, ob, m64, 0)
+        }
+        machine walk_d(prog: @|tp|::WasmProgramTable, data_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], m64: bool, i: u32) -> bool terminates? {
+            transition i < prog.data_count && i < 32 {
+                true -> step_d(prog, data_bytes, ov, ob, m64, i),
+                _ -> { i >= prog.data_count }
+            }
+        }
+        machine step_d(prog: @|tp|::WasmProgramTable, data_bytes: @[u8], ov: @mutable |slab|::OutputView, ob: @mutable [u8], m64: bool, i: u32) -> bool
+        requires i < 32 terminates? {
+            let ds: |tp|::WasmDataSeg = prog.data_segs[i];
+            mutable hb: [u8; 16];
+            let hlen: u64 = emit_seg_hdr(ds, m64, @mutable hb[..]);
+            let ok0: bool = hlen > 0 && hlen <= 16 && |slab|::out_view_append_slice(ov, ob, @hb[..], hlen);
+            let ok1: bool = ok0
+                && |slab|::out_view_push_leb_u32(ov, ob, ds.len)
+                && push_pool_bytes(ov, ob, data_bytes, ds.pool_off as u64, ds.len as u64);
+            transition ok1 {
+                true -> walk_d(prog, data_bytes, ov, ob, m64, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine emit_name_sec(prog: @|tp|::WasmProgramTable, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]) -> bool terminates? {
+        // Minimal custom "name" section (`\x04name` + module name subsection).
+        mutable sv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let nm: [u8; 4] = "name";
+        let mnm: [u8; 5] = "omega";
+        let ok: bool = |slab|::out_view_push_str(@mutable sv, sb, @nm[..], 4)
+            && |slab|::out_view_push_u8(@mutable sv, sb, 0) // subsection 0 = module name
+            && |slab|::out_view_push_leb_u32(@mutable sv, sb, 6)
+            && |slab|::out_view_push_str(@mutable sv, sb, @mnm[..], 5);
+        ok && emit_section(ov, ob, SEC_CUSTOM, @sv, sb)
+    }
+}

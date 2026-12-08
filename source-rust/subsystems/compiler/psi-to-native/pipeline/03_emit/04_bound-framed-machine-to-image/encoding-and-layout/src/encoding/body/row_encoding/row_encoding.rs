@@ -318,22 +318,23 @@ fn image_address(
     .retagged(SelectedFormEncodingState::UnresolvedImageAddress {
         fixup: Box::new(SelectedFormImageAddressFixup {
             reference,
-            fields: image_address_fields(target.architecture),
+            fields: image_address_fields(target.architecture)?,
         }),
     })
 }
 
-fn image_address_fields(architecture: Architecture) -> ImageAddressFields {
+fn image_address_fields(architecture: Architecture) -> Result<ImageAddressFields, Error> {
     match architecture {
-        Architecture::X86_64 => ImageAddressFields::X86_64Relative32 {
+        Architecture::X86_64 => Ok(ImageAddressFields::X86_64Relative32 {
             patch_offset: u64::from(X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET),
-        },
-        Architecture::Aarch64 => ImageAddressFields::Aarch64PageAddress {
+        }),
+        Architecture::Aarch64 => Ok(ImageAddressFields::Aarch64PageAddress {
             page_patch_offset: u64::from(AARCH64_BYTE_LITERAL_ADDRESS_PAGE_FIELD_OFFSET),
             page_offset_patch_offset: u64::from(
                 AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET,
             ),
-        },
+        }),
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
     }
 }
 

@@ -747,6 +747,7 @@ fn external_offset_supported(arch: target::Architecture, offset: u64) -> bool {
         target::Architecture::Aarch64 => {
             offset <= 255 || (offset.is_multiple_of(8) && offset <= 32760)
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
     }
 }
 
@@ -756,6 +757,7 @@ fn packed_mem_offset_supported(arch: target::Architecture, offset: u32, width: u
         target::Architecture::Aarch64 => {
             (offset.is_multiple_of(width) && offset / width <= 4095) || offset <= 255
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
     }
 }
 
@@ -1446,6 +1448,7 @@ fn promote_function(
         let max_vec_params = match environment.physical().model().architecture {
             target::Architecture::Aarch64 => 16usize,
             target::Architecture::X86_64 => 8usize,
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => 0usize,
         };
         for b in 0..n {
             if !cfg.reachable[b]

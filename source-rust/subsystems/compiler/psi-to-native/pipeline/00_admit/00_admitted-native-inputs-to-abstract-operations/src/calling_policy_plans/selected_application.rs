@@ -280,6 +280,11 @@ fn check_binding_entry_control(
             let expected_register = match profile.native_target().architecture {
                 target::Architecture::X86_64 => calling_conventions::MachineRegister::X86Rax,
                 target::Architecture::Aarch64 => calling_conventions::MachineRegister::Aarch64X(8),
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                    return Err(format!(
+                        "native syscall binding for `{name}` is not supported on WebAssembly targets"
+                    ));
+                }
             };
             if entry_control
                 != (calling_conventions::EntryControl::SupervisorCall {

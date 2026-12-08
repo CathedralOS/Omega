@@ -8,6 +8,9 @@ pub(super) fn check_placed_section(
     let alignment = match fragments.target.architecture {
         Architecture::X86_64 => 1,
         Architecture::Aarch64 => 4,
+        Architecture::Wasm32 | Architecture::Wasm64 => {
+            return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
+        }
     };
     if section.psi != fragments.psi
         || section.work_schedule != fragments.work_schedule

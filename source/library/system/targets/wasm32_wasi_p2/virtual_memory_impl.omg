@@ -1,0 +1,151 @@
+use virtual_memory.omg as vm;
+use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/wasm_primitives.omg as wasm_prim;
+
+// `wasm32_wasi` virtual-memory provider backed by WebAssembly `memory.grow 0`
+// synced with `$__heap_cursor` (zero host imports).
+public Wasm32WasiP2VirtualMemory satisfies |vm|::VirtualMemoryHost {
+    machine try_allocate(byte_count: u64) -> |vm|::VirtualMemoryResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        let aligned: u64 = round_up_64k(byte_count);
+        transition aligned == 0u64 || aligned > 4294901760u64 {
+            true -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 }),
+            false -> grow_checked(aligned)
+        }
+
+        machine grow_checked(aligned: u64) -> |vm|::VirtualMemoryResult
+        requires aligned >= 65536u64, aligned <= 4294901760u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap crashes? Abort {
+            let pages: u64 = aligned / 65536u64;
+            let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
+            transition old_pages > 0i64 {
+                true -> finish_ok(old_pages as u64, aligned),
+                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+            }
+        }
+
+        machine finish_ok(old_pages: u64, aligned: u64) -> |vm|::VirtualMemoryResult
+        requires old_pages >= 1u64, aligned >= 65536u64
+        crashes? Trap crashes? Abort {
+            transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
+                true -> build_extent(old_pages * 65536u64, aligned),
+                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+            }
+        }
+
+        machine build_extent(base_u64: u64, aligned: u64) -> |vm|::VirtualMemoryResult
+        requires base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64
+        crashes? Trap crashes? Abort {
+            let base_addr: address = base_u64 as address;
+            let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+                |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base_addr, length: aligned })
+                    as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+            |vm|::VirtualMemoryResult::Ok { extent: ext }
+        }
+    }
+
+    machine allocate(byte_count: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    reaches |vm|::OsPageMemory
+    ensures
+        result.length >= byte_count
+    crashes? Trap crashes? Abort {
+        let aligned: u64 = round_up_64k(byte_count);
+        transition aligned >= byte_count && aligned >= 65536u64 && aligned <= 4294901760u64 {
+            true -> grow_or_trap(byte_count, aligned),
+            false -> trap_alloc(byte_count)
+        }
+
+        machine grow_or_trap(byte_count: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        requires aligned >= byte_count, aligned >= 65536u64, aligned <= 4294901760u64
+        reaches |vm|::OsPageMemory
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            let pages: u64 = aligned / 65536u64;
+            let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
+            transition old_pages > 0i64 {
+                true -> check_fit(byte_count, old_pages as u64, aligned),
+                false -> trap_alloc(byte_count)
+            }
+        }
+
+        machine check_fit(byte_count: u64, old_pages: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        requires aligned >= byte_count, old_pages >= 1u64, aligned >= 65536u64
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
+                true -> build_ok(byte_count, old_pages * 65536u64, aligned),
+                false -> trap_alloc(byte_count)
+            }
+        }
+
+        machine build_ok(byte_count: u64, base_u64: u64, aligned: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        requires aligned >= byte_count, base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            let base_addr: address = base_u64 as address;
+            |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base_addr, length: aligned })
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant
+        }
+
+        machine trap_alloc(byte_count: u64) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+        ensures result.length >= byte_count
+        crashes? Trap crashes? Abort {
+            crash Trap;
+        }
+    }
+
+    machine deallocate(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
+    reaches |vm|::OsPageMemory
+    crashes? Trap crashes? Abort {
+        let raw: |extent|::Extent = storage as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+        let { base, length } = raw;
+        let _ignored_base: address = base;
+        let _ignored_len: u64 = length;
+    }
+}
+
+machine round_up_64k(byte_count: u64) -> u64
+reaches none
+ensures result == 0u64 || (result >= byte_count && result >= 65536u64) {
+    transition byte_count > 18446744073709486080u64 {
+        true -> 0u64,
+        false -> align_nonzero(byte_count)
+    }
+
+    machine align_nonzero(n: u64) -> u64
+    requires n <= 18446744073709486080u64
+    ensures result >= n, result >= 65536u64 {
+        transition n <= 65536u64 {
+            true -> 65536u64,
+            false -> align_rem(n)
+        }
+
+        machine align_rem(n: u64) -> u64
+        requires n > 65536u64, n <= 18446744073709486080u64
+        ensures result >= n, result >= 65536u64 {
+            let rem: u64 = n & 65535u64;
+            transition rem == 0u64 {
+                true -> n,
+                false -> check_rem(n, rem)
+            }
+
+            machine check_rem(n: u64, rem: u64) -> u64
+            requires n > 65536u64, n <= 18446744073709486080u64
+            ensures result >= n, result >= 65536u64 {
+                transition rem > 0u64 && rem < 65536u64 {
+                    true -> plus_bump(n, rem),
+                    false -> n
+                }
+            }
+
+            machine plus_bump(n: u64, rem: u64) -> u64
+            requires n > 65536u64, n <= 18446744073709486080u64, rem > 0u64, rem < 65536u64
+            ensures result >= n, result >= 65536u64 {
+                let bump: u64 = 65536u64 - rem;
+                n + bump
+            }
+        }
+    }
+}

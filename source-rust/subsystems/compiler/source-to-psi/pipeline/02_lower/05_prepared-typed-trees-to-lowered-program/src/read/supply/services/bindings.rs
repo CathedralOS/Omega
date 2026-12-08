@@ -563,11 +563,11 @@ impl<'t> Program<'t> {
             .symbols
             .toolchain_source_identities()
             .map_err(|_| {
-            foreign(
-                caller,
-                "an awaited requirement has a toolchain source with no exact identity",
-            )
-        })?;
+                foreign(
+                    caller,
+                    "an awaited requirement has a toolchain source with no exact identity",
+                )
+            })?;
         let mut identities = std::mem::take(&mut module.identities).into_builder();
         let rows = self
             .readiness

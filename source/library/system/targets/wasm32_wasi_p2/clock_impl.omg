@@ -1,0 +1,103 @@
+use calling.omg as abi;
+use clock.omg;
+use targets/wasm32_wasi_p2/calling.omg as wasi_p2_abi;
+use time_host.omg;
+
+// WASI Preview 2 (`wasm32_wasi_p2`) clocks and sleep via `wasi:clocks/*@0.2.0` + `wasi:io/poll@0.2.0`.
+public boundary trait Wasm32WasiP2ClockIo: |abi|::Calling<|wasi_p2_abi|::Wasm32WasiP2Calling> {
+    machine monotonic_now() -> u64
+    reaches |time_host|::TimeHost;
+
+    machine wall_now(retptr: u32)
+    reaches |time_host|::TimeHost;
+
+    machine subscribe_duration_clock(duration: u64) -> u32
+    reaches |clock|::Clock;
+
+    machine pollable_block_clock(pollable: u32)
+    reaches |clock|::Clock
+    blocks?;
+
+    machine pollable_drop_clock(pollable: u32)
+    reaches |clock|::Clock;
+
+    machine subscribe_duration_time(duration: u64) -> u32
+    reaches |time_host|::TimeHost;
+
+    machine pollable_block_time(pollable: u32)
+    reaches |time_host|::TimeHost
+    blocks?;
+
+    machine pollable_drop_time(pollable: u32)
+    reaches |time_host|::TimeHost;
+}
+
+public data WasiP2ClockPtr32 {
+    case Valid(value: u32);
+    case OutOfRange;
+}
+
+public machine wasi_p2_clock_check_ptr_u32(addr: address) -> WasiP2ClockPtr32 {
+    let raw: u64 = addr as u64;
+    transition raw != 0u64 && raw <= 4294967295u64 {
+        true -> WasiP2ClockPtr32::Valid { value: raw as u32 },
+        false -> WasiP2ClockPtr32::OutOfRange
+    }
+}
+
+public Wasm32WasiP2Clock satisfies |clock|::Clock {
+    machine sleep(milliseconds: u32)
+    reaches |clock|::Clock
+    blocks? {
+        let ns: u64 = (milliseconds as u64) * 1000000u64;
+        let pollable: u32 = Wasm32WasiP2ClockIo::subscribe_duration_clock(ns);
+        blocks? Wasm32WasiP2ClockIo::pollable_block_clock(pollable);
+        Wasm32WasiP2ClockIo::pollable_drop_clock(pollable);
+    }
+}
+
+public Wasm32WasiP2TimeHost satisfies |time_host|::TimeHost {
+    machine monotonic_ticks() -> u64
+    reaches |time_host|::TimeHost {
+        Wasm32WasiP2ClockIo::monotonic_now()
+    }
+
+    machine monotonic_ticks_per_second() -> u64
+    reaches |time_host|::TimeHost {
+        1000000000u64
+    }
+
+    machine wall_clock_raw() -> u64
+    reaches |time_host|::TimeHost {
+        mutable dt: [u64; 2];
+        let dt_raw: u64 = address_of(@mutable dt) as u64;
+        transition dt_raw != 0u64 && dt_raw <= 4294967295u64 {
+            false -> 0u64,
+            true -> {
+                Wasm32WasiP2ClockIo::wall_now(dt_raw as u32);
+                let sec: u64 = dt[0u64] % 18000000000u64;
+                let nsec: u64 = (dt[1u64] & 4294967295u64) % 1000000000u64;
+                sec * 1000000000u64 + nsec
+            }
+        }
+    }
+
+    machine wall_clock_units_per_second() -> u64
+    reaches |time_host|::TimeHost {
+        1000000000u64
+    }
+
+    machine wall_clock_epoch_offset_seconds() -> u64
+    reaches |time_host|::TimeHost {
+        0u64
+    }
+
+    machine sleep(milliseconds: u32)
+    reaches |time_host|::TimeHost
+    blocks? {
+        let ns: u64 = (milliseconds as u64) * 1000000u64;
+        let pollable: u32 = Wasm32WasiP2ClockIo::subscribe_duration_time(ns);
+        blocks? Wasm32WasiP2ClockIo::pollable_block_time(pollable);
+        Wasm32WasiP2ClockIo::pollable_drop_time(pollable);
+    }
+}

@@ -3,7 +3,7 @@
 use semantic_vocabulary::{MachineId, ScalarType};
 use symbols::BuiltinTypeAtom;
 
-use super::{Reading, StaticOperatorRead, TypeTruth, atom_type};
+use super::{Reading, StaticOperatorRead, TypeTruth};
 use crate::body::{Qualification, ValueType};
 use crate::read::Program;
 use crate::read::carriers::{Bound, Scope, Written};
@@ -201,7 +201,7 @@ impl Program<'_> {
         };
         // The identity only names a refusal, which is discarded here.
         let scalar = |atom: BuiltinTypeAtom| {
-            MachineId::new(1).and_then(|machine| atom_type(atom, machine).ok())
+            MachineId::new(1).and_then(|machine| self.atom_type(atom, machine).ok())
         };
         let equal_scalars = |left: ScalarType, right: ScalarType| {
             if left == right {

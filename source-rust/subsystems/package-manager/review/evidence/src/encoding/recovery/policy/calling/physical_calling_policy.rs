@@ -36,7 +36,10 @@ pub(in crate::encoding::recovery) fn policy(
         2 => PackageReviewBoundaryCallingPolicy::Aapcs64,
         3 => PackageReviewBoundaryCallingPolicy::LinuxSyscallX86_64,
         4 => PackageReviewBoundaryCallingPolicy::LinuxSyscallAarch64,
-        5 => PackageReviewBoundaryCallingPolicy::DarwinAapcs64}))
+        5 => PackageReviewBoundaryCallingPolicy::DarwinAapcs64,
+        6 => PackageReviewBoundaryCallingPolicy::Wasm32Core,
+        7 => PackageReviewBoundaryCallingPolicy::Wasm64Core,
+        8 => PackageReviewBoundaryCallingPolicy::WasmCanonicalAbi}))
 }
 
 // Bounded recovery for physical entry control, machine regimes, state sets, stacks, and preemption plans.
@@ -63,6 +66,8 @@ pub(in crate::encoding::recovery) fn state_plan(
             1 => PackagePolicyMachineRegime::Aarch64A64 {
                 exception_level: reader.byte()?,
             },
+            2 => PackagePolicyMachineRegime::Wasm32Linear,
+            3 => PackagePolicyMachineRegime::Wasm64Linear,
         }),
         interrupted_state: state_set(reader)?,
         saved_state: state_set(reader)?,

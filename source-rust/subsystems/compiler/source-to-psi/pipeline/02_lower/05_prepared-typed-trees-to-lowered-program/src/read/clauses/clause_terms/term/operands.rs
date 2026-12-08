@@ -107,8 +107,7 @@ impl Program<'_> {
                 // the value arguments, as the generic machine's
                 // definition takes them.
                 if applied.is_none() && !call.machine_arguments.is_empty() {
-                    let callee =
-                        self.required_machine(id, target, "clause application target")?;
+                    let callee = self.required_machine(id, target, "clause application target")?;
                     let required = self.required_callables(id, callee)?;
                     if required.len() != call.machine_arguments.len() {
                         return Err(crate::reject(
@@ -122,9 +121,8 @@ impl Program<'_> {
                         ));
                     }
                     for (argument, required) in call.machine_arguments.iter().zip(&required) {
-                        arguments.push(
-                            self.machine_argument(id, argument, required, values, origin)?,
-                        );
+                        arguments
+                            .push(self.machine_argument(id, argument, required, values, origin)?);
                     }
                 }
                 for (ty, &actual) in parameters.into_iter().zip(actuals) {
@@ -423,20 +421,12 @@ impl Program<'_> {
                     let lexical = typed.symbols.get(binder).parent;
                     if receiver.is_some() {
                         typed
-                            .evidence_bound_requirement(
-                                self.machine_symbol(id)?,
-                                binder,
-                                target,
-                            )
+                            .evidence_bound_requirement(self.machine_symbol(id)?, binder, target)
                             .map_err(|why| crate::read::unavailable(id, why))?
                             .map(|required| (required.signature, required.application))
                     } else {
                         let law = typed
-                            .evidence_bound_requirement(
-                                lexical,
-                                binder,
-                                self.machine_symbol(id)?,
-                            )
+                            .evidence_bound_requirement(lexical, binder, self.machine_symbol(id)?)
                             .map_err(|why| crate::read::unavailable(id, why))?;
                         law.and_then(|law| {
                             let member = typed
@@ -452,9 +442,7 @@ impl Program<'_> {
                             Some((signature, application))
                         })
                     }
-                    .ok_or_else(|| {
-                        unavailable("clause comparison is outside its evidence bound")
-                    })
+                    .ok_or_else(|| unavailable("clause comparison is outside its evidence bound"))
                     .map(Some)?
                 } else {
                     None
@@ -605,10 +593,7 @@ impl Program<'_> {
                                         })
                                     });
                             let from_static_record = typed
-                                .static_record_parameter_schema(
-                                    symbols.get(binder).parent,
-                                    binder,
-                                )
+                                .static_record_parameter_schema(symbols.get(binder).parent, binder)
                                 .ok()
                                 .flatten()
                                 .is_some_and(|schema| {
@@ -626,8 +611,7 @@ impl Program<'_> {
                         "clause application has a runtime or build dispatch",
                     ));
                 }
-                let Some(contracts) = typed.signature_contracts.span(signature.contracts)
-                else {
+                let Some(contracts) = typed.signature_contracts.span(signature.contracts) else {
                     return Err(identity("clause application lost its signature contracts"));
                 };
                 if !evidence_law
@@ -695,9 +679,7 @@ impl Program<'_> {
                             ..
                         } if !formal.is_mutable => *referee,
                         crate::source_state::types::TypeReferenceNode::Reference { .. } => {
-                            return Err(violation(
-                                "clause application lends a value for change",
-                            ));
+                            return Err(violation("clause application lends a value for change"));
                         }
                         _ => formal.type_reference,
                     };
@@ -710,26 +692,23 @@ impl Program<'_> {
                             .operand(id)?,
                     );
                 }
-                let declaration = if let (Some(supplier), Some(realization)) =
-                    (supplier, &realization)
-                {
-                    self.selected_clause_declaration(id, supplier, member, realization.symbol)?
-                } else {
-                    ClauseDeclaration::Source {
-                        member: (member.arena_index(), member.generation()),
-                        supplier: supplier
-                            .map(|symbol| (symbol.arena_index(), symbol.generation())),
-                    }
-                };
+                let declaration =
+                    if let (Some(supplier), Some(realization)) = (supplier, &realization) {
+                        self.selected_clause_declaration(id, supplier, member, realization.symbol)?
+                    } else {
+                        ClauseDeclaration::Source {
+                            member: (member.arena_index(), member.generation()),
+                            supplier: supplier
+                                .map(|symbol| (symbol.arena_index(), symbol.generation())),
+                        }
+                    };
                 if let Some(supplier) = supplier {
                     let callee_symbol = realization
                         .as_ref()
                         .map_or(member, |realization| realization.symbol);
                     let carriers = arguments
                         .iter()
-                        .map(|&argument| {
-                            values.get(argument as usize).map(|value| value.carrier)
-                        })
+                        .map(|&argument| values.get(argument as usize).map(|value| value.carrier))
                         .collect::<Option<Vec<_>>>()
                         .ok_or_else(|| identity("clause application lost an operand"))?;
                     self.record_applied_operation(
@@ -782,8 +761,7 @@ impl Program<'_> {
             (ExpressionNode::Name(path), Some(expected))
                 if path.reserved_result_of.is_valid()
                     || scope.subject.is_some_and(|subject| {
-                        subject.symbol == path.symbol
-                            || (self.mathematical && subject.bare_fields)
+                        subject.symbol == path.symbol || (self.mathematical && subject.bare_fields)
                     }) =>
             {
                 let (root, path, ty) = self
@@ -794,9 +772,7 @@ impl Program<'_> {
                         "Identity subject differs from the written carrier",
                     ));
                 }
-                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                    root, path,
-                ))
+                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(root, path))
             }
             (ExpressionNode::Name(path), Some(expected))
                 if !path.static_application.is_valid()
@@ -810,8 +786,7 @@ impl Program<'_> {
                     ValueType::Rigid(_) | ValueType::Scalar(ScalarType::Callable(_), _)
                 ) {
                     ClauseOperand::Formal(
-                        u32::try_from(position)
-                            .map_err(|_| identity("formal ordinal overflow"))?,
+                        u32::try_from(position).map_err(|_| identity("formal ordinal overflow"))?,
                     )
                 } else {
                     ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
@@ -901,8 +876,8 @@ impl Program<'_> {
                 let (root, mut path, mut ty) = self
                     .read_projection(id, scope, expression, None)?
                     .ok_or_else(|| {
-                        unavailable("Identity operand has no term at its written carrier")
-                    })?;
+                    unavailable("Identity operand has no term at its written carrier")
+                })?;
                 // A field holding a shared reference, passed to a
                 // borrowed formal, is its referent, as a borrowed formal
                 // named bare is: the shared loan keeps the referent fixed.
@@ -921,18 +896,15 @@ impl Program<'_> {
                         self.through_shared_referent(id, &mut path, record, regions)?;
                     ty = ValueType::Record(referent.record(), Qualification::NONE, inner);
                 }
-                let path =
-                    crate::read::contracts::static_read_path(&path).ok_or_else(|| {
-                        unavailable("dynamic selection used as a static structural subject")
-                    })?;
+                let path = crate::read::contracts::static_read_path(&path).ok_or_else(|| {
+                    unavailable("dynamic selection used as a static structural subject")
+                })?;
                 if ty != expected {
                     return Err(violation(
                         "Identity operand differs from the written carrier",
                     ));
                 }
-                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                    root, path,
-                ))
+                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(root, path))
             }
             // A data payload of a family's case, in the family's own
             // clause (`self.rest` of a derivation): the input at the
@@ -944,18 +916,15 @@ impl Program<'_> {
                             if self.families.iter().any(|family| family.record == record))
                     }) =>
             {
-                let (root, path, ty) =
-                    self.projected(id, scope, expression)?.ok_or_else(|| {
-                        unavailable("Identity operand has no term at its written carrier")
-                    })?;
+                let (root, path, ty) = self.projected(id, scope, expression)?.ok_or_else(|| {
+                    unavailable("Identity operand has no term at its written carrier")
+                })?;
                 if ty != expected {
                     return Err(violation(
                         "Identity operand differs from the written carrier",
                     ));
                 }
-                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
-                    root, path,
-                ))
+                ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(root, path))
             }
             // A field of a value is the field's declaration applied to
             // that value, whatever the value is: a formal, a call or
@@ -980,19 +949,16 @@ impl Program<'_> {
                 let receiver = if generic {
                     self.clause_receiver_type(id, scope, member.receiver)?
                         .ok_or_else(|| {
-                            unavailable(
-                                "field of generic data whose receiver has no known type",
-                            )
+                            unavailable("field of generic data whose receiver has no known type")
                         })?
                 } else if selected.is_valid() {
                     self.record(id, owner)?
                 } else {
                     match table.expression(member.receiver) {
                         ExpressionNode::Call(call) => {
-                            let signature =
-                                self.callable_parameter(call.target_symbol).ok_or_else(
-                                    || identity("clause member without a field symbol"),
-                                )?;
+                            let signature = self
+                                .callable_parameter(call.target_symbol)
+                                .ok_or_else(|| identity("clause member without a field symbol"))?;
                             self.value_type(id, signature.return_type)?
                         }
                         _ => return Err(identity("clause member without a field symbol")),
@@ -1014,9 +980,7 @@ impl Program<'_> {
                         .fields()
                         .iter()
                         .position(|field| field.identity == member.member.as_str())
-                        .ok_or_else(|| {
-                            violation("clause member names no field of its record")
-                        })?;
+                        .ok_or_else(|| violation("clause member names no field of its record"))?;
                     let field = terminal_check_tables::row(
                         &self.record_sources,
                         opened.record(),
@@ -1029,9 +993,7 @@ impl Program<'_> {
                     .ok_or_else(|| identity("clause member names no field of its record"))?;
                     (field, position)
                 };
-                if self.data_type(id, opened.record())?.fields()[position].value_type
-                    != expected
-                {
+                if self.data_type(id, opened.record())?.fields()[position].value_type != expected {
                     return Err(violation(
                         "Identity operand differs from the written carrier",
                     ));
@@ -1142,19 +1104,19 @@ impl Program<'_> {
                 };
                 let mut fields = vec![None; declared.len()];
                 for authored in typed.expression_table.struct_fields(literal.fields) {
-                    let position =
-                        match (self.member_of(id, opened, authored.field_symbol)?, case) {
-                            (crate::read::places::Member::Field(field), None) => field,
-                            (
-                                crate::read::places::Member::Payload { case: owner, field },
-                                Some(case),
-                            ) if owner == case => field,
-                            _ => {
-                                return Err(violation(
-                                    "clause constructor names a field of another case",
-                                ));
-                            }
-                        };
+                    let position = match (self.member_of(id, opened, authored.field_symbol)?, case)
+                    {
+                        (crate::read::places::Member::Field(field), None) => field,
+                        (
+                            crate::read::places::Member::Payload { case: owner, field },
+                            Some(case),
+                        ) if owner == case => field,
+                        _ => {
+                            return Err(violation(
+                                "clause constructor names a field of another case",
+                            ));
+                        }
+                    };
                     let term = self
                         .clause_term(
                             id,
@@ -1246,7 +1208,10 @@ impl Program<'_> {
             .enumerate()
             .find(|(_, slot)| slot.symbol == path.symbol)
             .ok_or_else(|| {
-                refuse_at(id, Unserved::Contract("Identity operand has no bound formal"))
+                refuse_at(
+                    id,
+                    Unserved::Contract("Identity operand has no bound formal"),
+                )
             })?;
         if require_borrowed && slot.borrowed.is_none() {
             return Err(reject(
@@ -1268,8 +1233,7 @@ impl Program<'_> {
                 !slot.erased && (!require_borrowed || !matches!(expected, ValueType::Rigid(_)))
             }
             Some(
-                language_core::ReferenceAccess::Mutable
-                | language_core::ReferenceAccess::WriteOnly,
+                language_core::ReferenceAccess::Mutable | language_core::ReferenceAccess::WriteOnly,
             ) => false,
         };
         if !observation_ok {

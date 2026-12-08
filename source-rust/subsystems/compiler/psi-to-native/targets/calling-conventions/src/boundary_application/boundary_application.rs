@@ -377,11 +377,15 @@ impl BoundaryCallingApplication {
         strong.byte(match self.target.architecture {
             target::Architecture::Aarch64 => 1,
             target::Architecture::X86_64 => 2,
+            target::Architecture::Wasm32 => 3,
+            target::Architecture::Wasm64 => 4,
         });
         strong.byte(match self.target.object_format {
             target::ObjectFormat::Elf => 1,
             target::ObjectFormat::MachO => 2,
             target::ObjectFormat::Coff => 3,
+            target::ObjectFormat::WasmModule => 4,
+            target::ObjectFormat::WasmComponent => 5,
         });
         strong.u64(self.target.pointer_size as u64);
         strong.u64(self.target.pointer_alignment as u64);

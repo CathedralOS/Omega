@@ -354,14 +354,17 @@ impl Inputs {
             && typed
                 .data_definition_by_symbol(declaration.symbol)
                 .is_some_and(|template| {
-                    typed.data_type_parameters(template).iter().any(|parameter| {
-                        !matches!(
-                            parameter.kind,
-                            crate::source_state::data::TypeParameterKind::Type
-                                | crate::source_state::data::TypeParameterKind::Const { .. }
-                                | crate::source_state::data::TypeParameterKind::Value { .. }
-                        )
-                    })
+                    typed
+                        .data_type_parameters(template)
+                        .iter()
+                        .any(|parameter| {
+                            !matches!(
+                                parameter.kind,
+                                crate::source_state::data::TypeParameterKind::Type
+                                    | crate::source_state::data::TypeParameterKind::Const { .. }
+                                    | crate::source_state::data::TypeParameterKind::Value { .. }
+                            )
+                        })
                 });
         if has_unsupported_template_param
             || expanding.contains(&declaration.symbol)
@@ -1897,4 +1900,3 @@ pub(crate) fn projected_arrival(
         members: member_arena,
     })
 }
-

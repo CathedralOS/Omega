@@ -22,6 +22,10 @@ pub enum PackageReviewForeignLocator {
         install_name: Vec<u8>,
         symbol: Vec<u8>,
     },
+    WasmImport {
+        module: Vec<u8>,
+        name: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

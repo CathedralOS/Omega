@@ -17,9 +17,9 @@ pub fn aarch64_selected_abi(target: NativeTarget) -> Option<Aarch64SelectedAbi> 
         (Architecture::Aarch64, ObjectFormat::MachO | ObjectFormat::Coff) => {
             Some(Aarch64SelectedAbi::Darwin)
         }
-        (Architecture::X86_64, ObjectFormat::Elf)
-        | (Architecture::X86_64, ObjectFormat::MachO)
-        | (Architecture::X86_64, ObjectFormat::Coff) => None,
+        (Architecture::X86_64, _)
+        | (_, ObjectFormat::WasmModule | ObjectFormat::WasmComponent)
+        | (Architecture::Wasm32 | Architecture::Wasm64, _) => None,
     }
 }
 

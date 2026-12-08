@@ -198,6 +198,14 @@ impl<'t> Program<'t> {
 
     /// The `MachineId` of a callee, reading its signature the first time.
     pub fn machine(&mut self, symbol: SymbolHandle) -> Checked<MachineId> {
+        let id = self.machine_inner(symbol)?;
+        if self.reading_prepared_activation_body {
+            self.retain_prepared_activation_body(id);
+        }
+        Ok(id)
+    }
+
+    fn machine_inner(&mut self, symbol: SymbolHandle) -> Checked<MachineId> {
         if !self.rigid
             && !self.mathematical
             && symbol.is_valid()

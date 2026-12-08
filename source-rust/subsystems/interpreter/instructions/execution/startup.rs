@@ -197,6 +197,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             component_byte_arrays: RuntimeRows::new(account.as_ref()),
             component_lent_host_atoms: RuntimeRows::new(account.as_ref()),
             component_borrowed_addresses: RuntimeRows::new(account.as_ref()),
+            guest_address_table: Default::default(),
             next_host_atom_collection_size: 1024,
             scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings::new(
                 account.as_ref(),

@@ -23,7 +23,7 @@ pub(super) fn validate(
     }
     let return_bytes = match architecture {
         Architecture::X86_64 => 8u64,
-        Architecture::Aarch64 => 0,
+        Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => 0,
     };
     let mut peak = frame_bytes
         .checked_add(u64::from(temporary_bytes))

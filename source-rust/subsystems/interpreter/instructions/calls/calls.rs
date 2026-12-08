@@ -799,6 +799,17 @@ impl<'artifact> TerminalExecution<'artifact> {
                     "layout target facts require an issued compiler invocation argument",
                 ))?
                 .snapshot(&program.catalogs, boundary_declaration, &effect)?
+        } else if handler.uses_wasm_guest_memory(*boundary) {
+            let mut guest_memory =
+                crate::storage_primitives::guest_memory::TerminalExecutionGuestMemory {
+                    execution: self,
+                };
+            handler
+                .handle_effect_with_wasm_memory(&effect, &mut guest_memory)
+                .map_err(|rejection| TerminalInterpretError::EffectRejected {
+                    operation: operation.id,
+                    rejection,
+                })?
         } else {
             handler
                 .handle_effect_with_buffers(

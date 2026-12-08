@@ -3,15 +3,15 @@
 //! embedded target-contract closure (without requiring an installed `system`
 //! directory on disk).
 use super::{ImportQueue, SourceStorage};
-use diagnostics::Diagnostic;
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use diagnostics::Diagnostic;
 use source_compiler::representations::declaration_selection::ProductEntryBinding;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use target::ProgramEntryPhysicalContractPackage as ContractPackage;
 
-const ALL_CONTRACT_PACKAGES: [ContractPackage; 7] = [
+const ALL_CONTRACT_PACKAGES: [ContractPackage; 12] = [
     ContractPackage::UefiX64,
     ContractPackage::MacosArm64,
     ContractPackage::MacosX64,
@@ -19,6 +19,11 @@ const ALL_CONTRACT_PACKAGES: [ContractPackage; 7] = [
     ContractPackage::LinuxArm64,
     ContractPackage::WindowsX64,
     ContractPackage::WindowsArm64,
+    ContractPackage::Wasm32Wasi,
+    ContractPackage::Wasm32Freestanding,
+    ContractPackage::Wasm32WasiP2,
+    ContractPackage::Wasm64Wasi,
+    ContractPackage::Wasm64Freestanding,
 ];
 
 macro_rules! embedded_contract_file {
@@ -67,6 +72,31 @@ const WINDOWS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
     ENTRY_SHAPES_SOURCE,
     embedded_contract_file!("targets/windows_arm64/entry.omg"),
 ];
+const WASM32_WASI_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/wasm32_wasi/entry.omg"),
+];
+const WASM32_FREESTANDING_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/wasm32_freestanding/entry.omg"),
+];
+const WASM32_WASI_P2_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/wasm32_wasi_p2/entry.omg"),
+];
+const WASM64_WASI_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/wasm64_wasi/entry.omg"),
+];
+const WASM64_FREESTANDING_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/wasm64_freestanding/entry.omg"),
+];
 const UEFI_X86_64_CLOSURE: &[(&str, &[u8])] = &[
     CALLING_SOURCE,
     embedded_contract_file!("targets/windows_x86_64/calling.omg"),
@@ -89,6 +119,11 @@ pub(super) const fn contract_closure_sources(
         ContractPackage::WindowsX64 => WINDOWS_X86_64_CLOSURE,
         ContractPackage::WindowsArm64 => WINDOWS_ARM64_CLOSURE,
         ContractPackage::UefiX64 => UEFI_X86_64_CLOSURE,
+        ContractPackage::Wasm32Wasi => WASM32_WASI_CLOSURE,
+        ContractPackage::Wasm32Freestanding => WASM32_FREESTANDING_CLOSURE,
+        ContractPackage::Wasm32WasiP2 => WASM32_WASI_P2_CLOSURE,
+        ContractPackage::Wasm64Wasi => WASM64_WASI_CLOSURE,
+        ContractPackage::Wasm64Freestanding => WASM64_FREESTANDING_CLOSURE,
     }
 }
 

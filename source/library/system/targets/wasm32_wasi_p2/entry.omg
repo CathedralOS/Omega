@@ -1,0 +1,194 @@
+use calling.omg as abi;
+use entry_shapes.omg as shapes;
+use {omega}/language/core/memory/extent.omg as storage;
+
+// WASI Preview 2 (Component Model / `wasi:cli/run@0.2.0`) physical entry
+// contract for 32-bit WebAssembly components. `ProgramStorageEntry` supplies
+// the image and initial-storage `Extent` values from the startup bridge.
+boundary trait Wasm32WasiP2PhysicalEntry {
+    machine enter() -> i32 reaches none crashes? Trap crashes? Abort;
+}
+
+Wasm32WasiP2CallingPolicy satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        wasm32_wasi_p2_entry_plan(signature)
+    }
+}
+
+machine wasm32_wasi_p2_entry_plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult
+    satisfies |abi|::CallingPolicy::plan
+{
+    transition signature.parameter_count {
+        0 -> physical(signature),
+        2 -> semantic(signature),
+        _ -> reject()
+    }
+
+    machine physical(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        transition signature.has_result {
+            true -> physical_index(signature, signature.result),
+            _ -> reject()
+        }
+    }
+
+    machine physical_index(signature: |abi|::BoundarySignature, result: u64)
+        -> |abi|::BoundaryPlanResult
+    {
+        transition result < 256 && result < signature.shape_count {
+            true -> physical_shape(signature.shapes[result]),
+            _ -> reject()
+        }
+    }
+
+    machine physical_shape(result: |abi|::ValueShape) -> |abi|::BoundaryPlanResult {
+        transition |shapes|::hosted_entry_integer_shape(@result, 4) {
+            true -> build_physical(),
+            _ -> reject()
+        }
+    }
+
+    machine build_physical() -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan;
+        output.call.parameter_count = 0;
+        output.call.has_result = true;
+        output.call.result.shape.class = |abi|::AbiValueClass::Integer;
+        output.call.result.shape.byte_size = 4;
+        output.call.result.shape.alignment = 4;
+        output.call.result.location_count = 1;
+        output.call.result.locations[0] = |abi|::ValueLocation::Stack {
+            stack_byte_offset: 0,
+            value_byte_offset: 0,
+            byte_size: 4,
+            alignment: 4,
+        };
+        transition { _ -> finish(output) }
+    }
+
+    machine semantic(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        transition signature.has_result {
+            false -> semantic_indices(signature, signature.parameters[0],
+                signature.parameters[1]),
+            _ -> reject()
+        }
+    }
+
+    machine semantic_indices(signature: |abi|::BoundarySignature, image: u64,
+        storage: u64) -> |abi|::BoundaryPlanResult
+    {
+        transition image < 256 && storage < 256
+            && image < signature.shape_count && storage < signature.shape_count
+        {
+            true -> semantic_shapes(signature.shapes[image],
+                signature.shapes[storage], signature),
+            _ -> reject()
+        }
+    }
+
+    machine semantic_shapes(image: |abi|::ValueShape, storage: |abi|::ValueShape,
+        signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult
+    {
+        transition wasm32_extent_shape(image, @signature)
+            && wasm32_extent_shape(storage, @signature)
+        {
+            true -> build_semantic(),
+            _ -> reject()
+        }
+    }
+
+    machine wasm32_extent_shape(shape: |abi|::ValueShape,
+        signature: @|abi|::BoundarySignature) -> bool
+    {
+        transition shape.class {
+            |abi|::ValueClass::Record { first_field, field_count } -> record(shape, first_field, field_count, signature),
+            _ -> no()
+        }
+        machine record(shape: |abi|::ValueShape, first_field: u64, field_count: u64,
+            signature: @|abi|::BoundarySignature) -> bool
+        {
+            transition shape.byte_size == 16 && shape.alignment == 8
+                && field_count == 2
+            {
+                true -> record_bounded(signature, first_field),
+                _ -> no()
+            }
+        }
+        machine record_bounded(signature: @|abi|::BoundarySignature, first_field: u64) -> bool {
+            transition first_field < 255 {
+                true -> field_range(signature, first_field),
+                _ -> no()
+            }
+        }
+        machine field_range(signature: @|abi|::BoundarySignature, first_field: u64) -> bool
+        requires first_field <= 254
+        {
+            let second_field: u64 = first_field + 1;
+            transition second_field < signature.field_count {
+                true -> fields(signature, @signature.fields[first_field], @signature.fields[second_field]),
+                _ -> no()
+            }
+        }
+        machine fields(signature: @|abi|::BoundarySignature, base: @|abi|::ValueField,
+            length: @|abi|::ValueField) -> bool
+        {
+            transition base.byte_offset == 0 && length.byte_offset == 8
+                && base.shape < 256 && length.shape < 256
+                && base.shape < signature.shape_count && length.shape < signature.shape_count
+            {
+                true -> words(@signature.shapes[base.shape], @signature.shapes[length.shape]),
+                _ -> no()
+            }
+        }
+        machine words(base: @|abi|::ValueShape, length: @|abi|::ValueShape) -> bool {
+            |shapes|::hosted_entry_integer_shape(base, 4)
+                && |shapes|::hosted_entry_integer_shape(length, 8)
+        }
+        machine no() -> bool { false }
+    }
+
+    machine wasm_extent_value(stack_offset: u64) -> |abi|::ValuePlacement {
+        mutable value: |abi|::ValuePlacement;
+        value.shape.class = |abi|::AbiValueClass::Integer;
+        value.shape.byte_size = 16;
+        value.shape.alignment = 8;
+        value.location_count = 1;
+        value.locations[0] = |abi|::ValueLocation::Stack {
+            stack_byte_offset: stack_offset,
+            value_byte_offset: 0,
+            byte_size: 16,
+            alignment: 8,
+        };
+        value
+    }
+
+    machine build_semantic() -> |abi|::BoundaryPlanResult {
+        mutable output: |abi|::BoundaryEntryPlan;
+        output.call.parameter_count = 2;
+        output.call.parameters[0] = wasm_extent_value(0);
+        output.call.parameters[1] = wasm_extent_value(16);
+        transition { _ -> finish(output) }
+    }
+
+    machine finish(output: |abi|::BoundaryEntryPlan) -> |abi|::BoundaryPlanResult {
+        mutable plan: |abi|::BoundaryEntryPlan = output;
+        plan.call.stack_alignment = 16;
+        plan.call.entry_control = |abi|::EntryControl::CallReturn;
+        plan.state.initial_regime = |abi|::MachineRegime::Wasm32Linear;
+        plan.state.permitted_transitive_use.flags = true;
+        plan.state.permitted_transitive_use.instruction_pointer = true;
+        plan.state.permitted_transitive_use.stack_pointer = true;
+        plan.state.permitted_transitive_use.control_state = true;
+        plan.state.stack = |abi|::EntryStack::ProviderSelected;
+        plan.state.preemption = |abi|::Preemption::NotApplicable;
+        |abi|::BoundaryPlanResult::Accepted { plan: plan }
+    }
+
+    machine reject() -> |abi|::BoundaryPlanResult {
+        |abi|::BoundaryPlanResult::Rejected {
+            reason: |abi|::CallingPolicyRejection {
+                reason: "Wasm32WasiP2Application requires exact physical or program-storage entry shapes" as + |abi|::Utf8,
+            },
+        }
+    }
+}
+
+boundary trait Wasm32WasiP2Application: |storage|::ProgramStorageEntry + Wasm32WasiP2PhysicalEntry + |abi|::Calling<Wasm32WasiP2CallingPolicy> {}

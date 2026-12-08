@@ -33,6 +33,7 @@ pub fn linux_write_line_custody_is_exact(
     let layout = match target.architecture {
         Architecture::X86_64 => target_x86_64::write_line::layout(custody.bytes.len()),
         Architecture::Aarch64 => target_aarch64::write_line::layout(custody.bytes.len()),
+        Architecture::Wasm32 | Architecture::Wasm64 => None,
     };
     let Some((data, total)) = layout else {
         return false;
@@ -56,6 +57,7 @@ pub fn linux_write_line_custody_is_exact(
         let literal = match target.architecture {
             Architecture::X86_64 => target_x86_64::write_line::decode(bytes),
             Architecture::Aarch64 => target_aarch64::write_line::decode(bytes),
+            Architecture::Wasm32 | Architecture::Wasm64 => None,
         };
         literal == Some(custody.bytes.as_slice())
     })

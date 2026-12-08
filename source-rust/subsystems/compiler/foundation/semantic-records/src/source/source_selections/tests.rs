@@ -14,6 +14,11 @@ fn saved_product_target_codes_keep_their_published_meanings() {
         (8, "alpha_bootstrap"),
         (9, "windows_arm64"),
         (10, "interpreter"),
+        (11, "wasm32_wasi"),
+        (12, "wasm32_freestanding"),
+        (13, "wasm32_wasi_p2"),
+        (14, "wasm64_wasi"),
+        (15, "wasm64_freestanding"),
     ] {
         let target = ProductTarget::from_code(code).unwrap();
         assert_eq!(target.canonical_name(), name);

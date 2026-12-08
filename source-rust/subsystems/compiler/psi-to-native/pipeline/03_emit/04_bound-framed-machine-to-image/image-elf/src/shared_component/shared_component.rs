@@ -171,6 +171,9 @@ mod tests {
                 8usize,
                 12usize,
             ),
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("WebAssembly targets do not emit ELF shared components")
+            }
         };
         let mut data = vec![0u8; 32];
         data[8..16].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
@@ -287,6 +290,9 @@ mod tests {
                         addend: 0,
                         byte_width: 4,
                     });
+            }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("WebAssembly targets do not emit ELF shared components")
             }
         }
         (image, callback_sym, get_factory_sym, factory_sym)

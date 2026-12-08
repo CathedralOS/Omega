@@ -104,7 +104,47 @@ pub(crate) fn settle_compiler_builtins<'request>(
     let mut refusals = Vec::new();
     for &provider in compiler_builtins {
         match ResolvedBuiltin::for_provider(provider) {
-            Ok(builtin) => resolved.push(builtin),
+            Ok(builtin) => {
+                if request.profile.is_wasm()
+                    && matches!(
+                        builtin.mechanism,
+                        native_intrinsics::CompilerIntrinsicExecutionIdentity::StaticInterrupt(_)
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::TaskRegisterActivate
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::TaskRegisterRead
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::SegmentReload(_)
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::SegmentRead(_)
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart
+                    )
+                {
+                    refusals.push(
+                        Diagnostic::error(format!(
+                            "compiler intrinsic `{}` is not supported on WebAssembly target `{}`",
+                            provider.requirement(),
+                            request.profile.target_name(),
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                    );
+                } else if !request.profile.is_wasm()
+                    && matches!(
+                        builtin.mechanism,
+                        native_intrinsics::CompilerIntrinsicExecutionIdentity::WasmMemoryGrow
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::WasmAtomicWait32
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::WasmAtomicWait64
+                            | native_intrinsics::CompilerIntrinsicExecutionIdentity::WasmAtomicNotify
+                    )
+                {
+                    refusals.push(
+                        Diagnostic::error(format!(
+                            "WebAssembly intrinsic `{}` is not supported on non-Wasm target `{}`",
+                            provider.requirement(),
+                            request.profile.target_name(),
+                        ))
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                    );
+                } else {
+                    resolved.push(builtin);
+                }
+            }
             Err(reason) => refusals.push(reason),
         }
     }
@@ -293,6 +333,22 @@ pub(crate) fn settle_compiler_builtins<'request>(
                     );
                 }
                 target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
+            }
+            CompilerBuiltinExecution::WasmMemoryGrow
+            | CompilerBuiltinExecution::WasmAtomicWait32
+            | CompilerBuiltinExecution::WasmAtomicWait64
+            | CompilerBuiltinExecution::WasmAtomicNotify => {
+                if !request.profile.is_wasm() {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "WebAssembly compiler intrinsic requires a WebAssembly target",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]);
+                }
+                target_vocabulary::BoundaryRealization::WasmIntrinsic
             }
             CompilerBuiltinExecution::AccessorScalarAccess {
                 contract,
@@ -531,7 +587,11 @@ fn compiler_builtin_completion(execution: CompilerBuiltinExecution) -> BoundaryC
         | CompilerBuiltinExecution::ByteRun(_)
         | CompilerBuiltinExecution::ZeroedRun
         | CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. }
-        | CompilerBuiltinExecution::AccessorScalarAccess { .. } => BoundaryCompletion::NormalReturn,
+        | CompilerBuiltinExecution::AccessorScalarAccess { .. }
+        | CompilerBuiltinExecution::WasmMemoryGrow
+        | CompilerBuiltinExecution::WasmAtomicWait32
+        | CompilerBuiltinExecution::WasmAtomicWait64
+        | CompilerBuiltinExecution::WasmAtomicNotify => BoundaryCompletion::NormalReturn,
     }
 }
 

@@ -136,6 +136,7 @@ pub(super) fn declaration<'catalog>(
         target::Architecture::X86_64 => {
             target_x86_64::x86_64_normalized_foreign_call_declaration(record, constraint)
         }
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => None,
     }
     .ok_or_else(invalid)?;
     if declaration.semantic != base.semantic || declaration.constraint != base.constraint {

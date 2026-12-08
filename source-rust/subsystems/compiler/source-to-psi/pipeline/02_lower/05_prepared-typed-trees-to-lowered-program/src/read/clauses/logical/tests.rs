@@ -73,13 +73,12 @@ fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
             ..Default::default()
         }),
     );
-    let missing_domain_ref =
-        typed
-            .type_reference_table
-            .insert(TypeReferenceNode::Constrained {
-                base_type: u32_ref,
-                constraints: missing_domain_span,
-            });
+    let missing_domain_ref = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Constrained {
+            base_type: u32_ref,
+            constraints: missing_domain_span,
+        });
 
     // scalar_type: positive twin, invalid handle (ForeignIdentity), non-scalar (Unsupported).
     let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
@@ -1285,13 +1284,12 @@ fn logical_inputs_support_mutable_slices_and_fixed_arrays_and_reject_invalid_sha
                 semantic_id: arr_domain_id,
                 ..Default::default()
             })]);
-    let constrained_fixed_arr =
-        typed
-            .type_reference_table
-            .insert(TypeReferenceNode::Constrained {
-                base_type: fixed_arr_u8,
-                constraints: arr_constraint,
-            });
+    let constrained_fixed_arr = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Constrained {
+            base_type: fixed_arr_u8,
+            constraints: arr_constraint,
+        });
 
     // Domain over a bare unborrowed slice rejects as Violation.
     let bare_slice_domain_id = typed.semantic_domains.intern("BareSliceDomain");
@@ -1365,13 +1363,12 @@ fn logical_inputs_support_mutable_slices_and_fixed_arrays_and_reject_invalid_sha
                 semantic_id: applied_id,
                 ..Default::default()
             })]);
-    let constrained_unapplied =
-        typed
-            .type_reference_table
-            .insert(TypeReferenceNode::Constrained {
-                base_type: u8_ref,
-                constraints: unapplied_constraint,
-            });
+    let constrained_unapplied = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Constrained {
+            base_type: u8_ref,
+            constraints: unapplied_constraint,
+        });
 
     let machine = MachineId::new(1).unwrap();
     let make_param = |symbol, name, type_reference| StateParameter {

@@ -95,6 +95,29 @@ impl TerminalProviderBacking {
         Ok(self.lock()?.len())
     }
 
+    pub fn read_slice(
+        &self,
+        offset: usize,
+        length: usize,
+    ) -> Result<Vec<u8>, TerminalEffectRejection> {
+        let guard = self.lock()?;
+        let end = offset
+            .checked_add(length)
+            .filter(|&end| end <= guard.len())
+            .ok_or_else(|| TerminalEffectRejection::new("provider backing read out of bounds"))?;
+        Ok(guard[offset..end].to_vec())
+    }
+
+    pub fn write_slice(&self, offset: usize, bytes: &[u8]) -> Result<(), TerminalEffectRejection> {
+        let mut guard = self.lock()?;
+        let end = offset
+            .checked_add(bytes.len())
+            .filter(|&end| end <= guard.len())
+            .ok_or_else(|| TerminalEffectRejection::new("provider backing write out of bounds"))?;
+        guard[offset..end].copy_from_slice(bytes);
+        Ok(())
+    }
+
     pub fn retire(&self) -> Result<Vec<u8>, TerminalEffectRejection> {
         let mut state = self
             .bytes

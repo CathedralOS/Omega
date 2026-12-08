@@ -71,6 +71,16 @@ pub(super) fn decode_native_locator<Value: NativeLocatorValue>(
                 symbol: symbol.bytes(widths[1], "MachODylibSymbol symbol")?,
             }
         }
+        "WasmImport" => {
+            require_unused_width(widths[2], "WasmImport VersionLength")?;
+            let [module, name] = exact_fields(case, ["module", "name"])?;
+            let module = module.bytes(widths[0], "WasmImport module")?;
+            let name = name.bytes(widths[1], "WasmImport name")?;
+            if std::str::from_utf8(&module).is_err() || std::str::from_utf8(&name).is_err() {
+                return Err("WasmImport module and name must be valid UTF-8".to_owned());
+            }
+            ForeignLocatorCandidate::WasmImport { module, name }
+        }
         name => return Err(format!("unknown compiler-owned DllImport case `{name}`")),
     };
     Ok(NativeBindingLocator::Import(locator))
@@ -141,6 +151,16 @@ pub(super) fn decode_foreign_export_locator<Value: NativeLocatorValue>(
                 symbol: require_symbol(symbol, "MachOSymbol symbol")?,
                 section: decode_section(section)?,
             })
+        }
+        "WasmExport" => {
+            require_unused_width(widths[1], "WasmExport VersionLength")?;
+            require_unused_width(widths[2], "WasmExport SectionLength")?;
+            let [name] = exact_fields(case, ["name"])?;
+            let name = require_symbol(name, "WasmExport name")?;
+            if std::str::from_utf8(&name).is_err() {
+                return Err("WasmExport name must be valid UTF-8".to_owned());
+            }
+            Ok(ForeignExportCandidate::WasmExport { name })
         }
         name => Err(format!(
             "unknown compiler-owned ForeignExport case `{name}`"

@@ -1,0 +1,652 @@
+//! WebAssembly compiler intrinsics (`WasmMemory::grow_pages`, `WasmThreads::*`)
+//! and WASI Preview 1 / Preview 2 (`WasmImport`) host adapters for Psi execution.
+
+mod fs;
+mod intrinsics;
+mod wasi_p1;
+mod wasi_p2;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use native_provider_runtime::LINUX_AT_FDCWD;
+use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
+use target::ForeignLocatorCandidate;
+use target_vocabulary::NormalizedForeignCallBinding;
+use terminal_interpreter::{
+    TerminalEffect, TerminalEffectRejection, TerminalGuestMemory, TerminalImportAdapter,
+    TerminalImportSignature, TerminalScalarValue,
+};
+use terminal_psi::BoundaryMachineDeclaration;
+
+use super::TerminalRuntimeError;
+use super::clock::TerminalClockEnvironment;
+use super::filesystem::FilesystemContext;
+use super::io::buffered_output::BufferedStreams;
+use super::storage::allocation::AllocationValues;
+
+pub(in crate::execution::host_imports) use intrinsics::WasmIntrinsicImport;
+
+const CABI_HEAP_BASE: u32 = 0x4000_0000;
+const CABI_HEAP_LIMIT: u32 = 0x7FFF_FFFF;
+
+pub(in crate::execution::host_imports) struct WasmHostState<'host> {
+    pub(super) output: BufferedStreams,
+    pub(super) input: Option<Arc<Mutex<Box<dyn Read + Send + 'host>>>>,
+    pub(super) clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
+    pub(super) filesystem: FilesystemContext,
+    pub(super) host_directory: Option<PathBuf>,
+    pub(super) mapped_directories: Option<DirectoryMappings>,
+    pub(super) guest_arguments: Vec<String>,
+    pub(super) allocations: Arc<Mutex<AllocationValues>>,
+    cabi_cursor: u32,
+    cabi_allocs: Vec<(u32, Vec<u8>)>,
+    next_fd: u32,
+    fds: BTreeMap<u32, OpenEntry>,
+    next_dir_stream: u32,
+    dir_streams: BTreeMap<u32, DirStreamState>,
+    next_pollable: u32,
+    pollables: BTreeMap<u32, u64>,
+    next_error: u32,
+}
+
+enum OpenEntry {
+    PreopenRoot,
+    PrivateFd(i32),
+    HostDir {
+        rel_path: PathBuf,
+    },
+    HostFile {
+        file: File,
+        append: bool,
+        offset: u64,
+    },
+}
+
+struct DirStreamState {
+    entries: Vec<(String, u8)>,
+    cursor: usize,
+}
+
+impl<'host> WasmHostState<'host> {
+    pub(in crate::execution::host_imports) fn new(
+        output: BufferedStreams,
+        input: Option<Arc<Mutex<Box<dyn Read + Send + 'host>>>>,
+        clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
+        filesystem: &FilesystemContext,
+        host_directory: Option<PathBuf>,
+        mapped_directories: Option<DirectoryMappings>,
+        guest_arguments: Vec<String>,
+        allocations: Arc<Mutex<AllocationValues>>,
+    ) -> Self {
+        let mut fds = BTreeMap::new();
+        if filesystem.private().is_some()
+            || host_directory.is_some()
+            || mapped_directories.is_some()
+        {
+            fds.insert(3, OpenEntry::PreopenRoot);
+        }
+        Self {
+            output,
+            input,
+            clock,
+            filesystem: filesystem.clone(),
+            host_directory,
+            mapped_directories,
+            guest_arguments,
+            allocations,
+            cabi_cursor: CABI_HEAP_BASE,
+            cabi_allocs: Vec::new(),
+            next_fd: 4,
+            fds,
+            next_dir_stream: 1,
+            dir_streams: BTreeMap::new(),
+            next_pollable: 1,
+            pollables: BTreeMap::new(),
+            next_error: 1,
+        }
+    }
+
+    pub(super) fn cabi_alloc(
+        &mut self,
+        bytes: Vec<u8>,
+        align: u32,
+    ) -> Result<u32, TerminalEffectRejection> {
+        let align = align.max(1);
+        let rem = self.cabi_cursor % align;
+        let base = if rem == 0 {
+            self.cabi_cursor
+        } else {
+            self.cabi_cursor
+                .checked_add(align - rem)
+                .ok_or_else(|| TerminalEffectRejection::new("wasm cabi heap overflow"))?
+        };
+        let len = u32::try_from(bytes.len())
+            .map_err(|_| TerminalEffectRejection::new("wasm cabi allocation too large"))?;
+        let next = base
+            .checked_add(len.max(1))
+            .filter(|&n| n <= CABI_HEAP_LIMIT)
+            .ok_or_else(|| TerminalEffectRejection::new("wasm cabi heap exhausted"))?;
+        self.cabi_cursor = next;
+        self.cabi_allocs.push((base, bytes));
+        Ok(base)
+    }
+
+    fn read_cabi_bytes(&self, address: u64, len: usize) -> Option<Vec<u8>> {
+        let addr = u32::try_from(address).ok()?;
+        let len_u32 = u32::try_from(len).ok()?;
+        let end = addr.checked_add(len_u32)?;
+        let idx = self.cabi_allocs.partition_point(|(base, _)| *base <= addr);
+        let (base, data) = self.cabi_allocs.get(idx.checked_sub(1)?)?;
+        let alloc_end = base.checked_add(u32::try_from(data.len()).ok()?)?;
+        if end <= alloc_end {
+            let off = (addr - *base) as usize;
+            Some(data[off..off + len].to_vec())
+        } else {
+            None
+        }
+    }
+
+    fn write_cabi_bytes(&mut self, address: u64, bytes: &[u8]) -> Option<bool> {
+        let addr = u32::try_from(address).ok()?;
+        let len_u32 = u32::try_from(bytes.len()).ok()?;
+        let end = addr.checked_add(len_u32)?;
+        let idx = self.cabi_allocs.partition_point(|(base, _)| *base <= addr);
+        let (base, data) = self.cabi_allocs.get_mut(idx.checked_sub(1)?)?;
+        let alloc_end = base.checked_add(u32::try_from(data.len()).ok()?)?;
+        if end <= alloc_end {
+            let off = (addr - *base) as usize;
+            data[off..off + bytes.len()].copy_from_slice(bytes);
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn read_guest(
+        &self,
+        guest_memory: &mut dyn TerminalGuestMemory,
+        address: u64,
+        len: usize,
+    ) -> Result<Vec<u8>, TerminalEffectRejection> {
+        if let Some(bytes) = guest_memory.read_bytes(address, len)? {
+            return Ok(bytes);
+        }
+        if let Some(bytes) = self.read_cabi_bytes(address, len) {
+            return Ok(bytes);
+        }
+        if let Ok(allocs) = self.allocations.lock()
+            && let Some(bytes) = allocs.read_backing_bytes(address, len)?
+        {
+            return Ok(bytes);
+        }
+        Err(TerminalEffectRejection::new(format!(
+            "wasm import read outside live guest linear memory at {address:#x} (len {len})"
+        )))
+    }
+
+    pub(super) fn write_guest(
+        &mut self,
+        guest_memory: &mut dyn TerminalGuestMemory,
+        address: u64,
+        bytes: &[u8],
+    ) -> Result<(), TerminalEffectRejection> {
+        if guest_memory.write_bytes(address, bytes)? {
+            return Ok(());
+        }
+        if self.write_cabi_bytes(address, bytes) == Some(true) {
+            return Ok(());
+        }
+        if let Ok(allocs) = self.allocations.lock()
+            && allocs.write_backing_bytes(address, bytes)?
+        {
+            return Ok(());
+        }
+        Err(TerminalEffectRejection::new(format!(
+            "wasm import write outside live guest linear memory at {address:#x} (len {})",
+            bytes.len()
+        )))
+    }
+
+    pub(super) fn read_u32(
+        &self,
+        guest_memory: &mut dyn TerminalGuestMemory,
+        address: u64,
+    ) -> Result<u32, TerminalEffectRejection> {
+        let bytes = self.read_guest(guest_memory, address, 4)?;
+        Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
+    }
+
+    pub(super) fn write_u32(
+        &mut self,
+        guest_memory: &mut dyn TerminalGuestMemory,
+        address: u64,
+        value: u32,
+    ) -> Result<(), TerminalEffectRejection> {
+        self.write_guest(guest_memory, address, &value.to_le_bytes())
+    }
+
+    pub(super) fn write_u64(
+        &mut self,
+        guest_memory: &mut dyn TerminalGuestMemory,
+        address: u64,
+        value: u64,
+    ) -> Result<(), TerminalEffectRejection> {
+        self.write_guest(guest_memory, address, &value.to_le_bytes())
+    }
+
+    pub(super) fn read_stdin_bytes(
+        &mut self,
+        max: usize,
+    ) -> Result<Vec<u8>, TerminalEffectRejection> {
+        let Some(input) = self.input.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut reader = input
+            .lock()
+            .map_err(|_| TerminalEffectRejection::new("stdin lock poisoned"))?;
+        let mut buf = vec![0u8; max];
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| TerminalEffectRejection::new(format!("stdin read failed: {e}")))?;
+        buf.truncate(n);
+        Ok(buf)
+    }
+
+    fn alloc_fd(&mut self, entry: OpenEntry) -> u32 {
+        let fd = self.next_fd;
+        self.next_fd = self.next_fd.saturating_add(1);
+        self.fds.insert(fd, entry);
+        fd
+    }
+
+    fn alloc_error_handle(&mut self) -> u32 {
+        let h = self.next_error;
+        self.next_error = self.next_error.saturating_add(1);
+        h
+    }
+}
+
+pub(in crate::execution::host_imports) fn scalar_i32(
+    args: &[TerminalScalarValue],
+    idx: usize,
+) -> Result<i32, TerminalEffectRejection> {
+    match args.get(idx) {
+        Some(TerminalScalarValue::Integer { value, .. }) => match value {
+            semantic_vocabulary::IntegerValue::Signed(v) => i32::try_from(*v),
+            semantic_vocabulary::IntegerValue::Unsigned(v) => i32::try_from(*v),
+        }
+        .map_err(|_| TerminalEffectRejection::new("wasm scalar i32 out of range")),
+        _ => Err(TerminalEffectRejection::new("expected i32 argument")),
+    }
+}
+
+pub(in crate::execution::host_imports) fn scalar_u32(
+    args: &[TerminalScalarValue],
+    idx: usize,
+) -> Result<u32, TerminalEffectRejection> {
+    match args.get(idx) {
+        Some(TerminalScalarValue::Integer { value, .. }) => match value {
+            semantic_vocabulary::IntegerValue::Unsigned(v) => u32::try_from(*v),
+            semantic_vocabulary::IntegerValue::Signed(v) => u32::try_from(*v),
+        }
+        .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range")),
+        _ => Err(TerminalEffectRejection::new("expected u32 argument")),
+    }
+}
+
+pub(in crate::execution::host_imports) fn scalar_u64(
+    args: &[TerminalScalarValue],
+    idx: usize,
+) -> Result<u64, TerminalEffectRejection> {
+    match args.get(idx) {
+        Some(TerminalScalarValue::Integer { value, .. }) => match value {
+            semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(*v),
+            semantic_vocabulary::IntegerValue::Signed(v) => u64::try_from(*v),
+        }
+        .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range")),
+        _ => Err(TerminalEffectRejection::new("expected u64 argument")),
+    }
+}
+
+pub(in crate::execution::host_imports) fn i32_result(
+    value: i32,
+) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+    let scalar_type =
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+            .map_err(|_| TerminalEffectRejection::new("invalid i32 type"))?;
+    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
+        TerminalScalarValue::Integer {
+            scalar_type,
+            value: semantic_vocabulary::IntegerValue::Signed(i128::from(value)),
+        },
+    ))
+}
+
+pub(in crate::execution::host_imports) fn u32_result(
+    value: u32,
+) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+    let scalar_type =
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 32)
+            .map_err(|_| TerminalEffectRejection::new("invalid u32 type"))?;
+    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
+        TerminalScalarValue::Integer {
+            scalar_type,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
+        },
+    ))
+}
+
+pub(in crate::execution::host_imports) fn u64_result(
+    value: u64,
+) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+    let scalar_type =
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .map_err(|_| TerminalEffectRejection::new("invalid u64 type"))?;
+    Ok(terminal_interpreter::TerminalEffectResult::Scalar(
+        TerminalScalarValue::Integer {
+            scalar_type,
+            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(value)),
+        },
+    ))
+}
+
+enum WasmImportKind {
+    WasiP1(wasi_p1::WasiP1Op),
+    WasiP2(wasi_p2::WasiP2Op),
+}
+
+pub(in crate::execution::host_imports) struct WasmImportAdapter<'host> {
+    signature: TerminalImportSignature,
+    kind: WasmImportKind,
+    state: Rc<RefCell<WasmHostState<'host>>>,
+}
+
+impl<'host> WasmImportAdapter<'host> {
+    pub(in crate::execution::host_imports) fn admit(
+        declaration: &BoundaryMachineDeclaration,
+        binding: &NormalizedForeignCallBinding,
+        state: Rc<RefCell<WasmHostState<'host>>>,
+    ) -> Result<Option<Self>, TerminalRuntimeError> {
+        let Some(locator) = binding.foreign_import_locator() else {
+            return Ok(None);
+        };
+        if !locator.target().is_wasm() {
+            return Ok(None);
+        }
+        let ForeignLocatorCandidate::WasmImport { module, name } = locator.locator() else {
+            return Ok(None);
+        };
+        let module_str = std::str::from_utf8(module).map_err(|_| {
+            TerminalRuntimeError::InvalidProvision("WasmImport module name must be UTF-8")
+        })?;
+        let name_str = std::str::from_utf8(name).map_err(|_| {
+            TerminalRuntimeError::InvalidProvision("WasmImport function name must be UTF-8")
+        })?;
+        let kind = if module_str == "wasi_snapshot_preview1" {
+            let Some(op) = wasi_p1::WasiP1Op::from_name(name_str) else {
+                return Ok(None);
+            };
+            WasmImportKind::WasiP1(op)
+        } else if let Some(op) = wasi_p2::WasiP2Op::from_module_name(module_str, name_str) {
+            WasmImportKind::WasiP2(op)
+        } else {
+            return Ok(None);
+        };
+        let signature = TerminalImportSignature::from(declaration);
+        Ok(Some(Self {
+            signature,
+            kind,
+            state,
+        }))
+    }
+}
+
+impl TerminalImportAdapter for WasmImportAdapter<'_> {
+    fn implemented_signature(&self) -> TerminalImportSignature {
+        self.signature.clone()
+    }
+
+    fn serves_contained_execution(&self) -> bool {
+        let state = self.state.borrow();
+        let alloc_ok = state.allocations.lock().is_ok_and(|v| v.charged());
+        let clock_ok = state
+            .clock
+            .as_ref()
+            .is_none_or(|c| c.lock().is_ok_and(|env| env.serves_contained_execution()));
+        let fs_ok = state.host_directory.is_none();
+        state.output.limits.is_some() && alloc_ok && clock_ok && fs_ok
+    }
+}
+
+impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
+    fn uses_wasm_guest_memory(&self, _boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        true
+    }
+
+    fn handle_effect(&mut self, _effect: &TerminalEffect) -> Result<(), TerminalEffectRejection> {
+        Err(TerminalEffectRejection::new(
+            "wasm import requires guest memory dispatch",
+        ))
+    }
+
+    fn handle_effect_with_wasm_memory(
+        &mut self,
+        effect: &TerminalEffect,
+        guest_memory: &mut dyn TerminalGuestMemory,
+    ) -> Result<terminal_interpreter::TerminalEffectResult, TerminalEffectRejection> {
+        let TerminalEffect::BoundaryCall { arguments, .. } = effect else {
+            return Err(TerminalEffectRejection::new(
+                "expected boundary call effect",
+            ));
+        };
+        let mut state = self.state.borrow_mut();
+        match self.kind {
+            WasmImportKind::WasiP1(op) => op.execute(&mut state, guest_memory, arguments),
+            WasmImportKind::WasiP2(op) => op.execute(&mut state, guest_memory, arguments),
+        }
+    }
+}
+
+// Re-export helpers for filesystem access across Wasm adapters.
+pub(super) fn normalize_rel_path(raw: &str) -> Result<String, i32> {
+    let trimmed = raw.trim_start_matches("./");
+    let mut parts: Vec<&str> = Vec::new();
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(seg) => {
+                let s = seg.to_str().ok_or(wasi_p1::WASI_EINVAL)?;
+                if s.contains(':') {
+                    return Err(wasi_p1::WASI_EACCES);
+                }
+                parts.push(s);
+            }
+            Component::ParentDir => {
+                if parts.pop().is_none() {
+                    return Err(wasi_p1::WASI_EACCES);
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return Err(wasi_p1::WASI_EACCES),
+        }
+    }
+    if parts.is_empty() {
+        Ok("/".to_owned())
+    } else {
+        Ok(format!("/{}", parts.join("/")))
+    }
+}
+
+pub(super) fn host_resolve_path(
+    state: &WasmHostState<'_>,
+    dir_fd: u32,
+    raw_path: &str,
+    write: bool,
+) -> Result<ResolvedFsTarget, i32> {
+    if state.filesystem.private().is_some() {
+        let linux_at = match state.fds.get(&dir_fd) {
+            Some(OpenEntry::PreopenRoot) => LINUX_AT_FDCWD,
+            Some(OpenEntry::PrivateFd(fd)) => *fd,
+            _ => return Err(wasi_p1::WASI_EBADF),
+        };
+        let normalized = normalize_rel_path(raw_path)?;
+        let linux_rel = normalized.trim_start_matches('/');
+        let path_str = if linux_rel.is_empty() { "." } else { linux_rel };
+        let cstr = std::ffi::CString::new(path_str).map_err(|_| wasi_p1::WASI_EINVAL)?;
+        return Ok(ResolvedFsTarget::Private {
+            at_fd: linux_at,
+            c_path: cstr,
+        });
+    }
+    let rel_dir = match state.fds.get(&dir_fd) {
+        Some(OpenEntry::PreopenRoot) => PathBuf::new(),
+        Some(OpenEntry::HostDir { rel_path }) => rel_path.clone(),
+        _ => return Err(wasi_p1::WASI_EBADF),
+    };
+    let normalized = normalize_rel_path(raw_path)?;
+    let rel_tail = normalized.trim_start_matches('/');
+    let combined = if rel_tail.is_empty() {
+        rel_dir
+    } else {
+        rel_dir.join(rel_tail)
+    };
+    let combined_guest = format!(
+        "/{}",
+        combined
+            .iter()
+            .filter_map(|c| c.to_str())
+            .collect::<Vec<_>>()
+            .join("/")
+    );
+    if let Some(root) = state.host_directory.as_ref() {
+        let host_path = if combined.as_os_str().is_empty() {
+            root.clone()
+        } else {
+            root.join(&combined)
+        };
+        return Ok(ResolvedFsTarget::Host {
+            host_path,
+            rel_path: combined,
+        });
+    }
+    if let Some(mappings) = state.mapped_directories.as_ref() {
+        let (entry, _) = mappings
+            .resolve_entry(combined_guest.as_bytes())
+            .map_err(|_| wasi_p1::WASI_EACCES)?;
+        if write && entry.access() != DirectoryAccess::ReadWrite {
+            return Err(wasi_p1::WASI_EACCES);
+        }
+        return Ok(ResolvedFsTarget::Mapped {
+            guest_path: combined_guest,
+            rel_path: combined,
+        });
+    }
+    Err(wasi_p1::WASI_ENOTCAPABLE)
+}
+
+pub(super) enum ResolvedFsTarget {
+    Private {
+        at_fd: i32,
+        c_path: std::ffi::CString,
+    },
+    Host {
+        host_path: PathBuf,
+        rel_path: PathBuf,
+    },
+    Mapped {
+        guest_path: String,
+        rel_path: PathBuf,
+    },
+}
+
+pub(super) fn linux_errno_to_wasi(err: i64) -> i32 {
+    let e = if err < 0 { -err } else { err };
+    match e {
+        0 => 0,
+        1 => wasi_p1::WASI_EPERM,
+        2 => wasi_p1::WASI_ENOENT,
+        9 => wasi_p1::WASI_EBADF,
+        11 => wasi_p1::WASI_EAGAIN,
+        13 => wasi_p1::WASI_EACCES,
+        17 => wasi_p1::WASI_EEXIST,
+        20 => wasi_p1::WASI_ENOTDIR,
+        21 => wasi_p1::WASI_EISDIR,
+        22 => wasi_p1::WASI_EINVAL,
+        39 => wasi_p1::WASI_ENOTEMPTY,
+        _ => wasi_p1::WASI_EIO,
+    }
+}
+
+pub(super) fn io_error_to_wasi(err: &std::io::Error) -> i32 {
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::NotFound => wasi_p1::WASI_ENOENT,
+        ErrorKind::PermissionDenied => wasi_p1::WASI_EACCES,
+        ErrorKind::AlreadyExists => wasi_p1::WASI_EEXIST,
+        ErrorKind::InvalidInput => wasi_p1::WASI_EINVAL,
+        ErrorKind::WouldBlock => wasi_p1::WASI_EAGAIN,
+        ErrorKind::IsADirectory => wasi_p1::WASI_EISDIR,
+        ErrorKind::NotADirectory => wasi_p1::WASI_ENOTDIR,
+        ErrorKind::DirectoryNotEmpty => wasi_p1::WASI_ENOTEMPTY,
+        _ => wasi_p1::WASI_EIO,
+    }
+}
+
+pub(super) fn wasi_clock_now(
+    clock: Option<&Arc<Mutex<TerminalClockEnvironment>>>,
+    clock_id: u32,
+) -> Result<(u64, u64), TerminalEffectRejection> {
+    if let Some(clock) = clock {
+        let guard = clock
+            .lock()
+            .map_err(|_| TerminalEffectRejection::new("clock lock poisoned"))?;
+        match &*guard {
+            TerminalClockEnvironment::Snapshot(snap) => {
+                return Ok((snap.monotonic_nanoseconds, snap.unix_nanoseconds));
+            }
+            TerminalClockEnvironment::Host | TerminalClockEnvironment::HostWithin { .. } => {}
+        }
+    }
+    let _ = clock_id;
+    let mono =
+        native_provider_runtime::read_host_clock_nanoseconds(if clock_id == 0 { 0 } else { 1 })
+            .unwrap_or(0);
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+        .unwrap_or(0);
+    Ok((mono, wall))
+}
+
+pub(super) fn wasi_sleep_ns(
+    clock: Option<&Arc<Mutex<TerminalClockEnvironment>>>,
+    ns: u64,
+) -> Result<(), TerminalEffectRejection> {
+    if let Some(clock) = clock {
+        let mut guard = clock
+            .lock()
+            .map_err(|_| TerminalEffectRejection::new("clock lock poisoned"))?;
+        return guard.wait(ns);
+    }
+    if ns > 0 {
+        std::thread::sleep(std::time::Duration::from_nanos(ns));
+    }
+    Ok(())
+}
+
+pub(super) fn read_guest_utf8(
+    state: &WasmHostState<'_>,
+    guest_memory: &mut dyn TerminalGuestMemory,
+    ptr: u32,
+    len: u32,
+) -> Result<String, i32> {
+    let bytes = state
+        .read_guest(guest_memory, u64::from(ptr), len as usize)
+        .map_err(|_| wasi_p1::WASI_EFAULT)?;
+    String::from_utf8(bytes).map_err(|_| wasi_p1::WASI_EINVAL)
+}

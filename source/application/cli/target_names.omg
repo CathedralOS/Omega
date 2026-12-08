@@ -6,13 +6,18 @@ argument parsing in `command_spec.omg` does not pull in compiler lowering,
 checking, codegen, or filesystem modules from `standalone.omg`.
 */
 
-public const TGT_NONE: u8           = 0;
-public const TGT_LINUX_X86_64: u8   = 1;
-public const TGT_LINUX_ARM64: u8    = 2;
-public const TGT_MACOS_ARM64: u8    = 3;
-public const TGT_WINDOWS_X86_64: u8 = 4;
-public const TGT_WINDOWS_ARM64: u8  = 5;
-public const TGT_MACOS_X86_64: u8   = 6;
+public const TGT_NONE: u8                 = 0;
+public const TGT_LINUX_X86_64: u8         = 1;
+public const TGT_LINUX_ARM64: u8          = 2;
+public const TGT_MACOS_ARM64: u8          = 3;
+public const TGT_WINDOWS_X86_64: u8       = 4;
+public const TGT_WINDOWS_ARM64: u8        = 5;
+public const TGT_MACOS_X86_64: u8         = 6;
+public const TGT_WASM32_WASI: u8          = 7;
+public const TGT_WASM32_FREESTANDING: u8  = 8;
+public const TGT_WASM32_WASI_P2: u8       = 9;
+public const TGT_WASM64_WASI: u8          = 10;
+public const TGT_WASM64_FREESTANDING: u8  = 11;
 
 machine span_eq(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
     transition len == lit.length && start <= src.length && len <= src.length - start {
@@ -42,6 +47,11 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
     let t4: [u8; 14] = "windows_x86_64";
     let t5: [u8; 13] = "windows_arm64";
     let t6: [u8; 12] = "macos_x86_64";
+    let t7: [u8; 11] = "wasm32_wasi";
+    let t8: [u8; 19] = "wasm32_freestanding";
+    let t9: [u8; 14] = "wasm32_wasi_p2";
+    let t10: [u8; 11] = "wasm64_wasi";
+    let t11: [u8; 19] = "wasm64_freestanding";
     transition {
         span_eq(src, start, len, @t1[..]) -> TGT_LINUX_X86_64,
         span_eq(src, start, len, @t2[..]) -> TGT_LINUX_ARM64,
@@ -49,6 +59,11 @@ public machine parse_target_name(src: @[u8], start: u64, len: u64) -> u8 termina
         span_eq(src, start, len, @t4[..]) -> TGT_WINDOWS_X86_64,
         span_eq(src, start, len, @t5[..]) -> TGT_WINDOWS_ARM64,
         span_eq(src, start, len, @t6[..]) -> TGT_MACOS_X86_64,
+        span_eq(src, start, len, @t7[..]) -> TGT_WASM32_WASI,
+        span_eq(src, start, len, @t8[..]) -> TGT_WASM32_FREESTANDING,
+        span_eq(src, start, len, @t9[..]) -> TGT_WASM32_WASI_P2,
+        span_eq(src, start, len, @t10[..]) -> TGT_WASM64_WASI,
+        span_eq(src, start, len, @t11[..]) -> TGT_WASM64_FREESTANDING,
         _ -> TGT_NONE
     }
 }
@@ -62,5 +77,33 @@ public machine target_bit(tgt: u8) -> u8 terminates? {
         5 -> 32,
         6 -> 64,
         _ -> 0
+    }
+}
+
+public machine target_bit16(tgt: u8) -> u16 terminates? {
+    transition tgt {
+        1 -> 2,
+        2 -> 4,
+        3 -> 8,
+        4 -> 16,
+        5 -> 32,
+        6 -> 64,
+        7 -> 128,
+        8 -> 256,
+        9 -> 512,
+        10 -> 1024,
+        11 -> 2048,
+        _ -> 0
+    }
+}
+
+public machine target_is_wasm(tgt: u8) -> bool terminates? {
+    tgt >= TGT_WASM32_WASI && tgt <= TGT_WASM64_FREESTANDING
+}
+
+public machine target_addr_bytes(tgt: u8) -> u8 terminates? {
+    transition {
+        tgt == TGT_WASM32_WASI || tgt == TGT_WASM32_FREESTANDING || tgt == TGT_WASM32_WASI_P2 -> 4,
+        _ -> 8
     }
 }

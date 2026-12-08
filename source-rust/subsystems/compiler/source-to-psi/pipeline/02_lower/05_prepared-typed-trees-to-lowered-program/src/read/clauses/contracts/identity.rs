@@ -1165,7 +1165,7 @@ impl Program<'_> {
         let body = self.mathematical_predicate_definition(
             id,
             index,
-            crate::read::logical::MathematicalAddressContext::of(scope),
+            self.scope_address_context(scope),
             &[],
         )?;
         let parameters = typed.mathematical_parameters(definition.parameters);

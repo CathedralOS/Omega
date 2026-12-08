@@ -410,6 +410,11 @@ pub(super) fn representation_target(
         TargetProfile::UefiX64 => Profile::UefiX64,
         TargetProfile::CrossPlatformCli => Profile::CrossPlatformCli,
         TargetProfile::LocalUnchecked => Profile::LocalUnchecked,
+        TargetProfile::Wasm32Wasi => Profile::Wasm32Wasi,
+        TargetProfile::Wasm32Freestanding => Profile::Wasm32Freestanding,
+        TargetProfile::Wasm32WasiP2 => Profile::Wasm32WasiP2,
+        TargetProfile::Wasm64Wasi => Profile::Wasm64Wasi,
+        TargetProfile::Wasm64Freestanding => Profile::Wasm64Freestanding,
         TargetProfile::AlphaBootstrap => {
             return Err(unavailable("a native review target for Alpha"));
         }
@@ -420,11 +425,17 @@ pub(super) fn representation_target(
         architecture: match native.architecture {
             target::Architecture::Aarch64 => PackageReviewRepresentationArchitecture::Aarch64,
             target::Architecture::X86_64 => PackageReviewRepresentationArchitecture::X86_64,
+            target::Architecture::Wasm32 => PackageReviewRepresentationArchitecture::Wasm32,
+            target::Architecture::Wasm64 => PackageReviewRepresentationArchitecture::Wasm64,
         },
         object_format: match native.object_format {
             target::ObjectFormat::Elf => PackageReviewRepresentationObjectFormat::Elf,
             target::ObjectFormat::MachO => PackageReviewRepresentationObjectFormat::MachO,
             target::ObjectFormat::Coff => PackageReviewRepresentationObjectFormat::Coff,
+            target::ObjectFormat::WasmModule => PackageReviewRepresentationObjectFormat::WasmModule,
+            target::ObjectFormat::WasmComponent => {
+                PackageReviewRepresentationObjectFormat::WasmComponent
+            }
         },
         pointer_size: u16::try_from(native.pointer_size)
             .map_err(|_| unavailable("target pointer size"))?,

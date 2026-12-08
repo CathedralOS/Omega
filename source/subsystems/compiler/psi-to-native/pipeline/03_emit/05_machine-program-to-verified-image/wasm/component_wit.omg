@@ -1,0 +1,876 @@
+/*
+WASI Preview 2 / Component Model encoder (`\0asm\x0d\x00\x01\x00`), Canonical ABI
+`canon lift` / `canon lower`, `wasi:cli/run@0.2.0` CLI wrapper, and companion
+`.wit` text generation.
+*/
+
+use {compiler_foundation}/arena_slab.omg as slab;
+use representations/target_program.omg as tp;
+
+// Component section IDs:
+public const CSEC_CUSTOM: u8        = 0;
+public const CSEC_CORE_MODULE: u8   = 1;
+public const CSEC_CORE_INSTANCE: u8 = 2;
+public const CSEC_CORE_TYPE: u8     = 3;
+public const CSEC_COMPONENT: u8     = 4;
+public const CSEC_COMP_INSTANCE: u8 = 5;
+public const CSEC_ALIAS: u8         = 6;
+public const CSEC_COMP_TYPE: u8     = 7;
+public const CSEC_CANONICAL: u8     = 8;
+public const CSEC_START: u8         = 9;
+public const CSEC_IMPORT: u8        = 10;
+public const CSEC_EXPORT: u8        = 11;
+
+// Component primitive type bytes (negative 7-bit SLEB128 values):
+public const CPRIM_BOOL: u8   = 127; // 0x7F
+public const CPRIM_S8: u8     = 126; // 0x7E
+public const CPRIM_U8: u8     = 125; // 0x7D
+public const CPRIM_S16: u8    = 124; // 0x7C
+public const CPRIM_U16: u8    = 123; // 0x7B
+public const CPRIM_S32: u8    = 122; // 0x7A
+public const CPRIM_U32: u8    = 121; // 0x79
+public const CPRIM_S64: u8    = 120; // 0x78
+public const CPRIM_U64: u8    = 119; // 0x77
+public const CPRIM_F32: u8    = 118; // 0x76
+public const CPRIM_F64: u8    = 117; // 0x75
+public const CPRIM_CHAR: u8   = 116; // 0x74
+public const CPRIM_STRING: u8 = 115; // 0x73
+
+public machine wasm_val_to_cprim(wv: u8) -> u8 terminates? {
+    transition wv {
+        |tp|::WASM_VAL_I32 -> CPRIM_S32,
+        |tp|::WASM_VAL_I64 -> CPRIM_S64,
+        |tp|::WASM_VAL_F32 -> CPRIM_F32,
+        |tp|::WASM_VAL_F64 -> CPRIM_F64,
+        _ -> CPRIM_S32
+    }
+}
+
+machine emit_comp_section(
+    dst_v: @mutable |slab|::OutputView,
+    dst_b: @mutable [u8],
+    sec_id: u8,
+    sec_v: @|slab|::OutputView,
+    sec_b: @[u8]
+) -> bool terminates? {
+    transition sec_v.ok && sec_v.len <= 4294967295 {
+        true -> {
+            |slab|::out_view_push_u8(dst_v, dst_b, sec_id)
+                && |slab|::out_view_push_leb_u32(dst_v, dst_b, sec_v.len as u32)
+                && |slab|::out_view_append_slice(dst_v, dst_b, sec_b, sec_v.len)
+        },
+        _ -> false
+    }
+}
+
+machine emit_kebab_name(v: @mutable |slab|::OutputView, b: @mutable [u8], s: @[u8], slen: u64) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, 0) && |slab|::out_view_push_str(v, b, s, slen)
+}
+
+machine emit_iface_name(v: @mutable |slab|::OutputView, b: @mutable [u8], s: @[u8], slen: u64) -> bool terminates? {
+    |slab|::out_view_push_u8(v, b, 1) && |slab|::out_view_push_str(v, b, s, slen)
+}
+
+machine push_pool_str(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64) -> bool terminates? {
+    transition len <= 4294967295 && off <= pool.length && len <= pool.length - off {
+        true -> { |slab|::out_view_push_leb_u32(v, b, len as u32) && copy_p(v, b, pool, off, len, 0) },
+        _ -> false
+    }
+    machine copy_p(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64, i: u64) -> bool terminates? {
+        transition i < len && off <= pool.length && i < pool.length - off {
+            true -> step_p(v, b, pool, off, len, i),
+            _ -> { i == len }
+        }
+    }
+    machine step_p(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64, i: u64) -> bool
+    requires off <= pool.length, i < pool.length - off terminates? {
+        transition |slab|::out_view_push_u8(v, b, pool[off + i]) {
+            true -> copy_p(v, b, pool, off, len, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Wrap a validated core `.wasm` module (`core_b[0..core_len]`) into a WASI Preview 2 Component
+// (`out_v`/`out_b`) and emit companion `.wit` text (`wit_v`/`wit_b`).
+public machine encode_wasi_p2_component(
+    wprog: @|tp|::WasmProgramTable,
+    core_b: @[u8],
+    core_len: u64,
+    out_v: @mutable |slab|::OutputView,
+    out_b: @mutable [u8],
+    scratch_b: @mutable [u8],
+    wit_v: @mutable |slab|::OutputView,
+    wit_b: @mutable [u8]
+) -> bool terminates? {
+    // 1. Magic `\0asm` + Component version `\x0d\x00\x01\x00`
+    let hdr_ok: bool = |slab|::out_view_push_u8(out_v, out_b, 0)
+        && |slab|::out_view_push_u8(out_v, out_b, 97)
+        && |slab|::out_view_push_u8(out_v, out_b, 115)
+        && |slab|::out_view_push_u8(out_v, out_b, 109)
+        && |slab|::out_view_push_u8(out_v, out_b, 13)
+        && |slab|::out_view_push_u8(out_v, out_b, 0)
+        && |slab|::out_view_push_u8(out_v, out_b, 1)
+        && |slab|::out_view_push_u8(out_v, out_b, 0);
+
+    // 2. CoreModule section (sec_id = 1) directly streaming `core_b[0..core_len]`.
+    let mod_ok: bool = hdr_ok
+        && core_len <= 4294967295
+        && |slab|::out_view_push_u8(out_v, out_b, CSEC_CORE_MODULE)
+        && |slab|::out_view_push_leb_u32(out_v, out_b, core_len as u32)
+        && |slab|::out_view_append_slice(out_v, out_b, core_b, core_len);
+
+    // 3. Emit Application (`wasi:cli/run@0.2.0`) or SharedLibrary (WIT functions + `.wit`).
+    transition !mod_ok {
+        true -> false,
+        _ -> {
+            let uniq_mods: u32 = emit_component_host_imports(wprog, out_v, out_b, scratch_b);
+            match uniq_mods == 4294967295 {
+                true -> false,
+                _ -> {
+                    // Emit CoreInstance for CoreModule 0 (passing any `FromExports` import module instances) -> `main_core_inst = uniq_mods`.
+                    let ok_main: bool = emit_instantiate_main_module(wprog, uniq_mods, out_v, out_b, scratch_b);
+                    let main_inst: u32 = uniq_mods;
+                    let base_ct: u32 = wprog.import_count;
+                    let base_cf: u32 = wprog.import_count;
+                    let base_core_f: u32 = wprog.import_count;
+                    ok_main && match wprog.artifact_kind == |tp|::WASM_KIND_APP {
+                        true -> emit_cli_app_component(main_inst, base_ct, base_cf, base_core_f, out_v, out_b, scratch_b) && emit_app_wit(wit_v, wit_b),
+                        _ -> emit_library_component(wprog, main_inst, base_ct, base_cf, base_core_f, out_v, out_b, scratch_b) && emit_library_wit(wprog, wit_v, wit_b)
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_kebab_pool_str(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64) -> bool terminates? {
+        transition len > 0 && len <= 4294967295 && off <= pool.length && len <= pool.length - off {
+            true -> { |slab|::out_view_push_leb_u32(v, b, len as u32) && copy_k(v, b, pool, off, len, 0) },
+            _ -> false
+        }
+        machine copy_k(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64, i: u64) -> bool terminates? {
+            transition i < len && off <= pool.length && i < pool.length - off {
+                true -> step_k(v, b, pool, off, len, i),
+                _ -> { i == len }
+            }
+        }
+        machine step_k(v: @mutable |slab|::OutputView, b: @mutable [u8], pool: @[u8], off: u64, len: u64, i: u64) -> bool
+        requires off <= pool.length, i < pool.length - off terminates? {
+            let ch: u8 = pool[off + i];
+            // Kebab identifiers replace '_' with '-' and lowercase ASCII uppercase letters.
+            let kch: u8 = match {
+                ch == 95 -> 45u8,
+                ch >= 65 && ch <= 90 -> ch + 32,
+                _ -> ch
+            };
+            transition |slab|::out_view_push_u8(v, b, kch) {
+                true -> copy_k(v, b, pool, off, len, i + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine push_wit_param_name(sv: @mutable |slab|::OutputView, sb: @mutable [u8], k: u8) -> bool terminates? {
+        transition {
+            k < 10 -> {
+                let p2: [u8; 2] = [112, 48 + k];
+                |slab|::out_view_push_str(sv, sb, @p2[..], 2)
+            },
+            k < 16 -> {
+                let d0: u8 = 38 + k; // 10 -> 48 ('0'), ..., 15 -> 53 ('5')
+                let p3: [u8; 3] = [112, 49, d0];
+                |slab|::out_view_push_str(sv, sb, @p3[..], 3)
+            },
+            _ -> false
+        }
+    }
+
+    machine push_wit_param_raw(wv: @mutable |slab|::OutputView, wb: @mutable [u8], k: u8) -> bool terminates? {
+        transition {
+            k < 10 -> {
+                let p2: [u8; 2] = [112, 48 + k];
+                |slab|::out_view_append_slice(wv, wb, @p2[..], 2)
+            },
+            k < 16 -> {
+                let d0: u8 = 38 + k;
+                let p3: [u8; 3] = [112, 49, d0];
+                |slab|::out_view_append_slice(wv, wb, @p3[..], 3)
+            },
+            _ -> false
+        }
+    }
+
+    machine encode_raw_comp_ftype(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType) -> bool terminates? {
+        let ok0: bool = |slab|::out_view_push_u8(sv, sb, 64)
+            && |slab|::out_view_push_leb_u32(sv, sb, ft.param_count as u32)
+            && push_wp(sv, sb, ft, 0);
+        ok0 && match ft.result_count > 0 {
+            true -> |slab|::out_view_push_u8(sv, sb, 0) && |slab|::out_view_push_u8(sv, sb, wasm_val_to_cprim(ft.results[0])),
+            _ -> |slab|::out_view_push_u8(sv, sb, 1) && |slab|::out_view_push_u8(sv, sb, 0)
+        }
+        machine push_wp(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8) -> bool terminates? {
+            transition k < ft.param_count && k < 16 {
+                true -> step_wp(sv, sb, ft, k),
+                _ -> true
+            }
+            machine step_wp(sv: @mutable |slab|::OutputView, sb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8) -> bool requires k < 16 terminates? {
+                let ok: bool = push_wit_param_name(sv, sb, k)
+                    && |slab|::out_view_push_u8(sv, sb, wasm_val_to_cprim(ft.params[k]));
+                transition ok {
+                    true -> push_wp(sv, sb, ft, k + 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_component_host_imports(
+        wprog: @|tp|::WasmProgramTable,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8],
+        sb: @mutable [u8]
+    ) -> u32 terminates? {
+        let icnt: u32 = wprog.import_count;
+        transition icnt == 0 {
+            true -> 0u32,
+            _ -> do_imps(wprog, icnt, ov, ob, sb)
+        }
+        machine do_imps(
+            wprog: @|tp|::WasmProgramTable, icnt: u32,
+            ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]
+        ) -> u32 terminates? {
+            // 1. CSEC_COMP_TYPE (7): `icnt` component function types (`0..icnt-1`).
+            mutable sv_ct: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok_ct: bool = |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, icnt)
+                && push_imp_ftypes(wprog, icnt, @mutable sv_ct, sb, 0)
+                && emit_comp_section(ov, ob, CSEC_COMP_TYPE, @sv_ct, sb);
+
+            // 2. CSEC_IMPORT (10): `icnt` Kebab component function imports (`comp_func 0..icnt-1`).
+            mutable sv_im: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok_im: bool = ok_ct
+                && |slab|::out_view_push_leb_u32(@mutable sv_im, sb, icnt)
+                && push_imp_defs(wprog, icnt, @mutable sv_im, sb, 0)
+                && emit_comp_section(ov, ob, CSEC_IMPORT, @sv_im, sb);
+
+            // 3. CSEC_CANONICAL (8): lower `comp_func 0..icnt-1` -> `core_func 0..icnt-1`.
+            mutable sv_ca: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok_ca: bool = ok_im
+                && |slab|::out_view_push_leb_u32(@mutable sv_ca, sb, icnt)
+                && push_imp_lowers(icnt, @mutable sv_ca, sb, 0)
+                && emit_comp_section(ov, ob, CSEC_CANONICAL, @sv_ca, sb);
+
+            // 4. CSEC_CORE_INSTANCE (2): group imports by distinct module name into `FromExports` (`core_inst 0..uniq_mods-1`).
+            let uniq_mods: u32 = emit_import_core_instances(wprog, icnt, ok_ca, ov, ob, sb);
+            match ok_ca && uniq_mods != 4294967295 { true -> uniq_mods, _ -> 4294967295u32 }
+        }
+        machine push_imp_ftypes(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < icnt && i < 32 {
+                true -> step_ift(wprog, icnt, sv, sb, i),
+                _ -> true
+            }
+            machine step_ift(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+                let tidx: u32 = wprog.imports[i].type_idx;
+                let ok: bool = tidx < 64 && encode_raw_comp_ftype(sv, sb, wprog.types[tidx]);
+                transition ok {
+                    true -> push_imp_ftypes(wprog, icnt, sv, sb, i + 1),
+                    _ -> false
+                }
+            }
+        }
+        machine push_imp_defs(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < icnt && i < 32 {
+                true -> step_id(wprog, icnt, sv, sb, i),
+                _ -> true
+            }
+            machine step_id(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+                let imp: |tp|::WasmImportEntry = wprog.imports[i];
+                let ok: bool = |slab|::out_view_push_u8(sv, sb, 0) // ExternName::Kebab
+                    && push_kebab_pool_str(sv, sb, @wprog.name_pool[..], imp.name_off as u64, imp.name_len as u64)
+                    && |slab|::out_view_push_u8(sv, sb, 1) // ExternDesc::Func
+                    && |slab|::out_view_push_leb_u32(sv, sb, i);
+                transition ok {
+                    true -> push_imp_defs(wprog, icnt, sv, sb, i + 1),
+                    _ -> false
+                }
+            }
+        }
+        machine push_imp_lowers(icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < icnt && i < 32 {
+                true -> {
+                    let ok: bool = |slab|::out_view_push_u8(sv, sb, 1) // CanonicalDef::Lower
+                        && |slab|::out_view_push_u8(sv, sb, 0)
+                        && |slab|::out_view_push_leb_u32(sv, sb, i)
+                        && |slab|::out_view_push_leb_u32(sv, sb, 0); // 0 opts
+                    match ok { true -> push_imp_lowers(icnt, sv, sb, i + 1), _ -> false }
+                },
+                _ -> true
+            }
+        }
+    }
+
+    machine pool_spans_eq(pool: @[u8], o1: u64, l1: u64, o2: u64, l2: u64) -> bool terminates? {
+        transition l1 == l2 && o1 <= pool.length && l1 <= pool.length - o1 && o2 <= pool.length && l2 <= pool.length - o2 {
+            true -> cmp_ps(pool, o1, o2, l1, 0),
+            _ -> false
+        }
+        machine cmp_ps(pool: @[u8], o1: u64, o2: u64, len: u64, k: u64) -> bool
+        requires o1 <= pool.length, len <= pool.length - o1, o2 <= pool.length, len <= pool.length - o2 terminates? {
+            transition k < len {
+                true -> step_cmp(pool, o1, o2, len, k),
+                _ -> true
+            }
+        }
+        machine step_cmp(pool: @[u8], o1: u64, o2: u64, len: u64, k: u64) -> bool
+        requires k < len, o1 <= pool.length, len <= pool.length - o1, o2 <= pool.length, len <= pool.length - o2 terminates? {
+            transition pool[o1 + k] == pool[o2 + k] {
+                true -> cmp_ps(pool, o1, o2, len, k + 1),
+                _ -> false
+            }
+        }
+    }
+
+    machine is_first_import_of_mod(wprog: @|tp|::WasmProgramTable, i: u32, j: u32) -> bool terminates? {
+        transition j < i && i < 32 && j < 32 {
+            true -> chk_prev(wprog, i, j),
+            _ -> true
+        }
+        machine chk_prev(wprog: @|tp|::WasmProgramTable, i: u32, j: u32) -> bool requires i < 32, j < 32 terminates? {
+            let a: |tp|::WasmImportEntry = wprog.imports[i];
+            let b: |tp|::WasmImportEntry = wprog.imports[j];
+            transition pool_spans_eq(@wprog.name_pool[..], a.mod_off as u64, a.mod_len as u64, b.mod_off as u64, b.mod_len as u64) {
+                true -> false,
+                _ -> is_first_import_of_mod(wprog, i, j + 1)
+            }
+        }
+    }
+
+    machine count_uniq_import_mods(wprog: @|tp|::WasmProgramTable, icnt: u32, i: u32, acc: u32) -> u32 terminates? {
+        transition i < icnt && i < 32 && acc < 64 {
+            true -> count_uniq_import_mods(wprog, icnt, i + 1, match is_first_import_of_mod(wprog, i, 0) { true -> acc + 1, _ -> acc }),
+            _ -> acc
+        }
+    }
+
+    machine count_mod_exports(wprog: @|tp|::WasmProgramTable, icnt: u32, rep_idx: u32, j: u32, acc: u32) -> u32 terminates? {
+        transition j < icnt && j < 32 && rep_idx < 32 && acc < 64 {
+            true -> chk_cm(wprog, icnt, rep_idx, j, acc),
+            _ -> acc
+        }
+        machine chk_cm(wprog: @|tp|::WasmProgramTable, icnt: u32, rep_idx: u32, j: u32, acc: u32) -> u32
+        requires rep_idx < 32, j < 32, acc < 64 terminates? {
+            let a: |tp|::WasmImportEntry = wprog.imports[rep_idx];
+            let b: |tp|::WasmImportEntry = wprog.imports[j];
+            let same: bool = pool_spans_eq(@wprog.name_pool[..], a.mod_off as u64, a.mod_len as u64, b.mod_off as u64, b.mod_len as u64);
+            count_mod_exports(wprog, icnt, rep_idx, j + 1, match same { true -> acc + 1, _ -> acc })
+        }
+    }
+
+    machine emit_import_core_instances(
+        wprog: @|tp|::WasmProgramTable, icnt: u32, ok_prev: bool,
+        ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]
+    ) -> u32 terminates? {
+        let uniq: u32 = count_uniq_import_mods(wprog, icnt, 0, 0);
+        mutable sv_ci: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let ok: bool = ok_prev && uniq > 0
+            && |slab|::out_view_push_leb_u32(@mutable sv_ci, sb, uniq)
+            && walk_mods(wprog, icnt, @mutable sv_ci, sb, 0)
+            && emit_comp_section(ov, ob, CSEC_CORE_INSTANCE, @sv_ci, sb);
+        match ok { true -> uniq, _ -> 4294967295u32 }
+
+        machine walk_mods(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < icnt && i < 32 {
+                true -> step_wm(wprog, icnt, sv, sb, i),
+                _ -> true
+            }
+            machine step_wm(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+                let ok: bool = match is_first_import_of_mod(wprog, i, 0) {
+                    true -> {
+                        let ecnt: u32 = count_mod_exports(wprog, icnt, i, 0, 0);
+                        |slab|::out_view_push_u8(sv, sb, 1) // CoreInstanceDef::FromExports
+                            && |slab|::out_view_push_leb_u32(sv, sb, ecnt)
+                            && emit_mod_exps(wprog, icnt, i, sv, sb, 0)
+                    },
+                    _ -> true
+                };
+                transition ok {
+                    true -> walk_mods(wprog, icnt, sv, sb, i + 1),
+                    _ -> false
+                }
+            }
+            machine emit_mod_exps(wprog: @|tp|::WasmProgramTable, icnt: u32, rep: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], j: u32) -> bool terminates? {
+                transition j < icnt && j < 32 && rep < 32 {
+                    true -> step_me(wprog, icnt, rep, sv, sb, j),
+                    _ -> true
+                }
+                machine step_me(wprog: @|tp|::WasmProgramTable, icnt: u32, rep: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], j: u32) -> bool requires rep < 32, j < 32 terminates? {
+                    let a: |tp|::WasmImportEntry = wprog.imports[rep];
+                    let b: |tp|::WasmImportEntry = wprog.imports[j];
+                    let same: bool = pool_spans_eq(@wprog.name_pool[..], a.mod_off as u64, a.mod_len as u64, b.mod_off as u64, b.mod_len as u64);
+                    let ok: bool = match same {
+                        true -> push_pool_str(sv, sb, @wprog.name_pool[..], b.name_off as u64, b.name_len as u64)
+                            && |slab|::out_view_push_u8(sv, sb, 0) // ExportKind::Func
+                            && |slab|::out_view_push_leb_u32(sv, sb, j),
+                        _ -> true
+                    };
+                    transition ok {
+                        true -> emit_mod_exps(wprog, icnt, rep, sv, sb, j + 1),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_instantiate_main_module(
+        wprog: @|tp|::WasmProgramTable,
+        uniq_mods: u32,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8],
+        sb: @mutable [u8]
+    ) -> bool terminates? {
+        mutable sv_ci: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        |slab|::out_view_push_leb_u32(@mutable sv_ci, sb, 1)
+            && |slab|::out_view_push_u8(@mutable sv_ci, sb, 0) // CoreInstanceDef::Instantiate
+            && |slab|::out_view_push_leb_u32(@mutable sv_ci, sb, 0) // core module 0
+            && |slab|::out_view_push_leb_u32(@mutable sv_ci, sb, uniq_mods)
+            && push_inst_args(wprog, wprog.import_count, @mutable sv_ci, sb, 0, 0)
+            && emit_comp_section(ov, ob, CSEC_CORE_INSTANCE, @sv_ci, sb)
+        machine push_inst_args(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32, inst_k: u32) -> bool terminates? {
+            transition i < icnt && i < 32 && inst_k < 64 {
+                true -> step_ia(wprog, icnt, sv, sb, i, inst_k),
+                _ -> true
+            }
+            machine step_ia(wprog: @|tp|::WasmProgramTable, icnt: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32, inst_k: u32) -> bool
+            requires i < 32, inst_k < 64 terminates? {
+                let first: bool = is_first_import_of_mod(wprog, i, 0);
+                let imp: |tp|::WasmImportEntry = wprog.imports[i];
+                let ok: bool = match first {
+                    true -> push_pool_str(sv, sb, @wprog.name_pool[..], imp.mod_off as u64, imp.mod_len as u64)
+                        && |slab|::out_view_push_u8(sv, sb, 18) // 0x12 core instance arg
+                        && |slab|::out_view_push_leb_u32(sv, sb, inst_k),
+                    _ -> true
+                };
+                let next_k: u32 = match first { true -> inst_k + 1, _ -> inst_k };
+                transition ok {
+                    true -> push_inst_args(wprog, icnt, sv, sb, i + 1, next_k),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_cli_app_component(
+        main_inst: u32,
+        base_ct: u32,
+        base_cf: u32,
+        base_core_f: u32,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8],
+        sb: @mutable [u8]
+    ) -> bool terminates? {
+        transition base_ct <= 1024 && base_cf <= 1024 && base_core_f <= 1024 {
+            true -> do_cli(main_inst, base_ct, base_cf, base_core_f, ov, ob, sb),
+            _ -> false
+        }
+        machine do_cli(
+            main_inst: u32,
+            base_ct: u32,
+            base_cf: u32,
+            base_core_f: u32,
+            ov: @mutable |slab|::OutputView,
+            ob: @mutable [u8],
+            sb: @mutable [u8]
+        ) -> bool requires base_ct <= 1024, base_cf <= 1024, base_core_f <= 1024 terminates? {
+        // Section 6 (Alias): CoreFunc = CoreExport(inst=main_inst, "__omega_cli_run")
+        let run_nm: [u8; 15] = "__omega_cli_run";
+        mutable sv_al: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let ok_al: bool = |slab|::out_view_push_leb_u32(@mutable sv_al, sb, 1)
+            && |slab|::out_view_push_u8(@mutable sv_al, sb, 0) // CoreSort
+            && |slab|::out_view_push_u8(@mutable sv_al, sb, 0) // CoreSort::Func
+            && |slab|::out_view_push_u8(@mutable sv_al, sb, 1) // AliasTarget::CoreExport
+            && |slab|::out_view_push_leb_u32(@mutable sv_al, sb, main_inst)
+            && |slab|::out_view_push_str(@mutable sv_al, sb, @run_nm[..], 15)
+            && emit_comp_section(ov, ob, CSEC_ALIAS, @sv_al, sb);
+
+        // Section 7 (ComponentType):
+        // Type `base_ct+0`: DefinedType::Result(None, None) -> 0x6A 0x00 0x00
+        // Type `base_ct+1`: FuncType([], Some(TypeIdx(base_ct+0)))
+        // Type `base_ct+2`: InstanceType([ Alias(Outer(count=1, idx=base_ct+1)), Export("run", Func(0)) ])
+        let r_nm: [u8; 3] = "run";
+        mutable sv_ct: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let ok_ct: bool = ok_al
+            && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, 3)
+            // Type base_ct+0: Result(None, None)
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 106) // 0x6A
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 0)
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 0)
+            // Type base_ct+1: FuncType
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 64)  // 0x40
+            && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, 0)
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 0)   // Some result
+            && |slab|::out_view_push_sleb_u64(@mutable sv_ct, sb, base_ct as u64) // TypeIdx(base_ct+0)
+            // Type base_ct+2: InstanceType
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 66)  // 0x42
+            && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, 2)
+            // Decl 0: Alias(ComponentSort::Type, Outer(count=1, idx=base_ct+1))
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 2)   // InstanceDecl::Alias
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 3)   // ComponentSort::Type
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 2)   // AliasTarget::Outer
+            && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, 1) // count = 1
+            && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, base_ct + 1)
+            // Decl 1: Export(Kebab("run"), ExternDesc::Func(0))
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 4)   // InstanceDecl::Export
+            && emit_kebab_name(@mutable sv_ct, sb, @r_nm[..], 3)
+            && |slab|::out_view_push_u8(@mutable sv_ct, sb, 1)   // ExternDesc::Func
+            && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, 0) // inner type 0
+            && emit_comp_section(ov, ob, CSEC_COMP_TYPE, @sv_ct, sb);
+
+        // Section 8 (Canonical): Lift(core_func=base_core_f, opts=[], type_idx=base_ct+1) -> CompFunc base_cf
+        mutable sv_ca: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let ok_ca: bool = ok_ct
+            && |slab|::out_view_push_leb_u32(@mutable sv_ca, sb, 1)
+            && |slab|::out_view_push_u8(@mutable sv_ca, sb, 0)   // Lift
+            && |slab|::out_view_push_u8(@mutable sv_ca, sb, 0)
+            && |slab|::out_view_push_leb_u32(@mutable sv_ca, sb, base_core_f)
+            && |slab|::out_view_push_leb_u32(@mutable sv_ca, sb, 0) // 0 opts
+            && |slab|::out_view_push_leb_u32(@mutable sv_ca, sb, base_ct + 1)
+            && emit_comp_section(ov, ob, CSEC_CANONICAL, @sv_ca, sb);
+
+        // Section 5 (ComponentInstance): FromExports([ (Kebab("run"), Func, base_cf) ]) -> CompInstance 0
+        mutable sv_inst: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        let ok_inst: bool = ok_ca
+            && |slab|::out_view_push_leb_u32(@mutable sv_inst, sb, 1)
+            && |slab|::out_view_push_u8(@mutable sv_inst, sb, 1) // FromExports
+            && |slab|::out_view_push_leb_u32(@mutable sv_inst, sb, 1)
+            && emit_kebab_name(@mutable sv_inst, sb, @r_nm[..], 3)
+            && |slab|::out_view_push_u8(@mutable sv_inst, sb, 1) // ComponentSort::Func
+            && |slab|::out_view_push_leb_u32(@mutable sv_inst, sb, base_cf)
+            && emit_comp_section(ov, ob, CSEC_COMP_INSTANCE, @sv_inst, sb);
+
+        // Section 11 (Export): Interface("wasi:cli/run@0.2.0"), CompInstance 0, ty=Instance(base_ct+2)
+        let iface_nm: [u8; 18] = "wasi:cli/run@0.2.0";
+        mutable sv_ex: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+        ok_inst
+            && |slab|::out_view_push_leb_u32(@mutable sv_ex, sb, 1)
+            && emit_iface_name(@mutable sv_ex, sb, @iface_nm[..], 18)
+            && |slab|::out_view_push_u8(@mutable sv_ex, sb, 5) // ComponentSort::Instance
+            && |slab|::out_view_push_leb_u32(@mutable sv_ex, sb, 0) // comp instance 0
+            && |slab|::out_view_push_u8(@mutable sv_ex, sb, 1) // Some(ExternDesc)
+            && |slab|::out_view_push_u8(@mutable sv_ex, sb, 5) // ExternDesc::Instance
+            && |slab|::out_view_push_leb_u32(@mutable sv_ex, sb, base_ct + 2)
+            && emit_comp_section(ov, ob, CSEC_EXPORT, @sv_ex, sb)
+        }
+    }
+
+    machine count_wit_exports(wprog: @|tp|::WasmProgramTable, i: u32, acc: u32) -> u32 terminates? {
+        transition i < wprog.export_count && i < 32 && acc < 32 {
+            true -> chk_we(wprog, i, acc),
+            _ -> acc
+        }
+        machine chk_we(wprog: @|tp|::WasmProgramTable, i: u32, acc: u32) -> u32 requires i < 32, acc < 32 terminates? {
+            let ex: |tp|::WasmExportEntry = wprog.exports[i];
+            let next: u32 = match ex.kind == |tp|::WASM_EXP_FUNC && ex.wit_kind == 1 { true -> acc + 1, _ -> acc };
+            count_wit_exports(wprog, i + 1, next)
+        }
+    }
+
+    machine emit_library_component(
+        wprog: @|tp|::WasmProgramTable,
+        main_inst: u32,
+        base_ct: u32,
+        base_cf: u32,
+        base_core_f: u32,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8],
+        sb: @mutable [u8]
+    ) -> bool terminates? {
+        let wit_cnt: u32 = count_wit_exports(wprog, 0, 0);
+        transition wit_cnt == 0 {
+            true -> true,
+            _ -> emit_lib_exports(wprog, main_inst, base_ct, base_cf, base_core_f, wit_cnt, ov, ob, sb)
+        }
+
+        machine emit_lib_exports(
+            wprog: @|tp|::WasmProgramTable, main_inst: u32, base_ct: u32, base_cf: u32, base_core_f: u32,
+            wit_cnt: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]
+        ) -> bool terminates? {
+            transition base_ct <= 1024 && base_cf <= 1024 && base_core_f <= 1024 && wit_cnt <= 32 {
+                true -> do_le(wprog, main_inst, base_ct, base_cf, base_core_f, wit_cnt, ov, ob, sb),
+                _ -> false
+            }
+        }
+        machine do_le(
+            wprog: @|tp|::WasmProgramTable, main_inst: u32, base_ct: u32, base_cf: u32, base_core_f: u32,
+            wit_cnt: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8], sb: @mutable [u8]
+        ) -> bool requires base_ct <= 1024, base_cf <= 1024, base_core_f <= 1024, wit_cnt <= 32 terminates? {
+            let has_realloc: bool = wprog.cabi_realloc_idx != 4294967295;
+            let extra_aliases: u32 = 1 + match has_realloc { true -> 1u32, _ -> 0u32 };
+            let mem_nm: [u8; 6] = "memory";
+            let cr_nm: [u8; 12] = "cabi_realloc";
+
+            // Section 6 (Alias): core memory 0 + cabi_realloc (if present) + exported WIT funcs
+            mutable sv_al: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok_al: bool = |slab|::out_view_push_leb_u32(@mutable sv_al, sb, extra_aliases + wit_cnt)
+                // Alias CoreSort::Memory (2) from `main_inst` -> core memory 0
+                && |slab|::out_view_push_u8(@mutable sv_al, sb, 0) // CoreSort
+                && |slab|::out_view_push_u8(@mutable sv_al, sb, 2) // CoreSort::Memory
+                && |slab|::out_view_push_u8(@mutable sv_al, sb, 1) // AliasTarget::CoreExport
+                && |slab|::out_view_push_leb_u32(@mutable sv_al, sb, main_inst)
+                && |slab|::out_view_push_str(@mutable sv_al, sb, @mem_nm[..], 6)
+                && match has_realloc {
+                    true -> |slab|::out_view_push_u8(@mutable sv_al, sb, 0)
+                        && |slab|::out_view_push_u8(@mutable sv_al, sb, 0) // CoreSort::Func
+                        && |slab|::out_view_push_u8(@mutable sv_al, sb, 1)
+                        && |slab|::out_view_push_leb_u32(@mutable sv_al, sb, main_inst)
+                        && |slab|::out_view_push_str(@mutable sv_al, sb, @cr_nm[..], 12),
+                    _ -> true
+                }
+                && alias_wit_funcs(wprog, main_inst, @mutable sv_al, sb, 0)
+                && emit_comp_section(ov, ob, CSEC_ALIAS, @sv_al, sb);
+
+            // Section 7 (ComponentType): one FuncType per WIT export (`base_ct + k`)
+            mutable sv_ct: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok_ct: bool = ok_al
+                && |slab|::out_view_push_leb_u32(@mutable sv_ct, sb, wit_cnt)
+                && emit_wit_ftypes(wprog, @mutable sv_ct, sb, 0)
+                && emit_comp_section(ov, ob, CSEC_COMP_TYPE, @sv_ct, sb);
+
+            // Section 8 (Canonical): Lift each aliased core func with StringUtf8 + Memory(0) [+ Realloc(base_core_f)]
+            let fn_core_base: u32 = base_core_f + match has_realloc { true -> 1u32, _ -> 0u32 };
+            mutable sv_ca: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            let ok_ca: bool = ok_ct
+                && |slab|::out_view_push_leb_u32(@mutable sv_ca, sb, wit_cnt)
+                && emit_wit_lifts(wit_cnt, fn_core_base, base_ct, has_realloc, base_core_f, @mutable sv_ca, sb, 0)
+                && emit_comp_section(ov, ob, CSEC_CANONICAL, @sv_ca, sb);
+
+            // Section 11 (Export): Kebab(name), CompFunc (base_cf + k)
+            mutable sv_ex: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, sb.length, 0, 0);
+            ok_ca
+                && |slab|::out_view_push_leb_u32(@mutable sv_ex, sb, wit_cnt)
+                && emit_wit_exports(wprog, base_cf, @mutable sv_ex, sb, 0, 0)
+                && emit_comp_section(ov, ob, CSEC_EXPORT, @sv_ex, sb)
+        }
+
+        machine alias_wit_funcs(wprog: @|tp|::WasmProgramTable, main_inst: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < wprog.export_count && i < 32 {
+                true -> step_aw(wprog, main_inst, sv, sb, i),
+                _ -> true
+            }
+            machine step_aw(wprog: @|tp|::WasmProgramTable, main_inst: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+                let ex: |tp|::WasmExportEntry = wprog.exports[i];
+                let ok: bool = match ex.kind == |tp|::WASM_EXP_FUNC && ex.wit_kind == 1 {
+                    true -> |slab|::out_view_push_u8(sv, sb, 0)
+                        && |slab|::out_view_push_u8(sv, sb, 0)
+                        && |slab|::out_view_push_u8(sv, sb, 1)
+                        && |slab|::out_view_push_leb_u32(sv, sb, main_inst)
+                        && push_pool_str(sv, sb, @wprog.name_pool[..], ex.name_off as u64, ex.name_len as u64),
+                    _ -> true
+                };
+                transition ok {
+                    true -> alias_wit_funcs(wprog, main_inst, sv, sb, i + 1),
+                    _ -> false
+                }
+            }
+        }
+
+        machine find_func_type_for_export(wprog: @|tp|::WasmProgramTable, func_idx: u32) -> u32 terminates? {
+            transition func_idx >= wprog.import_count {
+                true -> {
+                    let rel: u32 = func_idx - wprog.import_count;
+                    match rel < 64 { true -> wprog.funcs[rel].type_idx, _ -> 0u32 }
+                },
+                _ -> 0u32
+            }
+        }
+
+        machine emit_wit_ftypes(wprog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < wprog.export_count && i < 32 {
+                true -> step_wf(wprog, sv, sb, i),
+                _ -> true
+            }
+            machine step_wf(wprog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+                let ex: |tp|::WasmExportEntry = wprog.exports[i];
+                let ok: bool = match ex.kind == |tp|::WASM_EXP_FUNC && ex.wit_kind == 1 {
+                    true -> encode_one_ftype(wprog, sv, sb, find_func_type_for_export(wprog, ex.index)),
+                    _ -> true
+                };
+                transition ok {
+                    true -> emit_wit_ftypes(wprog, sv, sb, i + 1),
+                    _ -> false
+                }
+            }
+            machine encode_one_ftype(wprog: @|tp|::WasmProgramTable, sv: @mutable |slab|::OutputView, sb: @mutable [u8], tidx: u32) -> bool terminates? {
+                transition tidx < 64 {
+                    true -> encode_raw_comp_ftype(sv, sb, wprog.types[tidx]),
+                    _ -> false
+                }
+            }
+        }
+
+        machine emit_wit_lifts(
+            cnt: u32, fn_core_base: u32, base_ct: u32, has_realloc: bool, realloc_core_fn: u32,
+            sv: @mutable |slab|::OutputView, sb: @mutable [u8], k: u32
+        ) -> bool terminates? {
+            transition k < cnt && k < 32 && fn_core_base <= 2048 && base_ct <= 2048 {
+                true -> step_wlf(cnt, fn_core_base, base_ct, has_realloc, realloc_core_fn, sv, sb, k),
+                _ -> { k >= cnt }
+            }
+            machine step_wlf(
+                cnt: u32, fn_core_base: u32, base_ct: u32, has_realloc: bool, realloc_core_fn: u32,
+                sv: @mutable |slab|::OutputView, sb: @mutable [u8], k: u32
+            ) -> bool requires k < 32, fn_core_base <= 2048, base_ct <= 2048 terminates? {
+                let opt_cnt: u32 = match has_realloc { true -> 3u32, _ -> 2u32 };
+                let ok: bool = |slab|::out_view_push_u8(sv, sb, 0) // Lift
+                    && |slab|::out_view_push_u8(sv, sb, 0)
+                    && |slab|::out_view_push_leb_u32(sv, sb, fn_core_base + k)
+                    && |slab|::out_view_push_leb_u32(sv, sb, opt_cnt)
+                    && |slab|::out_view_push_u8(sv, sb, 0)          // CanonOpt::StringUtf8 (0x00)
+                    && |slab|::out_view_push_u8(sv, sb, 3)          // CanonOpt::Memory(0) (0x03 0x00)
+                    && |slab|::out_view_push_leb_u32(sv, sb, 0)
+                    && match has_realloc {
+                        true -> |slab|::out_view_push_u8(sv, sb, 4) // CanonOpt::Realloc(realloc_core_fn) (0x04 idx)
+                            && |slab|::out_view_push_leb_u32(sv, sb, realloc_core_fn),
+                        _ -> true
+                    }
+                    && |slab|::out_view_push_leb_u32(sv, sb, base_ct + k);
+                transition ok {
+                    true -> emit_wit_lifts(cnt, fn_core_base, base_ct, has_realloc, realloc_core_fn, sv, sb, k + 1),
+                    _ -> false
+                }
+            }
+        }
+
+        machine emit_wit_exports(wprog: @|tp|::WasmProgramTable, base_cf: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32, cidx: u32) -> bool terminates? {
+            transition i < wprog.export_count && i < 32 && cidx < 32 && base_cf <= 2048 {
+                true -> step_we(wprog, base_cf, sv, sb, i, cidx),
+                _ -> true
+            }
+            machine step_we(wprog: @|tp|::WasmProgramTable, base_cf: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], i: u32, cidx: u32) -> bool
+            requires i < 32, cidx < 32, base_cf <= 2048 terminates? {
+                let ex: |tp|::WasmExportEntry = wprog.exports[i];
+                transition ex.kind == |tp|::WASM_EXP_FUNC && ex.wit_kind == 1 {
+                    true -> step_we_emit(wprog, base_cf, sv, sb, ex, i, cidx),
+                    _ -> emit_wit_exports(wprog, base_cf, sv, sb, i + 1, cidx)
+                }
+            }
+            machine step_we_emit(wprog: @|tp|::WasmProgramTable, base_cf: u32, sv: @mutable |slab|::OutputView, sb: @mutable [u8], ex: |tp|::WasmExportEntry, i: u32, cidx: u32) -> bool
+            requires i < 32, cidx < 32, base_cf <= 2048 terminates? {
+                let ok: bool = |slab|::out_view_push_u8(sv, sb, 0)
+                    && push_kebab_pool_str(sv, sb, @wprog.name_pool[..], ex.name_off as u64, ex.name_len as u64)
+                    && |slab|::out_view_push_u8(sv, sb, 1)
+                    && |slab|::out_view_push_leb_u32(sv, sb, base_cf + cidx)
+                    && |slab|::out_view_push_u8(sv, sb, 0);
+                transition ok {
+                    true -> emit_wit_exports(wprog, base_cf, sv, sb, i + 1, cidx + 1),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine emit_app_wit(wv: @mutable |slab|::OutputView, wb: @mutable [u8]) -> bool terminates? {
+        let s: [u8; 75] = "package omega:app@0.1.0;\n\nworld component {\n  export wasi:cli/run@0.2.0;\n}\n";
+        |slab|::out_view_append_slice(wv, wb, @s[..], 75)
+    }
+
+    machine emit_library_wit(wprog: @|tp|::WasmProgramTable, wv: @mutable |slab|::OutputView, wb: @mutable [u8]) -> bool terminates? {
+        let hdr_exact: [u8; 48] = "package omega:exports@0.1.0;\n\nworld component {\n";
+        let ftr: [u8; 2] = "}\n";
+        |slab|::out_view_append_slice(wv, wb, @hdr_exact[..], 48)
+            && walk_wit_lines(wprog, wv, wb, 0)
+            && |slab|::out_view_append_slice(wv, wb, @ftr[..], 2)
+
+        machine walk_wit_lines(wprog: @|tp|::WasmProgramTable, wv: @mutable |slab|::OutputView, wb: @mutable [u8], i: u32) -> bool terminates? {
+            transition i < wprog.export_count && i < 32 {
+                true -> step_wl(wprog, wv, wb, i),
+                _ -> true
+            }
+            machine step_wl(wprog: @|tp|::WasmProgramTable, wv: @mutable |slab|::OutputView, wb: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+                let ex: |tp|::WasmExportEntry = wprog.exports[i];
+                let ok: bool = match ex.kind == |tp|::WASM_EXP_FUNC && ex.wit_kind == 1 {
+                    true -> emit_wit_decl(wprog, wv, wb, ex),
+                    _ -> true
+                };
+                transition ok {
+                    true -> walk_wit_lines(wprog, wv, wb, i + 1),
+                    _ -> false
+                }
+            }
+            machine emit_wit_decl(wprog: @|tp|::WasmProgramTable, wv: @mutable |slab|::OutputView, wb: @mutable [u8], ex: |tp|::WasmExportEntry) -> bool terminates? {
+                let pfx: [u8; 9] = "  export ";
+                let mid: [u8; 7] = ": func(";
+                let tidx: u32 = match ex.index >= wprog.import_count {
+                    true -> {
+                        let rel: u32 = ex.index - wprog.import_count;
+                        match rel < 64 { true -> wprog.funcs[rel].type_idx, _ -> 0u32 }
+                    },
+                    _ -> 0u32
+                };
+                let ok0: bool = |slab|::out_view_append_slice(wv, wb, @pfx[..], 9)
+                    && append_pool_raw(wv, wb, @wprog.name_pool[..], ex.name_off as u64, ex.name_len as u64)
+                    && |slab|::out_view_append_slice(wv, wb, @mid[..], 7);
+                ok0 && match tidx < 64 {
+                    true -> emit_wit_sig(wv, wb, wprog.types[tidx]),
+                    _ -> false
+                }
+            }
+            machine append_pool_raw(wv: @mutable |slab|::OutputView, wb: @mutable [u8], pool: @[u8], off: u64, len: u64) -> bool terminates? {
+                step_r(wv, wb, pool, off, len, 0)
+                machine step_r(wv: @mutable |slab|::OutputView, wb: @mutable [u8], pool: @[u8], off: u64, len: u64, k: u64) -> bool terminates? {
+                    transition k < len && off <= pool.length && k < pool.length - off {
+                        true -> do_r(wv, wb, pool, off, len, k),
+                        _ -> { k == len }
+                    }
+                }
+                machine do_r(wv: @mutable |slab|::OutputView, wb: @mutable [u8], pool: @[u8], off: u64, len: u64, k: u64) -> bool
+                requires off <= pool.length, k < pool.length - off terminates? {
+                    transition |slab|::out_view_push_u8(wv, wb, pool[off + k]) {
+                        true -> step_r(wv, wb, pool, off, len, k + 1),
+                        _ -> false
+                    }
+                }
+            }
+            machine emit_wit_ty_name(wv: @mutable |slab|::OutputView, wb: @mutable [u8], wv_ty: u8) -> bool terminates? {
+                let s32: [u8; 3] = "s32";
+                let s64: [u8; 3] = "s64";
+                let f32s: [u8; 3] = "f32";
+                let f64s: [u8; 3] = "f64";
+                transition wv_ty {
+                    |tp|::WASM_VAL_I64 -> |slab|::out_view_append_slice(wv, wb, @s64[..], 3),
+                    |tp|::WASM_VAL_F32 -> |slab|::out_view_append_slice(wv, wb, @f32s[..], 3),
+                    |tp|::WASM_VAL_F64 -> |slab|::out_view_append_slice(wv, wb, @f64s[..], 3),
+                    _ -> |slab|::out_view_append_slice(wv, wb, @s32[..], 3)
+                }
+            }
+            machine emit_wit_sig(wv: @mutable |slab|::OutputView, wb: @mutable [u8], ft: |tp|::WasmFuncType) -> bool terminates? {
+                let comma: [u8; 2] = ", ";
+                let colon: [u8; 2] = ": ";
+                let ok0: bool = emit_ps(wv, wb, ft, 0, @comma[..], @colon[..])
+                    && |slab|::out_view_push_u8(wv, wb, 41); // ')'
+                let arrow: [u8; 4] = " -> ";
+                let semi: [u8; 2] = ";\n";
+                ok0 && match ft.result_count > 0 {
+                    true -> |slab|::out_view_append_slice(wv, wb, @arrow[..], 4) && emit_wit_ty_name(wv, wb, ft.results[0]),
+                    _ -> true
+                } && |slab|::out_view_append_slice(wv, wb, @semi[..], 2)
+
+                machine emit_ps(wv: @mutable |slab|::OutputView, wb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8, comma: @[u8], colon: @[u8]) -> bool terminates? {
+                    transition k < ft.param_count && k < 16 {
+                        true -> step_ps(wv, wb, ft, k, comma, colon),
+                        _ -> true
+                    }
+                    machine step_ps(wv: @mutable |slab|::OutputView, wb: @mutable [u8], ft: |tp|::WasmFuncType, k: u8, comma: @[u8], colon: @[u8]) -> bool requires k < 16 terminates? {
+                        let okc: bool = match k > 0 { true -> |slab|::out_view_append_slice(wv, wb, comma, 2), _ -> true };
+                        let ok_ps: bool = okc && push_wit_param_raw(wv, wb, k)
+                            && |slab|::out_view_append_slice(wv, wb, colon, 2)
+                            && emit_wit_ty_name(wv, wb, ft.params[k]);
+                        transition ok_ps {
+                            true -> emit_ps(wv, wb, ft, k + 1, comma, colon),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

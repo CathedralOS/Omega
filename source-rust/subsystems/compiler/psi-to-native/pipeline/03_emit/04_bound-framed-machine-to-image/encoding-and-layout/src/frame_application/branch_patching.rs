@@ -49,7 +49,9 @@ pub(crate) fn patch_branches(
                             .offset
                             .checked_add(row.bytes.len() as u64)
                             .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?,
-                        Architecture::Aarch64 => row.offset,
+                        Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => {
+                            row.offset
+                        }
                     };
                     branch.target_offset = target;
                     branch.byte_displacement = checked_delta(target, reference)?;
@@ -136,7 +138,7 @@ fn rewrite_branch_coordinates(
         taken,
         match architecture {
             Architecture::X86_64 => end,
-            Architecture::Aarch64 => row_offset,
+            Architecture::Aarch64 | Architecture::Wasm32 | Architecture::Wasm64 => row_offset,
         },
     )?;
     Ok(())

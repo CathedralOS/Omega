@@ -6,7 +6,6 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
-
 use target_vocabulary::arithmetic::fixed_integer_word;
 
 /// Return the bit width `w` when `mask == (1 << w) - 1` and the target encodes
@@ -20,6 +19,7 @@ pub(crate) fn bitwise_and_mask_width(mask: u64, architecture: target::Architectu
     let max_width = match architecture {
         target::Architecture::Aarch64 => 63,
         target::Architecture::X86_64 => 31,
+        target::Architecture::Wasm32 | target::Architecture::Wasm64 => return None,
     };
     (1..=max_width).contains(&width).then_some(width)
 }
