@@ -57,13 +57,18 @@ fn suspension_calls_keep_the_execution_owners_incoming_register() {
     let rewrite = |instruction: &mut SelectedInstruction, registers: &mut Vec<VirtualRegister>| {
         let mut next_register = 1;
         let mut next_instruction = 2;
+        let copy_rows = CopyRows {
+            i64_row: row,
+            float64: None,
+            packed128: None,
+            packed256: None,
+        };
         materialize(
             instruction,
             registers,
             &occurrences,
             &occurrences.instructions[0],
-            row,
-            None,
+            copy_rows,
             &mut next_register,
             &mut next_instruction,
         )
@@ -143,4 +148,273 @@ fn copy_recovery_requires_a_known_supported_payload_width() {
     assert!(is_i64(ScalarType::Integer(
         IntegerType::address(64).unwrap()
     )));
+
+    let u128_reg = VirtualRegister {
+        scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap()),
+        ..register.clone()
+    };
+    assert_eq!(
+        admit_copy_kind(SelectedInstructionKind::CopyFloat64, &row, &u128_reg),
+        Err(FixedOccurrencesError::UnsupportedCarrier)
+    );
+    assert!(admit_copy_kind(SelectedInstructionKind::PackedCopy128Reg, &row, &u128_reg).is_ok());
+    let f64_reg = VirtualRegister {
+        scalar_type: ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64),
+        ..register
+    };
+    assert_eq!(
+        admit_copy_kind(SelectedInstructionKind::PackedCopy128Reg, &row, &f64_reg),
+        Err(FixedOccurrencesError::UnsupportedCarrier)
+    );
+}
+
+#[test]
+fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float64() {
+    use selected_instructions::{
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
+        SelectedBlockOrigin, SelectedCallTarget, SelectedFunctionContracts, SelectedOperand,
+        SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IeeeFloatFormat, OperationId, PlaceId};
+
+    for (native_target, vec_views, flt_views, gpr_views) in [
+        (
+            target::NativeTarget::linux_x64(),
+            ["xmm0", "xmm1"],
+            ["xmm2", "xmm3"],
+            ["rdi", "rsi"],
+        ),
+        (
+            target::NativeTarget::linux_arm64(),
+            ["q0", "q1"],
+            ["d2", "d3"],
+            ["x0", "x1"],
+        ),
+    ] {
+        let environment =
+            register_environment::baseline_target_register_environment(native_target).unwrap();
+        let keys = environment.selected_keys();
+        let copy_rows = CopyRows {
+            i64_row: environment.constraint(keys.copy_i64).unwrap(),
+            float64: keys.copy_float64.and_then(|k| environment.constraint(k)),
+            packed128: keys
+                .packed_copy_128_reg
+                .and_then(|k| environment.constraint(k)),
+            packed256: keys
+                .packed_copy_256_reg
+                .and_then(|k| environment.constraint(k)),
+        };
+        let p128_class = copy_rows.packed128.unwrap().operands[0].class;
+        let f64_class = copy_rows.float64.unwrap().operands[0].class;
+        let gpr_class = copy_rows.i64_row.operands[0].class;
+
+        let view = |name: &str| environment.physical().model().view_named(name).unwrap().id;
+        let vec_reg = VirtualRegisterId(0);
+        let flt_reg = VirtualRegisterId(1);
+        let gpr_reg = VirtualRegisterId(2);
+        let scratch_reg = VirtualRegisterId(3);
+
+        let load_frame_key = keys.packed_load_128_frame.unwrap();
+        let load_frame_row = environment.constraint(load_frame_key).unwrap();
+        let mut load_operands: Vec<SelectedOperand> = load_frame_row
+            .operands
+            .iter()
+            .enumerate()
+            .map(|(idx, op)| SelectedOperand {
+                operand: op.operand,
+                virtual_register: if idx == 0 { vec_reg } else { scratch_reg },
+                access: op.access,
+                class: op.class,
+                fixed_view: if idx == 1 {
+                    Some(view(gpr_views[0]))
+                } else {
+                    None
+                },
+                tied_to: op.tied_to,
+                early_clobber: op.early_clobber,
+            })
+            .collect();
+        if load_operands.len() > 1 {
+            // Confirm `InstructionScratch` operand 1 stays untouched even if constrained.
+            load_operands[1].fixed_view = Some(view(gpr_views[0]));
+        }
+
+        let call_key = keys.call_unit[0];
+        let call_op = |id: u32, reg: VirtualRegisterId, class, fixed: &str| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::CallUnit {
+                target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+            },
+            constraint: call_key,
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: reg,
+                access: RegisterOperandAccess::Use,
+                class,
+                fixed_view: Some(view(fixed)),
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: Default::default(),
+        };
+
+        let instructions = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::PackedLoad128Frame {
+                    slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
+                        register: vec_reg,
+                    }),
+                    byte_offset: 0,
+                },
+                constraint: load_frame_key,
+                operands: load_operands,
+                implicit_uses: load_frame_row.implicit_uses.clone(),
+                implicit_defs: load_frame_row.implicit_defs.clone(),
+                clobbers: load_frame_row.clobbers.clone(),
+                provenance: Default::default(),
+            },
+            call_op(1, vec_reg, p128_class, vec_views[0]),
+            call_op(2, vec_reg, p128_class, vec_views[1]),
+            call_op(3, flt_reg, f64_class, flt_views[0]),
+            call_op(4, flt_reg, f64_class, flt_views[1]),
+            call_op(5, gpr_reg, gpr_class, gpr_views[0]),
+            call_op(6, gpr_reg, gpr_class, gpr_views[1]),
+        ];
+        let ret_row = environment.constraint(keys.return_unit).unwrap();
+        let terminator = SelectedInstruction {
+            id: SelectedInstructionId(7),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: keys.return_unit,
+            operands: vec![],
+            implicit_uses: ret_row.implicit_uses.clone(),
+            implicit_defs: ret_row.implicit_defs.clone(),
+            clobbers: ret_row.clobbers.clone(),
+            provenance: Default::default(),
+        };
+
+        let function = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: vec_reg,
+                        scalar_type: ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 128).unwrap(),
+                        ),
+                        class: p128_class,
+                        origin: VirtualRegisterOrigin::AbiTransport {
+                            instruction: SelectedInstructionId(0),
+                            place: PlaceId::new(10).unwrap(),
+                            byte_offset: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: flt_reg,
+                        scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
+                        class: f64_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(0),
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: gpr_reg,
+                        scalar_type: ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                        ),
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(0),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: scratch_reg,
+                        scalar_type: ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                        ),
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Operation {
+                    source: BlockId::new(1).unwrap(),
+                    operation: OperationId::new(1).unwrap(),
+                },
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: terminator,
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let updated = rewrite_function(&function, copy_rows, 7)
+            .expect("fixed occurrences rewrite must not return UnsupportedCarrier")
+            .expect("fixed occurrences should split multi-use fixed operands");
+        let kinds: Vec<SelectedInstructionKind> = updated.blocks[0]
+            .instructions
+            .iter()
+            .map(|inst| inst.kind)
+            .collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::PackedCopy128Reg))
+                .count(),
+            2,
+            "128-bit vector fixed occurrences must split with PackedCopy128Reg on {native_target:?}: {kinds:?}"
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::CopyFloat64))
+                .count(),
+            2,
+            "64-bit float fixed occurrences must split with CopyFloat64 on {native_target:?}: {kinds:?}"
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| matches!(k, SelectedInstructionKind::CopyI64))
+                .count(),
+            2,
+            "64-bit scalar fixed occurrences must split with CopyI64 on {native_target:?}: {kinds:?}"
+        );
+        // InstructionScratch operand 1 on PackedLoad128Frame must remain unsplit.
+        assert_eq!(
+            updated.blocks[0].instructions[0].operands[1].virtual_register,
+            scratch_reg
+        );
+    }
 }
