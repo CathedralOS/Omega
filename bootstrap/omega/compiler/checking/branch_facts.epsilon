@@ -58,6 +58,23 @@ machine OmegaScalarCompiler::stable_boolean_initializer(@mutable self, state: i3
     }
 }
 
+machine OmegaScalarCompiler::record_local_guard(@mutable self, slot: i32) {
+    transition self.value_guard.condition >= 0 {
+        true -> save()
+        _ -> clear()
+    }
+    machine save() {
+        self.local_guard_conditions[slot] = self.value_guard.condition + 1;
+        self.local_guard_truths[slot] = self.value_guard.truth;
+        return;
+    }
+    machine clear() {
+        self.local_guard_conditions[slot] = 0;
+        self.local_guard_truths[slot] = 0;
+        return;
+    }
+}
+
 machine OmegaScalarCompiler::restore_branch_scope(@mutable self, guard: OmegaBranchFact, first: i32, count: i32) {
     self.value_guard = guard;
     self.first_operand_fact = first;
@@ -107,28 +124,96 @@ machine OmegaScalarCompiler::collect_stable_outcome(@mutable self, state: i32, e
     }
 }
 
-machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, condition: i32, truth: i32, permits_volatile: i32) {
-    transition condition >= 0 { true -> classify() _ -> return }
-    machine classify() {
-        transition (self.pure_value(condition) == 1) && ((permits_volatile == 1) ||
-            (self.stable_predicate(state, condition) == 1)) {
-            true -> whole()
-            _ -> collect(self.operand_fact_count)
-        }
+machine OmegaScalarCompiler::collect_stable_range(@mutable self, state: i32, start: i32, end: i32) {
+    transition true { true -> next(start) }
+    machine next(index: i32) {
+        transition index < end { true -> item(index, self.operand_facts[index]) _ -> return }
     }
-    machine whole() {
-        self.value_guard.condition = condition;
-        self.value_guard.truth = truth;
-        self.first_operand_fact = self.operand_fact_count;
+    machine item(index: i32, row: OmegaBranchFact) {
+        self.collect_stable_outcome(state, row.condition, row.truth);
+        transition true { true -> next(index + 1) }
+    }
+}
+
+machine OmegaScalarCompiler::expire_volatile_facts(@mutable self, state: i32) {
+    let prev: OmegaBranchFact = self.value_guard;
+    let prev_first: i32 = self.first_operand_fact;
+    let prev_count: i32 = self.operand_fact_count;
+    self.collect_stable_outcome(state, prev.condition, prev.truth);
+    self.collect_stable_range(state, prev_first, prev_count);
+    transition self.operand_fact_count > prev_count {
+        true -> retained(prev_count)
+        _ -> cleared(prev_count)
+    }
+    machine retained(index: i32) {
+        self.value_guard = self.operand_facts[index];
+        self.first_operand_fact = index + 1;
         return;
     }
-    machine collect(first: i32) {
+    machine cleared(index: i32) {
+        self.value_guard.condition = -1;
+        self.first_operand_fact = index;
+        return;
+    }
+}
+
+machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, condition: i32, truth: i32, permits_volatile: i32) {
+    let prev: OmegaBranchFact = self.value_guard;
+    let prev_first: i32 = self.first_operand_fact;
+    let prev_count: i32 = self.operand_fact_count;
+    transition condition >= 0 { true -> classify(prev, prev_first, prev_count) _ -> return }
+    machine classify(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        transition (self.pure_value(condition) == 1) && ((permits_volatile == 1) ||
+            (self.stable_predicate(state, condition) == 1)) {
+            true -> whole(prev, prev_first, prev_count)
+            _ -> collect(prev, prev_first, prev_count)
+        }
+    }
+    machine whole(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        transition permits_volatile {
+            1 -> push_pure(prev)
+            _ -> retain_stable(prev, prev_first, prev_count)
+        }
+    }
+    machine push_pure(prev: OmegaBranchFact) {
+        transition (prev.condition >= 0) && (self.pure_value(prev.condition) == 1) && (self.operand_fact_count < 128) {
+            true -> pushed(prev, self.operand_fact_count)
+            _ -> set_whole()
+        }
+    }
+    machine pushed(prev: OmegaBranchFact, index: i32) {
+        self.operand_facts[index] = prev;
+        self.operand_fact_count = index + 1;
+        transition true { true -> set_whole() }
+    }
+    machine retain_stable(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        self.collect_stable_outcome(state, prev.condition, prev.truth);
+        self.collect_stable_range(state, prev_first, prev_count);
+        self.first_operand_fact = prev_count;
+        transition true { true -> set_whole() }
+    }
+    machine set_whole() {
+        self.value_guard.condition = condition;
+        self.value_guard.truth = truth;
+        return;
+    }
+    machine collect(prev: OmegaBranchFact, prev_first: i32, prev_count: i32) {
+        self.collect_stable_outcome(state, prev.condition, prev.truth);
+        self.collect_stable_range(state, prev_first, prev_count);
         self.collect_stable_outcome(state, condition, truth);
-        transition self.operand_fact_count > first { true -> selected(first) _ -> return }
+        transition self.operand_fact_count > prev_count {
+            true -> selected(prev_count)
+            _ -> cleared(prev_count)
+        }
     }
     machine selected(first: i32) {
         self.value_guard = self.operand_facts[first];
         self.first_operand_fact = first + 1;
+        return;
+    }
+    machine cleared(first: i32) {
+        self.value_guard.condition = -1;
+        self.first_operand_fact = first;
         return;
     }
 }
@@ -140,7 +225,7 @@ machine OmegaScalarCompiler::check_match_value(
     let outer: OmegaBranchFact = self.value_guard;
     let first: i32 = self.first_operand_fact;
     let count: i32 = self.operand_fact_count;
-    self.enter_branch_outcome(state_index, condition, truth, self.pure_value(value));
+    self.enter_branch_outcome(state_index, condition, truth, self.pure_call_or_value(value));
     let checked: i32 = self.check_value(source, owner, state_index, before, value, expected);
     self.restore_branch_scope(outer, first, count);
     return checked;

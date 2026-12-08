@@ -87,6 +87,7 @@ machine OmegaScalarCompiler::check_typed_local(
 
     machine local_value() {
         self.local_befores[local_index] = statement_offset;
+        self.record_local_guard(local_index);
         let kind: i32 = self.scalar_type(source, local.type_reference);
         transition (local.has_initial_value == 0) && (self.uninhabited_type(kind) == 1) {
             true -> rejected(-1, local.start)

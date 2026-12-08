@@ -255,6 +255,8 @@ data OmegaScalarCompiler {
     value_states: [i32; 16384];
     value_befores: [i32; 16384];
     local_befores: [i32; 16384];
+    local_guard_conditions: [i32; 16384];
+    local_guard_truths: [i32; 16384];
     pattern_field_definitions: [i32; 16384];
     call_effects: OmegaCallEffects;
     parameter_types: [i32; 16384];
@@ -8781,7 +8783,8 @@ machine OmegaScalarCompiler::prove_bound(
     }
     machine initializer(index: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) {
-            true -> return self.prove_bound(source, state_index, self.local_befores[index], row.initial_value, minimum, maximum, -1, 0)
+            true -> return self.prove_bound(source, state_index, self.local_befores[index], row.initial_value,
+                minimum, maximum, self.local_guard_conditions[index] - 1, self.local_guard_truths[index])
             _ -> return 0
         }
     }
@@ -9066,10 +9069,20 @@ machine OmegaScalarCompiler::pure_value(@mutable self, expression: i32) -> i32 {
 }
 
 // Reusing the guard requires every expression evaluated in this target
-// to preserve it, including arguments evaluated before the indexed read.
+// to preserve it, including arguments evaluated before a direct call.
+machine OmegaScalarCompiler::pure_call_or_value(@mutable self, expression: i32) -> i32 {
+    transition self.parser.expressions[expression].kind {
+        OmegaExpressionKind::Call -> call(self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        _ -> return self.pure_value(expression)
+    }
+    machine call(row: OmegaCallExpressionSyntax) {
+        return ((row.has_receiver == 0) || (self.pure_value(row.receiver) == 1)) &&
+            (self.pure_arguments(row.first_argument, row.argument_count) == 1);
+    }
+}
 machine OmegaScalarCompiler::pure_transition_target(@mutable self, row: OmegaTransitionStatementSyntax) -> i32 {
     transition row.target_kind {
-        OmegaTransitionTargetKind::Result -> return self.pure_value(row.result_expression)
+        OmegaTransitionTargetKind::Result -> return self.pure_call_or_value(row.result_expression)
         OmegaTransitionTargetKind::Machine -> return self.pure_arguments(row.first_argument, row.argument_count)
         OmegaTransitionTargetKind::Block{first, end} -> return 0
         OmegaTransitionTargetKind::Terminal -> return 1
@@ -9099,6 +9112,14 @@ machine OmegaScalarCompiler::preserve_entry_place(@mutable self, state_index: i3
     machine binding(state: OmegaMachineStateSyntax) {
         transition (offset == 0) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) &&
             (self.immutable_integer_cell(state_index, root, self.parameter_types[root]) == 1) {
+            true -> return 1
+            _ -> immutable_slice_length(state)
+        }
+    }
+    machine immutable_slice_length(state: OmegaMachineStateSyntax) {
+        transition (offset == 8) && (root >= state.first_parameter) && (root < state.first_parameter + state.parameter_count) &&
+            (omega_slice_element(self.parameter_types[root]) > 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
             true -> return 1
             _ -> next(0)
         }
@@ -9145,7 +9166,10 @@ machine OmegaScalarCompiler::guard_bound(@mutable self, root: i32, offset: i32, 
     return self.guard_implies(OmegaGuardGoal::Interval(root, offset, minimum, maximum), expression, truth);
 }
 
-machine OmegaScalarCompiler::guard_bound_pair(@mutable self, root: i32, offset: i32, minimum: i32, maximum: i32, subject: i32, other: i32, strict: i32) -> i32 {
+machine OmegaScalarCompiler::guard_bound_pair(
+    @mutable self, root: i32, offset: i32, minimum: i32, maximum: i32,
+    subject: i32, other: i32, strict: i32, scope: i32, scope_truth: i32, depth: i32, use_active: i32
+) -> i32 {
     // Normal form: subject < other (strict = 1) or subject <= other.
     transition self.guard_place(subject, root, offset) {
         1 -> ceiling()
@@ -9155,6 +9179,7 @@ machine OmegaScalarCompiler::guard_bound_pair(@mutable self, root: i32, offset: 
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::Literal -> ceiling_literal(self.value_payloads[other])
             OmegaCheckedValueKind::Place -> upper_place()
+            OmegaCheckedValueKind::RepresentationCast -> upper_transitive()
             OmegaCheckedValueKind::ProjectedRead -> ceiling_field(self.value_payloads[other])
             _ -> return 0
         }
@@ -9165,16 +9190,39 @@ machine OmegaScalarCompiler::guard_bound_pair(@mutable self, root: i32, offset: 
     }
     machine upper_place() {
         transition self.place_fields[other] >= 0 {
-            true -> ceiling_field(self.place_fields[other])
+            true -> try_field(self.place_fields[other])
+            _ -> upper_formal()
+        }
+    }
+    machine try_field(field: i32) {
+        let kind: i32 = self.cell_types[49152 + other];
+        transition (field >= 0) && ((kind == 64) ||
+            ((self.is_policy_word(kind) == 1) && (kind % 256 == 64))) &&
+            (self.field_upper_bounds[field] >= strict) &&
+            (minimum <= 0) && (maximum >= 0) && (self.field_upper_bounds[field] - strict <= maximum) {
+            true -> return 1
             _ -> upper_formal()
         }
     }
     machine upper_formal() {
-        // A comparison can use a bound proved on the immutable upper operand.
-        // checked_unsigned_ceiling returns unknown for a mutable scalar.
+        // A comparison can use a bound proved on the immutable upper operand,
+        // or a ceiling established on that operand in the same guard scope.
         transition (minimum <= 0) && (maximum >= 0) &&
             (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) {
-            true -> ceiling_literal(self.checked_unsigned_ceiling(self.value_states[other], -1, other, 0))
+            true -> try_formal(self.checked_unsigned_ceiling(self.value_states[other], -1, other, 0))
+            _ -> return 0
+        }
+    }
+    machine try_formal(known: i32) {
+        transition (known >= strict) && (known - strict <= maximum) {
+            true -> return 1
+            _ -> upper_transitive()
+        }
+    }
+    machine upper_transitive() {
+        transition (depth > 0) && (minimum <= 0) && (maximum >= 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + subject]) > 0) {
+            true -> return self.transitive_guard_interval(other, maximum, strict, scope, scope_truth, use_active)
             _ -> return 0
         }
     }

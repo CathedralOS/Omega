@@ -51,82 +51,85 @@ machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8],
     state: i32, first: i32, end: i32) -> i32 {
     let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
     let outer: OmegaBranchFact = self.value_guard;
+    let outer_first: i32 = self.first_operand_fact;
+    let outer_count: i32 = self.operand_fact_count;
     let ok: i32 = self.check_transition_statements(source, owner, state, base, first, end,
         self.stable_predicate(state, outer.condition));
-    self.value_guard = outer;
+    self.restore_branch_scope(outer, outer_first, outer_count);
     return ok;
 }
 
 // Operands of an assignment run before the write. A guard over mutable
-// storage can justify those operands, then expires before the next statement.
-// An effectful operand may already have changed the storage before it is read.
+// storage can justify those operands, then degrades to its stable conjuncts
+// before the next statement. An effectful operand may already have changed
+// mutable storage before it is read.
 machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: @[u8], owner: i32,
-    state: i32, base: i32, first: i32, end: i32, stable: i32) -> i32 {
-    transition true { true -> statement(first) }
-    machine statement(index: i32) {
-        transition index < end { true -> item(index, self.parser.statements[index]) _ -> return 1 }
+    state: i32, base: i32, first: i32, end: i32, initial_stable: i32) -> i32 {
+    transition true { true -> statement(first, initial_stable) }
+    machine statement(index: i32, stable: i32) {
+        transition index < end { true -> item(index, stable, self.parser.statements[index]) _ -> return 1 }
     }
-    machine item(index: i32, row: OmegaStatementSyntax) {
+    machine item(index: i32, stable: i32, row: OmegaStatementSyntax) {
         transition row.kind {
-            OmegaStatementKind::Call -> call(index)
-            OmegaStatementKind::LocalData -> local(index, row.item_index, self.parser.local_data_statements[row.item_index])
-            OmegaStatementKind::Assignment -> store(index, self.parser.assignment_statements[row.item_index])
-            OmegaStatementKind::MatchTest -> test(index, row.item_index)
-            OmegaStatementKind::MatchOtherwise -> statement(index + 1)
-            OmegaStatementKind::MatchEnd -> statement(index + 1)
-            OmegaStatementKind::ArmJoin -> statement(index + 1)
-            OmegaStatementKind::ArmResult -> result(index, row.item_index)
+            OmegaStatementKind::Call -> call(index, stable)
+            OmegaStatementKind::LocalData -> local(index, stable, row.item_index, self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::Assignment -> store(index, stable, self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::MatchTest -> test(index, stable, row.item_index)
+            OmegaStatementKind::MatchOtherwise -> statement(index + 1, stable)
+            OmegaStatementKind::MatchEnd -> statement(index + 1, stable)
+            OmegaStatementKind::ArmJoin -> statement(index + 1, stable)
+            OmegaStatementKind::ArmResult -> result(index, stable, row.item_index)
             _ -> unsupported()
         }
     }
-    machine call(index: i32) {
-        transition stable { 1 -> invoke(index) _ -> invalidate(index) }
+    machine call(index: i32, stable: i32) {
+        transition stable { 1 -> invoke(index, 1) _ -> invalidate(index) }
     }
     machine invalidate(index: i32) {
-        self.value_guard.condition = -1;
-        transition true { true -> invoke(index) }
+        self.expire_volatile_facts(state);
+        transition true { true -> invoke(index, 1) }
     }
-    machine invoke(index: i32) {
+    machine invoke(index: i32, stable: i32) {
         transition self.check_statement_call(source, owner, state, index, 0) {
-            OmegaStatementCallFlow::Returns -> statement(index + 1)
+            OmegaStatementCallFlow::Returns -> statement(index + 1, stable)
             _ -> return 0
         }
     }
-    machine advance(index: i32, ok: i32) {
-        transition ok { 1 -> statement(index + 1) _ -> return 0 }
+    machine advance(index: i32, stable: i32, ok: i32) {
+        transition ok { 1 -> statement(index + 1, stable) _ -> return 0 }
     }
-    machine test(index: i32, subject: i32) {
-        self.retain_statement_fact(stable, subject);
-        transition true { true -> advance(index, self.check_value(source, owner, state, index - base, subject, 1)) }
+    machine test(index: i32, stable: i32, subject: i32) {
+        let next_stable: i32 = self.retain_statement_fact(state, stable, subject);
+        transition true { true -> advance(index, next_stable, self.check_value(source, owner, state, index - base, subject, 1)) }
     }
-    machine result(index: i32, expression: i32) {
-        self.retain_statement_fact(stable, expression);
-        transition true { true -> advance(index, self.check_arm_value(source, owner, state,
+    machine result(index: i32, stable: i32, expression: i32) {
+        let next_stable: i32 = self.retain_statement_fact(state, stable, expression);
+        transition true { true -> advance(index, next_stable, self.check_arm_value(source, owner, state,
             index - base, expression, self.arm_returns_result(index),
             self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start)) }
     }
-    machine local(index: i32, slot: i32, row: OmegaLocalDataStatementSyntax) {
+    machine local(index: i32, stable: i32, slot: i32, row: OmegaLocalDataStatementSyntax) {
         transition row.has_initial_value {
-            1 -> initializer(index, slot, row.initial_value)
-            _ -> declared(index, slot)
+            1 -> initializer(index, stable, slot, row.initial_value)
+            _ -> declared(index, stable, slot)
         }
     }
-    machine initializer(index: i32, slot: i32, value: i32) {
-        self.retain_statement_fact(stable, value);
-        transition true { true -> declared(index, slot) }
+    machine initializer(index: i32, stable: i32, slot: i32, value: i32) {
+        let next_stable: i32 = self.retain_statement_fact(state, stable, value);
+        transition true { true -> declared(index, next_stable, slot) }
     }
-    machine declared(index: i32, slot: i32) {
-        transition true { true -> advance(index, self.check_declared_local(source, owner, state, index - base, slot)) }
+    machine declared(index: i32, stable: i32, slot: i32) {
+        transition true { true -> advance(index, stable, self.check_declared_local(source, owner, state, index - base, slot)) }
     }
-    machine store(index: i32, row: OmegaAssignmentStatementSyntax) {
-        self.retain_statement_fact(stable, row.target);
-        self.retain_statement_fact(stable, row.value);
+    machine store(index: i32, stable: i32, row: OmegaAssignmentStatementSyntax) {
+        let s1: i32 = self.retain_statement_fact(state, stable, row.target);
+        let s2: i32 = self.retain_statement_fact(state, s1, row.value);
         let ok: i32 = self.check_store_value(source, owner, state, index - base, row.target, row.value, row.start);
-        transition stable { 1 -> advance(index, ok) _ -> wrote(index, ok) }
+        transition s2 { 1 -> advance(index, 1, ok) _ -> wrote(index, ok) }
     }
     machine wrote(index: i32, ok: i32) {
-        self.value_guard.condition = -1;
-        transition true { true -> advance(index, ok) }
+        self.expire_volatile_facts(state);
+        transition true { true -> advance(index, 1, ok) }
     }
     machine unsupported() {
         self.record_incomplete(4, self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start);
@@ -134,13 +137,16 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     }
 }
 
-machine OmegaScalarCompiler::retain_statement_fact(@mutable self, stable: i32, expression: i32) {
+machine OmegaScalarCompiler::retain_statement_fact(@mutable self, state: i32, stable: i32, expression: i32) -> i32 {
     transition (self.value_guard.condition >= 0) && (stable == 0) && (expression >= 0) {
         true -> operand()
-        _ -> return
+        _ -> return stable
     }
     machine operand() {
-        transition self.pure_value(expression) { 1 -> return _ -> expires() }
+        transition self.pure_value(expression) { 1 -> return 0 _ -> expires() }
     }
-    machine expires() { self.value_guard.condition = -1; }
+    machine expires() {
+        self.expire_volatile_facts(state);
+        return 1;
+    }
 }

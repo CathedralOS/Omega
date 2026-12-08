@@ -15,7 +15,29 @@ data OmegaGuardGoal {
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
-    transition self.predicate_implies(goal, expression, truth) {
+    let active: i32 = (expression >= 0) && (expression == self.value_guard.condition) && (truth == self.value_guard.truth);
+    transition self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, active) {
+        1 -> return 1
+        _ -> check_active(active)
+    }
+    machine check_active(active: i32) {
+        transition active {
+            1 -> next(self.operand_fact_count)
+            _ -> return 0
+        }
+    }
+    machine next(count: i32) {
+        transition count > self.first_operand_fact { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
+    }
+    machine fact(index: i32, row: OmegaBranchFact) {
+        transition self.predicate_implies_in_scope(goal, row.condition, row.truth, row.condition, row.truth, 1, 1) {
+            1 -> return 1 _ -> next(index)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_implies_direct(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
+    transition self.predicate_implies_in_scope(goal, expression, truth, -1, 0, 0, 0) {
         1 -> return 1
         _ -> active()
     }
@@ -29,11 +51,20 @@ machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, 
         transition count > self.first_operand_fact { true -> fact(count - 1, self.operand_facts[count - 1]) _ -> return 0 }
     }
     machine fact(index: i32, row: OmegaBranchFact) {
-        transition self.predicate_implies(goal, row.condition, row.truth) { 1 -> return 1 _ -> next(index) }
+        transition self.predicate_implies_in_scope(goal, row.condition, row.truth, -1, 0, 0, 0) {
+            1 -> return 1 _ -> next(index)
+        }
     }
 }
 
 machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
+    return self.predicate_implies_in_scope(goal, expression, truth, expression, truth, 1, 0);
+}
+
+machine OmegaScalarCompiler::predicate_implies_in_scope(
+    @mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32,
+    scope: i32, scope_truth: i32, depth: i32, use_active: i32
+) -> i32 {
     transition expression >= 0 {
         true -> value()
         _ -> return 0
@@ -41,7 +72,8 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
     machine value() {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Place -> snapshot()
-            OmegaCheckedValueKind::LogicalNot -> return self.predicate_implies(goal, self.value_payloads[expression], 1 - truth)
+            OmegaCheckedValueKind::LogicalNot -> return self.predicate_implies_in_scope(
+                goal, self.value_payloads[expression], 1 - truth, scope, scope_truth, depth, use_active)
             OmegaCheckedValueKind::SignedComparison -> signed()
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[expression]])
             _ -> return 0
@@ -49,7 +81,9 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
     }
     machine snapshot() {
         transition self.cell_types[49152 + expression] == 1 {
-            true -> return self.predicate_implies(goal, self.stable_boolean_initializer(self.value_states[expression], expression), truth)
+            true -> return self.predicate_implies_in_scope(
+                goal, self.stable_boolean_initializer(self.value_states[expression], expression),
+                truth, scope, scope_truth, depth, use_active)
             _ -> return 0
         }
     }
@@ -79,14 +113,15 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
         transition truth { 1 -> both(row, 1) _ -> either(row, 0) }
     }
     machine either(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.predicate_implies(goal, row.left, value) == 1) ||
-            (self.predicate_implies(goal, row.right, value) == 1) {
+        transition (self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth, use_active) == 1) ||
+            (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active) == 1) {
             true -> return 1 _ -> return 0
         }
     }
+    // Narrow the transitive scope to each disjunct so sibling branches cannot combine.
     machine both(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.predicate_implies(goal, row.left, value) == 1) &&
-            (self.predicate_implies(goal, row.right, value) == 1) {
+        transition (self.predicate_implies_in_scope(goal, row.left, value, row.left, value, depth, use_active) == 1) &&
+            (self.predicate_implies_in_scope(goal, row.right, value, row.right, value, depth, use_active) == 1) {
             true -> return 1 _ -> return 0
         }
     }
@@ -103,26 +138,50 @@ machine OmegaScalarCompiler::predicate_implies(@mutable self, goal: OmegaGuardGo
         transition truth { 1 -> compare(row.right, row.left, 0) _ -> compare(row.left, row.right, 1) }
     }
     machine equality(row: OmegaBinaryExpressionSyntax, matched: i32) {
-        transition matched { 1 -> equal_sides(row) _ -> return 0 }
+        transition matched { 1 -> equal_sides(row) _ -> nonzero(row) }
+    }
+    machine nonzero(row: OmegaBinaryExpressionSyntax) {
+        transition (self.is_zero_literal(row.right) == 1) && (omega_unsigned_width(self.cell_types[49152 + row.left]) > 0) {
+            true -> compare(row.right, row.left, 1)
+            _ -> nonzero_right(row)
+        }
+    }
+    machine nonzero_right(row: OmegaBinaryExpressionSyntax) {
+        transition (self.is_zero_literal(row.left) == 1) && (omega_unsigned_width(self.cell_types[49152 + row.right]) > 0) {
+            true -> compare(row.left, row.right, 1)
+            _ -> return 0
+        }
     }
     machine equal_sides(row: OmegaBinaryExpressionSyntax) {
-        transition self.comparison_implies(goal, row.left, row.right, 0) {
+        transition self.comparison_implies_in_scope(goal, row.left, row.right, 0, scope, scope_truth, depth, use_active) {
             1 -> return 1 _ -> compare(row.right, row.left, 0)
         }
     }
     machine compare(subject: i32, other: i32, strict: i32) {
-        return self.comparison_implies(goal, subject, other, strict);
+        return self.comparison_implies_in_scope(goal, subject, other, strict, scope, scope_truth, depth, use_active);
     }
 }
 
-machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardGoal, subject: i32, other: i32, strict: i32) -> i32 {
+machine OmegaScalarCompiler::is_zero_literal(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> return self.value_payloads[expression] == 0
+        _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::comparison_implies_in_scope(
+    @mutable self, goal: OmegaGuardGoal, subject: i32, other: i32, strict: i32,
+    scope: i32, scope_truth: i32, depth: i32, use_active: i32
+) -> i32 {
     transition goal {
         OmegaGuardGoal::Interval{root, offset, minimum, maximum} ->
-            return self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict)
+            return self.guard_bound_pair(root, offset, minimum, maximum, subject, other, strict, scope, scope_truth, depth, use_active)
         OmegaGuardGoal::IndexedCeiling{expression, maximum} ->
             return (self.same_index_read(expression, subject) == 1) && (self.literal_below_ceiling(other, maximum, 0, strict) == 1)
         OmegaGuardGoal::WordCeiling{root, offset, low, high} ->
-            return (self.guard_place(subject, root, offset) == 1) && (self.literal_below_ceiling(other, low, high, strict) == 1)
+            return (self.guard_place(subject, root, offset) == 1) &&
+                ((self.literal_below_ceiling(other, low, high, strict) == 1) ||
+                    ((depth > 0) && (self.transitive_guard_word_ceiling(other, low, high, strict, scope, scope_truth, use_active) == 1)))
         OmegaGuardGoal::SumCeiling{left, right, low, high} ->
             return self.guard_sum_ceiling(left, right, low, high, subject, other, strict)
         OmegaGuardGoal::TermCeiling{state, term, bindings, maximum} ->
@@ -143,6 +202,87 @@ machine OmegaScalarCompiler::comparison_implies(@mutable self, goal: OmegaGuardG
         OmegaGuardGoal::IndexAtLength{index, slice, strength} ->
             return (strict >= strength) && (self.slice_length_operand(other, slice) == 1) &&
                 (self.same_unsigned_value(subject, index) == 1)
+    }
+}
+
+// Discharge `subject < other` / `subject <= other` against an upper bound on
+// `other` established in the same pure guard conjunction, or in active stable
+// facts when `other` itself is immutable (including slice `.length`).
+machine OmegaScalarCompiler::transitive_guard_interval(
+    @mutable self, other: i32, maximum: i32, strict: i32, scope: i32, scope_truth: i32, use_active: i32
+) -> i32 {
+    let u: i32 = self.unwrap_unsigned_widening(other);
+    transition self.value_kinds[u] {
+        OmegaCheckedValueKind::Place -> place(u)
+        _ -> return 0
+    }
+    machine place(u: i32) {
+        transition (self.place_roots[u] >= 0) && (self.place_offsets[u] >= 0) &&
+            (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) {
+            true -> limit(u)
+            _ -> return 0
+        }
+    }
+    machine limit(u: i32) {
+        transition (strict == 1) && (maximum < 2147483647) {
+            true -> query(u, maximum + 1)
+            _ -> query(u, maximum)
+        }
+    }
+    machine query(u: i32, ceiling: i32) {
+        let sub: OmegaGuardGoal = OmegaGuardGoal::Interval(self.place_roots[u], self.place_offsets[u], 0, ceiling);
+        transition self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0) {
+            1 -> return 1
+            _ -> active(u, sub)
+        }
+    }
+    machine active(u: i32, sub: OmegaGuardGoal) {
+        transition (use_active == 1) && (self.stable_predicate(self.value_states[u], u) == 1) {
+            true -> return self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::transitive_guard_word_ceiling(
+    @mutable self, other: i32, low: i32, high: i32, strict: i32, scope: i32, scope_truth: i32, use_active: i32
+) -> i32 {
+    let u: i32 = self.unwrap_unsigned_widening(other);
+    transition self.value_kinds[u] {
+        OmegaCheckedValueKind::Place -> place(u)
+        _ -> return 0
+    }
+    machine place(u: i32) {
+        transition (self.place_roots[u] >= 0) && (self.place_offsets[u] >= 0) &&
+            (self.place_extent[u] == 8) && (omega_unsigned_width(self.place_types[u]) > 0) {
+            true -> limit(u)
+            _ -> return 0
+        }
+    }
+    machine limit(u: i32) {
+        transition strict {
+            0 -> query(u, low, high)
+            _ -> strict_limit(u)
+        }
+    }
+    machine strict_limit(u: i32) {
+        transition (low == -1) && (high == -1) {
+            true -> return 0
+            _ -> query(u, omega_next_limb(low), omega_next_high(low, high))
+        }
+    }
+    machine query(u: i32, next_low: i32, next_high: i32) {
+        let sub: OmegaGuardGoal = OmegaGuardGoal::WordCeiling(self.place_roots[u], self.place_offsets[u], next_low, next_high);
+        transition self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0) {
+            1 -> return 1
+            _ -> active(u, sub)
+        }
+    }
+    machine active(u: i32, sub: OmegaGuardGoal) {
+        transition (use_active == 1) && (self.stable_predicate(self.value_states[u], u) == 1) {
+            true -> return self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth)
+            _ -> return 0
+        }
     }
 }
 

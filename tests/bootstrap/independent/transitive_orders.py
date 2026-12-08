@@ -59,10 +59,195 @@ def immutable_record_field_call_cases():
     )
 
 
+def transitive_guard_and_nested_match_cases():
+    # 1. Transitive ceiling from `body < source.length && source.length < 1024`
+    #    discharges `body as u32` and strict `<` at `u8` ceiling (256), while
+    #    refusing disjunction `||`, inclusive `<= 256` into `u8`, and split
+    #    guards with a mutated intermediate limit.
+    pos_cast = (
+        b"machine verdict(source: @[u8], type_length: u32) -> u8 {\n"
+        b"    let body: u64 = 3 + (type_length as u64);\n"
+        b"    transition body < source.length && source.length < 1024 {\n"
+        b"        true -> {\n"
+        b"            let a: u32 = body as u32;\n"
+        b"            let b: u32 = (source.length - body) as u32;\n"
+        b"            match a == 5 && b == 5 { true -> 42, _ -> 7 }\n"
+        b"        },\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let s: [u8; 10] = [0,1,2,3,4,5,6,7,8,9]; verdict(@s[..], 2) }\n"
+    )
+    neg_disj = (
+        b"machine verdict(source: @[u8], type_length: u32) -> u8 {\n"
+        b"    let body: u64 = 3 + (type_length as u64);\n"
+        b"    transition body < source.length || source.length < 1024 {\n"
+        b"        true -> { let a: u32 = body as u32; match a == 5 { true -> 42, _ -> 7 } },\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let s: [u8; 10] = [0,1,2,3,4,5,6,7,8,9]; verdict(@s[..], 2) }\n"
+    )
+    neg_incl = (
+        b"machine verdict(source: @[u8], type_length: u32) -> u8 {\n"
+        b"    let body: u64 = 3 + (type_length as u64);\n"
+        b"    transition body <= source.length && source.length <= 256 {\n"
+        b"        true -> body as u8,\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { let s: [u8; 10] = [0,1,2,3,4,5,6,7,8,9]; verdict(@s[..], 2) }\n"
+    )
+    neg_split = (
+        b"machine verdict(x: u64) -> u8 {\n"
+        b"    mutable lim: u64 = 5000000000;\n"
+        b"    transition x < lim {\n"
+        b"        true -> {\n"
+        b"            lim = 5;\n"
+        b"            transition lim < 1024 {\n"
+        b"                true -> { let a: u32 = x as u32; match a == 1 { true -> 42, _ -> 7 } },\n"
+        b"                _ -> 7\n"
+        b"            }\n"
+        b"        },\n"
+        b"        _ -> 7\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { verdict(1) }\n"
+    )
+    # 2. Mixed volatile + stable conjunction in a transition block retains the
+    #    stable conjunct (`i < 128`) across impure expressions and nested
+    #    `match`, while expiring the volatile conjunct (`i < env.count`) across
+    #    a mutating call on `env`.
+    pos_conj = (
+        b"data Env { count: u64; vals: [u64; 128]; }\n"
+        b"machine helper(x: u64) -> bool { x == 1 }\n"
+        b"machine find(env: @Env, i: u64) -> u64 terminates? {\n"
+        b"    transition i < env.count && i < 128 {\n"
+        b"        true -> {\n"
+        b"            let v: u64 = env.vals[i];\n"
+        b"            let ok: bool = v == 9;\n"
+        b"            match ok || helper(v) {\n"
+        b"                true -> i,\n"
+        b"                false -> find(env, i + 1)\n"
+        b"            }\n"
+        b"        },\n"
+        b"        false -> 128\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 terminates? { mutable e: Env; e.count = 3; e.vals[2] = 1; match find(@e, 0) == 2 { true -> 42, _ -> 7 } }\n"
+    )
+    neg_vol = (
+        b"data Env { count: u64; }\n"
+        b"machine shrink(env: @mutable Env) { env.count = 0; }\n"
+        b"machine bad(env: @mutable Env, i: u64) -> u64 {\n"
+        b"    transition i < env.count && i < 128 {\n"
+        b"        true -> {\n"
+        b"            shrink(env);\n"
+        b"            env.count - i\n"
+        b"        },\n"
+        b"        false -> 0\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable e: Env; e.count = 10; match bad(@mutable e, 3) == 7 { true -> 42, _ -> 7 } }\n"
+    )
+    # 3. Unsigned `!= 0` establishes `>= 1`, and a direct call arm with pure
+    #    arguments keeps a volatile guard while checking its arguments, while
+    #    signed `!= 0` and calls with impure arguments are refused.
+    pos_ne0 = (
+        b"data Env { x: u32; }\n"
+        b"machine take(v: u32) -> u32 { v }\n"
+        b"machine f(env: @mutable Env) -> u32 {\n"
+        b"    match env.x != 0 { true -> take(env.x - 1), false -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable e: Env; e.x = 43; match f(@mutable e) == 42 { true -> 42, _ -> 7 } }\n"
+    )
+    neg_signed_ne0 = (
+        b"machine f(x: i32) -> u32 {\n"
+        b"    transition x != 0 { true -> x as u32, false -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { match f(42) == 42 { true -> 42, _ -> 7 } }\n"
+    )
+    neg_impure_arg = (
+        b"data Env { x: u32; }\n"
+        b"machine zero(env: @mutable Env) -> u32 { env.x = 0; 0 }\n"
+        b"machine take(a: u32, b: u32) -> u32 { a }\n"
+        b"machine bad(env: @mutable Env) -> u32 {\n"
+        b"    match env.x != 0 { true -> take(zero(env), env.x - 1), false -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable e: Env; e.x = 43; match bad(@mutable e) == 0 { true -> 42, _ -> 7 } }\n"
+    )
+    # 4. Immutable locals declared inside a guarded arm retain that arm's
+    #    guard when replayed for bounds, while locals declared before a later
+    #    guard on a mutated scalar are refused. Immutable slice `.length`
+    #    entry contracts survive inside transition blocks.
+    pos_local_guard = (
+        b"data Env { bind_depth: u32; parameter_domains: [u32; 16]; }\n"
+        b"machine f(env: @Env, c0: u32) -> u32 {\n"
+        b"    transition {\n"
+        b"        c0 < env.bind_depth && env.bind_depth <= 16 -> {\n"
+        b"            let slot: u64 = ((env.bind_depth - 1) - c0) as u64;\n"
+        b"            env.parameter_domains[slot]\n"
+        b"        },\n"
+        b"        _ -> 0\n"
+        b"    }\n"
+        b"}\n"
+        b"machine main() -> u8 { mutable e: Env; e.bind_depth = 3; e.parameter_domains[1] = 42; match f(@e, 1) == 42 { true -> 42, _ -> 7 } }\n"
+    )
+    neg_stale_local = (
+        b"machine f() -> u8 {\n"
+        b"    mutable arr: [u8; 16];\n"
+        b"    mutable d: u32 = 20;\n"
+        b"    let a: u32 = d - 1;\n"
+        b"    d = 5;\n"
+        b"    transition d <= 16 { true -> arr[a as u64], _ -> 7 }\n"
+        b"}\n"
+        b"machine main() -> u8 { f() }\n"
+    )
+    pos_slice_block = (
+        b"machine f(parameters: @[u8], i: u64) -> u64 requires i < parameters.length {\n"
+        b"    transition true { true -> { let nxt: u64 = i + 1; nxt }, _ -> 0 }\n"
+        b"}\n"
+        b"machine main() -> u8 { let p: [u8; 2] = [1, 2]; match f(@p[..], 0) == 1 { true -> 42, _ -> 7 } }\n"
+    )
+    pos_cast_pkt = encode([("app", 1)], [], [(0, pos_cast)], 0, b"main", paths=["main.omg"])[0]
+    pos_conj_pkt = encode([("app", 1)], [], [(0, pos_conj)], 0, b"main", paths=["main.omg"])[0]
+    pos_ne0_pkt = encode([("app", 1)], [], [(0, pos_ne0)], 0, b"main", paths=["main.omg"])[0]
+    pos_local_guard_pkt = encode([("app", 1)], [], [(0, pos_local_guard)], 0, b"main", paths=["main.omg"])[0]
+    pos_slice_block_pkt = encode([("app", 1)], [], [(0, pos_slice_block)], 0, b"main", paths=["main.omg"])[0]
+    neg_disj_pkt = encode([("app", 1)], [], [(0, neg_disj)], 0, b"main", paths=["main.omg"])[0]
+    neg_incl_pkt = encode([("app", 1)], [], [(0, neg_incl)], 0, b"main", paths=["main.omg"])[0]
+    neg_split_pkt = encode([("app", 1)], [], [(0, neg_split)], 0, b"main", paths=["main.omg"])[0]
+    neg_vol_pkt = encode([("app", 1)], [], [(0, neg_vol)], 0, b"main", paths=["main.omg"])[0]
+    neg_signed_ne0_pkt = encode([("app", 1)], [], [(0, neg_signed_ne0)], 0, b"main", paths=["main.omg"])[0]
+    neg_impure_arg_pkt = encode([("app", 1)], [], [(0, neg_impure_arg)], 0, b"main", paths=["main.omg"])[0]
+    neg_stale_local_pkt = encode([("app", 1)], [], [(0, neg_stale_local)], 0, b"main", paths=["main.omg"])[0]
+    return (
+        [
+            ("transitive-slice-length-cast", pos_cast_pkt, 42),
+            ("stable-conjunct-nested-match", pos_conj_pkt, 42),
+            ("unsigned-nonzero-and-guarded-call", pos_ne0_pkt, 42),
+            ("guarded-local-initializer-index", pos_local_guard_pkt, 42),
+            ("slice-length-requires-in-transition-block", pos_slice_block_pkt, 42),
+        ],
+        [
+            ("transitive-slice-length-disjunction", neg_disj_pkt, 2),
+            ("transitive-inclusive-boundary-cast", neg_incl_pkt, 2),
+            ("transitive-mutable-intermediate-split", neg_split_pkt, 2),
+            ("volatile-conjunct-dropped-after-call", neg_vol_pkt, 2),
+            ("signed-nonzero-cast-refused", neg_signed_ne0_pkt, 2),
+            ("impure-call-arg-drops-volatile-guard", neg_impure_arg_pkt, 2),
+            ("stale-local-before-guard-refused", neg_stale_local_pkt, 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
     pos_case, neg_cases = immutable_record_field_call_cases()
     programs.append(pos_case)
     refusals.extend(neg_cases)
+    extra_pos, extra_neg = transitive_guard_and_nested_match_cases()
+    programs.extend(extra_pos)
+    refusals.extend(extra_neg)
     run_cases(__doc__, programs, refusals)
