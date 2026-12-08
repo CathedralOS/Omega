@@ -372,6 +372,20 @@ pub(crate) fn project(
             left: left.clone(),
             right: right.clone(),
         },
+        Operation::PackedIntegerTernary {
+            result_home,
+            operation,
+            a,
+            b,
+            c,
+            ..
+        } => Kind::PackedIntegerTernary {
+            result: result(result_home)?,
+            operation: *operation,
+            a: a.clone(),
+            b: b.clone(),
+            c: c.clone(),
+        },
         Operation::PackedFloatTernary {
             result_home,
             operation,

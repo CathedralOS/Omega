@@ -422,7 +422,8 @@ pub(crate) mod places {
                     lower.place = map(lower.place, lower.access);
                     upper.place = map(upper.place, upper.access);
                 }
-                Self::PackedFloatTernary { a, b, c, .. } => {
+                Self::PackedIntegerTernary { a, b, c, .. }
+                | Self::PackedFloatTernary { a, b, c, .. } => {
                     a.place = map(a.place, a.access);
                     b.place = map(b.place, b.access);
                     c.place = map(c.place, c.access);
@@ -685,7 +686,8 @@ pub(crate) mod places {
                         push(argument_projection(source).into(), Some(Read));
                     }
                 }
-                Self::PackedFloatTernary { a, b, c, .. } => {
+                Self::PackedIntegerTernary { a, b, c, .. }
+                | Self::PackedFloatTernary { a, b, c, .. } => {
                     for source in [a, b, c] {
                         push(argument_projection(source).into(), Some(Read));
                     }
@@ -1038,7 +1040,8 @@ pub(crate) mod places {
                     paths.push(&mut lower.path);
                     paths.push(&mut upper.path);
                 }
-                Self::PackedFloatTernary { a, b, c, .. } => {
+                Self::PackedIntegerTernary { a, b, c, .. }
+                | Self::PackedFloatTernary { a, b, c, .. } => {
                     paths.push(&mut a.path);
                     paths.push(&mut b.path);
                     paths.push(&mut c.path);

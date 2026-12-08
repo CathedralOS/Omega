@@ -415,6 +415,7 @@ fn fresh_inline_alignment(
             | OperationKind::EstablishZeroedStructural {}
             | OperationKind::PackedIntegerUnary { .. }
             | OperationKind::PackedIntegerBinary { .. }
+            | OperationKind::PackedIntegerTernary { .. }
             | OperationKind::PackedFloatUnary { .. }
             | OperationKind::PackedFloatBinary { .. }
             | OperationKind::PackedFloatTernary { .. }

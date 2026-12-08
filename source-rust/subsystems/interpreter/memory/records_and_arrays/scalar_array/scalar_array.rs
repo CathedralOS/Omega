@@ -1185,6 +1185,54 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let types = self.structural_types();
+        if let OperationKind::PackedIntegerTernary {
+            operation: op @ semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
+            a,
+            b,
+            c,
+        } = &operation.kind
+        {
+            let result_int = terminal_semantics::packed_integer_ternary_array_type(
+                types.values(),
+                result.structural_type,
+                *op,
+                PackedArrayRole::Result,
+            )
+            .ok_or(malformed())?;
+            let input_check = |ty| {
+                terminal_semantics::packed_integer_ternary_array_type(
+                    types.values(),
+                    ty,
+                    *op,
+                    PackedArrayRole::Input,
+                )
+            };
+            let t0: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
+            let t1: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
+            let idx: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
+            let elements = (0..16).map(|i| {
+                let k = (idx[i] & 0xff) as usize;
+                let v = if k < 16 {
+                    t0[k] & 0xff
+                } else if k < 32 {
+                    t1[k - 16] & 0xff
+                } else {
+                    0
+                };
+                Ok(TerminalScalarValue::Integer {
+                    scalar_type: result_int,
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+                })
+            });
+            let snapshot = TerminalScalarArrayValue::collect(
+                result.structural_type,
+                Vec::new(),
+                16,
+                elements,
+                self.account.as_ref(),
+            )?;
+            return self.scalar_array_values.publish(result.place, snapshot);
+        }
         if let OperationKind::PackedIntegerBinary {
             operation:
                 op @ (PackedIntegerBinaryOperation::WrappingAddU32x4

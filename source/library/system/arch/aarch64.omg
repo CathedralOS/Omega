@@ -667,6 +667,12 @@ public machine vqtbl1q_u8(table: @Uint8x16, indices: @Uint8x16) -> Uint8x16 {
     Uint8x16 { lanes: out }
 }
 
+public machine vtbl2q_u8(t0: @Uint8x16, t1: @Uint8x16, indices: @Uint8x16) -> Uint8x16 {
+    mutable out: [u8; 16];
+    asm { vtbl2_u8x16 out, t0.lanes, t1.lanes, indices.lanes }
+    Uint8x16 { lanes: out }
+}
+
 // --- NEON 16-bit ops ---
 
 public machine vaddq_s16(a: @Int16x8, b: @Int16x8) -> Int16x8 {

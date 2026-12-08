@@ -198,6 +198,11 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::ShuffleBytesU8x16,
                 )
             }
+            PackedIntegerPrimitive::TableLookup2U8x16 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
+                )
+            }
             PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrU8x16,
             ),

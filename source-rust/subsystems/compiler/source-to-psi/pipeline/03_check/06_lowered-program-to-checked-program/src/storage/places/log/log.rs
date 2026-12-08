@@ -904,6 +904,55 @@ impl<'a> Storage<'a> {
                 }
                 rows.push((fresh()?, Stored::Established));
             }
+            OperationKind::PackedIntegerTernary {
+                operation: primitive,
+                a,
+                b,
+                c,
+            } => {
+                let result = produced.ok_or_else(|| {
+                    self.foreign(
+                        concerns,
+                        "packed integer operation has no owned array result",
+                    )
+                })?;
+                if terminal_semantics::packed_integer_ternary_array_type(
+                    self.types.iter(),
+                    result.structural_type,
+                    *primitive,
+                    terminal_semantics::PackedArrayRole::Result,
+                )
+                .is_none()
+                    || !result.is_unrestricted_plain()
+                    || !result.additional_input_qualifications.is_empty()
+                    || !result.qualification_establishments.is_empty()
+                {
+                    return Err(self.foreign(
+                        concerns,
+                        "packed integer operation requires a plain result array",
+                    ));
+                }
+                for argument in [a, b, c] {
+                    let place = self.argument(argument, concerns)?;
+                    if argument.access != StructuralAccess::SharedBorrow
+                        || self.projection_type(&place, concerns).is_none_or(|ty| {
+                            terminal_semantics::packed_integer_ternary_array_type(
+                                self.types.iter(),
+                                ty,
+                                *primitive,
+                                terminal_semantics::PackedArrayRole::Input,
+                            )
+                            .is_none()
+                        })
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "packed integer operation requires shared arrays of the expected shape",
+                        ));
+                    }
+                }
+                rows.push((fresh()?, Stored::Established));
+            }
             OperationKind::PackedFloatTernary {
                 operation: primitive,
                 a,

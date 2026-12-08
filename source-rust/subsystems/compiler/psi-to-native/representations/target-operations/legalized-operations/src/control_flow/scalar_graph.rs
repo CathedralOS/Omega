@@ -342,6 +342,7 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::SelectMachine { .. }
             | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
             | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+            | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
             | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
             | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
             | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
@@ -759,6 +760,13 @@ pub enum LegalizedScalarInstructionKind {
         left: terminal_psi::StructuralArgument,
         right: terminal_psi::StructuralArgument,
     },
+    PackedIntegerTernary {
+        result: terminal_psi::StructuralOperationResult,
+        operation: semantic_vocabulary::PackedIntegerTernaryOperation,
+        a: terminal_psi::StructuralArgument,
+        b: terminal_psi::StructuralArgument,
+        c: terminal_psi::StructuralArgument,
+    },
     PackedFloatTernary {
         result: terminal_psi::StructuralOperationResult,
         operation: semantic_vocabulary::PackedFloatTernaryOperation,
@@ -1175,6 +1183,7 @@ impl LegalizedScalarInstructionKind {
             Self::EstablishByteSequenceConcatenation { result, .. }
             | Self::PackedIntegerUnary { result, .. }
             | Self::PackedIntegerBinary { result, .. }
+            | Self::PackedIntegerTernary { result, .. }
             | Self::PackedFloatUnary { result, .. }
             | Self::PackedFloatBinary { result, .. }
             | Self::PackedFloatTernary { result, .. }

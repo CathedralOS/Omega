@@ -3179,3 +3179,129 @@ fn frame_loads_and_stores_encode_single_sp_offset_word_for_8_16_32_64_128_bits()
     .expect("large disp load64_frame");
     assert_eq!(large.bytes.len(), 8);
 }
+
+#[test]
+fn packed_table_lookup_2_u8x16_encodes_tbl_and_alias_safe_fallback() {
+    use selected_instructions::{
+        MachineAlternativeFamily as Fam, MachineAlternativeKey, SelectedInstructionKind as Kind,
+    };
+
+    let physical = crate::validated_aarch64_physical_register_model();
+    let reg = |name: &str| physical.model().view_named(name).unwrap().id;
+    let words = |bytes: &[u8]| -> Vec<u32> {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect()
+    };
+
+    // Memory form: ldr q0,[x0]; ldr q1,[x1]; ldr q2,[x2]; tbl v0.16b,{v0.16b,v1.16b},v2.16b; str q0,[x3]
+    let mem = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::PackedTableLookup2U8x16,
+        MachineAlternativeKey {
+            family: Fam::PackedTableLookup2U8x16,
+            variant: 0,
+        },
+        &[reg("x0"), reg("x1"), reg("x2"), reg("x3")],
+    )
+    .expect("mem vtbl2");
+    assert_eq!(
+        words(&mem.bytes),
+        vec![
+            0x3dc0_0000, // ldr q0, [x0]
+            0x3dc0_0021, // ldr q1, [x1]
+            0x3dc0_0042, // ldr q2, [x2]
+            0x4e02_2000, // tbl v0.16b, {v0.16b, v1.16b}, v2.16b
+            0x3d80_0060, // str q0, [x3]
+        ]
+    );
+
+    // Consecutive register form: single 4-byte `tbl v7.16b, {v4.16b, v5.16b}, v6.16b`
+    let consec = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::PackedTableLookup2U8x16Reg,
+        MachineAlternativeKey {
+            family: Fam::PackedTableLookup2U8x16Reg,
+            variant: 0,
+        },
+        &[reg("q4"), reg("q5"), reg("q6"), reg("q7")],
+    )
+    .expect("consecutive vtbl2");
+    assert_eq!(words(&consec.bytes), vec![0x4e06_2087]);
+
+    // Wrap-around consecutive (v31, v0): single 4-byte `tbl v3.16b, {v31.16b, v0.16b}, v2.16b`
+    let wrap = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::PackedTableLookup2U8x16Reg,
+        MachineAlternativeKey {
+            family: Fam::PackedTableLookup2U8x16Reg,
+            variant: 0,
+        },
+        &[reg("q31"), reg("q0"), reg("q2"), reg("q3")],
+    )
+    .expect("wrap-around consecutive vtbl2");
+    assert_eq!(words(&wrap.bytes), vec![0x4e02_23e3]);
+
+    // Non-consecutive fallback: (q2, q7, idx=q6 -> q5) moves q2->q29, q7->q30, then tbl v5,{v29,v30},v6
+    let nonconsec = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::PackedTableLookup2U8x16Reg,
+        MachineAlternativeKey {
+            family: Fam::PackedTableLookup2U8x16Reg,
+            variant: 0,
+        },
+        &[reg("q2"), reg("q7"), reg("q6"), reg("q5")],
+    )
+    .expect("non-consecutive vtbl2");
+    let nc_words = words(&nonconsec.bytes);
+    assert_eq!(nc_words.len(), 3);
+    assert_eq!(nc_words[2], 0x4e06_23a5); // tbl v5.16b, {v29.16b, v30.16b}, v6.16b
+
+    // Worst-case alias & cycle: t0=q30, t1=q29, idx=q29 -> dst=q1 (must save idx->q28 and swap q30<->q29 via q31)
+    let aliased = crate::encode_aarch64_selected_form(
+        physical,
+        Kind::PackedTableLookup2U8x16Reg,
+        MachineAlternativeKey {
+            family: Fam::PackedTableLookup2U8x16Reg,
+            variant: 0,
+        },
+        &[reg("q30"), reg("q29"), reg("q29"), reg("q1")],
+    )
+    .expect("aliased cycle vtbl2");
+    let a_words = words(&aliased.bytes);
+    assert!(
+        a_words.len() <= 5,
+        "must fit in 20-byte max size: {a_words:08x?}"
+    );
+    // Simulate register moves on 32-slot register file to prove exact alias safety!
+    let mut rf: [u8; 32] = std::array::from_fn(|i| i as u8);
+    let init_t0 = rf[30];
+    let init_t1 = rf[29];
+    let init_idx = rf[29];
+    for &w in &a_words[..a_words.len() - 1] {
+        // Must be `orr Vd.16b, Vn.16b, Vn.16b` (`0x4ea0_1c00`)
+        assert_eq!(w & 0xffe0_fc00, 0x4ea0_1c00, "expected orr move: {w:08x}");
+        let rd = (w & 31) as usize;
+        let rn = ((w >> 5) & 31) as usize;
+        let rm = ((w >> 16) & 31) as usize;
+        assert_eq!(rn, rm);
+        assert!(
+            (28..=31).contains(&rd),
+            "move must stay in q28..=q31: rd={rd}"
+        );
+        rf[rd] = rf[rn];
+    }
+    let tbl = *a_words.last().unwrap();
+    assert_eq!(tbl & 0xffe0_fc00, 0x4e00_2000, "expected tbl2: {tbl:08x}");
+    let tbl_rd = (tbl & 31) as usize;
+    let tbl_rn = ((tbl >> 5) & 31) as usize;
+    let tbl_rm = ((tbl >> 16) & 31) as usize;
+    assert_eq!(tbl_rd, 1);
+    assert_eq!(tbl_rn, 29);
+    assert_eq!(rf[29], init_t0);
+    assert_eq!(rf[30], init_t1);
+    assert_eq!(rf[tbl_rm], init_idx);
+}

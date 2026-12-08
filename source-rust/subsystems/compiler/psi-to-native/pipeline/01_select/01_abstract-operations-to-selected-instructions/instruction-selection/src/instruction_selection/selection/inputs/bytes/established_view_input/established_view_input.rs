@@ -76,7 +76,8 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
             | LegalizedScalarInstructionKind::PackedFloatBinary { left, right, .. } => {
                     left.place == place || right.place == place
                 }
-            LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
+            LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
+            | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
                     a.place == place || b.place == place || c.place == place
                 }
                 LegalizedScalarInstructionKind::StoreStructuralField { value, .. } => *value == place,

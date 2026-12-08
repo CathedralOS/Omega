@@ -208,6 +208,59 @@ fn table_selectors(dst: u8, indices: u8) -> [Insn; 6] {
     ]
 }
 
+/// Exact AArch64 `tbl.16b Vd, {t0, t1}, idx` semantics on x86-64 AVX/SSSE3:
+/// lane `i` yields `t0[k]` if `k < 16`, `t1[k - 16]` if `16 <= k < 32`, else `0`.
+fn table_lookup_2_u8x16_seq(t0: u8, t1: u8, idx: u8, dst: u8, [s0, s1, s2]: [u8; 3]) -> Vec<Insn> {
+    let mut seq = Vec::with_capacity(21);
+    seq.extend(table_selectors(s0, idx));
+    seq.push(Insn::Vpshufb {
+        destination_xmm: s0,
+        left_xmm: t0,
+        right_xmm: s0,
+    });
+    let pack = Insn::Vpackuswb {
+        destination_xmm: s1,
+        left_xmm: s1,
+        right_xmm: s1,
+    };
+    seq.extend([
+        Insn::Vpcmpeqb {
+            destination_xmm: s1,
+            left_xmm: idx,
+            right_xmm: idx,
+        },
+        Insn::VpsrldImm {
+            destination_xmm: s1,
+            source_xmm: s1,
+            count: 31,
+        },
+        pack,
+        pack,
+        Insn::VpsllwImm {
+            destination_xmm: s1,
+            source_xmm: s1,
+            count: 4,
+        },
+        Insn::Vpsubb {
+            destination_xmm: s1,
+            left_xmm: idx,
+            right_xmm: s1,
+        },
+    ]);
+    seq.extend(table_selectors(s2, s1));
+    seq.push(Insn::Vpshufb {
+        destination_xmm: s2,
+        left_xmm: t1,
+        right_xmm: s2,
+    });
+    seq.push(Insn::Vpor {
+        destination_xmm: dst,
+        left_xmm: s0,
+        right_xmm: s2,
+    });
+    seq
+}
+
 fn fast_shuffle_mem(pattern: Fast) -> Vec<Insn> {
     fast_shuffle_reg(pattern, 0, 0, 1)
 }
@@ -1443,6 +1496,75 @@ fn spec(
                 right_xmm: result,
             });
             Ok(pure_spec(instructions, operands, 2))
+        }
+        Kind::PackedTableLookup2U8x16 => {
+            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            let [t0_ptr, t1_ptr, idx_ptr, dst_ptr] = loop_regs::<4>(
+                physical,
+                alternative,
+                Family::PackedTableLookup2U8x16,
+                operands,
+                4,
+            )?;
+            let mut instructions = vec![
+                Insn::VmovdquLoad {
+                    destination_xmm: 0,
+                    base: t0_ptr,
+                    disp: 0,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 1,
+                    base: t1_ptr,
+                    disp: 0,
+                },
+                Insn::VmovdquLoad {
+                    destination_xmm: 2,
+                    base: idx_ptr,
+                    disp: 0,
+                },
+            ];
+            instructions.extend(table_lookup_2_u8x16_seq(0, 1, 2, 0, [3, 4, 5]));
+            instructions.push(Insn::VmovdquStore {
+                base: dst_ptr,
+                disp: 0,
+                source_xmm: 0,
+            });
+            Ok(mem_spec(
+                instructions,
+                operands,
+                CLOBBERS,
+                selected_instructions::MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
+            ))
+        }
+        Kind::PackedTableLookup2U8x16Reg => {
+            const CLOBBERS: &[&str] = &["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"];
+            check_alt(physical, alternative, Family::PackedTableLookup2U8x16Reg)?;
+            let &[t0_id, t1_id, idx_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (t0, t1, idx, dst) = (
+                resolve_xmm(physical, t0_id)?,
+                resolve_xmm(physical, t1_id)?,
+                resolve_xmm(physical, idx_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut free = (0_u8..6).filter(|&r| r != t0 && r != t1 && r != idx);
+            let scratch = [(); 3].map(|_| {
+                free.next()
+                    .expect("six candidates minus at most three inputs")
+            });
+            let mut spec = pure_spec(
+                table_lookup_2_u8x16_seq(t0, t1, idx, dst, scratch),
+                operands,
+                3,
+            );
+            spec.clobbers = CLOBBERS;
+            Ok(spec)
         }
         Kind::PackedMovemaskU8x16 => {
             let [src, dst, scratch] = loop_regs::<3>(

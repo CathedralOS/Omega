@@ -2436,6 +2436,19 @@ public machine main() crashes? Trap {
     let fb: |arm|::Float32x4 = |arm|::vdupq_n_f32(2.0f32);
     let ffma: |arm|::Float32x4 = |arm|::vfmaq_f32(@facc, @fa, @fb);
 
+    // 2-register NEON table lookup (`tbl.16b Vd, {Vn, Vn+1}, Vm`):
+    // indices 0..15 -> t0[k], 16..31 -> t1[k-16], 32..255 -> 0
+    let t0: |arm|::Uint8x16 = |arm|::Uint8x16 {
+        lanes: [10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8]
+    };
+    let t1: |arm|::Uint8x16 = |arm|::Uint8x16 {
+        lanes: [110u8, 111u8, 112u8, 113u8, 114u8, 115u8, 116u8, 117u8, 118u8, 119u8, 120u8, 121u8, 122u8, 123u8, 124u8, 125u8]
+    };
+    let tbl_idx: |arm|::Uint8x16 = |arm|::Uint8x16 {
+        lanes: [0u8, 1u8, 15u8, 16u8, 17u8, 31u8, 32u8, 127u8, 128u8, 255u8, 5u8, 20u8, 33u8, 10u8, 25u8, 200u8]
+    };
+    let tbl_out: |arm|::Uint8x16 = |arm|::vtbl2q_u8(@t0, @t1, @tbl_idx);
+
     let ok: bool =
         hi_back.lanes[0] == 9u8 && hi_back.lanes[7] == 16u8
         && dot.lanes[0] == 20u32 && dot.lanes[1] == 36u32 && dot.lanes[2] == 52u32 && dot.lanes[3] == 68u32
@@ -2448,7 +2461,12 @@ public machine main() crashes? Trap {
         && rgba8_out[0] == 1u8 && rgba8_out[1] == 9u8 && rgba8_out[2] == 1u8 && rgba8_out[3] == 255u8
         && rgba8_out[28] == 8u8 && rgba8_out[29] == 16u8 && rgba8_out[30] == 8u8 && rgba8_out[31] == 255u8
         && rshr.lanes[0] == 2i32 && rshr.lanes[1] == 3i32 && rshr.lanes[2] == -1i32 && rshr.lanes[3] == 4i32
-        && ffma.lanes[0] == 5.0f32 && ffma.lanes[1] == 7.0f32 && ffma.lanes[2] == 9.0f32 && ffma.lanes[3] == 11.0f32;
+        && ffma.lanes[0] == 5.0f32 && ffma.lanes[1] == 7.0f32 && ffma.lanes[2] == 9.0f32 && ffma.lanes[3] == 11.0f32
+        && tbl_out.lanes[0] == 10u8 && tbl_out.lanes[1] == 11u8 && tbl_out.lanes[2] == 25u8
+        && tbl_out.lanes[3] == 110u8 && tbl_out.lanes[4] == 111u8 && tbl_out.lanes[5] == 125u8
+        && tbl_out.lanes[6] == 0u8 && tbl_out.lanes[7] == 0u8 && tbl_out.lanes[8] == 0u8 && tbl_out.lanes[9] == 0u8
+        && tbl_out.lanes[10] == 15u8 && tbl_out.lanes[11] == 114u8 && tbl_out.lanes[12] == 0u8
+        && tbl_out.lanes[13] == 20u8 && tbl_out.lanes[14] == 119u8 && tbl_out.lanes[15] == 0u8;
 
     transition ok {
         true -> done(),

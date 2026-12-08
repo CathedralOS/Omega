@@ -361,6 +361,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
             MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
             MachineSemanticKind::PackedFmaF64x2 => return self.rows.packed_fma_f64x2,
+            MachineSemanticKind::PackedTableLookup2U8x16 => {
+                return self.rows.packed_table_lookup_2_u8x16;
+            }
             MachineSemanticKind::PackedAbsDiffI16x8 => return self.rows.packed_abs_diff_i16x8,
             MachineSemanticKind::PackedMulI16x8 => return self.rows.packed_mul_i16x8,
             MachineSemanticKind::PackedTblU8x16 => return self.rows.packed_tbl_u8x16,
@@ -625,6 +628,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
             MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,
             MachineSemanticKind::PackedFmaF64x2Reg => return self.rows.packed_fma_f64x2_reg,
+            MachineSemanticKind::PackedTableLookup2U8x16Reg => {
+                return self.rows.packed_table_lookup_2_u8x16_reg;
+            }
             MachineSemanticKind::PackedAbsDiffI16x8Reg => {
                 return self.rows.packed_abs_diff_i16x8_reg;
             }

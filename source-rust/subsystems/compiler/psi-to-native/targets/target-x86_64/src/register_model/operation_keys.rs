@@ -300,6 +300,8 @@ pub const X86_64_PACKED_MIN_F32X4_REG: Key = Key::instruction(1196);
 pub const X86_64_PACKED_MAX_F32X4_REG: Key = Key::instruction(1197);
 pub const X86_64_PACKED_MIN_F64X2_REG: Key = Key::instruction(1198);
 pub const X86_64_PACKED_MAX_F64X2_REG: Key = Key::instruction(1199);
+pub const X86_64_PACKED_TABLE_LOOKUP_2_U8X16: Key = Key::instruction(1200);
+pub const X86_64_PACKED_TABLE_LOOKUP_2_U8X16_REG: Key = Key::instruction(1201);
 pub const X86_64_PACKED_BIT_XOR_U32X4: Key = Key::instruction(980);
 pub const X86_64_PACKED_BIT_OR_U32X4: Key = Key::instruction(981);
 pub const X86_64_PACKED_SHIFT_LEFT_U32X4_REG: Key = Key::instruction(982);
@@ -426,7 +428,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 373] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 375] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -533,6 +535,8 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 373] = [
     X86_64_PACKED_MAX_F32X4_REG,
     X86_64_PACKED_MIN_F64X2_REG,
     X86_64_PACKED_MAX_F64X2_REG,
+    X86_64_PACKED_TABLE_LOOKUP_2_U8X16,
+    X86_64_PACKED_TABLE_LOOKUP_2_U8X16_REG,
     X86_64_PACKED_ADD_F32X4,
     X86_64_PACKED_SUB_F32X4,
     X86_64_PACKED_MUL_F32X4,

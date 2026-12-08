@@ -2512,7 +2512,9 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
-            SelectedInstructionKind::PackedFmaF32x4 | SelectedInstructionKind::PackedFmaF64x2 => {
+            SelectedInstructionKind::PackedFmaF32x4
+            | SelectedInstructionKind::PackedFmaF64x2
+            | SelectedInstructionKind::PackedTableLookup2U8x16 => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedFmaF32x4 => (
                         SelectedInstructionKind::PackedFmaF32x4Reg,
@@ -2524,6 +2526,12 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedFmaF64x2Reg,
                         self.packed_keys
                             .fma_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedTableLookup2U8x16 => (
+                        SelectedInstructionKind::PackedTableLookup2U8x16Reg,
+                        self.packed_keys
+                            .table_lookup_2_u8x16_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     _ => unreachable!(),

@@ -706,6 +706,31 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
     }
 }
 
+pub(crate) struct PackedIntegerTernary;
+impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedIntegerTernary {
+    fn write(
+        writer: &mut Writer,
+        value: &semantic_vocabulary::PackedIntegerTernaryOperation,
+    ) -> Result<(), CodecError> {
+        use semantic_vocabulary::PackedIntegerTernaryOperation::*;
+        match value {
+            TableLookup2U8x16 => writer.u8(0),
+        }
+        Ok(())
+    }
+    fn read(
+        reader: &mut Reader<'_>,
+    ) -> Result<semantic_vocabulary::PackedIntegerTernaryOperation, CodecError> {
+        use semantic_vocabulary::PackedIntegerTernaryOperation::*;
+        Ok(match reader.u8()? {
+            0 => TableLookup2U8x16,
+            tag => {
+                return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
+            }
+        })
+    }
+}
+
 pub(crate) struct PackedFloatTernary;
 impl Field<semantic_vocabulary::PackedFloatTernaryOperation> for PackedFloatTernary {
     fn write(

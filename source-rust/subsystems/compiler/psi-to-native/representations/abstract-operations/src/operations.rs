@@ -438,6 +438,14 @@ define_abstract_operations! {
         left: StructuralArgument,
         right: StructuralArgument,
     },
+    PackedIntegerTernary {
+        psi_operation: OperationId,
+        result: OperationResult,
+        operation: semantic_vocabulary::PackedIntegerTernaryOperation,
+        a: StructuralArgument,
+        b: StructuralArgument,
+        c: StructuralArgument,
+    },
     PackedFloatTernary {
         psi_operation: OperationId,
         result: OperationResult,
@@ -869,7 +877,8 @@ macro_rules! structural_paths_of {
             | AbstractOperation::PackedFloatBinary { left, right, .. } => {
                 vec![left.path.$as(), right.path.$as()]
             }
-            AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
+            AbstractOperation::PackedIntegerTernary { a, b, c, .. }
+            | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
                 vec![a.path.$as(), b.path.$as(), c.path.$as()]
             }
             AbstractOperation::EliminateEmpty { path, .. }
@@ -1239,6 +1248,7 @@ impl AbstractOperation {
             | Self::MoveStructuralField { result, .. }
             | Self::PackedIntegerUnary { result, .. }
             | Self::PackedIntegerBinary { result, .. }
+            | Self::PackedIntegerTernary { result, .. }
             | Self::PackedFloatUnary { result, .. }
             | Self::PackedFloatBinary { result, .. }
             | Self::PackedFloatTernary { result, .. }
@@ -1342,6 +1352,7 @@ impl AbstractOperation {
             | Self::StoreStructuralField { psi_operation, .. }
             | Self::PackedIntegerUnary { psi_operation, .. }
             | Self::PackedIntegerBinary { psi_operation, .. }
+            | Self::PackedIntegerTernary { psi_operation, .. }
             | Self::PackedFloatUnary { psi_operation, .. }
             | Self::PackedFloatBinary { psi_operation, .. }
             | Self::PackedFloatTernary { psi_operation, .. }

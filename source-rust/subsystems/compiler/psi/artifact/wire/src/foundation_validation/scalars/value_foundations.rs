@@ -24,9 +24,10 @@ pub(crate) fn validate_packed_integer(
         return malformed("packed integer operation has no structural result");
     };
     let types = module.types.structural_types.iter();
-    let (first, second) = match &operation.kind {
-        OperationKind::PackedIntegerUnary { source, .. } => (source, None),
-        OperationKind::PackedIntegerBinary { left, right, .. } => (left, Some(right)),
+    let operands: Vec<&StructuralArgument> = match &operation.kind {
+        OperationKind::PackedIntegerUnary { source, .. } => vec![source],
+        OperationKind::PackedIntegerBinary { left, right, .. } => vec![left, right],
+        OperationKind::PackedIntegerTernary { a, b, c, .. } => vec![a, b, c],
         _ => unreachable!("dispatched packed integer operation"),
     };
     let lane_type = |id, role| match &operation.kind {
@@ -35,6 +36,14 @@ pub(crate) fn validate_packed_integer(
         }
         OperationKind::PackedIntegerBinary { operation, .. } => {
             terminal_semantics::packed_integer_array_type(types.clone(), id, *operation, role)
+        }
+        OperationKind::PackedIntegerTernary { operation, .. } => {
+            terminal_semantics::packed_integer_ternary_array_type(
+                types.clone(),
+                id,
+                *operation,
+                role,
+            )
         }
         _ => None,
     };
@@ -50,7 +59,7 @@ pub(crate) fn validate_packed_integer(
     {
         return malformed("packed integer operation requires a plain fixed-array result");
     }
-    for (index, operand) in std::iter::once(first).chain(second).enumerate() {
+    for (index, operand) in operands.into_iter().enumerate() {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
             return malformed("packed integer operand references an unknown place");
         };

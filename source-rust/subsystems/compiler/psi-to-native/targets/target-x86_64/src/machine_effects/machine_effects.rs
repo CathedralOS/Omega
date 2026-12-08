@@ -600,7 +600,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("rax");
             effects
         }
-        Semantic::PackedClmulXorU64x2Reg => {
+        Semantic::PackedClmulXorU64x2Reg | Semantic::PackedTableLookup2U8x16Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers =
                 units_of(&["xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5"]);
@@ -927,6 +927,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedMulHighRoundScaleI16x8Reg => crate::encoder_resolved(22, Some(26)),
         Semantic::PackedBitSelectI16x8Reg => crate::encoder_resolved(12, Some(15)),
         Semantic::PackedClmulXorU64x2Reg => crate::encoder_resolved(20, Some(22)),
+        Semantic::PackedTableLookup2U8x16Reg => crate::encoder_resolved(80, Some(120)),
         Semantic::PackedShuffleGeneralI16x8Reg => crate::encoder_resolved(84, Some(101)),
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg

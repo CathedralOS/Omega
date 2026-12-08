@@ -174,7 +174,9 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ) if matches!(
             declaration.semantic,
-            MachineSemanticKind::PackedFmaF32x4 | MachineSemanticKind::PackedFmaF64x2
+            MachineSemanticKind::PackedFmaF32x4
+                | MachineSemanticKind::PackedFmaF64x2
+                | MachineSemanticKind::PackedTableLookup2U8x16
         ) && declaration.memory == crate::MachineMemoryEffect::PackedTernary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1

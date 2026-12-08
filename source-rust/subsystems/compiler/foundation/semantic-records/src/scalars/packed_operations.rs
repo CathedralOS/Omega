@@ -108,6 +108,12 @@ pub enum PackedIntegerUnaryOperation {
     ShuffleU32x4 { control: u8 },
 }
 
+/// Ternary packed integer operations taking three fixed-array inputs and returning a fixed array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PackedIntegerTernaryOperation {
+    TableLookup2U8x16,
+}
+
 /// Unary packed IEEE-754 binary32 and binary64 operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PackedFloatUnaryOperation {

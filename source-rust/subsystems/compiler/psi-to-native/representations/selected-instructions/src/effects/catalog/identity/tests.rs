@@ -346,9 +346,11 @@ fn keys() -> SelectedConstraintKeys {
             packed_cmplt_f64x2_reg: Some(instruction(1198)),
             packed_cmple_f64x2_reg: Some(instruction(1199)),
             packed_fma_f64x2: Some(instruction(1200)),
+            packed_table_lookup_2_u8x16: Some(instruction(1232)),
             packed_abs_i8x16: Some(instruction(1201)),
             packed_abs_i32x4: Some(instruction(1202)),
             packed_fma_f64x2_reg: Some(instruction(1203)),
+            packed_table_lookup_2_u8x16_reg: Some(instruction(1233)),
             packed_abs_i8x16_reg: Some(instruction(1204)),
             packed_abs_i32x4_reg: Some(instruction(1205)),
             packed_shift_left_bytes_u8x16: Some(instruction(1206)),
@@ -1062,7 +1064,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 457] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 459] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1442,9 +1444,11 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 457] = [
     (MachineAlternativeFamily::PackedCmpLtF64x2Reg, 542),
     (MachineAlternativeFamily::PackedCmpLeF64x2Reg, 543),
     (MachineAlternativeFamily::PackedFmaF64x2, 544),
+    (MachineAlternativeFamily::PackedTableLookup2U8x16, 586),
     (MachineAlternativeFamily::PackedAbsI8x16, 545),
     (MachineAlternativeFamily::PackedAbsI32x4, 546),
     (MachineAlternativeFamily::PackedFmaF64x2Reg, 547),
+    (MachineAlternativeFamily::PackedTableLookup2U8x16Reg, 587),
     (MachineAlternativeFamily::PackedAbsI8x16Reg, 548),
     (MachineAlternativeFamily::PackedAbsI32x4Reg, 549),
     (MachineAlternativeFamily::PackedShiftLeftBytesU8x16, 550),

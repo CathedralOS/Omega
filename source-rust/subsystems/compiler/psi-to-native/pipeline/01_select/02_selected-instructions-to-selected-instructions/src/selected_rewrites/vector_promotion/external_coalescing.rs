@@ -701,7 +701,8 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedSubF32x4Reg
         | SelectedInstructionKind::PackedMulF32x4Reg
         | SelectedInstructionKind::PackedFmaF32x4Reg
-        | SelectedInstructionKind::PackedFmaF64x2Reg => Some(false),
+        | SelectedInstructionKind::PackedFmaF64x2Reg
+        | SelectedInstructionKind::PackedTableLookup2U8x16Reg => Some(false),
         SelectedInstructionKind::PackedAbsDiffI16x8Reg
         | SelectedInstructionKind::PackedBitSelectI16x8Reg
         | SelectedInstructionKind::PackedMulI16x8Reg

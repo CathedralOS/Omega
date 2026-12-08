@@ -65,6 +65,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMulF32x4
             | Kind::PackedFmaF32x4
             | Kind::PackedFmaF64x2
+            | Kind::PackedTableLookup2U8x16
             | Kind::PackedAbsDiffI16x8
             | Kind::PackedMulI16x8
             | Kind::PackedTblU8x16
@@ -195,6 +196,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedMulF32x4Reg
             | Kind::PackedFmaF32x4Reg
             | Kind::PackedFmaF64x2Reg
+            | Kind::PackedTableLookup2U8x16Reg
             | Kind::PackedAbsDiffI16x8Reg
             | Kind::PackedBitSelectI16x8Reg
             | Kind::PackedMulI16x8Reg
@@ -657,6 +659,33 @@ fn encode(
                 MemEff::PackedUnary16To4BytesV1 {
                     source_pointer_operand: 0,
                     destination_pointer_operand: 1,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
+        Kind::PackedTableLookup2U8x16 => {
+            check_alt(physical, alternative, Fam::PackedTableLookup2U8x16)?;
+            let r: [u8; 4] = resolve_registers(physical, operands)?
+                .try_into()
+                .map_err(|_| Error::OperandCountMismatch)?;
+            let words = [
+                0x3dc0_0000 | (u32::from(r[0]) << 5), // ldr q0, [t0]
+                0x3dc0_0001 | (u32::from(r[1]) << 5), // ldr q1, [t1]
+                0x3dc0_0002 | (u32::from(r[2]) << 5), // ldr q2, [idx]
+                neon_rrr(0x4e00_2000, 0, 0, 2),       // tbl v0.16b, {v0.16b, v1.16b}, v2.16b
+                0x3d80_0000 | (u32::from(r[3]) << 5), // str q0, [dst]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2, 3],
+                Vec::new(),
+                &["q0", "q1", "q2"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
                 },
                 Trap::MayArchitecturalFaultV1,
             ))
@@ -1963,6 +1992,62 @@ fn encode(
                 vec![0, 1],
                 vec![2],
                 &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedTableLookup2U8x16Reg => {
+            check_alt(physical, alternative, Fam::PackedTableLookup2U8x16Reg)?;
+            let &[t0_id, t1_id, idx_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let t0 = resolve_vec(physical, t0_id)?;
+            let t1 = resolve_vec(physical, t1_id)?;
+            let idx = resolve_vec(physical, idx_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let mut words = Vec::with_capacity(5);
+            if t1 == (t0 + 1) % 32 {
+                words.push(neon_rrr(0x4e00_2000, d, t0, idx));
+            } else {
+                let mut cur = [t0, t1, idx];
+                let dst = [29_u8, 30, if idx == 29 || idx == 30 { 28 } else { idx }];
+                while let Some(ready_idx) = (0..3).find(|&i| {
+                    cur[i] != dst[i] && !cur.iter().enumerate().any(|(j, &r)| j != i && r == dst[i])
+                }) {
+                    let target = dst[ready_idx];
+                    let src = cur[ready_idx];
+                    words.push(neon_rrr(0x4ea0_1c00, target, src, src));
+                    cur[ready_idx] = target;
+                }
+                while let Some(cycle_idx) = (0..3).find(|&i| cur[i] != dst[i]) {
+                    let free = (28_u8..=31)
+                        .find(|r| !cur.contains(r))
+                        .ok_or(Error::EncodedFormMismatch)?;
+                    let old = cur[cycle_idx];
+                    words.push(neon_rrr(0x4ea0_1c00, free, old, old));
+                    for slot in &mut cur {
+                        if *slot == old {
+                            *slot = free;
+                        }
+                    }
+                    while let Some(ready_idx) = (0..3).find(|&i| {
+                        cur[i] != dst[i]
+                            && !cur.iter().enumerate().any(|(j, &r)| j != i && r == dst[i])
+                    }) {
+                        let target = dst[ready_idx];
+                        let src = cur[ready_idx];
+                        words.push(neon_rrr(0x4ea0_1c00, target, src, src));
+                        cur[ready_idx] = target;
+                    }
+                }
+                words.push(neon_rrr(0x4e00_2000, d, 29, cur[2]));
+            }
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                vec![3],
+                &["q28", "q29", "q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))

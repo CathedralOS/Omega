@@ -400,6 +400,12 @@ field!(
     }
 );
 field!(
+    semantic_vocabulary::PackedIntegerTernaryOperation,
+    |bytes, value| match value {
+        semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16 => bytes.u8(0),
+    }
+);
+field!(
     semantic_vocabulary::PackedFloatTernaryOperation,
     |bytes, value| match value {
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => bytes.u8(0),

@@ -679,6 +679,10 @@ pub const AARCH64_PACKED_SHUFFLE_U32X4: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1210);
 pub const AARCH64_PACKED_SHUFFLE_U32X4_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1211);
+pub const AARCH64_PACKED_TABLE_LOOKUP_2_U8X16: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1232);
+pub const AARCH64_PACKED_TABLE_LOOKUP_2_U8X16_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1233);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -691,7 +695,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 388] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 390] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1080,6 +1084,8 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 388] = 
     AARCH64_PACKED_MIN_F64X2_REG,
     AARCH64_PACKED_MAX_F64X2_REG,
     AARCH64_MULTIPLY_ADD_I64,
+    AARCH64_PACKED_TABLE_LOOKUP_2_U8X16,
+    AARCH64_PACKED_TABLE_LOOKUP_2_U8X16_REG,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

@@ -230,6 +230,12 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShuffleU32x4 { control: 0x1b }),
         unary(ShuffleU32x4 { control: 0xff }),
         binary(AlignRightBytesU8x16 { count: 15 }),
+        OperationKind::PackedIntegerTernary {
+            operation: semantic_vocabulary::PackedIntegerTernaryOperation::TableLookup2U8x16,
+            a: operand.clone(),
+            b: operand.clone(),
+            c: operand.clone(),
+        },
         OperationKind::PackedFloatTernary {
             operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,
             a: operand.clone(),

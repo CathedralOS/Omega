@@ -938,6 +938,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitXorU64x2
             | PackedIntegerPrimitive::ClmulStepU64x2
             | PackedIntegerPrimitive::ShuffleBytesU8x16
+            | PackedIntegerPrimitive::TableLookup2U8x16
             | PackedIntegerPrimitive::BitOrU8x16
             | PackedIntegerPrimitive::CmpEqU8x16
             | PackedIntegerPrimitive::CmpGtI8x16
@@ -1040,6 +1041,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitXorU64x2
             | PackedIntegerPrimitive::ClmulStepU64x2
             | PackedIntegerPrimitive::ShuffleBytesU8x16
+            | PackedIntegerPrimitive::TableLookup2U8x16
             | PackedIntegerPrimitive::BitOrU8x16
             | PackedIntegerPrimitive::CmpEqU8x16
             | PackedIntegerPrimitive::CmpGtI8x16

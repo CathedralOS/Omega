@@ -374,6 +374,7 @@ pub(crate) fn lower(
             AbstractOperation::EstablishPrimitiveLocal { result, .. }
             | AbstractOperation::PackedIntegerUnary { result, .. }
             | AbstractOperation::PackedIntegerBinary { result, .. }
+            | AbstractOperation::PackedIntegerTernary { result, .. }
             | AbstractOperation::PackedFloatUnary { result, .. }
             | AbstractOperation::PackedFloatBinary { result, .. }
             | AbstractOperation::PackedFloatTernary { result, .. }

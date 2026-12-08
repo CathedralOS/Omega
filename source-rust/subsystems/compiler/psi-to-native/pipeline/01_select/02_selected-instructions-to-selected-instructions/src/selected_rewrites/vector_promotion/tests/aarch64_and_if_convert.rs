@@ -2331,3 +2331,226 @@ fn fold_select_flag_reuse_elides_cset_and_redundant_cmp_zero() {
         "must emit 1 cmp + 1 sub + 2 csel + 1 add with 0 cset and 0 redundant cmp #0"
     );
 }
+
+#[test]
+fn fuse_compare_zero_branches_fuses_cmp_imm_zero_and_skips_nonzero_lt_and_x86() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    };
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("aarch64 env");
+    let keys = env.selected_keys();
+    let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let cmp_imm_row = env.constraint(keys.compare_i64_immediate).unwrap();
+    let cmp_zero_row = env.constraint(keys.compare_i64_zero).unwrap();
+    let cond_row = env.constraint(keys.conditional_branch).unwrap();
+    let ret_row = env.constraint(keys.return_i64).unwrap();
+
+    let v0 = VirtualRegisterId(0);
+    let u64_ty = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap(),
+    );
+    let make_vregs = || {
+        vec![VirtualRegister {
+            id: v0,
+            class: gpr,
+            scalar_type: u64_ty,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        }]
+    };
+    let make_cmp = |id: u32,
+                    kind: SelectedInstructionKind,
+                    key: RegisterConstraintKey,
+                    row: &RegisterInstructionConstraint| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: vec![op_from(row, 0, v0)],
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let make_term_inst = |id: u32, kind: SelectedInstructionKind| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: keys.conditional_branch,
+        operands: Vec::new(),
+        implicit_uses: cond_row.implicit_uses.clone(),
+        implicit_defs: cond_row.implicit_defs.clone(),
+        clobbers: cond_row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let make_ret_block = |block_id: u32, inst_id: u32| SelectedBlock {
+        id: SelectedBlockId(block_id),
+        origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(block_id) + 1).unwrap()),
+        instructions: Vec::new(),
+        terminator: SelectedTerminator::Return {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(inst_id),
+                kind: SelectedInstructionKind::ReturnScalar,
+                constraint: keys.return_i64,
+                operands: vec![op_from(ret_row, 0, v0)],
+                implicit_uses: ret_row.implicit_uses.clone(),
+                implicit_defs: ret_row.implicit_defs.clone(),
+                clobbers: ret_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            psi_return_edge: EdgeId::new(u64::from(block_id) + 10).unwrap(),
+        },
+    };
+    let edge = |b: u32| SelectedSuccessor {
+        block: SelectedBlockId(b),
+        role: SelectedSuccessorRole::Semantic,
+        source_target: BlockId::new(u64::from(b) + 1).unwrap(),
+        psi_edge: Some(EdgeId::new(u64::from(b) + 1).unwrap()),
+        structural_case: None,
+        bindings: Vec::new(),
+        structural_bindings: Vec::new(),
+        work: Vec::new(),
+    };
+
+    // Case 1: CompareI64Immediate(0) + ConditionalBranch (b.ne) -> BranchIfNonZeroI64 (cbnz)
+    let mut f_cbnz = base_function(
+        vec![],
+        make_vregs(),
+        vec![],
+        SelectedInstructionId(10),
+        keys.return_i64,
+    );
+    f_cbnz.blocks = SelectedBlocks::from(vec![
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![make_cmp(
+                0,
+                SelectedInstructionKind::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(0),
+                },
+                keys.compare_i64_immediate,
+                cmp_imm_row,
+            )],
+            terminator: SelectedTerminator::ConditionalBranch {
+                instruction: make_term_inst(1, SelectedInstructionKind::ConditionalBranchNonZero),
+                when_nonzero: edge(1),
+                when_zero: edge(2),
+            },
+        },
+        make_ret_block(1, 2),
+        make_ret_block(2, 3),
+    ]);
+    assert!(super::cleanup::fuse_compare_zero_branches(
+        &mut f_cbnz,
+        &env,
+        &keys
+    ));
+    assert!(f_cbnz.blocks[0].instructions.is_empty());
+    let SelectedTerminator::ConditionalBranch { instruction, .. } = &f_cbnz.blocks[0].terminator
+    else {
+        panic!("expected ConditionalBranch");
+    };
+    assert_eq!(
+        instruction.kind,
+        SelectedInstructionKind::BranchIfNonZeroI64
+    );
+    assert_eq!(instruction.operands.len(), 1);
+    assert_eq!(instruction.operands[0].virtual_register, v0);
+
+    // Case 2: CompareI64Immediate(0) + ConditionalBranchZero (b.eq) -> BranchIfZeroI64 (cbz)
+    let mut f_cbz = f_cbnz.clone();
+    f_cbz.blocks[0].instructions = vec![make_cmp(
+        0,
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Signed(0),
+        },
+        keys.compare_i64_immediate,
+        cmp_imm_row,
+    )];
+    f_cbz.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
+        instruction: make_term_inst(1, SelectedInstructionKind::ConditionalBranchZero),
+        when_zero: edge(1),
+        when_nonzero: edge(2),
+    };
+    assert!(super::cleanup::fuse_compare_zero_branches(
+        &mut f_cbz, &env, &keys
+    ));
+    assert!(f_cbz.blocks[0].instructions.is_empty());
+    let SelectedTerminator::ConditionalBranchZero { instruction, .. } = &f_cbz.blocks[0].terminator
+    else {
+        panic!("expected ConditionalBranchZero");
+    };
+    assert_eq!(instruction.kind, SelectedInstructionKind::BranchIfZeroI64);
+
+    // Case 3 (negative): CompareI64Immediate(0) + ConditionalBranchI64LessThan MUST NOT fuse
+    // because b.lt reads N/V flags from nzcv, which cbz/cbnz cannot represent.
+    let mut f_lt = f_cbnz.clone();
+    f_lt.blocks[0].instructions = vec![make_cmp(
+        0,
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(0),
+        },
+        keys.compare_i64_immediate,
+        cmp_imm_row,
+    )];
+    f_lt.blocks[0].terminator = SelectedTerminator::ConditionalBranchI64LessThan {
+        instruction: make_term_inst(1, SelectedInstructionKind::ConditionalBranchI64LessThan),
+        when_less: edge(1),
+        when_not_less: edge(2),
+    };
+    assert!(!super::cleanup::fuse_compare_zero_branches(
+        &mut f_lt, &env, &keys
+    ));
+    assert_eq!(f_lt.blocks[0].instructions.len(), 1);
+
+    // Case 4 (negative): CompareI64Immediate(1) MUST NOT fuse
+    let mut f_imm1 = f_cbnz.clone();
+    f_imm1.blocks[0].instructions = vec![make_cmp(
+        0,
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(1),
+        },
+        keys.compare_i64_immediate,
+        cmp_imm_row,
+    )];
+    f_imm1.blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+        instruction: make_term_inst(1, SelectedInstructionKind::ConditionalBranchNonZero),
+        when_nonzero: edge(1),
+        when_zero: edge(2),
+    };
+    assert!(!super::cleanup::fuse_compare_zero_branches(
+        &mut f_imm1,
+        &env,
+        &keys
+    ));
+    assert_eq!(f_imm1.blocks[0].instructions.len(), 1);
+
+    // Case 5 (negative): x86-64 has branch_if_zero = None -> MUST NOT fuse
+    let x86_env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .expect("x86 env");
+    let mut f_x86 = f_cbnz.clone();
+    f_x86.blocks[0].instructions = vec![make_cmp(
+        0,
+        SelectedInstructionKind::CompareI64Zero,
+        keys.compare_i64_zero,
+        cmp_zero_row,
+    )];
+    f_x86.blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+        instruction: make_term_inst(1, SelectedInstructionKind::ConditionalBranchNonZero),
+        when_nonzero: edge(1),
+        when_zero: edge(2),
+    };
+    assert!(!super::cleanup::fuse_compare_zero_branches(
+        &mut f_x86,
+        &x86_env,
+        &x86_env.selected_keys()
+    ));
+}

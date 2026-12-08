@@ -75,7 +75,9 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         O::PackedIntegerBinary { left, right, .. } | O::PackedFloatBinary { left, right, .. } => {
             vec![left.place, right.place]
         }
-        O::PackedFloatTernary { a, b, c, .. } => vec![a.place, b.place, c.place],
+        O::PackedIntegerTernary { a, b, c, .. } | O::PackedFloatTernary { a, b, c, .. } => {
+            vec![a.place, b.place, c.place]
+        }
         O::StructuralLeafCopy { source, .. } => vec![*source],
         O::ReleaseActivationClaim { source, .. }
         | O::SplitActivationClaim { source, .. }

@@ -542,6 +542,7 @@ fn validate_machine_transfers(
                 }
                 OperationKind::PackedIntegerUnary { .. }
                 | OperationKind::PackedIntegerBinary { .. }
+                | OperationKind::PackedIntegerTernary { .. }
                 | OperationKind::PackedFloatUnary { .. }
                 | OperationKind::PackedFloatBinary { .. }
                 | OperationKind::PackedFloatTernary { .. } => {
