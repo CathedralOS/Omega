@@ -30,7 +30,12 @@ pub(crate) fn argument(
     };
     let expected_layout =
         super::aggregate_results::value_home_layout(declaration.structural_type, types)?;
-    let expected_shape = expected_layout.shape();
+    let expected_storage_shape = expected_layout.shape();
+    let expected_shape = types.internal_owned_value_shape(
+        declaration.structural_type,
+        prepared.call_plan.policy,
+        expected_storage_shape,
+    );
     if !is_owned_parameter(declaration, types)
         || argument.access != StructuralAccess::Owned
         || destination.shape != expected_shape
@@ -59,7 +64,7 @@ pub(crate) fn argument(
             } else {
                 let (selected, shape, offset, indices) =
                     runtime_projection(home.structural_type(), &argument.path, types)?;
-                if selected != declaration.structural_type || shape != expected_shape {
+                if selected != declaration.structural_type || shape != expected_storage_shape {
                     return Err(invalid(
                         "source home projection type or layout differs from its formal",
                     ));
@@ -106,7 +111,7 @@ pub(crate) fn argument(
             } else {
                 let (selected, shape, offset, indices) =
                     runtime_projection(parameter.structural_type, &argument.path, types)?;
-                if selected != declaration.structural_type || shape != expected_shape {
+                if selected != declaration.structural_type || shape != expected_storage_shape {
                     return Err(invalid(
                         "source parameter projection type or layout differs from its formal",
                     ));

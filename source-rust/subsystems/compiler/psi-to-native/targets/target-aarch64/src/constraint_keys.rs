@@ -489,10 +489,13 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             store64: Some(crate::AARCH64_STORE64),
             frame_address: Some(crate::AARCH64_FRAME_ADDRESS),
             byte_literal_image_address: Some(crate::AARCH64_BYTE_LITERAL_IMAGE_ADDRESS),
-            call_unit_mixed: match abi {
+            call_unit_mixed: (match abi {
                 Aarch64SelectedAbi::Aapcs64 => crate::aarch64_aapcs64_mixed_unit_call_keys(),
                 Aarch64SelectedAbi::Darwin => crate::aarch64_darwin_mixed_unit_call_keys(),
-            },
+            })
+            .into_iter()
+            .chain(crate::aarch64_vector128_unit_call_keys(darwin))
+            .collect(),
             call_unit: match abi {
                 Aarch64SelectedAbi::Aapcs64 => crate::aarch64_aapcs64_register_unit_call_keys(),
                 Aarch64SelectedAbi::Darwin => crate::aarch64_darwin_register_unit_call_keys(),
@@ -503,6 +506,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             })
             .into_iter()
             .chain(crate::aarch64_float_scalar_call_keys(darwin))
+            .chain(crate::aarch64_vector128_scalar_call_keys(darwin))
             .collect(),
             call_normalized_foreign: (match abi {
                 Aarch64SelectedAbi::Aapcs64 => {
@@ -524,8 +528,12 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
                 .into_iter()
                 .chain(crate::aarch64_mixed_aggregate_call_keys(darwin))
                 .chain(crate::aarch64_indirect_aggregate_call_keys(darwin))
+                .chain(crate::aarch64_vector128_aggregate_call_keys(darwin))
                 .collect(),
-            return_aggregate: crate::aarch64_register_aggregate_return_keys(darwin),
+            return_aggregate: crate::aarch64_register_aggregate_return_keys(darwin)
+                .into_iter()
+                .chain(std::iter::once(crate::aarch64_vector128_return_key(darwin)))
+                .collect(),
             copy_i64: AARCH64_COPY_I64,
             copy_float64: Some(crate::AARCH64_COPY_FLOAT64),
             extend_integer_word: AARCH64_EXTEND_INTEGER_WORD,

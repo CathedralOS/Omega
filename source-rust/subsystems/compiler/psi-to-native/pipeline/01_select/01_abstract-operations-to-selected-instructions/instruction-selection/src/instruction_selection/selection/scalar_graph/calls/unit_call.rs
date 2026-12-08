@@ -59,25 +59,43 @@ pub(crate) fn emit(
     if let Some(pointer) = hidden {
         operands.push(pointer);
     } else if let Some(result) = &call.structural_result {
-        for location in &call
+        let result_placement = call
             .result_placement
             .as_ref()
-            .ok_or_else(|| SelectedInstructionError::custody())?
-            .locations
-        {
+            .ok_or_else(|| SelectedInstructionError::custody())?;
+        for location in &result_placement.locations {
             let ValueLocation::Register {
-                value_byte_offset, ..
+                value_byte_offset,
+                byte_size,
+                ..
             } = location
             else {
                 return Err(SelectedInstructionError::custody());
             };
-            let register = super::super::structural_case::register(
-                builder,
-                result.place,
-                *value_byte_offset,
-                64,
-                false,
-            )?;
+            let register = if result_placement.shape.class
+                == calling_conventions::ValueClass::Vector128
+                && *byte_size == 16
+            {
+                let copy_key = builder
+                    .constraints
+                    .keys
+                    .packed_copy_128_reg
+                    .ok_or_else(|| SelectedInstructionError::custody())?;
+                super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                    builder,
+                    copy_key,
+                    result.place,
+                    *value_byte_offset,
+                )?
+            } else {
+                super::super::structural_case::register(
+                    builder,
+                    result.place,
+                    *value_byte_offset,
+                    64,
+                    false,
+                )?
+            };
             operands.push(register);
             result_registers.push(register);
         }
@@ -192,6 +210,37 @@ pub(crate) fn retain_result(
                 else {
                     return Err(SelectedInstructionError::custody());
                 };
+                if placement.shape.class == calling_conventions::ValueClass::Vector128
+                    && *byte_size == 16
+                {
+                    let copy_key = builder
+                        .constraints
+                        .keys
+                        .packed_copy_128_reg
+                        .ok_or_else(|| SelectedInstructionError::custody())?;
+                    let output = super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                        builder,
+                        copy_key,
+                        result.place,
+                        *value_byte_offset,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedCopy128Reg,
+                        copy_key,
+                        &[value, output],
+                        Default::default(),
+                    )?;
+                    builder
+                        .transport
+                        .fragments
+                        .push(super::super::structural::TransportFragment {
+                            place: result.place,
+                            byte_offset: *value_byte_offset,
+                            byte_size: *byte_size,
+                            register: output,
+                        });
+                    continue;
+                }
                 let output = super::super::structural::transport_register(
                     builder,
                     result.place,
@@ -260,6 +309,40 @@ pub(crate) fn retain_result(
             else {
                 return Err(SelectedInstructionError::custody());
             };
+            if placement.shape.class == calling_conventions::ValueClass::Vector128
+                && *byte_size == 16
+            {
+                let store128_key = builder
+                    .constraints
+                    .keys
+                    .packed_store_128
+                    .ok_or_else(|| SelectedInstructionError::custody())?;
+                let (pointer, displacement) = super::super::structural::displaced_memory_pointer(
+                    builder,
+                    result.place,
+                    pointer,
+                    *value_byte_offset,
+                    16,
+                    super::super::structural::provenance(operation),
+                )?;
+                super::super::structural_case::memory(
+                    builder,
+                    block,
+                    result.place,
+                    *value_byte_offset,
+                    16,
+                    SelectedMemoryAccessRole::WritePlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedStore128 {
+                        byte_offset: displacement,
+                    },
+                    store128_key,
+                    &[pointer, value],
+                    Default::default(),
+                )?;
+                continue;
+            }
             let value = if builder.registers[value.0 as usize].class != builder.class {
                 let (kind, key) = match byte_size {
                     4 => (

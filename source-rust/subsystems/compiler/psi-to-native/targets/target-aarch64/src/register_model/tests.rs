@@ -156,6 +156,13 @@ fn register_constraint_catalog_closes_the_required_aarch64_inventory() {
             + aarch64_mixed_aggregate_call_keys(true).len()
             + aarch64_register_aggregate_return_keys(false).len()
             + aarch64_register_aggregate_return_keys(true).len()
+            + crate::aarch64_vector128_unit_call_keys(false).len()
+            + crate::aarch64_vector128_unit_call_keys(true).len()
+            + crate::aarch64_vector128_scalar_call_keys(false).len()
+            + crate::aarch64_vector128_scalar_call_keys(true).len()
+            + crate::aarch64_vector128_aggregate_call_keys(false).len()
+            + crate::aarch64_vector128_aggregate_call_keys(true).len()
+            + 2
             + aarch64_aapcs64_normalized_foreign_call_keys().len()
             + aarch64_darwin_normalized_foreign_call_keys().len()
             + crate::aarch64_linux_system_call_keys().len()

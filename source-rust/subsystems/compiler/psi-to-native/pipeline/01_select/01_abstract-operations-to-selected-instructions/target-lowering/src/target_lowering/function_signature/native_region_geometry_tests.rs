@@ -23,13 +23,25 @@ fn an_opaque_formal_transports_only_its_borrowed_pointer() {
         StructuralAccess::MutableBorrow,
         StructuralAccess::WriteOnlyBorrow,
     ] {
-        let signature =
-            StructuralCallSignature::derive(&[], [(id(1), access)], None, &layouts).unwrap();
+        let signature = StructuralCallSignature::derive(
+            &[],
+            [(id(1), access)],
+            None,
+            &layouts,
+            calling_conventions::CallingPolicy::SystemVAMD64,
+        )
+        .unwrap();
         assert_eq!(signature.structural_shapes(), &[ValueShape::integer(8, 8)]);
     }
     assert!(
-        StructuralCallSignature::derive(&[], [(id(1), StructuralAccess::Owned)], None, &layouts,)
-            .is_err()
+        StructuralCallSignature::derive(
+            &[],
+            [(id(1), StructuralAccess::Owned)],
+            None,
+            &layouts,
+            calling_conventions::CallingPolicy::SystemVAMD64,
+        )
+        .is_err()
     );
 }
 

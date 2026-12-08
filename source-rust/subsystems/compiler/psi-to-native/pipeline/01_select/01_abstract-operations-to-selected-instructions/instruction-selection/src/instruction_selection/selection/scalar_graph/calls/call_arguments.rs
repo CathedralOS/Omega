@@ -210,11 +210,14 @@ pub(crate) fn marshal(
             );
             continue;
         }
-        if let Some(output) = scalar_argument(
+        if let Some(output) = scalar_argument_for_call(
             operation.invocation_site(),
             argument_index,
             value,
             placement,
+            crate::instruction_selection::selection::scalar_call_abi::call_uses_vector128_arg_bank(
+                call,
+            ),
             builder,
         )? {
             operands.push((argument_index, output));
@@ -254,7 +257,112 @@ pub(crate) fn scalar_argument(
     placement: &calling_conventions::ValuePlacement,
     builder: &mut Builder<'_>,
 ) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
+    scalar_argument_for_call(
+        invocation_site,
+        argument_index,
+        value,
+        placement,
+        false,
+        builder,
+    )
+}
+
+fn scalar_argument_for_call(
+    invocation_site: semantic_vocabulary::InvocationSite,
+    argument_index: usize,
+    value: semantic_vocabulary::ValueId,
+    placement: &calling_conventions::ValuePlacement,
+    use_vector128_bank: bool,
+    builder: &mut Builder<'_>,
+) -> Result<Option<VirtualRegisterId>, SelectedInstructionError> {
     let invalid = SelectedInstructionError::custody;
+    let bridge_float_to_vec128 = use_vector128_bank
+        && builder.environment.target().architecture == target::Architecture::Aarch64
+        && super::super::ieee_float_arithmetic::is_register_float_placement(placement);
+    if bridge_float_to_vec128 {
+        let copy_128_key = builder
+            .constraints
+            .keys
+            .packed_copy_128_reg
+            .ok_or_else(invalid)?;
+        let f64_to_vec_key = builder
+            .constraints
+            .keys
+            .float64_to_vector128
+            .ok_or_else(invalid)?;
+        let vec128_class = row(builder.catalog, copy_128_key)?
+            .operands
+            .get(1)
+            .ok_or_else(invalid)?
+            .class;
+        if let Some((vec_input, site, scalar_type)) =
+            builder.live_float_registers.lookup_with_site(value)
+        {
+            if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+                != Some(placement.shape)
+            {
+                return Err(invalid());
+            }
+            let output = builder.register(value, site, scalar_type)?;
+            builder.registers[output.0 as usize].class = vec128_class;
+            builder.emit(
+                SelectedInstructionKind::PackedCopy128Reg,
+                copy_128_key,
+                &[vec_input, output],
+                super::super::value_provenance(value),
+            )?;
+            return Ok(Some(output));
+        }
+        if let Some((_, f64_input, site, scalar_type)) = builder.resolve_float64(value) {
+            if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+                != Some(placement.shape)
+            {
+                return Err(invalid());
+            }
+            let output = builder.register(value, site, scalar_type)?;
+            builder.registers[output.0 as usize].class = vec128_class;
+            builder.emit(
+                SelectedInstructionKind::Float64ToVector128,
+                f64_to_vec_key,
+                &[f64_input, output],
+                super::super::value_provenance(value),
+            )?;
+            return Ok(Some(output));
+        }
+        let (_, input, site, scalar_type) = builder.resolve(value).ok_or_else(invalid)?;
+        if calling_conventions::ValueShape::for_internal_scalar(scalar_type)
+            != Some(placement.shape)
+        {
+            return Err(invalid());
+        }
+        let (kind, key) =
+            crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
+                scalar_type.as_checking(),
+                &builder.constraints.keys,
+            )
+            .ok_or_else(invalid)?;
+        let f64_reg = builder.register(value, site, scalar_type)?;
+        builder.registers[f64_reg.0 as usize].class = row(builder.catalog, key)?
+            .operands
+            .get(1)
+            .ok_or_else(invalid)?
+            .class;
+        builder.emit(
+            kind,
+            key,
+            &[input, f64_reg],
+            super::super::value_provenance(value),
+        )?;
+        let output = builder.register(value, site, scalar_type)?;
+        builder.registers[output.0 as usize].class = vec128_class;
+        builder.emit(
+            SelectedInstructionKind::Float64ToVector128,
+            f64_to_vec_key,
+            &[f64_reg, output],
+            super::super::value_provenance(value),
+        )?;
+        return Ok(Some(output));
+    }
     if let Some(reg_keys) = builder.scalar_float_plan.keys
         && super::super::ieee_float_arithmetic::is_register_float_placement(placement)
         && let Some((vec_input, site, scalar_type)) =

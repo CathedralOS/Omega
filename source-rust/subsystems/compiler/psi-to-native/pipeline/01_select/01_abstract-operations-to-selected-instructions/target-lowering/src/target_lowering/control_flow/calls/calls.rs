@@ -513,6 +513,7 @@ fn published_scalar_contract(
         [],
         Some(result_shape),
         &calling_conventions::terminal_layout::StructuralLayouts::default(),
+        calling_conventions::CallingPolicy::native_for_target(target),
     )?
     .plan(target)?;
     if call.scalar_arguments.len() != callee_function.parameters.len()

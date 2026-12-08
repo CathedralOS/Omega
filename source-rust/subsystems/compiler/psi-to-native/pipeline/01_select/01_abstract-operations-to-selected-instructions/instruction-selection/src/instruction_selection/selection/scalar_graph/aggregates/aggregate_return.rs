@@ -145,7 +145,12 @@ pub(crate) fn build(
         row(builder.catalog, **key).is_ok_and(|row| row.operands.len() == placement.locations.len()
             && row.operands.iter().zip(&placement.locations).all(|(operand, location)| {
                 matches!(location, ValueLocation::Register { register, .. }
-                    if operand.fixed_view.is_some() && operand.fixed_view == environment.fixed_register_view(*register))
+                    if operand.fixed_view.is_some()
+                        && operand.fixed_view == if placement.shape.class == calling_conventions::ValueClass::Vector128 {
+                            environment.fixed_vector128_register_view(*register)
+                        } else {
+                            environment.fixed_register_view(*register)
+                        })
             }))
     }).copied().ok_or_else(|| SelectedInstructionError::custody())?;
     let mut registers = Vec::new();
@@ -168,6 +173,40 @@ pub(crate) fn build(
                 *byte_size,
                 Default::default(),
             )?;
+            if placement.shape.class == calling_conventions::ValueClass::Vector128
+                && *byte_size == 16
+            {
+                let load128_key = builder
+                    .constraints
+                    .keys
+                    .packed_load_128
+                    .ok_or_else(|| SelectedInstructionError::custody())?;
+                let register =
+                    super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                        builder,
+                        load128_key,
+                        place,
+                        offset,
+                    )?;
+                memory(
+                    builder,
+                    block.id,
+                    place,
+                    offset,
+                    16,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad128 {
+                        byte_offset: displacement,
+                    },
+                    load128_key,
+                    &[pointer, register],
+                    Default::default(),
+                )?;
+                registers.push(register);
+                continue;
+            }
             let register =
                 super::super::structural_case::register(builder, place, offset, 64, false)?;
             memory(
@@ -209,6 +248,27 @@ pub(crate) fn build(
                 })
                 .map(|fragment| fragment.register)
                 .ok_or_else(|| SelectedInstructionError::custody())?;
+            if placement.shape.class == calling_conventions::ValueClass::Vector128
+                && *byte_size == 16
+            {
+                let copy_key = builder
+                    .constraints
+                    .keys
+                    .packed_copy_128_reg
+                    .ok_or_else(|| SelectedInstructionError::custody())?;
+                let output =
+                    super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                        builder, copy_key, place, offset,
+                    )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedCopy128Reg,
+                    copy_key,
+                    &[input, output],
+                    Default::default(),
+                )?;
+                registers.push(output);
+                continue;
+            }
             let output = super::super::structural::transport_register(builder, place, offset)?;
             builder.emit_copy_i64(input, output, Default::default())?;
             registers.push(output);
@@ -229,11 +289,37 @@ pub(crate) fn build(
     if !cleanup_calls.is_empty() {
         for (index, register) in registers.iter_mut().enumerate() {
             let ValueLocation::Register {
-                value_byte_offset, ..
+                value_byte_offset,
+                byte_size,
+                ..
             } = placement.locations[index]
             else {
                 return Err(SelectedInstructionError::custody());
             };
+            if placement.shape.class == calling_conventions::ValueClass::Vector128
+                && byte_size == 16
+            {
+                let copy_key = builder
+                    .constraints
+                    .keys
+                    .packed_copy_128_reg
+                    .ok_or_else(|| SelectedInstructionError::custody())?;
+                let output =
+                    super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
+                        builder,
+                        copy_key,
+                        place,
+                        value_byte_offset,
+                    )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedCopy128Reg,
+                    copy_key,
+                    &[*register, output],
+                    Default::default(),
+                )?;
+                *register = output;
+                continue;
+            }
             let output =
                 super::super::structural::transport_register(builder, place, value_byte_offset)?;
             builder.emit_copy_i64(*register, output, Default::default())?;

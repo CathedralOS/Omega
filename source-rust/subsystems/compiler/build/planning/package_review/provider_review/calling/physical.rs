@@ -114,6 +114,7 @@ fn value_placement(
                 ValueClass::Integer => PackageReviewBoundaryValueClass::Integer,
                 ValueClass::IntegerAggregate => PackageReviewBoundaryValueClass::IntegerAggregate,
                 ValueClass::Float => PackageReviewBoundaryValueClass::Float,
+                ValueClass::Vector128 => PackageReviewBoundaryValueClass::Integer,
                 ValueClass::BorrowedReference => PackageReviewBoundaryValueClass::BorrowedReference,
                 ValueClass::BorrowedScalarReference => {
                     PackageReviewBoundaryValueClass::BorrowedScalarReference

@@ -211,6 +211,14 @@ pub(crate) fn resolve_scalar_registers(
     {
         return Ok(vec![0]);
     }
+    if kind == (Kind::ReturnAggregate { fragment_count: 1 })
+        && physical
+            .model()
+            .view_named("xmm0")
+            .is_some_and(|v| operands == [v.id])
+    {
+        return Ok(vec![0]);
+    }
     resolve_registers(physical, operands)
 }
 

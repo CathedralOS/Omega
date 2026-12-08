@@ -138,6 +138,52 @@ pub(crate) fn entry(
                 else {
                     return Err(invalid());
                 };
+                if parameter.target.placement.shape.class
+                    == calling_conventions::ValueClass::Vector128
+                    && *value_byte_offset == 0
+                    && *byte_size == 16
+                {
+                    let fixed = environment
+                        .fixed_vector128_register_view(*register)
+                        .ok_or_else(|| invalid())?;
+                    let copy_key = builder
+                        .constraints
+                        .keys
+                        .packed_copy_128_reg
+                        .ok_or_else(|| invalid())?;
+                    let vec128_class =
+                        crate::instruction_selection::selection::construction::scalar_graph::row(
+                            builder.catalog,
+                            copy_key,
+                        )?
+                        .operands
+                        .get(1)
+                        .ok_or_else(|| invalid())?
+                        .class;
+                    let input = fixed_vector128_input_register(
+                        builder,
+                        place,
+                        parameter_index,
+                        fixed,
+                        vec128_class,
+                    )?;
+                    let output = super::views_and_bytes::byte_copy::vector128_transport_register(
+                        builder, copy_key, place, 0,
+                    )?;
+                    builder.emit(
+                        selected_instructions::SelectedInstructionKind::PackedCopy128Reg,
+                        copy_key,
+                        &[input, output],
+                        SelectedInstructionProvenance::default(),
+                    )?;
+                    builder.transport.fragments.push(super::TransportFragment {
+                        place,
+                        byte_offset: 0,
+                        byte_size: 16,
+                        register: output,
+                    });
+                    continue;
+                }
                 let fixed = environment
                     .fixed_register_view(*register)
                     .ok_or_else(|| invalid())?;
@@ -257,6 +303,30 @@ fn fixed_input_register(
     Ok(input)
 }
 
+fn fixed_vector128_input_register(
+    builder: &mut Builder<'_>,
+    place: PlaceId,
+    parameter_index: usize,
+    fixed: register_model::RegisterViewId,
+    class: register_model::RegisterClassId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let input = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
+    builder.registers.push(VirtualRegister {
+        id: input,
+        scalar_type: ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 128).map_err(|_| invalid())?,
+        ),
+        class,
+        origin: VirtualRegisterOrigin::StructuralParameter {
+            place,
+            parameter_index,
+        },
+        definition_site: None,
+        entry_fixed_view: Some(fixed),
+    });
+    Ok(input)
+}
+
 fn retain_owned_home(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     parameter: &legalized_operations::LegalizedCallUnitParameter,
@@ -330,6 +400,31 @@ fn retain_owned_home(
             .find(|fragment| fragment.place == place && fragment.byte_offset == offset)
             .map(|fragment| fragment.register)
             .ok_or_else(|| invalid())?;
+        if parameter.target.placement.shape.class == calling_conventions::ValueClass::Vector128
+            && offset == 0
+            && width == 16
+        {
+            let store128_key = builder
+                .constraints
+                .keys
+                .packed_store_128
+                .ok_or_else(|| invalid())?;
+            crate::instruction_selection::selection::construction::scalar_graph::structural_case::memory(
+                builder,
+                source.entry_block,
+                place,
+                0,
+                16,
+                selected_instructions::SelectedMemoryAccessRole::WritePlace,
+            )?;
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                store128_key,
+                &[pointer, value],
+                Default::default(),
+            )?;
+            continue;
+        }
         store_home_range(builder, source, place, pointer, offset, width, value)?;
     }
     builder.transport.pointers.push((place, pointer));

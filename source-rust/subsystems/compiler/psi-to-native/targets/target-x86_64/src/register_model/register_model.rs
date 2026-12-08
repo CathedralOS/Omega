@@ -80,6 +80,8 @@ mod packed_memory;
 mod physical_model;
 #[path = "calling/system_calls/system_calls.rs"]
 mod system_calls;
+#[path = "calling/vector_calls.rs"]
+mod vector_calls;
 pub use system_calls::x86_64_linux_system_call_keys;
 #[cfg(test)]
 mod tests;
@@ -267,4 +269,7 @@ pub use physical_model::{
 pub use physical_model::{
     validated_x86_64_physical_register_model, x86_64_fixed_register_view,
     x86_64_physical_register_model,
+};
+pub use vector_calls::{
+    x86_64_system_v_vector128_aggregate_call_keys, x86_64_system_v_vector128_return_key,
 };

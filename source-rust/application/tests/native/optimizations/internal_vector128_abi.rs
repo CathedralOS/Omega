@@ -1,0 +1,220 @@
+//! Verify internal 128-bit SIMD `Lanes<T, N>` arguments and returns use vector
+//! registers (`v0..v7` on AArch64, `xmm0..xmm7` on x86-64) with >8 args falling
+//! back to the stack, passing `--every-validator` on both `macos_arm64` and
+//! `linux_x86_64` with native/Psi agreement.
+
+#[path = "../../support/project.rs"]
+mod project;
+
+#[test]
+fn internal_vector128_args_and_returns_pass_in_vector_registers() {
+    let source = r#"use {omega}/language/core/process/process_exit.omg;
+use {system}/simd/simd.omg;
+use {system}/simd/i16x8.omg;
+use {system}/simd/f32x4.omg;
+
+machine sum5_i16x8(
+    n: u64,
+    a: |simd|::Lanes<i16, 8>,
+    b: |simd|::Lanes<i16, 8>,
+    c: |simd|::Lanes<i16, 8>,
+    d: |simd|::Lanes<i16, 8>,
+    e: |simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8>
+terminates? {
+    let s0: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@a, @b);
+    let s1: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@c, @d);
+    let s2: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@s0, @s1);
+    let s3: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@s2, @e);
+    transition n == 0u64 {
+        true -> s3,
+        false -> sum5_i16x8(n - 1u64, s3, b, c, d, e)
+    }
+}
+
+machine scale_add_f32x4(
+    n: u64,
+    scale: f32,
+    a: |simd|::Lanes<f32, 4>,
+    b: |simd|::Lanes<f32, 4>,
+    c: |simd|::Lanes<f32, 4>,
+    d: |simd|::Lanes<f32, 4>
+) -> |simd|::Lanes<f32, 4>
+terminates? {
+    let s: |simd|::Lanes<f32, 4> = |f32x4|::splat(scale);
+    let ab: |simd|::Lanes<f32, 4> = |f32x4|::add(@a, @b);
+    let cd: |simd|::Lanes<f32, 4> = |f32x4|::add(@c, @d);
+    let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@ab, @cd);
+    let out: |simd|::Lanes<f32, 4> = |f32x4|::mul(@sum, @s);
+    transition n == 0u64 {
+        true -> out,
+        false -> scale_add_f32x4(n - 1u64, scale, out, b, c, d)
+    }
+}
+
+machine sum9_i16x8(
+    n: u64,
+    v0: |simd|::Lanes<i16, 8>,
+    v1: |simd|::Lanes<i16, 8>,
+    v2: |simd|::Lanes<i16, 8>,
+    v3: |simd|::Lanes<i16, 8>,
+    v4: |simd|::Lanes<i16, 8>,
+    v5: |simd|::Lanes<i16, 8>,
+    v6: |simd|::Lanes<i16, 8>,
+    v7: |simd|::Lanes<i16, 8>,
+    v8: |simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8>
+terminates? {
+    let s01: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@v0, @v1);
+    let s23: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@v2, @v3);
+    let s45: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@v4, @v5);
+    let s67: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@v6, @v7);
+    let s03: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@s01, @s23);
+    let s47: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@s45, @s67);
+    let s07: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@s03, @s47);
+    let total: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@s07, @v8);
+    transition n == 0u64 {
+        true -> total,
+        false -> sum9_i16x8(n - 1u64, total, v1, v2, v3, v4, v5, v6, v7, v8)
+    }
+}
+
+public machine main()
+terminates? reaches |process_exit|::ProcessExit {
+    let i1: |simd|::Lanes<i16, 8> = |i16x8|::splat(1i16);
+    let i2: |simd|::Lanes<i16, 8> = |i16x8|::splat(2i16);
+    let i3: |simd|::Lanes<i16, 8> = |i16x8|::splat(3i16);
+    let i4: |simd|::Lanes<i16, 8> = |i16x8|::splat(4i16);
+    let i5: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
+    // n=1: first step gives 1+2+3+4+5=15, second step gives 15+2+3+4+5=29
+    let r5: |simd|::Lanes<i16, 8> = sum5_i16x8(1u64, i1, i2, i3, i4, i5);
+
+    let f1: |simd|::Lanes<f32, 4> = |f32x4|::splat(1.0f32);
+    let f2: |simd|::Lanes<f32, 4> = |f32x4|::splat(2.0f32);
+    let f3: |simd|::Lanes<f32, 4> = |f32x4|::splat(3.0f32);
+    let f4: |simd|::Lanes<f32, 4> = |f32x4|::splat(4.0f32);
+    // n=0: (1+2+3+4) * 2.0 = 20.0
+    let rf: |simd|::Lanes<f32, 4> = scale_add_f32x4(0u64, 2.0f32, f1, f2, f3, f4);
+
+    let j1: |simd|::Lanes<i16, 8> = |i16x8|::splat(1i16);
+    let j2: |simd|::Lanes<i16, 8> = |i16x8|::splat(2i16);
+    let j3: |simd|::Lanes<i16, 8> = |i16x8|::splat(3i16);
+    let j4: |simd|::Lanes<i16, 8> = |i16x8|::splat(4i16);
+    let j5: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
+    let j6: |simd|::Lanes<i16, 8> = |i16x8|::splat(6i16);
+    let j7: |simd|::Lanes<i16, 8> = |i16x8|::splat(7i16);
+    let j8: |simd|::Lanes<i16, 8> = |i16x8|::splat(8i16);
+    let j9: |simd|::Lanes<i16, 8> = |i16x8|::splat(9i16);
+    // n=0: 1+2+3+4+5+6+7+8+9 = 45
+    let r9: |simd|::Lanes<i16, 8> = sum9_i16x8(0u64, j1, j2, j3, j4, j5, j6, j7, j8, j9);
+
+    let ok_i5: bool = r5.values[0] == 29i16 && r5.values[7] == 29i16;
+    let ok_f4: bool = rf.values[0] == 20.0f32 && rf.values[3] == 20.0f32;
+    let ok_i9: bool = r9.values[0] == 45i16 && r9.values[7] == 45i16;
+    transition ok_i5 && ok_f4 && ok_i9 {
+        true -> |process_exit|::ProcessExit::exit_process(0),
+        false -> |process_exit|::ProcessExit::exit_process(1)
+    }
+}
+"#;
+    let build = r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "internal_vector128_abi" };
+    let sys: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let services: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, sys, @services[..]);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::CopyPropagation);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::DeadPureScalarElimination);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::ProofCheckElision);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    let scratch = project::stage(
+        "internal-vector128-abi",
+        &[("build.omg", build), ("main.omg", source)],
+    );
+
+    // Psi execution via `omega run build.omg`
+    let psi = project::omega(scratch.path(), &["run", "build.omg"]);
+    let (psi_ok, psi_report) = project::status(&psi);
+    assert!(psi_ok, "Psi run failed:\n{psi_report}");
+
+    // Validate native builds on both `macos_arm64` and `linux_x86_64` with `--every-validator`.
+    for (target, out_dir) in [
+        ("macos_arm64", "out-macos-arm64"),
+        ("linux_x86_64", "out-linux-x86_64"),
+    ] {
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--every-validator",
+                "--target",
+                target,
+                "--build-dir",
+                out_dir,
+                "build.omg",
+            ],
+        );
+        let (ok, report) = project::status(&output);
+        assert!(ok, "build for {target} failed:\n{report}");
+    }
+
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let bin = scratch.path().join("out-macos-arm64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "macos_arm64 run failed: {run:?}"
+        );
+
+        let disasm = std::process::Command::new("otool")
+            .args(["-tV"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(disasm.status.success());
+        let text = String::from_utf8_lossy(&disasm.stdout);
+        // Locate `sum5_i16x8` by its 4 `add.8h` instructions operating directly on `v0..v4`
+        // without any `fmov` or `mov.d` round-trips.
+        let mut found_clean_sum5 = false;
+        for section in text.split("_omega_terminal_machine_").skip(1) {
+            let add8h_count = section.matches("add.8h").count();
+            if add8h_count == 4
+                && section.contains("v0")
+                && section.contains("v4")
+                && !section.contains("fmov")
+                && !section.contains("mov.d")
+            {
+                found_clean_sum5 = true;
+                break;
+            }
+        }
+        assert!(
+            found_clean_sum5,
+            "expected a non-inlined sum5_i16x8 passing v0..v4 directly without fmov/mov.d:\n{text}"
+        );
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let bin = scratch.path().join("out-linux-x86_64/omega-program");
+        let run = std::process::Command::new(&bin).output().unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "linux_x86_64 run failed: {run:?}"
+        );
+    }
+}

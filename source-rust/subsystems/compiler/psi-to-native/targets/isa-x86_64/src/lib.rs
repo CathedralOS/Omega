@@ -182,6 +182,9 @@ pub use register_model::{
     X86_64_LOAD8_INDEXED, X86_64_LOAD64, X86_64_MICROSOFT_CALL_UNIT, X86_64_STORE, X86_64_STORE64,
 };
 pub use register_model::{x86_64_float_scalar_call_keys, x86_64_float_scalar_return_keys};
+pub use register_model::{
+    x86_64_system_v_vector128_aggregate_call_keys, x86_64_system_v_vector128_return_key,
+};
 pub use selected_form_encoding::hosted_exit_process::{
     decode_x86_64_selected_hosted_exit_process_i32,
     encode_x86_64_selected_hosted_exit_process_form,

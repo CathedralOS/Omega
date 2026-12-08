@@ -225,11 +225,13 @@ fn expected_tail_call_mechanics(
         crate::aarch64_darwin_register_unit_call_keys()
             .into_iter()
             .chain(crate::aarch64_darwin_mixed_unit_call_keys())
+            .chain(crate::aarch64_vector128_unit_call_keys(true))
             .collect()
     } else {
         crate::aarch64_aapcs64_register_unit_call_keys()
             .into_iter()
             .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
+            .chain(crate::aarch64_vector128_unit_call_keys(false))
             .collect()
     };
     let catalog = aarch64_register_constraint_catalog_for(physical);
@@ -292,9 +294,12 @@ fn expected_no_normal_mechanics(
             .collect()
     };
     keys.extend(crate::aarch64_float_scalar_call_keys(darwin));
+    keys.extend(crate::aarch64_vector128_unit_call_keys(darwin));
+    keys.extend(crate::aarch64_vector128_scalar_call_keys(darwin));
     keys.extend(crate::aarch64_register_aggregate_call_keys(darwin));
     keys.extend(crate::aarch64_mixed_aggregate_call_keys(darwin));
     keys.extend(crate::aarch64_indirect_aggregate_call_keys(darwin));
+    keys.extend(crate::aarch64_vector128_aggregate_call_keys(darwin));
     let catalog = aarch64_register_constraint_catalog_for(physical);
     for row in &catalog.constraints {
         if keys.contains(&row.key) && row_matches_views(row, views) {
@@ -323,7 +328,7 @@ fn expected_call_mechanics(
                 .model()
                 .views
                 .iter()
-                .any(|v| v.id == *id && v.name.starts_with('d'))
+                .any(|v| v.id == *id && (v.name.starts_with('d') || v.name.starts_with('q')))
         });
     let catalog = aarch64_register_constraint_catalog_for(physical);
     if unit || aggregate || float_scalar {
@@ -332,18 +337,24 @@ fn expected_call_mechanics(
                 .into_iter()
                 .chain(crate::aarch64_mixed_aggregate_call_keys(darwin))
                 .chain(crate::aarch64_indirect_aggregate_call_keys(darwin))
+                .chain(crate::aarch64_vector128_aggregate_call_keys(darwin))
                 .collect()
         } else if float_scalar {
             crate::aarch64_float_scalar_call_keys(darwin)
+                .into_iter()
+                .chain(crate::aarch64_vector128_scalar_call_keys(darwin))
+                .collect()
         } else if darwin {
             crate::aarch64_darwin_register_unit_call_keys()
                 .into_iter()
                 .chain(crate::aarch64_darwin_mixed_unit_call_keys())
+                .chain(crate::aarch64_vector128_unit_call_keys(true))
                 .collect()
         } else {
             crate::aarch64_aapcs64_register_unit_call_keys()
                 .into_iter()
                 .chain(crate::aarch64_aapcs64_mixed_unit_call_keys())
+                .chain(crate::aarch64_vector128_unit_call_keys(false))
                 .collect()
         };
         let row = catalog

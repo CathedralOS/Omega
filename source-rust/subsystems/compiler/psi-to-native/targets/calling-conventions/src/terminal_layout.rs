@@ -91,6 +91,19 @@ impl<'a> NativeGeometry<'a> {
         })
     }
 
+    pub fn is_internal_vector128_type(&self, root: StructuralTypeId) -> bool {
+        is_internal_vector128_type(&self.resolver.declarations, root, self.shape(root).ok())
+    }
+
+    pub fn internal_owned_value_shape(
+        &self,
+        root: StructuralTypeId,
+        policy: crate::CallingPolicy,
+        referent: ValueShape,
+    ) -> ValueShape {
+        internal_owned_value_shape(policy, referent, self.is_internal_vector128_type(root))
+    }
+
     pub fn storage_inputs(&self) -> StorageLayoutInputs<'a> {
         self.resolver.inputs
     }
@@ -568,6 +581,19 @@ impl<'a> StructuralLayouts<'a> {
         formal_storage_shape(&self.declarations, root, access, || self.shape(root))
     }
 
+    pub fn is_internal_vector128_type(&self, root: StructuralTypeId) -> bool {
+        is_internal_vector128_type(&self.declarations, root, self.shape(root).ok())
+    }
+
+    pub fn internal_owned_value_shape(
+        &self,
+        root: StructuralTypeId,
+        policy: crate::CallingPolicy,
+        referent: ValueShape,
+    ) -> ValueShape {
+        internal_owned_value_shape(policy, referent, self.is_internal_vector128_type(root))
+    }
+
     pub fn field_shape(
         &self,
         field: &StructuralFieldType,
@@ -669,6 +695,115 @@ fn formal_storage_shape(
         Ok(ValueShape::integer(16, 8))
     } else {
         stored()
+    }
+}
+
+pub fn supports_internal_vector128(policy: crate::CallingPolicy) -> bool {
+    policy.is_aapcs64() || policy == crate::CallingPolicy::SystemVAMD64
+}
+
+fn internal_owned_value_shape(
+    policy: crate::CallingPolicy,
+    referent: ValueShape,
+    is_vector128: bool,
+) -> ValueShape {
+    if is_vector128 && supports_internal_vector128(policy) && referent.byte_size == 16 {
+        ValueShape::vector128(referent.alignment)
+    } else {
+        referent
+    }
+}
+
+fn is_packed_vector128_array(
+    declarations: &Declarations<'_>,
+    array_id: StructuralTypeId,
+    authored_stride: Option<u32>,
+) -> bool {
+    let Some(declaration) = declarations.get(array_id) else {
+        return false;
+    };
+    if declaration.nominal_cleanup.is_some() || declaration.owns_linear_claim {
+        return false;
+    }
+    let StructuralTypeShape::FixedArray {
+        element,
+        length: terminal_psi::ArrayExtent::Literal(length),
+    } = declaration.shape
+    else {
+        return false;
+    };
+    if length < 2 {
+        return false;
+    }
+    let Some(element_decl) = declarations.get(element) else {
+        return false;
+    };
+    let StructuralTypeShape::PrimitiveScalar(scalar) = element_decl.shape else {
+        return false;
+    };
+    let Ok(element_shape) = scalar_shape(scalar) else {
+        return false;
+    };
+    if !matches!(element_shape.byte_size, 1 | 2 | 4 | 8) {
+        return false;
+    }
+    if authored_stride.is_some_and(|stride| stride != element_shape.byte_size) {
+        return false;
+    }
+    u64::from(element_shape.byte_size).checked_mul(length) == Some(16)
+}
+
+fn is_internal_vector128_type(
+    declarations: &Declarations<'_>,
+    root: StructuralTypeId,
+    referent: Option<ValueShape>,
+) -> bool {
+    let Some(referent) = referent else {
+        return false;
+    };
+    if referent.byte_size != 16 || referent.class != crate::ValueClass::Integer {
+        return false;
+    }
+    let Some(declaration) = declarations.get(root) else {
+        return false;
+    };
+    if declaration.nominal_cleanup.is_some() || declaration.owns_linear_claim {
+        return false;
+    }
+    match &declaration.shape {
+        StructuralTypeShape::FixedArray { .. } => {
+            is_packed_vector128_array(declarations, root, None)
+        }
+        StructuralTypeShape::Record { fields, .. } => {
+            let mut relevant = fields.iter().filter(|field| {
+                !field.relevance.is_erased()
+                    && !matches!(field.field_type, StructuralFieldType::Erased { .. })
+            });
+            let (Some(field), None) = (relevant.next(), relevant.next()) else {
+                return false;
+            };
+            let authored_stride = match &field.storage {
+                Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_)) => return false,
+                Some(storage) => {
+                    if storage.stored_scalar().is_some() || storage.byte_offset() != Some(0) {
+                        return false;
+                    }
+                    match storage.element_stride() {
+                        Some(stride) => match u32::try_from(stride) {
+                            Ok(stride) => Some(stride),
+                            Err(_) => return false,
+                        },
+                        None => None,
+                    }
+                }
+                None => None,
+            };
+            let StructuralFieldType::Structural(inner) = field.field_type else {
+                return false;
+            };
+            is_packed_vector128_array(declarations, inner, authored_stride)
+        }
+        _ => false,
     }
 }
 

@@ -1,0 +1,59 @@
+use super::{
+    X86_64_SYSTEM_V_RETURN, x86_64_system_v_mixed_unit_call_keys,
+    x86_64_system_v_register_unit_call_keys,
+};
+use register_model::{
+    RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess,
+    RegisterOperandConstraint, ValidatedPhysicalRegisterModel, call_constraint_keys,
+    find_register_constraint,
+};
+
+pub fn x86_64_system_v_vector128_aggregate_call_keys() -> Vec<RegisterConstraintKey> {
+    // 7 (register_unit) + 56 (mixed_unit) = 63
+    call_constraint_keys(4000..4063)
+}
+
+pub fn x86_64_system_v_vector128_return_key() -> RegisterConstraintKey {
+    RegisterConstraintKey::ret(4000)
+}
+
+pub(super) fn append_constraints(
+    constraints: &mut Vec<RegisterInstructionConstraint>,
+    model: &ValidatedPhysicalRegisterModel,
+) {
+    let Some(xmm0) = model.model().view_named("xmm0") else {
+        return;
+    };
+    let inputs = x86_64_system_v_register_unit_call_keys()
+        .into_iter()
+        .chain(x86_64_system_v_mixed_unit_call_keys());
+    let mut keys = x86_64_system_v_vector128_aggregate_call_keys().into_iter();
+    for input_key in inputs {
+        let Some(mut row) = find_register_constraint(constraints, input_key).cloned() else {
+            return;
+        };
+        let Some(key) = keys.next() else {
+            return;
+        };
+        row.key = key;
+        row.operands.push(RegisterOperandConstraint::fixed(
+            row.operands.len() as u16,
+            RegisterOperandAccess::Def,
+            xmm0,
+        ));
+        row.clobbers.retain(|unit| !xmm0.write_units.contains(unit));
+        constraints.push(row);
+    }
+
+    let Some(mut ret_row) = find_register_constraint(constraints, X86_64_SYSTEM_V_RETURN).cloned()
+    else {
+        return;
+    };
+    ret_row.key = x86_64_system_v_vector128_return_key();
+    ret_row.operands = vec![RegisterOperandConstraint::fixed(
+        0,
+        RegisterOperandAccess::Use,
+        xmm0,
+    )];
+    constraints.push(ret_row);
+}
