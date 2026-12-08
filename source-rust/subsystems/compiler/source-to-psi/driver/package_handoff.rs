@@ -153,26 +153,43 @@ pub fn package_handoff_declarations(
     source: StageSource<'_>,
     formations: &[NativeBindingFormation],
 ) -> Result<PackageHandoffDeclarations, Vec<Diagnostic>> {
+    package_handoff_declarations_with_timings(source, formations, &mut Default::default())
+}
+
+pub fn package_handoff_declarations_with_timings(
+    source: StageSource<'_>,
+    formations: &[NativeBindingFormation],
+    timings: &mut crate::CompileTimings,
+) -> Result<PackageHandoffDeclarations, Vec<Diagnostic>> {
     let package = source.product.subject.ok_or_else(|| {
         vec![
             Diagnostic::error("a dependency Build handoff requires a named package")
                 .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
         ]
     })?;
-    let (product, declarations) = source.resolve_declarations(&mut Default::default())?;
+    let (product, declarations) = source.resolve_declarations(timings)?;
     // Dependency handoff uses only the package's typed declarations and Build requests.
-    let mut typed = declarations.into_typed();
-    let (_, admitted) = product.policy.admit(&mut typed, Some(package), None)?;
-    let providers = capture_providers(&typed, admitted.providers.iter())?;
-    let (native, intents) = crate::compile_product::capture_package_native_bindings(
-        &mut typed,
-        package,
-        formations,
-        product.policy.native_bindings,
-    )?;
-    Ok(PackageHandoffDeclarations {
-        providers,
-        native,
-        intents,
-    })
+    timings.record_result(
+        artifacts::compile_timings::StageMeta::new(
+            "dependency handoff / capture declarations",
+            "TypedTrees",
+            "PackageHandoffDeclarations",
+        ),
+        || {
+            let mut typed = declarations.into_typed();
+            let (_, admitted) = product.policy.admit(&mut typed, Some(package), None)?;
+            let providers = capture_providers(&typed, admitted.providers.iter())?;
+            let (native, intents) = crate::compile_product::capture_package_native_bindings(
+                &mut typed,
+                package,
+                formations,
+                product.policy.native_bindings,
+            )?;
+            Ok(PackageHandoffDeclarations {
+                providers,
+                native,
+                intents,
+            })
+        },
+    )
 }

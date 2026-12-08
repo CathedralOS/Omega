@@ -11,6 +11,10 @@ pub mod host;
 
 pub use catalog_declaration::SourceBuildDeclaration;
 
+pub use crate::build_evaluation_result::{
+    BuildConfig, BuildConstants, BuildSubjectValidation, CompileFailure, ComputedBuildConfig,
+    DependencyValidationSubject, EvaluatedBuild,
+};
 pub use activation::preparation::PreparedBuildExecution;
 pub use activation::{
     BuildDependencySelection, BuildSourceResult, DependencyBacking, ReturnedBuild,
@@ -18,12 +22,8 @@ pub use activation::{
 };
 pub use admission::checking::settle_rejoined_build_slice;
 use admission::{AdmittedBuildProgram, admit_build_program};
-pub use crate::build_evaluation_result::{
-    BuildConfig, BuildConstants, BuildSubjectValidation, CompileFailure, ComputedBuildConfig,
-    DependencyValidationSubject, EvaluatedBuild,
-};
-pub use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 pub use build_consent::build_output::BuildStagedOutputEntryKind;
+pub use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 pub use package_compilation::build_execution::{
     BUILD_OBSERVATION_SCHEMA_VERSION, BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY,
     BuildActivation, BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory,
@@ -71,8 +71,10 @@ pub struct BuildEvaluationRequest<'request> {
     pub sources: &'request source_compiler::representations::source_inputs::SourceMap,
     pub package_inputs: Option<&'request PackageCompilationInputs>,
     pub anonymous_source: Option<&'request package_compilation::AnonymousSourceCapture>,
-    pub generated_source_custody:
-        &'request [(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)],
+    pub generated_source_custody: &'request [(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )],
     pub source_acquisition:
         Option<&'request package_compilation::source_assembly::BuildStageAcquisition>,
     pub execution: BuildExecutionInputs,
@@ -108,14 +110,20 @@ impl PreparedBuildEvaluation {
     }
 
     /// Retain provider helper work charged to this returned activation with its source work.
-    pub fn record_return(&mut self, returned: &crate::build_execution::ReturnedBuild) -> Result<(), CompileFailure> {
+    pub fn record_return(
+        &mut self,
+        returned: &crate::build_execution::ReturnedBuild,
+    ) -> Result<(), CompileFailure> {
         self.validate_return(returned)?;
         self.source_completion_accounting
             .append(returned.helper_accounting.clone());
         Ok(())
     }
 
-    fn validate_return(&self, returned: &crate::build_execution::ReturnedBuild) -> Result<(), CompileFailure> {
+    fn validate_return(
+        &self,
+        returned: &crate::build_execution::ReturnedBuild,
+    ) -> Result<(), CompileFailure> {
         self.execution
             .validate_return(returned)
             .map_err(|diagnostics| {
@@ -131,7 +139,9 @@ impl PreparedBuildEvaluation {
         returned: &'result mut crate::build_execution::ReturnedBuild,
     ) -> Result<crate::build_execution::BuildSourceResult<'result>, CompileFailure> {
         self.validate_return(returned)?;
-        Ok(crate::build_execution::BuildSourceResult::executed(returned))
+        Ok(crate::build_execution::BuildSourceResult::executed(
+            returned,
+        ))
     }
 
     pub fn execution(&mut self) -> &mut PreparedBuildExecution {
@@ -186,7 +196,8 @@ impl PreparedBuildEvaluation {
         settle: impl FnOnce(
             PreparedBuildExecution,
             crate::build_execution::ReturnedBuild,
-        ) -> Result<crate::build_execution::ComputedBuildConfig, Vec<Diagnostic>>,
+        )
+            -> Result<crate::build_execution::ComputedBuildConfig, Vec<Diagnostic>>,
     ) -> Result<EvaluatedBuild, CompileFailure> {
         let Self {
             execution,
@@ -423,6 +434,7 @@ pub fn prepare_build_evaluation(
             &programs,
             network,
             root_path,
+            timings,
         )?;
         let restricted_build_requests = admitted.restricted_build_requests();
         if !restricted_build_requests.is_empty() {
@@ -479,11 +491,13 @@ pub fn prepare_build_evaluation(
                             diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
                         )]
                     })?;
-                Ok::<_, Vec<Diagnostic>>(Arc::new(crate::build_execution::activation::OriginalBuildSources {
-                    capture: capture.clone(),
-                    libraries,
-                    build_entries,
-                }))
+                Ok::<_, Vec<Diagnostic>>(Arc::new(
+                    crate::build_execution::activation::OriginalBuildSources {
+                        capture: capture.clone(),
+                        libraries,
+                        build_entries,
+                    },
+                ))
             })
             .transpose()?;
         let execution =

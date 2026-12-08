@@ -47,16 +47,63 @@ pub use source_completion_accounting::SourcePreparationFailure;
 impl<'request> SourcePreparationRequest<'request> {
     /// Complete preparation and let the lowered-form checker judge this exact
     /// request. Build execution receives the accepted program and actual costs.
+    #[allow(dead_code)]
     pub(super) fn judge(
         self,
         publication: terminal_codec::TerminalPublication,
         providers: InvocationProviders<'_>,
     ) -> Result<JudgedSource, SourcePreparationFailure> {
+        self.judge_with_timings(publication, providers, &mut Default::default())
+    }
+
+    pub(super) fn judge_with_timings(
+        self,
+        publication: terminal_codec::TerminalPublication,
+        providers: InvocationProviders<'_>,
+        timings: &mut crate::CompileTimings,
+    ) -> Result<JudgedSource, SourcePreparationFailure> {
         let compilation = self.compilation;
         let demand = self.value_demand();
-        self.settle(providers, &demand, &mut Default::default())?
-            .freeze_for(Some(&demand))?
-            .judge(compilation, publication, providers)
+        let typed_nodes = timings.is_enabled().then(|| {
+            (self.program.expression_table.expression_count()
+                + self.program.statement_table.statement_count()
+                + self.program.type_reference_table.type_reference_count()) as u64
+        });
+        let mut details = if timings.is_enabled() {
+            crate::CompileTimings::enabled()
+        } else {
+            crate::CompileTimings::default()
+        };
+        let frozen = timings.record_result_counted(
+            artifacts::compile_timings::source::PREPARE,
+            || {
+                let settled = self.settle(providers, &demand, &mut details)?;
+                details.record_result(
+                    artifacts::compile_timings::StageMeta::new(
+                        "preparation / freeze",
+                        "SettledSource",
+                        "PreparedTypedTrees",
+                    ),
+                    || settled.freeze_for(Some(&demand)),
+                )
+            },
+            |result| {
+                let input = typed_nodes.unwrap_or(0);
+                match result {
+                    Ok(frozen) => artifacts::compile_timings::BoundaryCounts::new(
+                        input,
+                        "typed_nodes",
+                        frozen.program.trees().machines().len() as u64,
+                        "prepared_bodies",
+                    ),
+                    Err(_) => {
+                        artifacts::compile_timings::BoundaryCounts::input(input, "typed_nodes")
+                    }
+                }
+            },
+        )?;
+        timings.extend(&details);
+        frozen.judge_with_timings(compilation, publication, providers, timings)
     }
 
     #[cfg(test)]

@@ -1,9 +1,9 @@
 //! Runs the accepted Build entry and keeps its original activation until sources resolve.
 
-#[path = "evaluation/evaluation.rs"]
-pub mod build_execution;
 #[path = "evaluation/result/result.rs"]
 pub mod build_evaluation_result;
+#[path = "evaluation/evaluation.rs"]
+pub mod build_execution;
 #[path = "settings/settings.rs"]
 pub mod build_settings;
 
@@ -22,17 +22,16 @@ pub use planning::product::{
     OutgoingOperationBinding, ProductStage, PublishedDeployment, PublishedProduct,
 };
 pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
+#[doc(hidden)]
+pub use planning::source::build_recheck_test_support;
 pub use planning::source::{
     OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,
     PreparedPlanningStage, prepare, rechecks_outlive_caller, with_build_rechecks,
 };
-#[doc(hidden)]
-pub use planning::source::build_recheck_test_support;
 pub use source_compiler::{AutomaticDischargeMode, SourcePreparation};
 
 use planning::source;
 
-use package_compilation::build_declarations::BuildRequest;
 use crate::build_execution::host::bindings::BuildProductQuery;
 use crate::build_execution::host::requests::BuildDependencyPreparation;
 use crate::build_execution::{
@@ -42,6 +41,7 @@ use crate::build_execution::{
 };
 use diagnostics::{BuildDiagnosticContext, Diagnostic};
 use package_compilation::PackageCompilationInputs;
+use package_compilation::build_declarations::BuildRequest;
 use package_compilation::source_imports::ProductQueryDependency;
 
 /// Resolves Build requests against the services granted to this stage. The activation
@@ -149,9 +149,11 @@ impl SettledDependency {
         self.require_own_graph(&inputs)?;
         let mut evaluated = self.evaluated.clone();
         if scope == DependencyCheck::FullPackage
-            && evaluated.subject_validation == crate::build_execution::BuildSubjectValidation::EntryOnly
+            && evaluated.subject_validation
+                == crate::build_execution::BuildSubjectValidation::EntryOnly
         {
-            evaluated.subject_validation = crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck;
+            evaluated.subject_validation =
+                crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck;
         }
         self.source.clone().open_pending(evaluated, Some(&inputs))
     }
@@ -195,7 +197,10 @@ struct BuildPreparations {
     package_capture: Option<package_compilation::BuildSnapshotCapture>,
     first_stage_in_package: usize,
     used_programs: package_compilation::ProgramLaunchTable,
-    stages: Vec<(package_compilation::build_declarations::BuildEntryPath, EvaluatedBuild)>,
+    stages: Vec<(
+        package_compilation::build_declarations::BuildEntryPath,
+        EvaluatedBuild,
+    )>,
     files: Vec<std::path::PathBuf>,
     entries: Vec<(
         std::path::PathBuf,
@@ -396,9 +401,10 @@ impl ReturnedPlanningStage {
     ) -> Result<(source::PlanningSource, EvaluatedBuild), CompileFailure> {
         let mut verify = || -> Result<(), String> {
             match (self.returned.declaration(), inputs) {
-                (Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)), _) => {
-                    Err("a workspace Build returns a member roster and has no Product".into())
-                }
+                (
+                    Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)),
+                    _,
+                ) => Err("a workspace Build returns a member roster and has no Product".into()),
                 (Some(_), None) => Err(
                     "a named Build requires its acquired source graph before Product compilation"
                         .into(),
@@ -481,6 +487,13 @@ fn retain_preparations(
     product
 }
 
+const BUILD_INTERPRET: artifacts::compile_timings::StageMeta =
+    artifacts::compile_timings::StageMeta::new(
+        "Build/interpret",
+        "ProducedTerminalProgram",
+        "ReturnedBuild",
+    );
+
 pub fn interpret(
     stage: PreparedPlanningStage,
     services: &mut impl PlanningServices,
@@ -490,19 +503,52 @@ pub fn interpret(
         mut evaluation,
         mut source,
     } = stage;
+    let measure = source.timings.is_enabled();
+    let mut interpret_us: u128 = 0;
     let mut context = None;
     let result = (|| {
+        let host_start = measure.then(std::time::Instant::now);
         let host = evaluation.execution().host()?;
-        let mut activation =
-            host.start(|owner, declaration| source.provide(owner, declaration, services))?;
-        let ran = run(&mut activation, &mut source, services, &mut context);
+        if let Some(start) = host_start {
+            interpret_us = interpret_us.saturating_add(start.elapsed().as_micros());
+        }
+        let mut provide_us: u128 = 0;
+        let start_begin = measure.then(std::time::Instant::now);
+        let mut activation = host.start(|owner, declaration| {
+            let provide_start = measure.then(std::time::Instant::now);
+            let provided = source.provide(owner, declaration, services);
+            if let Some(start) = provide_start {
+                provide_us = provide_us.saturating_add(start.elapsed().as_micros());
+            }
+            provided
+        })?;
+        if let Some(start) = start_begin {
+            interpret_us =
+                interpret_us.saturating_add(start.elapsed().as_micros().saturating_sub(provide_us));
+        }
+        let ran = run(
+            &mut activation,
+            &mut source,
+            services,
+            &mut context,
+            measure,
+            &mut interpret_us,
+        );
         let spent = activation.helper_evaluation_accounting().clone();
         ran.map_err(|failure| failure.with_source_completion_accounting(spent.clone()))?;
-        activation
+        let complete_start = measure.then(std::time::Instant::now);
+        let completed = activation
             .complete()
             .map_err(refusal)
-            .map_err(|failure| failure.with_source_completion_accounting(spent))
+            .map_err(|failure| failure.with_source_completion_accounting(spent));
+        if let Some(start) = complete_start {
+            interpret_us = interpret_us.saturating_add(start.elapsed().as_micros());
+        }
+        completed
     })();
+    if measure {
+        source.timings.add_completed(BUILD_INTERPRET, interpret_us);
+    }
     let mut returned = result.map_err(|failure| {
         let failure = match context {
             Some(context) => failure.in_build_context(context),
@@ -527,24 +573,41 @@ fn run(
     source: &mut source::PlanningSource,
     services: &mut impl PlanningServices,
     context: &mut Option<BuildDiagnosticContext>,
+    measure: bool,
+    interpret_us: &mut u128,
 ) -> Result<(), CompileFailure> {
     loop {
-        match activation
+        let step_start = measure.then(std::time::Instant::now);
+        let step = activation
             .advance_diagnostic(1024)
             .map_err(|mut diagnostic| {
                 diagnostic.message = format!("Build activation failed: {}", diagnostic.message);
                 vec![*diagnostic]
-            })? {
+            })?;
+        if let Some(start) = step_start {
+            *interpret_us = interpret_us.saturating_add(start.elapsed().as_micros());
+        }
+        match step {
             TerminalBuildStep::Returned => return Ok(()),
             TerminalBuildStep::NeedsWork => continue,
             TerminalBuildStep::Query(query) => {
                 let (description, selections) =
                     source.describe_product(activation, &query, services)?;
+                let answer_start = measure.then(std::time::Instant::now);
                 activation
                     .answer_query(&query, description, &selections)
                     .map_err(refusal)?;
+                if let Some(start) = answer_start {
+                    *interpret_us = interpret_us.saturating_add(start.elapsed().as_micros());
+                }
             }
-            TerminalBuildStep::Provide => activation.install_provider().map_err(refusal)?,
+            TerminalBuildStep::Provide => {
+                let provide_start = measure.then(std::time::Instant::now);
+                activation.install_provider().map_err(refusal)?;
+                if let Some(start) = provide_start {
+                    *interpret_us = interpret_us.saturating_add(start.elapsed().as_micros());
+                }
+            }
             TerminalBuildStep::Prepare(request) => {
                 *context = Some(BuildDiagnosticContext::PreparingDependency);
                 let dependency = services.prepare_dependency(activation, &request)?;

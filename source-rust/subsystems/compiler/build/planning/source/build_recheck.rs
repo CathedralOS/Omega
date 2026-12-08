@@ -2,8 +2,8 @@
 //! parallel while downstream Products continue.
 
 use super::{PlannedProduct, locate_failure, refusal};
-use artifacts::compile_timings::CompileTimings;
 use crate::build_execution::{BuildConstants, BuildSubjectValidation, CompileFailure};
+use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
 use source_compiler::SourcePreparation;
@@ -123,7 +123,11 @@ impl BuildRecheck {
             .filter(|inputs| build_owner.is_none_or(|owner| owner == inputs.root()));
         let subject = build_owner.or_else(|| inputs.map(|inputs| inputs.root()));
         let authority = inputs
-            .map(|inputs| inputs.declaration_scope(package_compilation::build_declarations::DependencyPurpose::Build))
+            .map(|inputs| {
+                inputs.declaration_scope(
+                    package_compilation::build_declarations::DependencyPurpose::Build,
+                )
+            })
             .or_else(|| {
                 package_compilation::source_imports::SuppliedBuildLibrary::declaration_scope(
                     &self.libraries,
@@ -305,6 +309,15 @@ impl PendingProduct {
         profile: target::TargetProfile,
     ) -> Result<package_compilation::PackageBuildHandoff, CompileFailure> {
         self.product.build_handoff(profile)
+    }
+
+    /// Like [`Self::build_handoff`], recording resolution and handoff timings.
+    pub fn build_handoff_with_timings(
+        &self,
+        profile: target::TargetProfile,
+        timings: &mut CompileTimings,
+    ) -> Result<package_compilation::PackageBuildHandoff, CompileFailure> {
+        self.product.build_handoff_with_timings(profile, timings)
     }
 
     /// Waits for the recheck and returns the Product if it passed.
@@ -497,9 +510,10 @@ pub mod test_support {
 
     impl RecheckHandle {
         pub fn has_product_scope_files(&self) -> bool {
-            self.0.files.selected_files().any(|file| {
-                file.dependency_scope == source_provenance::DependencyScope::Product
-            })
+            self.0
+                .files
+                .selected_files()
+                .any(|file| file.dependency_scope == source_provenance::DependencyScope::Product)
         }
 
         pub fn contains_path(&self, path: &std::path::Path) -> bool {

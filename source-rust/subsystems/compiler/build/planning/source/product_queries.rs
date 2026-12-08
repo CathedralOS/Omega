@@ -1,9 +1,9 @@
 //! Describe the Product declarations mounted for a paused Build call and bind
 //! each acquired graph to the Product registration that made it visible.
 use super::{PlanningServices, PlanningSource, refusal};
-use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
 use crate::build_execution::host::bindings::{BuildProductDescription, BuildProductQuery};
 use crate::build_execution::{BuildDependencySelection, CompileFailure, TerminalBuildActivation};
+use package_compilation::build_declarations::{BuildRequest, DependencyPurpose};
 use package_compilation::source_imports::ProductQueryInputs;
 use source_compiler::publication::TerminalBuildQueryOperation;
 use source_compiler::{ProductDeclarations, representations::source_inputs::SourceMap};
@@ -138,14 +138,15 @@ impl PlanningSource {
         }) {
             index
         } else {
-            let declarations = assembled.prepare(
+            let declarations = assembled.prepare_with_timings(
                 &self.preparation,
                 self.profile.target_name(),
                 self.original.as_ref().map(|inputs| {
-                    Arc::new(
-                        inputs.declaration_scope(package_compilation::build_declarations::DependencyPurpose::Product),
-                    )
+                    Arc::new(inputs.declaration_scope(
+                        package_compilation::build_declarations::DependencyPurpose::Product,
+                    ))
                 }),
+                &mut self.timings,
             )?;
             self.query_frontiers
                 .push(super::PreparedProductDeclarations {

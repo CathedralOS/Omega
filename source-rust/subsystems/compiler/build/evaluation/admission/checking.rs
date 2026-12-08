@@ -1,8 +1,8 @@
 //! Check an authored Build under its package scope, retain its costs, and compare
 //! its actual constant reads when a returned Build rejoins the Product.
 
-use artifacts::compile_timings::StageMeta;
 use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
+use artifacts::compile_timings::StageMeta;
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
 use std::sync::Arc;
@@ -194,20 +194,21 @@ pub(crate) fn check_subject_before_execution(
         package_compilation::build_execution::select_build_machine(check_only, check_only_build)?
             .symbol;
     let judged = timings
-        .record_result(BUILD_SOURCE_JUDGMENT, || {
+        .record_scope(BUILD_SOURCE_JUDGMENT, |timings| {
             let scope =
                 package_compilation::source_imports::SuppliedBuildLibrary::declaration_scope(
                     libraries,
                     Some(owner),
                 )
                 .map(Arc::new);
-            source_compiler::CheckedBuildInvocation::judge(
+            source_compiler::CheckedBuildInvocation::judge_with_timings(
                 check_only,
                 entry,
                 &[Some(owner)],
                 scope,
                 None,
                 interpreter_providers,
+                timings,
             )
         })
         .map_err(|failure| CompileFailure::from(failure.diagnostics))?;
@@ -307,16 +308,19 @@ pub(crate) fn prepare_admitted_build(
     let providers =
         super::provider_execution::BuildProviderScope::for_packages(packages, libraries, owner);
     let judged = timings
-        .record_result(BUILD_SOURCE_JUDGMENT, || {
-            source_compiler::CheckedBuildInvocation::judge(
+        .record_scope(BUILD_SOURCE_JUDGMENT, |timings| {
+            source_compiler::CheckedBuildInvocation::judge_with_timings(
                 typed,
                 entry,
                 subject.as_slice(),
                 providers
-                    .selection_scope(package_compilation::build_declarations::DependencyPurpose::Build)
+                    .selection_scope(
+                        package_compilation::build_declarations::DependencyPurpose::Build,
+                    )
                     .map(Arc::new),
                 anonymous_source.map(|capture| capture.invocation_consent(Arc::clone(libraries))),
                 interpreter_providers,
+                timings,
             )
         })
         .map_err(|failure| {
@@ -431,7 +435,9 @@ mod tests {
         let tokens = crate::build_execution::frontend_fixture::Lexer::new(text)
             .tokenize()
             .unwrap();
-        let syntax = crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+        let syntax =
+            crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens)
+                .unwrap();
         let mut request = source_compiler::test_support::resolution::ResolutionRequest::new(syntax);
         request.sources = Some(sources);
         let resolved =

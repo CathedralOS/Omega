@@ -23,7 +23,10 @@ mod output_custody;
 mod restricted_requests;
 mod snapshot_request;
 
-pub use build_admission::{SelectedBuildMachine, admit_build_machine, select_build_machine};
+pub use build_admission::{
+    SelectedBuildMachine, admit_build_machine, admit_build_machine_with_timings,
+    select_build_machine,
+};
 pub use completed_outputs::RetainedBuildOutputs;
 pub use execution_inputs::{BuildExecutionContract, BuildExecutionInputs, BuildNetworkInvocation};
 pub use filesystem_scope::delegated::{DelegatedFilesystem, MemoryFilesystemTree};
@@ -47,8 +50,8 @@ pub use restricted_requests::{
 };
 pub use snapshot_request::{BuildSnapshotCapture, BuildSnapshotRequest};
 
-use diagnostics::Diagnostic;
 use build_consent::filesystem_authority::{BuildOutputObligation, BuildOutputReceipt};
+use diagnostics::Diagnostic;
 
 fn message<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T, String> {
     result.map_err(|error| error.to_string())

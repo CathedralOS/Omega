@@ -39,29 +39,32 @@
     { key: "nat15_link", label: "15 link", color: "#4a6b43" },
   ];
 
-  // Non-overlapping Open / Build / Product overhead stages outside Psi + Native.
-  const OVERHEAD_STAGES = [
-    { key: "open_execute_build", label: "execute Build", color: "#8f6b29" },
-    { key: "open_resolve_sources", label: "resolve sources", color: "#a65d53" },
-    { key: "open_dep_handoff", label: "dep handoff", color: "#b86b52" },
-    { key: "product_advisories", label: "advisories", color: "#7d647c" },
-    { key: "product_overhead", label: "product glue", color: "#676f8a" },
-    { key: "unaccounted_ms", label: "other / unattributed", color: "#a89f91" },
+  // Non-overlapping Build & Dependencies / pre-Product phases outside Psi + Native.
+  const BUILD_DEP_STAGES = [
+    { key: "open_execute_build", label: "Build eval", color: "#8f6b29" },
+    { key: "open_resolve_sources", label: "Dep Builds", color: "#a65d53" },
+    { key: "open_dep_handoff", label: "Dep handoff", color: "#b86b52" },
+    { key: "product_advisories", label: "Advisories", color: "#7d647c" },
+    { key: "product_overhead", label: "Product setup", color: "#676f8a" },
+    { key: "unaccounted_ms", label: "Process / unattributed", color: "#a89f91" },
   ];
 
-  // Drill-down sub-stages (Psi 04 preparation + Build/Dependency judgment).
+  // Drill-down sub-stages (Psi 04 preparation + Build/Dependency/Handoff detail).
   const SUB_STAGES = [
     { key: "psi04_access_plans", label: "Psi 04: access plans", color: "#b59156" },
     { key: "psi04_discover", label: "Psi 04: discover values", color: "#c7a65e" },
     { key: "psi04_freeze", label: "Psi 04: freeze", color: "#8a9a5b" },
     { key: "psi04_share_callers", label: "Psi 04: share callers", color: "#62825b" },
-    { key: "build_judgment", label: "Build: judgment", color: "#8f6b29" },
-    { key: "dep_build_judgment", label: "Dep Builds: judgment", color: "#a65d53" },
+    { key: "build_interpret", label: "Build: interpret", color: "#8f6b29" },
+    { key: "build_admit", label: "Build: admit", color: "#b86b52" },
+    { key: "dep_handoff_capture", label: "Dep handoff: capture", color: "#a65d53" },
+    { key: "build_judgment", label: "Build: judgment", color: "#c2845b" },
+    { key: "dep_build_judgment", label: "Dep Builds: judgment", color: "#9e5c52" },
     { key: "source_acquisition", label: "Source acquisition", color: "#7f939e" },
   ];
 
   const ALL_STAGES = [
-    ...OVERHEAD_STAGES.map((s) => ({ ...s, group: "Open & Overhead", fullLabel: `Open/Overhead: ${s.label}` })),
+    ...BUILD_DEP_STAGES.map((s) => ({ ...s, group: "Build & Dependencies", fullLabel: `Build & Deps: ${s.label}` })),
     ...PSI_STAGES.map((s) => ({ ...s, group: "Psi", fullLabel: `Psi ${s.label}` })),
     ...NATIVE_STAGES.map((s) => ({ ...s, group: "Native Lowering", fullLabel: `Native ${s.label}` })),
     ...SUB_STAGES.map((s) => ({ ...s, group: "Sub-Stage", fullLabel: s.label })),
@@ -119,7 +122,7 @@
     overheadMode: "log",
     psiMode: "log",
     nativeMode: "log",
-    enabledOverhead: new Set(OVERHEAD_STAGES.map((s) => s.key)),
+    enabledOverhead: new Set(BUILD_DEP_STAGES.map((s) => s.key)),
     enabledPsi: new Set(PSI_STAGES.map((s) => s.key)),
     enabledNative: new Set(NATIVE_STAGES.map((s) => s.key)),
     rtNorm: "raw",              // "raw" | "rust"
@@ -385,7 +388,7 @@
     pickDefaultMachine(hashMachine);
 
     initStageDiveSelect();
-    buildFilterDropdown("overhead", OVERHEAD_STAGES, state.enabledOverhead, "overheadStageGrid", "overheadStageSummary", "Stages", 8, () => {
+    buildFilterDropdown("overhead", BUILD_DEP_STAGES, state.enabledOverhead, "overheadStageGrid", "overheadStageSummary", "Stages", 8, () => {
       const h = currentHost();
       if (h) renderFusedPipeline(activeOverlayEntries(h));
     });
@@ -415,8 +418,8 @@
   }
 
   function initStageDiveSelect() {
-    const ovOpts = OVERHEAD_STAGES.map(
-      (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Overhead: ${esc(s.label)}</option>`
+    const ovOpts = BUILD_DEP_STAGES.map(
+      (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Build &amp; Deps: ${esc(s.label)}</option>`
     ).join("");
     const psiOpts = PSI_STAGES.map(
       (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Psi ${esc(s.label)}</option>`
@@ -427,7 +430,7 @@
     const subOpts = SUB_STAGES.map(
       (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>${esc(s.label)}</option>`
     ).join("");
-    $("stageDiveSelect").innerHTML = `<optgroup label="Open &amp; Overhead">${ovOpts}</optgroup><optgroup label="Psi Pipeline">${psiOpts}</optgroup><optgroup label="Native Lowering">${natOpts}</optgroup><optgroup label="Sub-Stages (Psi 04 / Build)">${subOpts}</optgroup>`;
+    $("stageDiveSelect").innerHTML = `<optgroup label="Build &amp; Dependencies">${ovOpts}</optgroup><optgroup label="Psi Pipeline">${psiOpts}</optgroup><optgroup label="Native Lowering">${natOpts}</optgroup><optgroup label="Sub-Stages (Psi 04 / Build / Handoff)">${subOpts}</optgroup>`;
   }
 
   // Reusable click-and-drag checkbox grid popover (used for stages, workloads, binaries, kernels).
@@ -788,7 +791,7 @@
 
     $("overheadAll").addEventListener("click", () => {
       state.enabledOverhead.clear();
-      OVERHEAD_STAGES.forEach((s) => state.enabledOverhead.add(s.key));
+      BUILD_DEP_STAGES.forEach((s) => state.enabledOverhead.add(s.key));
       flushFilterChange("overhead");
     });
     $("overheadNone").addEventListener("click", () => {
@@ -1199,13 +1202,14 @@
       </div>`;
   }
 
-  // Build a non-overlapping Open & Overhead stage map for workload `w`.
+  // Build a non-overlapping Build & Dependencies stage map for workload `w`.
   // Gracefully falls back to `unaccounted_ms = max(0, wall_ms - psi - native)`
   // for older host JSON snapshots collected before `overhead_stages` existed.
-  function effectiveOverheadMap(w) {
+  function effectiveBuildDepMap(w) {
     if (!w || w.status !== "PASS" || w.wall_ms == null) return null;
-    if (w.overhead_stages) {
-      return { ...w.overhead_stages, unaccounted_ms: w.unaccounted_ms || 0 };
+    const raw = w.build_dep_stages || w.overhead_stages;
+    if (raw) {
+      return { ...raw, unaccounted_ms: w.unaccounted_ms || 0 };
     }
     const psiSum = Object.values(w.psi_stages || {}).reduce((a, b) => a + (b || 0), 0);
     const natSum = Object.values(w.native_stages || {}).reduce((a, b) => a + (b || 0), 0);
@@ -1273,12 +1277,14 @@
             let extra = "";
             if (st.key === "psi04_prepare" && w?.sub_stages?.psi04_access_plans != null) {
               extra = ` (access plans: ${fmtMs(w.sub_stages.psi04_access_plans)})`;
-            } else if (st.key === "open_dep_handoff" && w?.sub_stages?.dep_build_judgment != null) {
-              extra = ` (dep judgment: ${fmtMs(w.sub_stages.dep_build_judgment)})`;
-            } else if (st.key === "open_execute_build" && w?.sub_stages?.build_judgment != null) {
-              extra = ` (build judgment: ${fmtMs(w.sub_stages.build_judgment)})`;
-            } else if (st.key === "unaccounted_ms" && !w?.overhead_stages) {
-              extra = " (Open / Build / Dep Builds — legacy snapshot)";
+            } else if (st.key === "open_dep_handoff" && w?.sub_stages?.dep_handoff_capture != null) {
+              extra = ` (handoff capture: ${fmtMs(w.sub_stages.dep_handoff_capture)})`;
+            } else if (st.key === "open_resolve_sources" && w?.sub_stages?.build_interpret != null) {
+              extra = ` (Build interpret: ${fmtMs(w.sub_stages.build_interpret)})`;
+            } else if (st.key === "open_execute_build" && w?.sub_stages?.build_interpret != null) {
+              extra = ` (Build interpret: ${fmtMs(w.sub_stages.build_interpret)})`;
+            } else if (st.key === "unaccounted_ms" && !(w?.build_dep_stages || w?.overhead_stages)) {
+              extra = " (Build & Dependencies — legacy snapshot)";
             }
             return `<div class="seg" data-stage="${esc(st.key)}" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(o.label)} · ${esc(prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%${wallPct})${esc(extra)} — click to inspect"></div>`;
           })
@@ -1364,14 +1370,14 @@
       passingNames = passingNames.filter((n) => isScaleWorkload(n));
     }
 
-    const ovMetrics = buildStageSideMetrics(overlays, passingNames, effectiveOverheadMap, OVERHEAD_STAGES, state.enabledOverhead);
+    const ovMetrics = buildStageSideMetrics(overlays, passingNames, effectiveBuildDepMap, BUILD_DEP_STAGES, state.enabledOverhead);
     const psiMetrics = buildStageSideMetrics(overlays, passingNames, (w) => w?.psi_stages, PSI_STAGES, state.enabledPsi);
     const natMetrics = buildStageSideMetrics(overlays, passingNames, (w) => w?.native_stages, NATIVE_STAGES, state.enabledNative);
 
     $("fusedPipelineRows").innerHTML = passingNames
       .map((wname) => {
         const w0 = primary.prof.compile?.workloads?.find((w) => w.name === wname);
-        const ov = renderSideBarsHtml(overlays, wname, effectiveOverheadMap, "Overhead", state.overheadMode, ovMetrics, "—");
+        const ov = renderSideBarsHtml(overlays, wname, effectiveBuildDepMap, "Build & Deps", state.overheadMode, ovMetrics, "—");
         const psi = renderSideBarsHtml(overlays, wname, (w) => w?.psi_stages, "Psi", state.psiMode, psiMetrics, "—");
         const nat = renderSideBarsHtml(overlays, wname, (w) => w?.native_stages, "Native", state.nativeMode, natMetrics, "check-only");
         const spread = w0?.wall_spread_pct;
@@ -1463,7 +1469,7 @@
     }
 
     const profHist = (host.history || []).filter((pt) => pt.profile === primary.id);
-    const isTimeOnly = stSpec.group === "Open & Overhead" || stSpec.group === "Sub-Stage";
+    const isTimeOnly = stSpec.group === "Build & Dependencies" || stSpec.group === "Sub-Stage";
     const metric = isTimeOnly ? "ms" : state.diveMetric; // "rate" | "ms" | "vol"
     const tupleIdx = metric === "ms" ? 0 : metric === "rate" ? 1 : 2;
 
@@ -1540,8 +1546,8 @@
     const getMetric = (o, wname) => {
       const w = o.prof.compile?.workloads?.find((x) => x.name === wname);
       if (!w) return null;
-      if (stSpec.group === "Open & Overhead") {
-        const ov = effectiveOverheadMap(w);
+      if (stSpec.group === "Build & Dependencies") {
+        const ov = effectiveBuildDepMap(w);
         const ms = ov?.[stKey];
         if (ms == null) return null;
         return { ms, in_units: null, out_units: null, rate: null, wall_ms: w.wall_ms };
@@ -1554,7 +1560,7 @@
       return w.stage_metrics?.[stKey] || null;
     };
     const allMetrics = overlays.flatMap((o) => passingNames.map((n) => getMetric(o, n))).filter(Boolean);
-    const isTimeOnly = stSpec.group === "Open & Overhead" || stSpec.group === "Sub-Stage";
+    const isTimeOnly = stSpec.group === "Build & Dependencies" || stSpec.group === "Sub-Stage";
     if (isTimeOnly) {
       const allMs = allMetrics.map((m) => m.ms).filter((v) => v != null && v > 0);
       const maxMs = Math.max(...allMs, 0);
@@ -2495,13 +2501,13 @@
   function renderRawTables(host, prof) {
     const passing = (prof.compile?.workloads || []).filter((w) => w.status === "PASS");
 
-    const hasOverhead = passing.some((w) => w.overhead_stages);
+    const hasOverhead = passing.some((w) => w.build_dep_stages || w.overhead_stages);
     const hasSpread = passing.some((w) => w.wall_spread_pct != null);
 
     const psiRows = passing
       .map((w) => {
         const s = w.psi_stages || {};
-        const ov = effectiveOverheadMap(w) || {};
+        const ov = effectiveBuildDepMap(w) || {};
         const ovTotal = Object.values(ov).reduce((a, b) => a + (b || 0), 0);
         const cells = PSI_STAGES.map((st) => `<td class="num">${fmtMs(s[st.key])}</td>`).join("");
         const spreadCell = hasSpread
@@ -2514,8 +2520,8 @@
     const ovRows = hasOverhead
       ? passing
           .map((w) => {
-            const ov = effectiveOverheadMap(w) || {};
-            const cells = OVERHEAD_STAGES.map((st) => `<td class="num">${fmtMs(ov[st.key])}</td>`).join("");
+            const ov = effectiveBuildDepMap(w) || {};
+            const cells = BUILD_DEP_STAGES.map((st) => `<td class="num">${fmtMs(ov[st.key])}</td>`).join("");
             const accessPlans = w.sub_stages?.psi04_access_plans;
             return `<tr><td>${esc(w.name)}</td>${cells}<td class="num">${fmtMs(accessPlans)}</td></tr>`;
           })
@@ -2563,7 +2569,7 @@
         <table class="raw-table">
           <thead>
             <tr>
-              <th>Psi Stages</th><th class="num">Wall</th>${hasSpread ? `<th class="num">Spread</th>` : ""}<th class="num">Overhead</th><th class="num">RSS</th><th class="num">Binary</th>
+              <th>Psi Stages</th><th class="num">Wall</th>${hasSpread ? `<th class="num">Spread</th>` : ""}<th class="num">Build &amp; Deps</th><th class="num">RSS</th><th class="num">Binary</th>
               ${PSI_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
             </tr>
           </thead>
@@ -2576,8 +2582,8 @@
               <table class="raw-table">
                 <thead>
                   <tr>
-                    <th>Open &amp; Overhead</th>
-                    ${OVERHEAD_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
+                    <th>Build &amp; Dependencies</th>
+                    ${BUILD_DEP_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
                     <th class="num">Psi 04 access plans</th>
                   </tr>
                 </thead>

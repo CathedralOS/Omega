@@ -5,17 +5,17 @@ use super::super::{PlanningServices, refusal};
 mod build_recheck;
 mod product_queries;
 mod successor_providers;
-use artifacts::compile_timings::{CompileTimings, counters::BuildExecutionPurpose};
 use crate::build_execution::{
     BuildEvaluationRequest, CompileFailure, EvaluatedBuild, PreparedBuildEvaluation,
     TerminalBuildActivation, prepare_build_evaluation,
 };
+use artifacts::compile_timings::{CompileTimings, counters::BuildExecutionPurpose};
 use build_recheck::BuildRecheck;
+#[doc(hidden)]
+pub use build_recheck::test_support as build_recheck_test_support;
 pub use build_recheck::{
     OwedBuildRecheck, PendingProduct, rechecks_outlive_caller, with_build_rechecks,
 };
-#[doc(hidden)]
-pub use build_recheck::test_support as build_recheck_test_support;
 use diagnostics::Diagnostic;
 use package_compilation::source_assembly::{
     AssembledSyntax, DeferredProductSources, ImmutableSourceParseCheckpoint, ProductEntrySources,
@@ -95,6 +95,8 @@ pub struct PlannedProduct {
     pub(crate) timings: CompileTimings,
     /// Build work spent opening the dependency Products this one was formed from.
     dependency_timings: CompileTimings,
+    /// Work spent resolving and capturing dependency Build handoff declarations.
+    handoff_timings: CompileTimings,
 }
 
 impl PlannedProduct {
@@ -165,7 +167,9 @@ impl PlannedProduct {
             .package_inputs()
             .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
         let source = self.source();
-        if inputs.compilation_purpose() == package_compilation::build_declarations::DependencyPurpose::Build {
+        if inputs.compilation_purpose()
+            == package_compilation::build_declarations::DependencyPurpose::Build
+        {
             package_compilation::derive_package_compilation_subject(
                 source.handoff_source_files(),
                 inputs,
@@ -185,6 +189,14 @@ impl PlannedProduct {
     pub fn build_handoff(
         &self,
         profile: TargetProfile,
+    ) -> Result<package_compilation::PackageBuildHandoff, CompileFailure> {
+        self.build_handoff_with_timings(profile, &mut CompileTimings::default())
+    }
+
+    pub fn build_handoff_with_timings(
+        &self,
+        profile: TargetProfile,
+        timings: &mut CompileTimings,
     ) -> Result<package_compilation::PackageBuildHandoff, CompileFailure> {
         let inputs = self
             .package_inputs()
@@ -209,9 +221,10 @@ impl PlannedProduct {
             return Ok(handoff);
         }
         let stage = self.product_stage(&[profile])?;
-        let declarations = source_compiler::package_handoff_declarations(
+        let declarations = source_compiler::package_handoff_declarations_with_timings(
             stage.source(),
             &build.native_formations,
+            timings,
         )?;
         let handoff = handoff
             .with_retained_provider_selections(
@@ -271,6 +284,17 @@ impl PlannedProduct {
     /// Phases spent planning and opening this Product's dependencies.
     pub fn dependency_timings(&self) -> &CompileTimings {
         &self.dependency_timings
+    }
+
+    /// Attribute work spent forming dependency Build handoffs for this Product.
+    pub fn with_handoff_timings(mut self, timings: CompileTimings) -> Self {
+        self.handoff_timings = timings;
+        self
+    }
+
+    /// Phases spent resolving and capturing dependency Build handoffs.
+    pub fn handoff_timings(&self) -> &CompileTimings {
+        &self.handoff_timings
     }
 }
 
@@ -379,6 +403,7 @@ pub fn prepare(
             providers: &execution.interpreter_providers,
             check_entry_file: !execution.dependency_activation,
         },
+        &mut timings,
     )?;
     // A dependency Build checks only what its entry reaches, so typing its
     // file under a check-only owner would produce a subject nothing judges.
@@ -397,6 +422,7 @@ pub fn prepare(
             profile,
             &supplied_libraries,
             &execution.interpreter_providers,
+            &mut timings,
         )?
     } else {
         None
@@ -474,6 +500,7 @@ fn check_only_subject(
     profile: TargetProfile,
     libraries: &[SuppliedBuildLibrary],
     providers: &source_compiler::InterpretedProviderSelections,
+    timings: &mut CompileTimings,
 ) -> Result<Option<TypedBuildInterval>, CompileFailure> {
     let Some(stage) = assembled.check_only_build_stage_source()? else {
         return Ok(None);
@@ -487,7 +514,7 @@ fn check_only_subject(
         .map_err(refusal)?;
     let scope = SuppliedBuildLibrary::declaration_scope(libraries, check_owner).map(Arc::new);
     stage
-        .prepare(
+        .prepare_with_timings(
             preparation,
             profile.target_name(),
             scope,
@@ -495,6 +522,7 @@ fn check_only_subject(
                 providers,
                 check_entry_file: true,
             },
+            timings,
         )
         .map(Some)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, None))
@@ -555,13 +583,19 @@ fn resolve(
     inputs: Option<&PackageCompilationInputs>,
     libraries: &[SuppliedBuildLibrary],
     check: source_compiler::BuildSourceCheck<'_>,
+    timings: &mut CompileTimings,
 ) -> Result<TypedBuildInterval, CompileFailure> {
     let scope = inputs
-        .map(|inputs| inputs.declaration_scope(package_compilation::build_declarations::DependencyPurpose::Build))
+        .map(|inputs| {
+            inputs.declaration_scope(
+                package_compilation::build_declarations::DependencyPurpose::Build,
+            )
+        })
         .or_else(|| SuppliedBuildLibrary::declaration_scope(libraries, assembled.build_owner()))
         .map(Arc::new);
     let stage = assembled.build_stage_source()?;
-    let prepared = stage.prepare(preparation, profile.target_name(), scope, check);
+    let prepared =
+        stage.prepare_with_timings(preparation, profile.target_name(), scope, check, timings);
     prepared.map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))
 }
 
@@ -662,9 +696,15 @@ impl PlanningSource {
         };
         let declaration = activation.project_declaration().map_err(refusal)?;
         let name = match &declaration {
-            package_compilation::build_declarations::BuildDeclaration::Package(package) => &package.name,
-            package_compilation::build_declarations::BuildDeclaration::Application(application) => &application.name,
-            package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library) => &library.name,
+            package_compilation::build_declarations::BuildDeclaration::Package(package) => {
+                &package.name
+            }
+            package_compilation::build_declarations::BuildDeclaration::Application(application) => {
+                &application.name
+            }
+            package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library) => {
+                &library.name
+            }
             package_compilation::build_declarations::BuildDeclaration::Workspace(_) => {
                 return Err(refusal("workspace has no named Product root".into()));
             }
@@ -785,6 +825,7 @@ impl PlanningSource {
             preparation: self.preparation,
             timings: self.timings,
             dependency_timings: CompileTimings::default(),
+            handoff_timings: CompileTimings::default(),
         })
     }
 }
