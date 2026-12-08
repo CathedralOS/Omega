@@ -410,6 +410,11 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub store_encoded_scalar: Option<RegisterConstraintKey>, // Exact codec-selected write: preserved address/codec/value, three early-clobber homes.
     pub compare_byte_sequences: Option<RegisterConstraintKey>, // Byte-sequence content compare: four preserved inputs, three early-clobber scratch, one 0/1 result.
     pub store: Option<RegisterConstraintKey>,
+    pub load_indexed: Option<RegisterConstraintKey>,
+    pub store_indexed: Option<RegisterConstraintKey>,
+    pub compare_mem_i64: Option<RegisterConstraintKey>,
+    pub compare_mem_i64_immediate: Option<RegisterConstraintKey>,
+    pub add_mem_i64: Option<RegisterConstraintKey>,
     pub address_offset: Option<RegisterConstraintKey>,
     pub store64: Option<RegisterConstraintKey>,
     pub frame_address: Option<RegisterConstraintKey>,

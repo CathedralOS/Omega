@@ -827,6 +827,17 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::Load32Indexed
             | MachineSemanticKind::Load64Indexed => return self.rows.scaled_indexed_load,
             MachineSemanticKind::Load8Indexed => return self.rows.load8_indexed,
+            MachineSemanticKind::LoadIndexed8
+            | MachineSemanticKind::LoadIndexed16
+            | MachineSemanticKind::LoadIndexed32
+            | MachineSemanticKind::LoadIndexed64 => return self.rows.load_indexed,
+            MachineSemanticKind::StoreIndexed => return self.rows.store_indexed,
+            MachineSemanticKind::CompareMemI64 => return self.rows.compare_mem_i64,
+            MachineSemanticKind::CompareMemByteImmediate
+            | MachineSemanticKind::CompareMemI64Immediate => {
+                return self.rows.compare_mem_i64_immediate;
+            }
+            MachineSemanticKind::AddMemI64 => return self.rows.add_mem_i64,
             MachineSemanticKind::Load64 => return self.rows.load64,
             MachineSemanticKind::LoadPacked3
             | MachineSemanticKind::LoadPacked5

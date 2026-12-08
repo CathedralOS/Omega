@@ -666,6 +666,28 @@ pub enum SelectedInstructionKind {
     Load16Indexed,
     Load32Indexed,
     Load64Indexed,
+    LoadIndexed {
+        byte_offset: i32,
+        byte_size: u8,
+        scale: u8,
+    },
+    StoreIndexed {
+        byte_offset: i32,
+        byte_size: u8,
+        scale: u8,
+    },
+    CompareMemI64 {
+        byte_offset: i32,
+        mem_on_left: bool,
+    },
+    CompareMemI64Immediate {
+        immediate: IntegerValue,
+        byte_offset: i32,
+        byte_size: u8,
+    },
+    AddMemI64 {
+        byte_offset: i32,
+    },
     Load64 {
         byte_offset: u32,
     },
@@ -1280,6 +1302,11 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::Load16Indexed
             | $crate::SelectedInstructionKind::Load32Indexed
             | $crate::SelectedInstructionKind::Load64Indexed
+            | $crate::SelectedInstructionKind::LoadIndexed { .. }
+            | $crate::SelectedInstructionKind::StoreIndexed { .. }
+            | $crate::SelectedInstructionKind::CompareMemI64 { .. }
+            | $crate::SelectedInstructionKind::CompareMemI64Immediate { .. }
+            | $crate::SelectedInstructionKind::AddMemI64 { .. }
             | $crate::SelectedInstructionKind::Load8 { .. }
             | $crate::SelectedInstructionKind::Load16 { .. }
             | $crate::SelectedInstructionKind::Load32 { .. }

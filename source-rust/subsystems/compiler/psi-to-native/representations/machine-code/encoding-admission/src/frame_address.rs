@@ -444,6 +444,11 @@ pub fn resolve_with_geometry(
             hosted_window_displacement(function, geometry, symbolic)?
         }
         Address::Load8Indexed { .. } | Address::LoadScaledIndex { .. } => 0,
+        Address::LoadIndexed { byte_offset, .. }
+        | Address::StoreIndexed { byte_offset, .. }
+        | Address::CompareMemI64 { byte_offset, .. }
+        | Address::CompareMemI64Immediate { byte_offset, .. }
+        | Address::AddMemI64 { byte_offset, .. } => i64::from(byte_offset),
         Address::AccessorScalarAccess { byte_offset, .. }
         | Address::LoadPacked { byte_offset, .. }
         | Address::StorePacked { byte_offset, .. }
@@ -621,6 +626,34 @@ pub fn validate_address_with_geometry(
             base_operand: 0,
             index_operand: 1,
         } if candidate.displacement == 0 => Ok(()),
+        Address::LoadIndexed {
+            base_operand: 0,
+            index_operand: 1,
+            byte_offset,
+            byte_size: 1 | 2 | 4 | 8,
+            scale: 1 | 2 | 4 | 8,
+        }
+        | Address::StoreIndexed {
+            base_operand: 0,
+            index_operand: 1,
+            byte_offset,
+            byte_size: 1 | 2 | 4 | 8,
+            scale: 1 | 2 | 4 | 8,
+        } if candidate.displacement == i64::from(byte_offset) => Ok(()),
+        Address::CompareMemI64 {
+            base_operand: 1,
+            byte_offset,
+            ..
+        }
+        | Address::AddMemI64 {
+            base_operand: 1,
+            byte_offset,
+        }
+        | Address::CompareMemI64Immediate {
+            base_operand: 0,
+            byte_offset,
+            byte_size: 1 | 8,
+        } if candidate.displacement == i64::from(byte_offset) => Ok(()),
         Address::LoadPacked {
             base_operand: 0,
             byte_offset,

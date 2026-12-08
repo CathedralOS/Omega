@@ -401,6 +401,11 @@ fn keys() -> SelectedConstraintKeys {
             load8_indexed: Some(instruction(23)),
             scaled_indexed_load: Some(instruction(960)),
             store: Some(instruction(25)),
+            load_indexed: Some(instruction(1227)),
+            store_indexed: Some(instruction(1228)),
+            compare_mem_i64: Some(instruction(1229)),
+            compare_mem_i64_immediate: Some(instruction(1230)),
+            add_mem_i64: Some(instruction(1231)),
             address_offset: Some(instruction(26)),
             store64: Some(instruction(21)),
             frame_address: Some(instruction(22)),
@@ -1064,7 +1069,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 460] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 469] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1334,6 +1339,15 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 460] = [
     ),
     (MachineAlternativeFamily::ScalarFloatCompareFlags, 431),
     (MachineAlternativeFamily::SelectI64, 564),
+    (MachineAlternativeFamily::LoadIndexed8, 595),
+    (MachineAlternativeFamily::LoadIndexed16, 591),
+    (MachineAlternativeFamily::LoadIndexed32, 592),
+    (MachineAlternativeFamily::LoadIndexed64, 593),
+    (MachineAlternativeFamily::StoreIndexed, 596),
+    (MachineAlternativeFamily::CompareMemI64, 597),
+    (MachineAlternativeFamily::CompareMemByteImmediate, 594),
+    (MachineAlternativeFamily::CompareMemI64Immediate, 589),
+    (MachineAlternativeFamily::AddMemI64, 590),
     (MachineAlternativeFamily::CopyFloat64, 432),
     (MachineAlternativeFamily::PackedSubU8x16, 436),
     (MachineAlternativeFamily::PackedMinU8x16, 437),

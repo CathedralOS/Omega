@@ -72,6 +72,12 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+    crate::selected_rewrites::vector_promotion::normalize_baseline_x86_addressing(
+        &mut program,
+        &register_environment,
+        &selections,
+    )
+    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
     let (structural, program, record) = if body.retains_stage_inputs() {
         let structural =
             run_structural_rewrites(&program, custody, &register_environment, &selections)

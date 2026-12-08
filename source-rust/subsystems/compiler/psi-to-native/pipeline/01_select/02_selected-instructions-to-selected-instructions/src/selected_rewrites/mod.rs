@@ -60,7 +60,7 @@ mod literal_fold_rewrites;
 #[path = "structural_rewrites/structural_rewrites.rs"]
 pub(crate) mod structural_rewrites;
 #[path = "vector_promotion/vector_promotion.rs"]
-mod vector_promotion;
+pub(crate) mod vector_promotion;
 
 pub use structural_rewrites::{StructuralRewriteError, StructuralRewriteValidationError};
 

@@ -594,6 +594,22 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::Load16Indexed => MachineSemanticKind::Load16Indexed,
         SelectedInstructionKind::Load32Indexed => MachineSemanticKind::Load32Indexed,
         SelectedInstructionKind::Load64Indexed => MachineSemanticKind::Load64Indexed,
+        SelectedInstructionKind::LoadIndexed { byte_size, .. } => match byte_size {
+            1 => MachineSemanticKind::LoadIndexed8,
+            2 => MachineSemanticKind::LoadIndexed16,
+            4 => MachineSemanticKind::LoadIndexed32,
+            _ => MachineSemanticKind::LoadIndexed64,
+        },
+        SelectedInstructionKind::StoreIndexed { .. } => MachineSemanticKind::StoreIndexed,
+        SelectedInstructionKind::CompareMemI64 { .. } => MachineSemanticKind::CompareMemI64,
+        SelectedInstructionKind::CompareMemI64Immediate { byte_size, .. } => {
+            if byte_size == 1 {
+                MachineSemanticKind::CompareMemByteImmediate
+            } else {
+                MachineSemanticKind::CompareMemI64Immediate
+            }
+        }
+        SelectedInstructionKind::AddMemI64 { .. } => MachineSemanticKind::AddMemI64,
         SelectedInstructionKind::Load8Frame { .. } => MachineSemanticKind::Load8Frame,
         SelectedInstructionKind::Load16Frame { .. } => MachineSemanticKind::Load16Frame,
         SelectedInstructionKind::Load32Frame { .. } => MachineSemanticKind::Load32Frame,

@@ -128,15 +128,33 @@ pub(super) fn validate_encoded_memory_and_stack(
             MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
                 pointer_operand,
                 index_operand,
-                byte_count: 1,
+                byte_count,
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::Load8Indexed
+        ) if (declaration.semantic == MachineSemanticKind::Load8Indexed && byte_count == 1
+            || matches!(
+                (declaration.semantic, byte_count),
+                (MachineSemanticKind::LoadIndexed8, 1)
+                    | (MachineSemanticKind::LoadIndexed16, 2)
+                    | (MachineSemanticKind::LoadIndexed32, 4)
+                    | (MachineSemanticKind::LoadIndexed64, 8)
+            ))
             && declaration.memory == crate::MachineMemoryEffect::ReadPointerV1
             && pointer_operand != index_operand
             && encoded.external_operand_reads.contains(&pointer_operand)
             && encoded.external_operand_reads.contains(&index_operand) => {}
+        (
+            MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::StoreIndexed
+            && declaration.memory == WritePointerV1
+            && encoded.external_operand_reads == [0, 1, 2]
+            && encoded.external_operand_writes.is_empty() => {}
         (
             MachineEncodedMemoryEffect::ReadActivationStackV1 {
                 stack_pointer: memory_pointer,
@@ -356,6 +374,10 @@ pub(super) fn validate_encoded_memory_and_stack(
                     | (MachineSemanticKind::Load16, 2)
                     | (MachineSemanticKind::Load32, 4)
                     | (MachineSemanticKind::Load64, 8)
+                    | (MachineSemanticKind::CompareMemI64, 8)
+                    | (MachineSemanticKind::CompareMemByteImmediate, 1)
+                    | (MachineSemanticKind::CompareMemI64Immediate, 8)
+                    | (MachineSemanticKind::AddMemI64, 8)
             )
             && encoded.external_operand_reads.contains(&pointer_operand) => {}
         (

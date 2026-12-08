@@ -135,6 +135,7 @@ pub(crate) struct Admission<'source> {
     pub first_instruction: u32,
     pub first_register: u32,
     pub row: &'source RegisterInstructionConstraint,
+    pub clobbers_live_units: bool,
 }
 
 pub(crate) fn admit<'source>(
@@ -229,6 +230,8 @@ fn admit_inner<'source>(
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
     let keys = environment.selected_keys();
     let mut initializer = None;
+    let abi_stack_alignment_bytes = 16u16;
+    let mut frame_address_alignment_is_one = false;
     let row_key = match defined_instruction.kind {
         SelectedInstructionKind::MaterializeI64 { .. } => {
             let scalar_payload = match victim.scalar_type {
@@ -265,6 +268,12 @@ fn admit_inner<'source>(
             slot: FrameStorageSlotId::Local(slot),
             byte_offset,
         } if !matches!(slot, LocalStorageSlotId::Spill { .. }) => {
+            frame_address_alignment_is_one = function
+                .contracts
+                .local_storage_slots
+                .iter()
+                .find(|entry| entry.id == slot)
+                .is_some_and(|entry| entry.alignment <= abi_stack_alignment_bytes);
             // A frame address is the frame base plus a constant, and the
             // frame is fixed for the whole body: encoding admission resolves
             // every `FrameAddress` of a slot to one displacement, wherever
@@ -411,7 +420,17 @@ fn admit_inner<'source>(
     let mut use_blocks = Vec::new();
     // Where copies go, for the clobber check: before each using
     // instruction and before a using terminator.
-    let track_positions = !row.clobbers.is_empty();
+    // On x86-64, `FrameAddress` with `alignment_bytes == 1` (`slot.alignment <= 16`)
+    // encodes as `lea` and does not modify `RFLAGS`; only `alignment_bytes != 1`
+    // emits alignment arithmetic that clobbers `condition_flags`.
+    let condition_flags_only = physical.view_named("condition_flags").is_some_and(|flags| {
+        !row.clobbers.is_empty() && row.clobbers.iter().all(|unit| flags.units.contains(unit))
+    });
+    let clobbers_live_units = !row.clobbers.is_empty()
+        && !(environment.target().architecture == target::Architecture::X86_64
+            && frame_address_alignment_is_one
+            && condition_flags_only);
+    let track_positions = clobbers_live_units;
     let mut use_positions: Vec<BlockUsePositions> = Vec::new();
     if track_positions {
         use_positions.resize_with(function.blocks.len(), BlockUsePositions::default);
@@ -658,12 +677,14 @@ fn admit_inner<'source>(
     )
     .map_err(spill_error)?;
     if let Some(batch) = batch_uses {
-        for (block, positions) in batch.iter_mut().zip(use_positions) {
-            block.unpinned.extend(positions.unpinned);
+        if clobbers_live_units {
+            for (block, positions) in batch.iter_mut().zip(use_positions) {
+                block.unpinned.extend(positions.unpinned);
+            }
         }
     } else if track_positions {
-        // x86-64 `FrameAddress` clobbers the condition flags, so no copy
-        // may land where a flag value is still live.
+        // x86-64 `FrameAddress` with `alignment_bytes != 1` clobbers the
+        // condition flags, so no copy may land where a flag value is still live.
         unit_effects::preserve_live_units(
             function_index,
             function,
@@ -706,6 +727,7 @@ fn admit_inner<'source>(
         first_instruction,
         first_register,
         row,
+        clobbers_live_units,
     })
 }
 

@@ -2105,3 +2105,192 @@ fn rotate_right_i64_immediate_encodes_rorq_and_rejects_out_of_range_shift() {
         .is_err()
     );
 }
+
+#[test]
+fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
+    let p = phys();
+    // `LoadIndexed` / `StoreIndexed` with nonzero disp, scale, and base=r13 SIB edge case.
+    for (kind, family, ops_names, disp, expected) in [
+        (
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 8,
+                scale: 8,
+            },
+            Family::LoadIndexed64,
+            &["rdx", "rax", "rbx"][..],
+            0i64,
+            &[0x48, 0x8b, 0x1c, 0xc2][..],
+        ),
+        (
+            Kind::LoadIndexed {
+                byte_offset: 24,
+                byte_size: 1,
+                scale: 2,
+            },
+            Family::LoadIndexed8,
+            &["r13", "rcx", "r15"][..],
+            24,
+            &[0x45, 0x0f, 0xb6, 0x7c, 0x4d, 0x18][..],
+        ),
+        (
+            Kind::StoreIndexed {
+                byte_offset: 256,
+                byte_size: 8,
+                scale: 8,
+            },
+            Family::StoreIndexed,
+            &["rdx", "rax", "rdi"][..],
+            256,
+            &[0x48, 0x89, 0xbc, 0xc2, 0x00, 0x01, 0x00, 0x00][..],
+        ),
+        (
+            Kind::CompareMemI64 {
+                byte_offset: 16,
+                mem_on_left: false,
+            },
+            Family::CompareMemI64,
+            &["rax", "rcx"][..],
+            16,
+            &[0x48, 0x3b, 0x41, 0x10][..],
+        ),
+        (
+            Kind::CompareMemI64 {
+                byte_offset: 16,
+                mem_on_left: true,
+            },
+            Family::CompareMemI64,
+            &["rax", "rcx"][..],
+            16,
+            &[0x48, 0x39, 0x41, 0x10][..],
+        ),
+        (
+            Kind::CompareMemI64Immediate {
+                immediate: IntegerValue::Unsigned(0x41),
+                byte_offset: 4,
+                byte_size: 1,
+            },
+            Family::CompareMemByteImmediate,
+            &["rsi"][..],
+            4,
+            &[0x80, 0x7e, 0x04, 0x41][..],
+        ),
+        (
+            Kind::CompareMemI64Immediate {
+                immediate: IntegerValue::Signed(-1),
+                byte_offset: 8,
+                byte_size: 8,
+            },
+            Family::CompareMemI64Immediate,
+            &["rsi"][..],
+            8,
+            &[0x48, 0x83, 0x7e, 0x08, 0xff][..],
+        ),
+        (
+            Kind::AddMemI64 { byte_offset: 16 },
+            Family::AddMemI64,
+            &["rax", "rcx", "rax"][..],
+            16,
+            &[0x48, 0x03, 0x41, 0x10][..],
+        ),
+        (
+            Kind::AddMemI64 { byte_offset: 16 },
+            Family::AddMemI64,
+            &["rax", "rcx", "rdx"][..],
+            16,
+            &[0x48, 0x89, 0xc2, 0x48, 0x03, 0x51, 0x10][..],
+        ),
+        (
+            Kind::AddMemI64 { byte_offset: 16 },
+            Family::AddMemI64,
+            &["rax", "rcx", "rcx"][..],
+            16,
+            &[0x48, 0x8b, 0x49, 0x10, 0x48, 0x01, 0xc1][..],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap();
+        assert_eq!(enc.bytes(), expected, "{kind:?}");
+        assert_eq!(
+            validate_x86_64_selected_memory_form(p, kind, key, &ops, disp, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    // CompareMemByteImmediate must reject out-of-u8 immediates; LoadIndexed rejects rsp index.
+    assert!(
+        encode_x86_64_selected_memory_form(
+            p,
+            Kind::CompareMemI64Immediate {
+                immediate: IntegerValue::Unsigned(256),
+                byte_offset: 0,
+                byte_size: 1,
+            },
+            Key {
+                family: Family::CompareMemByteImmediate,
+                variant: 0
+            },
+            &views(p, &["rsi"]),
+            0,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_memory_form(
+            p,
+            Kind::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 8,
+                scale: 8,
+            },
+            Key {
+                family: Family::LoadIndexed64,
+                variant: 0
+            },
+            &views(p, &["rax", "rsp", "rcx"]),
+            0,
+        )
+        .is_err()
+    );
+
+    // IEEE float ops that shift XMM bitfields (Negate / FromInteger(U64)) emit VEX, never legacy 66 0f 72/73.
+    for (op, format, ops_names) in [
+        (
+            selected_instructions::IeeeFloatArithmeticOperation::Negate,
+            selected_instructions::IeeeFloatFormat::Binary32,
+            &["rax", "rcx"][..],
+        ),
+        (
+            selected_instructions::IeeeFloatArithmeticOperation::FromInteger(
+                selected_instructions::IeeeFloatIntegerCarrier::U64,
+            ),
+            selected_instructions::IeeeFloatFormat::Binary64,
+            &["rax", "rcx"][..],
+        ),
+    ] {
+        let form = IeeeFloatArithmeticForm {
+            operation: op,
+            format,
+        };
+        let kind = Kind::NearestIeeeFloatArithmetic { form };
+        let key = Key {
+            family: Family::NearestIeeeFloatArithmetic(form),
+            variant: 0,
+        };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        assert!(
+            !enc.bytes()
+                .windows(3)
+                .any(|w| w == [0x66, 0x0f, 0x72] || w == [0x66, 0x0f, 0x73]),
+            "legacy 66 0f 72/73 leaked into {:?}: {:02x?}",
+            op,
+            enc.bytes()
+        );
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+}

@@ -707,10 +707,12 @@ const REMAT_UNCACHED: u8 = 0;
 const REMAT_NONE: u8 = 1;
 const REMAT_CHEAP_IMMEDIATE: u8 = 2;
 const REMAT_IMMEDIATE: u8 = 3;
-const REMAT_FRAME_ADDRESS: u8 = 4;
+const REMAT_CHEAP_FRAME_ADDRESS: u8 = 4;
+const REMAT_FRAME_ADDRESS: u8 = 5;
 
 pub(super) struct FunctionRoster {
     function: usize,
+    architecture: target::Architecture,
     entries: Vec<(usize, VirtualRegisterId)>,
     pos_by_reg: Vec<u32>,
     split_inadmissible_bits: Vec<u64>,
@@ -740,6 +742,7 @@ impl FunctionRoster {
         }
         Self {
             function,
+            architecture: target::Architecture::Aarch64,
             entries,
             pos_by_reg,
             split_inadmissible_bits: Vec::new(),
@@ -754,8 +757,10 @@ impl FunctionRoster {
         function: usize,
         entries: Vec<(usize, VirtualRegisterId)>,
         body: Option<&selected_instructions::SelectedFunction>,
+        architecture: target::Architecture,
     ) -> Self {
         let mut roster = Self::new(function, entries);
+        roster.architecture = architecture;
         let Some(body) = body else {
             return roster;
         };
@@ -770,13 +775,17 @@ impl FunctionRoster {
             } else {
                 roster.mark_split_inadmissible_raw(reg);
             }
-            match rematerializable_kind(body, reg) {
+            match rematerializable_kind(body, roster.architecture, reg) {
                 Some(RematerializableKind::CheapImmediate) => {
                     roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_IMMEDIATE;
                     remat_count += 1;
                 }
                 Some(RematerializableKind::Immediate) => {
                     roster.remat_kind_by_reg[reg.0 as usize] = REMAT_IMMEDIATE;
+                    remat_count += 1;
+                }
+                Some(RematerializableKind::CheapFrameAddress) => {
+                    roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_FRAME_ADDRESS;
                     remat_count += 1;
                 }
                 Some(RematerializableKind::FrameAddress) => {
@@ -792,6 +801,11 @@ impl FunctionRoster {
         roster.remaining_split_candidates = Some(split_count);
         roster.remaining_remat_candidates = Some(remat_count);
         roster
+    }
+
+    pub(super) fn for_target(mut self, architecture: target::Architecture) -> Self {
+        self.architecture = architecture;
+        self
     }
 
     #[inline]
@@ -894,17 +908,19 @@ impl FunctionRoster {
             return match tag {
                 REMAT_CHEAP_IMMEDIATE => Some(RematerializableKind::CheapImmediate),
                 REMAT_IMMEDIATE => Some(RematerializableKind::Immediate),
+                REMAT_CHEAP_FRAME_ADDRESS => Some(RematerializableKind::CheapFrameAddress),
                 REMAT_FRAME_ADDRESS => Some(RematerializableKind::FrameAddress),
                 _ => None,
             };
         }
-        let kind = rematerializable_kind(body, register);
+        let kind = rematerializable_kind(body, self.architecture, register);
         if idx >= self.remat_kind_by_reg.len() {
             self.remat_kind_by_reg.resize(idx + 1, REMAT_UNCACHED);
         }
         self.remat_kind_by_reg[idx] = match kind {
             Some(RematerializableKind::CheapImmediate) => REMAT_CHEAP_IMMEDIATE,
             Some(RematerializableKind::Immediate) => REMAT_IMMEDIATE,
+            Some(RematerializableKind::CheapFrameAddress) => REMAT_CHEAP_FRAME_ADDRESS,
             Some(RematerializableKind::FrameAddress) => REMAT_FRAME_ADDRESS,
             None => REMAT_NONE,
         };
@@ -951,7 +967,7 @@ impl FunctionRoster {
                 if reg_idx >= self.remat_kind_by_reg.len() {
                     self.remat_kind_by_reg.resize(reg_idx + 1, REMAT_UNCACHED);
                 }
-                match rematerializable_kind(body, reg) {
+                match rematerializable_kind(body, self.architecture, reg) {
                     Some(RematerializableKind::CheapImmediate) => {
                         self.remat_kind_by_reg[reg_idx] = REMAT_CHEAP_IMMEDIATE;
                         if let Some(count) = &mut self.remaining_remat_candidates {
@@ -960,6 +976,12 @@ impl FunctionRoster {
                     }
                     Some(RematerializableKind::Immediate) => {
                         self.remat_kind_by_reg[reg_idx] = REMAT_IMMEDIATE;
+                        if let Some(count) = &mut self.remaining_remat_candidates {
+                            *count += 1;
+                        }
+                    }
+                    Some(RematerializableKind::CheapFrameAddress) => {
+                        self.remat_kind_by_reg[reg_idx] = REMAT_CHEAP_FRAME_ADDRESS;
                         if let Some(count) = &mut self.remaining_remat_candidates {
                             *count += 1;
                         }
@@ -1245,6 +1267,7 @@ pub(super) fn admissible_rematerialization_indexed(
     // only rematerialized if normal cost ranking selects them.
     const MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES: u32 = 16;
     const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4;
+    const MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES: u32 = 8;
     const MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES: u32 = 3;
 
     let Some(domain) = domain else {
@@ -1283,6 +1306,7 @@ pub(super) fn admissible_rematerialization_indexed(
         let max_occs = match kind {
             RematerializableKind::CheapImmediate => MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES,
             RematerializableKind::Immediate => MAX_PREEMPTIVE_IMM_OCCURRENCES,
+            RematerializableKind::CheapFrameAddress => MAX_PREEMPTIVE_CHEAP_FRAME_ADDR_OCCURRENCES,
             RematerializableKind::FrameAddress => MAX_PREEMPTIVE_FRAME_ADDR_OCCURRENCES,
         };
         if occs > max_occs {
@@ -1326,6 +1350,7 @@ pub(super) fn admissible_rematerialization_indexed(
 enum RematerializableKind {
     CheapImmediate,
     Immediate,
+    CheapFrameAddress,
     FrameAddress,
 }
 
@@ -1335,7 +1360,8 @@ impl RematerializableKind {
         match self {
             Self::CheapImmediate => 0,
             Self::Immediate => 1,
-            Self::FrameAddress => 2,
+            Self::CheapFrameAddress => 2,
+            Self::FrameAddress => 3,
         }
     }
 }
@@ -1358,8 +1384,14 @@ fn is_single_halfword_immediate(value: u64) -> bool {
     non_zero <= 1 || non_ones <= 1
 }
 
+#[inline]
+fn is_cheap_x86_64_immediate(bits: u64) -> bool {
+    bits <= u64::from(u32::MAX) || (bits as i32 as i64 as u64) == bits
+}
+
 fn rematerializable_kind(
     body: &selected_instructions::SelectedFunction,
+    architecture: target::Architecture,
     register: VirtualRegisterId,
 ) -> Option<RematerializableKind> {
     let vreg = body.virtual_register(register)?;
@@ -1387,7 +1419,12 @@ fn rematerializable_kind(
                 semantic_vocabulary::IntegerValue::Signed(v) => v as i64 as u64,
                 semantic_vocabulary::IntegerValue::Unsigned(v) => v as u64,
             };
-            if is_single_halfword_immediate(bits) {
+            let cheap = match architecture {
+                target::Architecture::X86_64 => is_cheap_x86_64_immediate(bits),
+                target::Architecture::Aarch64 => is_single_halfword_immediate(bits),
+                target::Architecture::Wasm32 | target::Architecture::Wasm64 => false,
+            };
+            if cheap {
                 Some(RematerializableKind::CheapImmediate)
             } else {
                 Some(RematerializableKind::Immediate)
@@ -1401,7 +1438,18 @@ fn rematerializable_kind(
             selected_instructions::LocalStorageSlotId::Spill { .. }
         ) =>
         {
-            Some(RematerializableKind::FrameAddress)
+            if architecture == target::Architecture::X86_64
+                && body
+                    .contracts
+                    .local_storage_slots
+                    .iter()
+                    .find(|entry| entry.id == slot)
+                    .is_some_and(|entry| entry.alignment <= 16)
+            {
+                Some(RematerializableKind::CheapFrameAddress)
+            } else {
+                Some(RematerializableKind::FrameAddress)
+            }
         }
         _ => None,
     }

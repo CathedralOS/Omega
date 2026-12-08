@@ -163,6 +163,155 @@ fn ordinary_request(
     Ok((bytes, footprint))
 }
 
+fn mem_alu_request(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+) -> Result<Option<(Vec<u8>, X86_64SelectedFormFootprint)>, Error> {
+    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
+    let (family, key, expected_ops) = match kind {
+        Kind::CompareMemI64 { byte_offset, .. } => {
+            if i64::from(byte_offset) != displacement {
+                return Err(Error::EncodedFormMismatch);
+            }
+            (Family::CompareMemI64, crate::X86_64_COMPARE_MEM_I64, 2)
+        }
+        Kind::CompareMemI64Immediate {
+            byte_offset,
+            byte_size: byte_size @ (1 | 8),
+            ..
+        } => {
+            if i64::from(byte_offset) != displacement {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let family = if byte_size == 1 {
+                Family::CompareMemByteImmediate
+            } else {
+                Family::CompareMemI64Immediate
+            };
+            (family, crate::X86_64_COMPARE_MEM_I64_IMMEDIATE, 1)
+        }
+        Kind::CompareMemI64Immediate { .. } => return Err(Error::EncodedFormMismatch),
+        Kind::AddMemI64 { byte_offset } => {
+            if i64::from(byte_offset) != displacement {
+                return Err(Error::EncodedFormMismatch);
+            }
+            (Family::AddMemI64, crate::X86_64_ADD_MEM_I64, 3)
+        }
+        _ => return Ok(None),
+    };
+    guard_canonical(physical)?;
+    if alternative != (MachineAlternativeKey { family, variant: 0 }) {
+        return Err(Error::AlternativeMismatch);
+    }
+    if operands.len() != expected_ops {
+        return Err(Error::OperandCountMismatch);
+    }
+    let regs = resolve_registers(physical, operands)?;
+    let mut bytes = Vec::with_capacity(12);
+    let (reads, writes, pointer_operand, byte_count) = match kind {
+        Kind::CompareMemI64 { mem_on_left, .. } => {
+            let (reg, base) = (regs[0], regs[1]);
+            bytes.extend([rex64(reg, 0, base), if mem_on_left { 0x39 } else { 0x3b }]);
+            append_base_displacement(&mut bytes, reg, base, disp);
+            (vec![0u16, 1], Vec::new(), 1u16, 8u16)
+        }
+        Kind::CompareMemI64Immediate {
+            immediate,
+            byte_size,
+            ..
+        } => {
+            let base = regs[0];
+            if byte_size == 1 {
+                let imm8: u8 = match immediate {
+                    semantic_vocabulary::IntegerValue::Signed(v) => {
+                        u8::try_from(v).map_err(|_| Error::EncodedFormMismatch)?
+                    }
+                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
+                        u8::try_from(v).map_err(|_| Error::EncodedFormMismatch)?
+                    }
+                };
+                let rex_b = rex(false, 0, 0, base);
+                if rex_b != 0x40 {
+                    bytes.push(rex_b);
+                }
+                bytes.push(0x80);
+                append_base_displacement(&mut bytes, 7, base, disp);
+                bytes.push(imm8);
+            } else {
+                let imm64: i64 = match immediate {
+                    semantic_vocabulary::IntegerValue::Signed(v) => {
+                        i64::try_from(v).map_err(|_| Error::EncodedFormMismatch)?
+                    }
+                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
+                        if v <= u128::from(i64::MAX as u64) {
+                            v as i64
+                        } else {
+                            let bits = u64::try_from(v).map_err(|_| Error::EncodedFormMismatch)?;
+                            bits as i64
+                        }
+                    }
+                };
+                let imm32 = i32::try_from(imm64).map_err(|_| Error::EncodedFormMismatch)?;
+                bytes.push(rex64(0, 0, base));
+                if let Ok(imm8) = i8::try_from(imm32) {
+                    bytes.push(0x83);
+                    append_base_displacement(&mut bytes, 7, base, disp);
+                    bytes.push(imm8 as u8);
+                } else {
+                    bytes.push(0x81);
+                    append_base_displacement(&mut bytes, 7, base, disp);
+                    bytes.extend(imm32.to_le_bytes());
+                }
+            }
+            (vec![0u16], Vec::new(), 0u16, u16::from(byte_size))
+        }
+        Kind::AddMemI64 { .. } => {
+            let (acc, base, dst) = (regs[0], regs[1], regs[2]);
+            if dst == acc {
+                bytes.extend([rex64(dst, 0, base), 0x03]);
+                append_base_displacement(&mut bytes, dst, base, disp);
+            } else if dst != base {
+                rr64(&mut bytes, 0x89, acc, dst);
+                bytes.extend([rex64(dst, 0, base), 0x03]);
+                append_base_displacement(&mut bytes, dst, base, disp);
+            } else {
+                bytes.extend([rex64(dst, 0, base), 0x8b]);
+                append_base_displacement(&mut bytes, dst, base, disp);
+                rr64(&mut bytes, 0x01, acc, dst);
+            }
+            (vec![0u16, 1], vec![2u16], 1u16, 8u16)
+        }
+        _ => unreachable!(),
+    };
+    let catalog = crate::x86_64_register_constraint_catalog_for(physical);
+    let constraint = catalog
+        .constraint(key)
+        .expect("canonical memory-ALU constraint");
+    let footprint = X86_64SelectedFormFootprint {
+        register_reads: reads.iter().map(|&i| operands[i as usize]).collect(),
+        register_writes: writes.iter().map(|&i| operands[i as usize]).collect(),
+        writes_rflags: true,
+        encoded: MachineEncodedEffects {
+            external_operand_reads: reads,
+            external_operand_writes: writes,
+            implicit_unit_uses: constraint.implicit_uses.clone(),
+            implicit_unit_defs: constraint.implicit_defs.clone(),
+            implicit_unit_clobbers: constraint.clobbers.clone(),
+            memory: MemEff::ReadPointerV1 {
+                pointer_operand,
+                byte_count,
+            },
+            stack: MachineEncodedStackEffect::UnchangedV1,
+            trap: Trap::MayArchitecturalFaultV1,
+            control: MachineEncodedControlEffect::FallThroughV1,
+        },
+    };
+    Ok(Some((bytes, footprint)))
+}
+
 pub fn encode_x86_64_selected_memory_form(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -204,8 +353,15 @@ pub fn encode_x86_64_selected_memory_form(
     if matches!(kind, Kind::LoadPacked { .. } | Kind::StorePacked { .. }) {
         return packed::encode(physical, kind, alternative, operands, displacement);
     }
-    if kind.indexed_load_bytes().is_some() {
+    if kind.indexed_load_bytes().is_some()
+        || matches!(kind, Kind::LoadIndexed { .. } | Kind::StoreIndexed { .. })
+    {
         return indexed::encode(physical, kind, alternative, operands, displacement);
+    }
+    if let Some((bytes, footprint)) =
+        mem_alu_request(physical, kind, alternative, operands, displacement)?
+    {
+        return Ok(ValidatedX86_64SelectedFormEncoding { bytes, footprint });
     }
     let (bytes, footprint) = ordinary_request(physical, kind, alternative, operands, displacement)?;
     Ok(ValidatedX86_64SelectedFormEncoding { bytes, footprint })
@@ -269,8 +425,24 @@ pub fn validate_x86_64_selected_memory_form(
     if matches!(kind, Kind::LoadPacked { .. } | Kind::StorePacked { .. }) {
         return packed::validate(physical, kind, alternative, operands, displacement, bytes);
     }
-    if kind.indexed_load_bytes().is_some() {
+    if kind.indexed_load_bytes().is_some()
+        || matches!(kind, Kind::LoadIndexed { .. } | Kind::StoreIndexed { .. })
+    {
         return indexed::validate(physical, kind, alternative, operands, displacement, bytes);
+    }
+    if let Some((expected, footprint)) =
+        mem_alu_request(physical, kind, alternative, operands, displacement)?
+    {
+        if bytes.len() != expected.len() {
+            return Err(Error::MalformedEncoding);
+        }
+        if bytes != expected {
+            return Err(Error::EncodedFormMismatch);
+        }
+        return Ok(ValidatedX86_64SelectedFormEncoding {
+            bytes: bytes.to_vec(),
+            footprint,
+        });
     }
     let (expected, footprint) =
         ordinary_request(physical, kind, alternative, operands, displacement)?;

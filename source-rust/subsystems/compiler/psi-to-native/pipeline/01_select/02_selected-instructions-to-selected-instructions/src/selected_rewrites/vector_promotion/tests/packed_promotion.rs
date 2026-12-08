@@ -2057,3 +2057,390 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
     assert!(kinds.contains(&SelectedInstructionKind::PackedAddU8x16Reg));
     assert!(kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }));
 }
+
+#[test]
+fn x86_baseline_addressing_and_mem_alu_fold_preserves_soundness_boundaries() {
+    use selected_instructions::{
+        MachineSemanticKind, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+    };
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let ao_key = keys.address_offset.unwrap();
+    let shl_key = keys
+        .for_semantic(MachineSemanticKind::ShiftLeftI64Immediate)
+        .unwrap();
+    let wadd_key = keys
+        .for_semantic(MachineSemanticKind::WrappingAddI64)
+        .unwrap();
+    let load8_key = keys.load8.unwrap();
+    let load64_key = keys.load64.unwrap();
+    let store_key = keys.store.unwrap();
+    let cmp_key = keys.compare_i64;
+    let cmp_imm_key = keys.compare_i64_immediate;
+    let mbool_lt_key = keys
+        .for_semantic(MachineSemanticKind::MaterializeBooleanI64LessThan)
+        .unwrap();
+    let mbool_ult_key = keys
+        .for_semantic(MachineSemanticKind::MaterializeBooleanU64LessThan)
+        .unwrap();
+    let ret_key = keys.return_unit;
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let ao_row = env.constraint(ao_key).unwrap();
+    let shl_row = env.constraint(shl_key).unwrap();
+    let wadd_row = env.constraint(wadd_key).unwrap();
+    let load8_row = env.constraint(load8_key).unwrap();
+    let load64_row = env.constraint(load64_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let cmp_row = env.constraint(cmp_key).unwrap();
+    let cmp_imm_row = env.constraint(cmp_imm_key).unwrap();
+    let mbool_lt_row = env.constraint(mbool_lt_key).unwrap();
+    let mbool_ult_row = env.constraint(mbool_ult_key).unwrap();
+    let gpr = wadd_row.operands[0].class;
+
+    let v_base = VirtualRegisterId(0);
+    let v_idx = VirtualRegisterId(1);
+    let v_fa = VirtualRegisterId(2);
+    let v_frame_val = VirtualRegisterId(3);
+    let v_scaled = VirtualRegisterId(4);
+    let v_addr_off = VirtualRegisterId(5);
+    let v_idx_ptr = VirtualRegisterId(6);
+    let v_idx_loaded = VirtualRegisterId(7);
+    let v_cmp_val = VirtualRegisterId(8);
+    let v_acc = VirtualRegisterId(9);
+    let v_add_loaded = VirtualRegisterId(10);
+    let v_add_res = VirtualRegisterId(11);
+    let v_byte_unsigned = VirtualRegisterId(12);
+    let v_bool_ult = VirtualRegisterId(13);
+    let v_byte_signed = VirtualRegisterId(14);
+    let v_bool_slt = VirtualRegisterId(15);
+    let v_hazard_loaded = VirtualRegisterId(16);
+    let v_live_add_loaded = VirtualRegisterId(17);
+    let v_live_add_res = VirtualRegisterId(18);
+    let v_bool_live_slt = VirtualRegisterId(19);
+
+    let slot = LocalStorageSlotId::Boundary {
+        operation: OperationId::new(1).unwrap(),
+    };
+    let make_inst = |id: u32,
+                     kind: SelectedInstructionKind,
+                     row: &register_model::RegisterInstructionConstraint,
+                     vregs: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: row.key,
+        operands: vregs
+            .iter()
+            .enumerate()
+            .map(|(i, &vr)| op_from(row, i, vr))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let mut func = SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            structural: None,
+            local_storage_slots: vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 32,
+                alignment: 8,
+            }],
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: vec![SelectedMemoryAccess {
+                instruction: SelectedInstructionId(8),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place: PlaceId::new(1).unwrap(),
+                byte_offset: 8,
+                byte_count: 8,
+                role: SelectedMemoryAccessRole::AddressLocal { slot },
+            }],
+            boundary_settlements: Vec::new(),
+            virtual_registers: (0..20)
+                .map(|i| VirtualRegister {
+                    id: VirtualRegisterId(i),
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(i),
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+                .collect(),
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                // FrameAddress + Load64 -> Load64Frame, FrameAddress + Store -> Store64
+                make_inst(
+                    0,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 8,
+                    },
+                    fa_row,
+                    &[v_fa],
+                ),
+                make_inst(
+                    1,
+                    SelectedInstructionKind::Load64 { byte_offset: 8 },
+                    load64_row,
+                    &[v_fa, v_frame_val],
+                ),
+                make_inst(
+                    2,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 16,
+                        byte_size: 8,
+                    },
+                    store_row,
+                    &[v_fa, v_frame_val],
+                ),
+                // ShiftLeft(3) + AddressOffset(12) + WrappingAdd + Load64/Store -> LoadIndexed/StoreIndexed
+                make_inst(
+                    3,
+                    SelectedInstructionKind::ShiftLeftI64Immediate { shift: 3 },
+                    shl_row,
+                    &[v_idx, v_scaled],
+                ),
+                make_inst(
+                    4,
+                    SelectedInstructionKind::AddressOffset { byte_offset: 12 },
+                    ao_row,
+                    &[v_base, v_addr_off],
+                ),
+                make_inst(
+                    5,
+                    SelectedInstructionKind::WrappingAddI64,
+                    wadd_row,
+                    &[v_addr_off, v_scaled, v_idx_ptr],
+                ),
+                make_inst(
+                    6,
+                    SelectedInstructionKind::Load64 { byte_offset: 4 },
+                    load64_row,
+                    &[v_idx_ptr, v_idx_loaded],
+                ),
+                make_inst(
+                    7,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 20,
+                        byte_size: 8,
+                    },
+                    store_row,
+                    &[v_idx_ptr, v_idx_loaded],
+                ),
+                // Positive: single-use Load64 + CompareI64 -> CompareMemI64
+                make_inst(
+                    8,
+                    SelectedInstructionKind::Load64 { byte_offset: 8 },
+                    load64_row,
+                    &[v_base, v_cmp_val],
+                ),
+                make_inst(
+                    9,
+                    SelectedInstructionKind::CompareI64,
+                    cmp_row,
+                    &[v_cmp_val, v_acc],
+                ),
+                // Positive: single-use Load64 + WrappingAddI64 (dead RFLAGS before next Compare) -> AddMemI64
+                make_inst(
+                    10,
+                    SelectedInstructionKind::Load64 { byte_offset: 24 },
+                    load64_row,
+                    &[v_base, v_add_loaded],
+                ),
+                make_inst(
+                    11,
+                    SelectedInstructionKind::WrappingAddI64,
+                    wadd_row,
+                    &[v_acc, v_add_loaded, v_add_res],
+                ),
+                // Positive: Load8 + CompareI64Immediate(200) -> CompareMemI64Immediate(byte_size: 1) before u64<
+                make_inst(
+                    12,
+                    SelectedInstructionKind::Load8 { byte_offset: 1 },
+                    load8_row,
+                    &[v_base, v_byte_unsigned],
+                ),
+                make_inst(
+                    13,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(200),
+                    },
+                    cmp_imm_row,
+                    &[v_byte_unsigned],
+                ),
+                make_inst(
+                    14,
+                    SelectedInstructionKind::MaterializeBooleanU64LessThan,
+                    mbool_ult_row,
+                    &[v_bool_ult],
+                ),
+                // Negative 1: Load8 + CompareI64Immediate(200) before signed i64< must NOT fold to byte cmp
+                make_inst(
+                    15,
+                    SelectedInstructionKind::Load8 { byte_offset: 2 },
+                    load8_row,
+                    &[v_base, v_byte_signed],
+                ),
+                make_inst(
+                    16,
+                    SelectedInstructionKind::CompareI64Immediate {
+                        immediate: IntegerValue::Unsigned(200),
+                    },
+                    cmp_imm_row,
+                    &[v_byte_signed],
+                ),
+                make_inst(
+                    17,
+                    SelectedInstructionKind::MaterializeBooleanI64LessThan,
+                    mbool_lt_row,
+                    &[v_bool_slt],
+                ),
+                // Negative 2: Load64 across an intervening Store must NOT fold into CompareI64
+                make_inst(
+                    18,
+                    SelectedInstructionKind::Load64 { byte_offset: 32 },
+                    load64_row,
+                    &[v_base, v_hazard_loaded],
+                ),
+                make_inst(
+                    19,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    store_row,
+                    &[v_base, v_acc],
+                ),
+                make_inst(
+                    20,
+                    SelectedInstructionKind::CompareI64,
+                    cmp_row,
+                    &[v_hazard_loaded, v_acc],
+                ),
+                // Negative 3: Load64 + WrappingAddI64 while RFLAGS is live must NOT fold to AddMemI64
+                make_inst(
+                    21,
+                    SelectedInstructionKind::Load64 { byte_offset: 40 },
+                    load64_row,
+                    &[v_base, v_live_add_loaded],
+                ),
+                make_inst(
+                    22,
+                    SelectedInstructionKind::WrappingAddI64,
+                    wadd_row,
+                    &[v_acc, v_live_add_loaded, v_live_add_res],
+                ),
+                make_inst(
+                    23,
+                    SelectedInstructionKind::MaterializeBooleanI64LessThan,
+                    mbool_lt_row,
+                    &[v_bool_live_slt],
+                ),
+            ],
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(24),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: ret_key,
+                    operands: vec![],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]
+        .into(),
+    };
+
+    let multi_def =
+        crate::selected_rewrites::vector_promotion::slot_analysis::collect_multi_def_vregs(&func);
+    assert!(
+        crate::selected_rewrites::vector_promotion::address_mode_fold::fold_load_store_addressing_modes_with_policy(
+            &mut func,
+            &env,
+            &keys,
+            gpr,
+            &multi_def,
+            true,
+        )
+    );
+    let mut mem_remap = HashMap::new();
+    assert!(
+        crate::selected_rewrites::vector_promotion::address_mode_fold::fold_x86_scalar_memory_alu_operands(
+            &mut func,
+            &env,
+            &keys,
+            &multi_def,
+            &mut mem_remap,
+        )
+    );
+    crate::selected_rewrites::vector_promotion::cleanup::reconcile_memory_accesses(
+        &mut func,
+        &mem_remap,
+        &HashSet::new(),
+    );
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert!(kinds.contains(&SelectedInstructionKind::Load64Frame {
+        slot: FrameStorageSlotId::Local(slot),
+        byte_offset: 16,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::Store64 {
+        slot: FrameStorageSlotId::Local(slot),
+        byte_offset: 24,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::LoadIndexed {
+        byte_offset: 16,
+        byte_size: 8,
+        scale: 8,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::StoreIndexed {
+        byte_offset: 32,
+        byte_size: 8,
+        scale: 8,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::CompareMemI64 {
+        byte_offset: 8,
+        mem_on_left: true,
+    }));
+    assert!(kinds.contains(&SelectedInstructionKind::AddMemI64 { byte_offset: 24 }));
+    assert!(
+        kinds.contains(&SelectedInstructionKind::CompareMemI64Immediate {
+            immediate: IntegerValue::Unsigned(200),
+            byte_offset: 1,
+            byte_size: 1,
+        })
+    );
+    // Negative controls remain unfolded:
+    assert!(kinds.contains(&SelectedInstructionKind::Load8 { byte_offset: 2 }));
+    assert!(kinds.contains(&SelectedInstructionKind::Load64 { byte_offset: 32 }));
+    assert!(kinds.contains(&SelectedInstructionKind::Load64 { byte_offset: 40 }));
+    assert!(kinds.contains(&SelectedInstructionKind::CompareI64));
+    assert!(kinds.contains(&SelectedInstructionKind::WrappingAddI64));
+    // Remapped memory access for instruction 8 -> CompareMemI64 (instruction 9):
+    assert_eq!(
+        func.memory_accesses[0].instruction,
+        SelectedInstructionId(9)
+    );
+}
