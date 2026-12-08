@@ -66,6 +66,16 @@ requires source.length >= 16u64 && offset <= source.length - 16u64 {
     from_u64x2(@raw)
 }
 
+public machine store_le_bytes(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @|simd|::Lanes<i64, 2>
+)
+requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    let raw: |simd|::Lanes<u64, 2> = to_u64x2(value);
+    |u64x2|::store_le_bytes(destination, offset, @raw);
+}
+
 public machine to_le_bytes(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<u8, 16> {
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(input);
     |u64x2|::to_le_bytes(@raw)

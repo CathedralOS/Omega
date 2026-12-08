@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/integer.omg as integer;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use simd/mask.omg as mask;
@@ -6,26 +8,6 @@ use simd/u32x4.omg as u32x4;
 
 // Portable 4-lane signed 32-bit SIMD operations backed by i32x4 packed
 // hardware instructions (`vpaddd_i32`, `vpsubd_i32`, `vpmulld`, `vpsrad`).
-
-machine read_le_i32(bytes: @[u8], offset: u64) -> i32
-requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
-    let bits: u32 =
-        (bytes[offset] as u32)
-        | ((bytes[offset + 1u64] as u32) << 8u32)
-        | ((bytes[offset + 2u64] as u32) << 16u32)
-        | ((bytes[offset + 3u64] as u32) << 24u32);
-    |convert|::narrow_u32_to_i32_wrapping(bits)
-}
-
-machine swap_i32(v: i32) -> i32 {
-    let bits: u32 = |convert|::narrow_i32_to_u32_wrapping(v);
-    let swapped: u32 =
-        ((bits & 255u32) << 24u32)
-        | (((bits >> 8u32) & 255u32) << 16u32)
-        | (((bits >> 16u32) & 255u32) << 8u32)
-        | (bits >> 24u32);
-    |convert|::narrow_u32_to_i32_wrapping(swapped)
-}
 
 public machine to_u32x4(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<u32, 4> {
     |simd|::Lanes {
@@ -84,12 +66,24 @@ public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<i32, 4
 requires source.length >= 16u64 && offset <= source.length - 16u64 {
     |simd|::Lanes {
         values: [
-            read_le_i32(source, offset),
-            read_le_i32(source, offset + 4u64),
-            read_le_i32(source, offset + 8u64),
-            read_le_i32(source, offset + 12u64)
+            |convert|::narrow_u32_to_i32_wrapping(|bytes|::load_u32_le(source, offset)),
+            |convert|::narrow_u32_to_i32_wrapping(|bytes|::load_u32_le(source, offset + 4u64)),
+            |convert|::narrow_u32_to_i32_wrapping(|bytes|::load_u32_le(source, offset + 8u64)),
+            |convert|::narrow_u32_to_i32_wrapping(|bytes|::load_u32_le(source, offset + 12u64))
         ]
     }
+}
+
+public machine store_le_bytes(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @|simd|::Lanes<i32, 4>
+)
+requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    |bytes|::store_u32_le(destination, offset, |convert|::narrow_i32_to_u32_wrapping(value.values[0]));
+    |bytes|::store_u32_le(destination, offset + 4u64, |convert|::narrow_i32_to_u32_wrapping(value.values[1]));
+    |bytes|::store_u32_le(destination, offset + 8u64, |convert|::narrow_i32_to_u32_wrapping(value.values[2]));
+    |bytes|::store_u32_le(destination, offset + 12u64, |convert|::narrow_i32_to_u32_wrapping(value.values[3]));
 }
 
 public machine to_le_bytes(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<u8, 16> {
@@ -110,10 +104,10 @@ public machine to_le_bytes(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<u8, 1
 public machine swap_bytes(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
     |simd|::Lanes {
         values: [
-            swap_i32(input.values[0]),
-            swap_i32(input.values[1]),
-            swap_i32(input.values[2]),
-            swap_i32(input.values[3])
+            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[0]))),
+            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[1]))),
+            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[2]))),
+            |convert|::narrow_u32_to_i32_wrapping(|integer|::swap_bytes_u32(|convert|::narrow_i32_to_u32_wrapping(input.values[3])))
         ]
     }
 }
