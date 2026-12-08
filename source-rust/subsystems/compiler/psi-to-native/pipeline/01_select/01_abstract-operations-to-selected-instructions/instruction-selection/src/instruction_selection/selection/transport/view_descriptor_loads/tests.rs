@@ -62,7 +62,7 @@ fn inst(
     }
 }
 
-fn make_view_function(
+pub(super) fn make_view_function(
     mut instructions: Vec<SelectedInstruction>,
     virtual_registers: Vec<VirtualRegister>,
     memory_accesses: Vec<SelectedMemoryAccess>,
