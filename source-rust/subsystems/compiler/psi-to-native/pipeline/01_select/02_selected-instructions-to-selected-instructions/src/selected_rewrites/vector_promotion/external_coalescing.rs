@@ -1,3 +1,4 @@
+use super::cleanup::merge_provenance_into;
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
@@ -179,12 +180,15 @@ pub(super) fn coalesce_external_stores(
     Ok(())
 }
 
-/// Folds generic AoS<->SoA structure-transpose instructions
+/// Folds generic and register-promoted AoS<->SoA structure-transpose instructions
 /// (`PackedDeinterleave3U8x16` / `PackedInterleave3U8x16` /
-/// `PackedDeinterleave4U8x16` / `PackedInterleave4U8x16` / `PackedInterleave4U8x8`)
-/// writing into a dead local stack temporary followed immediately by `n_words` contiguous
-/// `Load64` + `Store(8)` pairs copying that temporary into `dst_ptr`. Rewrites the packed
-/// instruction to write directly to `dst_ptr` and deletes the `2 * n_words` copy instructions.
+/// `PackedDeinterleave4U8x16` / `PackedInterleave4U8x16` / `PackedInterleave4U8x8` /
+/// `PackedInterleave3U8x16RegsToMem` / `PackedInterleave4U8x16RegsToMem` /
+/// `PackedInterleave4U8x8RegsToMem`)
+/// writing into a dead local stack temporary followed immediately by a `CopyBytes` or
+/// contiguous `Load64 + Store(8)` / `PackedLoad128 + PackedStore128` copy sequence into
+/// `dst_ptr`. Rewrites the packed instruction to write directly to `dst_ptr` and deletes
+/// the staging copy instructions.
 pub(super) fn coalesce_packed_dest_copies(
     insts: &mut Vec<SelectedInstruction>,
     block_idx: usize,
@@ -234,12 +238,15 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         }
-        let (dest_op, n_words) = match insts[i].kind {
+        let (dest_op, n_bytes) = match insts[i].kind {
             SelectedInstructionKind::PackedDeinterleave3U8x16
-            | SelectedInstructionKind::PackedInterleave3U8x16 => (1usize, 6usize),
+            | SelectedInstructionKind::PackedInterleave3U8x16 => (1usize, 48usize),
             SelectedInstructionKind::PackedDeinterleave4U8x16
-            | SelectedInstructionKind::PackedInterleave4U8x16 => (1usize, 8usize),
-            SelectedInstructionKind::PackedInterleave4U8x8 => (1usize, 4usize),
+            | SelectedInstructionKind::PackedInterleave4U8x16 => (1usize, 64usize),
+            SelectedInstructionKind::PackedInterleave4U8x8 => (1usize, 32usize),
+            SelectedInstructionKind::PackedInterleave3U8x16RegsToMem => (0usize, 48usize),
+            SelectedInstructionKind::PackedInterleave4U8x16RegsToMem => (0usize, 64usize),
+            SelectedInstructionKind::PackedInterleave4U8x8RegsToMem => (0usize, 32usize),
             _ => {
                 i += 1;
                 continue;
@@ -256,7 +263,6 @@ pub(super) fn coalesce_packed_dest_copies(
         };
 
         // Branch A: large arrays (`> inline threshold`) copy out via `[MaterializeI64(n_bytes)] + CopyBytes`.
-        let n_bytes = (n_words as u64) * 8;
         let bulk_copy_idx =
             if i + 1 < insts.len() && insts[i + 1].kind == SelectedInstructionKind::CopyBytes {
                 Some(i + 1)
@@ -273,6 +279,7 @@ pub(super) fn coalesce_packed_dest_copies(
             };
         if let Some(copy_idx) = bulk_copy_idx
             && insts[copy_idx].operands.len() >= 3
+            && is_pure_provenance(&insts[copy_idx].provenance)
         {
             let src_reg = insts[copy_idx].operands[0].virtual_register;
             let dst_reg = insts[copy_idx].operands[1].virtual_register;
@@ -282,7 +289,7 @@ pub(super) fn coalesce_packed_dest_copies(
             if src_same_slot
                 && dst_reg != tmp_reg
                 && !multi_def_vregs.contains(&dst_reg)
-                && const_u64.get(&len_reg).copied() == Some(n_bytes)
+                && const_u64.get(&len_reg).copied() == Some(n_bytes as u64)
             {
                 let scratch_regs: Vec<VirtualRegisterId> = insts[copy_idx].operands[3..]
                     .iter()
@@ -341,6 +348,8 @@ pub(super) fn coalesce_packed_dest_copies(
                 if !used_later && !term_uses_tmp && !edge_uses_tmp {
                     let packed_id = insts[i].id;
                     let copy_id = insts[copy_idx].id;
+                    let copy_prov = insts[copy_idx].provenance.clone();
+                    merge_provenance_into(&mut insts[i].provenance, copy_prov);
                     insts[i].operands[dest_op].virtual_register = dst_reg;
                     removed[copy_idx] = true;
                     mem_remap
@@ -353,30 +362,63 @@ pub(super) fn coalesce_packed_dest_copies(
             }
         }
 
-        if i + 2 * n_words >= insts.len() {
+        // Branch B: chunked copy sequence — either 16-byte `PackedLoad128 + PackedStore128`
+        // pairs (AArch64 `byte_copy.rs`) or 8-byte `Load64 + Store(8)` pairs (x86-64).
+        let chunk_bytes = if i + 1 < insts.len()
+            && matches!(
+                insts[i + 1].kind,
+                SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
+            ) {
+            16usize
+        } else {
+            8usize
+        };
+        let n_pairs = n_bytes / chunk_bytes;
+        if i + 2 * n_pairs >= insts.len() {
             i += 1;
             continue;
         }
 
         let mut dst_ptr: Option<VirtualRegisterId> = None;
-        let mut val_regs = Vec::with_capacity(n_words);
+        let mut val_regs = Vec::with_capacity(n_pairs);
         let mut matched = true;
-        for w in 0..n_words {
+        for w in 0..n_pairs {
             let load_inst = &insts[i + 1 + 2 * w];
             let store_inst = &insts[i + 2 + 2 * w];
-            let expected_off = (w as u32) * 8;
-            let SelectedInstructionKind::Load64 {
-                byte_offset: load_off,
-            } = load_inst.kind
-            else {
+            let expected_off = (w * chunk_bytes) as u32;
+            if !is_pure_provenance(&load_inst.provenance)
+                || !is_pure_provenance(&store_inst.provenance)
+            {
                 matched = false;
                 break;
+            }
+            let offsets = if chunk_bytes == 16 {
+                match (load_inst.kind, store_inst.kind) {
+                    (
+                        SelectedInstructionKind::PackedLoad128 {
+                            byte_offset: load_off,
+                        },
+                        SelectedInstructionKind::PackedStore128 {
+                            byte_offset: store_off,
+                        },
+                    ) => Some((load_off, store_off)),
+                    _ => None,
+                }
+            } else {
+                match (load_inst.kind, store_inst.kind) {
+                    (
+                        SelectedInstructionKind::Load64 {
+                            byte_offset: load_off,
+                        },
+                        SelectedInstructionKind::Store {
+                            byte_offset: store_off,
+                            byte_size: 8,
+                        },
+                    ) => Some((load_off, store_off)),
+                    _ => None,
+                }
             };
-            let SelectedInstructionKind::Store {
-                byte_offset: store_off,
-                byte_size: 8,
-            } = store_inst.kind
-            else {
+            let Some((load_off, store_off)) = offsets else {
                 matched = false;
                 break;
             };
@@ -423,7 +465,7 @@ pub(super) fn coalesce_packed_dest_copies(
         }
 
         // Ensure `slot` is never referenced in any other block, nor in this block's terminator,
-        // nor after the copy sequence, and no loaded temporary word is used later.
+        // nor after the copy sequence, and no loaded temporary chunk is used later.
         let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
             if b_idx == block_idx {
                 return false;
@@ -446,7 +488,7 @@ pub(super) fn coalesce_packed_dest_copies(
             i += 1;
             continue;
         }
-        let tail = &insts[i + 1 + 2 * n_words..];
+        let tail = &insts[i + 1 + 2 * n_pairs..];
         let used_later = tail.iter().any(|inst| {
             let mentions_slot = matches!(
                 inst.kind,
@@ -489,11 +531,20 @@ pub(super) fn coalesce_packed_dest_copies(
 
         let packed_id = insts[i].id;
         insts[i].operands[dest_op].virtual_register = dst_reg;
-        for k in 0..(2 * n_words) {
+        for k in 0..(2 * n_pairs) {
             let idx = i + 1 + k;
             removed[idx] = true;
             let old_id = insts[idx].id;
+            let old_prov = insts[idx].provenance.clone();
+            merge_provenance_into(&mut insts[i].provenance, old_prov);
             if k % 2 == 1 {
+                for targets in mem_remap.values_mut() {
+                    for (is_read, target_id) in targets.iter_mut() {
+                        if !*is_read && *target_id == old_id {
+                            *target_id = packed_id;
+                        }
+                    }
+                }
                 mem_remap
                     .entry(old_id)
                     .or_default()
@@ -502,7 +553,7 @@ pub(super) fn coalesce_packed_dest_copies(
                 mem_delete.insert(old_id);
             }
         }
-        i += 1 + 2 * n_words;
+        i += 1 + 2 * n_pairs;
     }
 
     if removed.iter().any(|&r| r) {
