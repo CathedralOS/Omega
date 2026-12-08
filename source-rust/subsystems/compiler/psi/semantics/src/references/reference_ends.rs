@@ -3,6 +3,9 @@
 //! available owned regions, then ordinary ReleaseReference operations
 //! carry the result to the checker, interpreter and native lowering.
 
+use super::fixed_index_symmetry::{
+    FixedIndexSymmetry, SlotSymmetryExpansion, SlotSymmetryGroup, group_symmetric_slots,
+};
 use crate::descriptor_lifetimes::{
     DeadTailCutoff, DescriptorLocation, DescriptorPosition, FlowPredecessors, StructuralTypeIndex,
     descriptor_continuation_locations_indexed, descriptor_entry_lifetime_with_contents_indexed,
@@ -1237,178 +1240,6 @@ fn build_dead_tail_cutoff(
     DeadTailCutoff::new(graph.is_acyclic, stops)
 }
 
-struct ExplicitFixedIndices {
-    small_mask: u64,
-    large: BTreeSet<u64>,
-}
-
-impl ExplicitFixedIndices {
-    fn collect(
-        flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
-        contents: &[(DescriptorPosition, DescriptorLocation)],
-    ) -> Self {
-        let mut this = Self {
-            small_mask: 0,
-            large: BTreeSet::new(),
-        };
-        for step in flow.values() {
-            for loc in step.observed_inputs() {
-                this.record_path(&loc.path);
-            }
-            for loc in &step.definitions {
-                this.record_path(&loc.path);
-            }
-            for (src, dst) in step
-                .derivations
-                .iter()
-                .chain(&step.authority_derivations)
-            {
-                this.record_path(&src.path);
-                this.record_path(&dst.path);
-            }
-            for loc in &step.invocation_addresses {
-                this.record_path(&loc.path);
-            }
-            for edge in &step.successors {
-                for loc in &edge.parameters {
-                    this.record_path(&loc.path);
-                }
-                for loc in &edge.definitions {
-                    this.record_path(&loc.path);
-                }
-                for (_, effect) in &edge.effects {
-                    for loc in &effect.definitions {
-                        this.record_path(&loc.path);
-                    }
-                    for (src, dst) in effect
-                        .derivations
-                        .iter()
-                        .chain(&effect.authority_derivations)
-                    {
-                        this.record_path(&src.path);
-                        this.record_path(&dst.path);
-                    }
-                }
-                for binding in &edge.bindings {
-                    this.record_path(&binding.parameter.path);
-                    this.record_path(&binding.source.observation().path);
-                }
-            }
-        }
-        for (_, loc) in contents {
-            this.record_path(&loc.path);
-        }
-        this
-    }
-
-    #[inline]
-    fn record_path(&mut self, path: &[crate::descriptor_lifetimes::DescriptorPathSegment]) {
-        for segment in path {
-            if let crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(index) = *segment
-            {
-                if index < 64 {
-                    self.small_mask |= 1u64 << index;
-                } else {
-                    self.large.insert(index);
-                }
-            }
-        }
-    }
-
-    #[inline]
-    fn contains(&self, index: u64) -> bool {
-        if index < 64 {
-            (self.small_mask & (1u64 << index)) != 0
-        } else {
-            self.large.contains(&index)
-        }
-    }
-}
-
-struct SlotSymmetryGroup<'t> {
-    rep_path: &'t [crate::descriptor_lifetimes::DescriptorPathSegment],
-    rep_tail: &'t [crate::descriptor_lifetimes::DescriptorPathSegment],
-    extra_tails: Vec<&'t [crate::descriptor_lifetimes::DescriptorPathSegment]>,
-}
-
-fn group_symmetric_slots<'t>(
-    slots: &'t [Vec<crate::descriptor_lifetimes::DescriptorPathSegment>],
-    explicit: &ExplicitFixedIndices,
-) -> Vec<SlotSymmetryGroup<'t>> {
-    use crate::descriptor_lifetimes::DescriptorPathSegment;
-    let mut groups: Vec<SlotSymmetryGroup<'t>> = Vec::with_capacity(slots.len());
-    let mut by_key: BTreeMap<Vec<DescriptorPathSegment>, usize> = BTreeMap::new();
-    for path in slots {
-        let first_non_explicit = path
-            .iter()
-            .position(|seg| matches!(*seg, DescriptorPathSegment::FixedIndex(k) if !explicit.contains(k)));
-        let Some(split_idx) = first_non_explicit else {
-            groups.push(SlotSymmetryGroup {
-                rep_path: path.as_slice(),
-                rep_tail: &[],
-                extra_tails: Vec::new(),
-            });
-            continue;
-        };
-        let key: Vec<DescriptorPathSegment> = path
-            .iter()
-            .map(|seg| match *seg {
-                DescriptorPathSegment::FixedIndex(k) if !explicit.contains(k) => {
-                    DescriptorPathSegment::FixedIndex(u64::MAX)
-                }
-                other => other,
-            })
-            .collect();
-        if let Some(&group_idx) = by_key.get(&key) {
-            groups[group_idx].extra_tails.push(&path[split_idx..]);
-        } else {
-            let group_idx = groups.len();
-            by_key.insert(key, group_idx);
-            groups.push(SlotSymmetryGroup {
-                rep_path: path.as_slice(),
-                rep_tail: &path[split_idx..],
-                extra_tails: Vec::new(),
-            });
-        }
-    }
-    groups
-}
-
-fn substitute_tail(
-    loc: &DescriptorLocation,
-    from_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
-    to_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
-) -> DescriptorLocation {
-    debug_assert!(
-        loc.path.ends_with(from_tail),
-        "symmetric transport must preserve trailing non-explicit FixedIndex suffix"
-    );
-    let prefix_len = loc.path.len() - from_tail.len();
-    let mut path = Vec::with_capacity(prefix_len + to_tail.len());
-    path.extend_from_slice(&loc.path[..prefix_len]);
-    path.extend_from_slice(to_tail);
-    DescriptorLocation {
-        root: loc.root,
-        path,
-    }
-}
-
-fn substitute_map_tail(
-    map: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
-    from_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
-    to_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
-) -> BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>> {
-    map.iter()
-        .map(|(&pos, locs)| {
-            let mapped = locs
-                .iter()
-                .map(|loc| substitute_tail(loc, from_tail, to_tail))
-                .collect();
-            (pos, mapped)
-        })
-        .collect()
-}
-
 fn machine_candidates(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
@@ -1430,7 +1261,7 @@ fn machine_candidates(
     };
     let predecessors = FlowPredecessors::new(flow);
     let cutoff = build_dead_tail_cutoff(module, machine, flow, &predecessors, &contents);
-    let explicit_indices = ExplicitFixedIndices::collect(flow, &contents);
+    let index_symmetry = FixedIndexSymmetry::collect(flow, &contents);
     let mut grouped_by_type =
         BTreeMap::<semantic_vocabulary::StructuralTypeId, Vec<SlotSymmetryGroup<'_>>>::new();
     let mut dead = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
@@ -1438,8 +1269,7 @@ fn machine_candidates(
     let mut lifetimes = Vec::new();
     struct SymmetryLifetime<'t> {
         rep: crate::descriptor_lifetimes::DescriptorLifetime,
-        rep_tail: &'t [crate::descriptor_lifetimes::DescriptorPathSegment],
-        extra_tails: Vec<&'t [crate::descriptor_lifetimes::DescriptorPathSegment]>,
+        expansion: SlotSymmetryExpansion<'t>,
     }
     let mut symmetry_lifetimes: Vec<SymmetryLifetime<'_>> = Vec::new();
     let mut retained_inputs =
@@ -1463,7 +1293,7 @@ fn machine_candidates(
                         "incoming reference disposition has no finite owned slot inventory",
                     )
                 })?;
-            entry.insert(group_symmetric_slots(&template.slots, &explicit_indices));
+            entry.insert(group_symmetric_slots(&template.slots, &index_symmetry));
         }
         // Only known descriptor leaves can receive an individual release.
         // Unknown contents stay with the whole carrier; its ownership walk
@@ -1482,13 +1312,12 @@ fn machine_candidates(
                 false,
                 needs_contents,
             );
-            if group.extra_tails.is_empty() {
+            if group.expansion.is_empty() {
                 lifetimes.push(lifetime);
             } else {
                 symmetry_lifetimes.push(SymmetryLifetime {
                     rep: lifetime,
-                    rep_tail: group.rep_tail,
-                    extra_tails: group.extra_tails.clone(),
+                    expansion: group.expansion.clone(),
                 });
             }
         }
@@ -1512,7 +1341,7 @@ fn machine_candidates(
                                 "incoming reference disposition has no finite owned slot inventory",
                             )
                         })?;
-                    entry.insert(group_symmetric_slots(&template.slots, &explicit_indices));
+                    entry.insert(group_symmetric_slots(&template.slots, &index_symmetry));
                 }
                 // A branch-joined reference arrives via a block parameter even
                 // though no individual arm is must-authorized after the join.
@@ -1530,13 +1359,12 @@ fn machine_candidates(
                         false,
                         needs_contents,
                     );
-                    if group.extra_tails.is_empty() {
+                    if group.expansion.is_empty() {
                         lifetimes.push(lifetime);
                     } else {
                         symmetry_lifetimes.push(SymmetryLifetime {
                             rep: lifetime,
-                            rep_tail: group.rep_tail,
-                            extra_tails: group.extra_tails.clone(),
+                            expansion: group.expansion.clone(),
                         });
                     }
                 }
@@ -1721,7 +1549,7 @@ fn machine_candidates(
             } else {
                 let groups = grouped_by_type
                     .entry(output.structural_type)
-                    .or_insert_with(|| group_symmetric_slots(&template.slots, &explicit_indices));
+                    .or_insert_with(|| group_symmetric_slots(&template.slots, &index_symmetry));
                 for group in groups.iter() {
                     let slot = DescriptorLocation {
                         root: output.place,
@@ -1736,13 +1564,12 @@ fn machine_candidates(
                         false,
                         needs_contents,
                     );
-                    if group.extra_tails.is_empty() {
+                    if group.expansion.is_empty() {
                         lifetimes.push(lifetime);
                     } else {
                         symmetry_lifetimes.push(SymmetryLifetime {
                             rep: lifetime,
-                            rep_tail: group.rep_tail,
-                            extra_tails: group.extra_tails.clone(),
+                            expansion: group.expansion.clone(),
                         });
                     }
                 }
@@ -1786,31 +1613,21 @@ fn machine_candidates(
                             &mut live,
                         );
                     }
-                    for &extra_tail in &parent.extra_tails {
-                        if input.path.ends_with(extra_tail) {
-                            let canonical_input =
-                                substitute_tail(input, extra_tail, parent.rep_tail);
-                            if authorities.contains(&canonical_input) {
-                                let mapped_auth = substitute_map_tail(
-                                    &parent.rep.authorized,
-                                    parent.rep_tail,
-                                    extra_tail,
-                                );
-                                let mapped_surv = substitute_map_tail(
-                                    &parent.rep.surviving,
-                                    parent.rep_tail,
-                                    extra_tail,
-                                );
-                                record_parent_homes(
-                                    &lifetimes[*child],
-                                    &mapped_auth,
-                                    Some(&mapped_surv),
-                                    &mut dependencies,
-                                    &mut live,
-                                );
-                            }
-                        }
-                    }
+                    parent.expansion.for_each_matching_parent(
+                        input,
+                        authorities,
+                        &parent.rep.authorized,
+                        &parent.rep.surviving,
+                        |mapped_auth, mapped_surv| {
+                            record_parent_homes(
+                                &lifetimes[*child],
+                                mapped_auth,
+                                Some(mapped_surv),
+                                &mut dependencies,
+                                &mut live,
+                            );
+                        },
+                    );
                 }
             }
         }
@@ -1843,16 +1660,12 @@ fn machine_candidates(
                 live_entries.push((at, locations));
             } else {
                 let target = dead.entry(at).or_default();
-                for loc in &locations {
-                    for &extra_tail in &sym.extra_tails {
-                        target.insert(substitute_tail(loc, sym.rep_tail, extra_tail));
-                    }
-                }
+                sym.expansion.insert_expanded_into(&locations, target);
                 target.extend(locations);
             }
         }
         if !live_entries.is_empty() {
-            deferred_live_symmetric.push((live_entries, sym.rep_tail, sym.extra_tails));
+            deferred_live_symmetric.push((live_entries, sym.expansion));
         }
     }
     for live_entries in deferred_live_singletons {
@@ -1862,15 +1675,11 @@ fn machine_candidates(
             }
         }
     }
-    for (live_entries, rep_tail, extra_tails) in deferred_live_symmetric {
+    for (live_entries, expansion) in deferred_live_symmetric {
         for (at, locations) in live_entries {
             if dead.contains_key(&at) || dependencies.contains_key(&at) {
                 let target = live.entry(at).or_default();
-                for loc in &locations {
-                    for &extra_tail in &extra_tails {
-                        target.insert(substitute_tail(loc, rep_tail, extra_tail));
-                    }
-                }
+                expansion.insert_expanded_into(&locations, target);
                 target.extend(locations);
             }
         }
@@ -1892,7 +1701,13 @@ fn machine_candidates(
             }
         }
     }
-    let mut resolved_paths = BTreeMap::<DescriptorLocation, Option<_>>::new();
+    let mut resolved_paths: Vec<(
+        semantic_vocabulary::StructuralTypeId,
+        BTreeMap<
+            Vec<crate::descriptor_lifetimes::DescriptorPathSegment>,
+            Option<Vec<terminal_psi::StructuralPathSegment>>,
+        >,
+    )> = Vec::new();
     let mut candidates = Candidates::new();
     for (at, locations) in dead {
         let mut selected = BTreeMap::new();
@@ -1903,19 +1718,30 @@ fn machine_candidates(
             {
                 continue;
             }
-            if !resolved_paths.contains_key(&location) {
-                let root_type = prepared
-                    .place_types
-                    .get(&location.root)
-                    .copied()
-                    .ok_or_else(|| {
-                        Error::at_position(
-                            machine,
-                            at,
-                            None,
-                            "reference disposition lost its root type",
-                        )
-                    })?;
+            let root_type = prepared
+                .place_types
+                .get(&location.root)
+                .copied()
+                .ok_or_else(|| {
+                    Error::at_position(
+                        machine,
+                        at,
+                        None,
+                        "reference disposition lost its root type",
+                    )
+                })?;
+            let bucket_idx = resolved_paths
+                .iter()
+                .position(|(ty, _)| *ty == root_type)
+                .unwrap_or_else(|| {
+                    resolved_paths.push((root_type, BTreeMap::new()));
+                    resolved_paths.len() - 1
+                });
+            let path = if let Some(existing) =
+                resolved_paths[bucket_idx].1.get(location.path.as_slice())
+            {
+                existing.clone()
+            } else {
                 let (path, _) = type_index
                     .resolved_path(root_type, &location.path, |_, view, _| {
                         match type_index.find(view)?.shape {
@@ -1925,14 +1751,14 @@ fn machine_candidates(
                             _ => None,
                         }
                     })
-                .ok_or_else(|| {
-                    Error::at_position(
-                        machine,
-                        at,
-                        None,
-                        "reference disposition has no exact owned path",
-                    )
-                })?;
+                    .ok_or_else(|| {
+                        Error::at_position(
+                            machine,
+                            at,
+                            None,
+                            "reference disposition has no exact owned path",
+                        )
+                    })?;
                 let resolved =
                     if !crate::projection_stays_in_inline_storage(type_index, root_type, &path) {
                         None
@@ -1949,9 +1775,12 @@ fn machine_candidates(
                         };
                         tip.shape.is_borrowed_descriptor().then_some(path)
                     };
-                resolved_paths.insert(location.clone(), resolved);
-            }
-            let Some(path) = resolved_paths[&location].clone() else {
+                resolved_paths[bucket_idx]
+                    .1
+                    .insert(location.path.clone(), resolved.clone());
+                resolved
+            };
+            let Some(path) = path else {
                 continue;
             };
             for (position, segment) in location.path.iter().enumerate() {
