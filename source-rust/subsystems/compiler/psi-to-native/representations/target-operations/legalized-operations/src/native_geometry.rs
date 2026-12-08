@@ -240,12 +240,13 @@ pub fn exact_cast_has_native_carriers(
 pub struct NativeInput<'a, T> {
     source: &'a T,
     geometry: &'a NativeGeometry<'a>,
-    structural_results: std::sync::OnceLock<
-        Vec<(
-            semantic_vocabulary::PlaceId,
-            &'a crate::LegalizedScalarInstruction,
-        )>,
-    >,
+    structural_results: std::sync::OnceLock<Vec<StructuralProducer>>,
+}
+
+struct StructuralProducer {
+    place: semantic_vocabulary::PlaceId,
+    block: usize,
+    position: usize,
 }
 
 impl<'a, T> NativeInput<'a, T> {
@@ -279,19 +280,27 @@ impl<'a> NativeFunction<'a> {
         place: semantic_vocabulary::PlaceId,
     ) -> impl Iterator<Item = &'a crate::LegalizedScalarInstruction> + '_ {
         let rows = self.structural_results.get_or_init(|| {
-            let mut rows: Vec<_> = self
-                .source
-                .instructions()
-                .filter_map(|row| Some((row.kind.get_structural_result()?.place, row)))
-                .collect();
-            rows.sort_unstable_by_key(|&(place, _)| place);
+            let mut rows = Vec::new();
+            for (block, body) in self.source.blocks.iter().enumerate() {
+                for (position, row) in body.instructions.iter().enumerate() {
+                    if let Some(result) = row.kind.get_structural_result() {
+                        rows.push(StructuralProducer {
+                            place: result.place,
+                            block,
+                            position,
+                        });
+                    }
+                }
+            }
+            rows.sort_unstable_by_key(|row| row.place);
             rows
         });
-        let first = rows.partition_point(|&(id, _)| id < place);
+        let first = rows.partition_point(|row| row.place < place);
+        let source = self.source;
         rows[first..]
             .iter()
-            .take_while(move |&&(id, _)| id == place)
-            .map(|&(_, row)| row)
+            .take_while(move |row| row.place == place)
+            .map(move |row| &source.blocks[row.block].instructions[row.position])
     }
 }
 
