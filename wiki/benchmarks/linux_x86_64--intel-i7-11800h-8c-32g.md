@@ -6,43 +6,44 @@ refreshing measurements on this machine; Git history keeps earlier revisions.
 
 ## Measured environment
 
-- **Date:** 2026-12-07
-- **Source revision:** `1867ff53961`
+- **Date:** 2026-12-08
+- **Source revision:** `eb46ad17eeb`
 - **Host:** 11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz (8 cores / 16 threads, up to 4.60 GHz, AVX2/AVX-512/FMA/BMI2/PCLMULQDQ, 32 GiB RAM), CachyOS Linux (`Linux 7.3.1-1-cachyos x86_64`)
 - **Build profile:** `mbx build --release -p omega` (built outside timed runs)
-- **Release `omega` SHA-256:** `ce700680af3840348781c5ee84939abde42d90d9a2d405ef3563cd50ef726c7e` (`205,382,560` bytes)
-- **Rust `Psi 00` lexer comparator SHA-256:** `0fdbe1cfaee3977950021ffa331ffc56705247cbc9e4ab41cb466e3515fc7f7f` (`lexing_lexer_timing`, `3,860,288` bytes)
-- **Conditions:** `suite/v1` and `runtime/v1` ran sequentially with no concurrent repo builds; host is a developer laptop (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
+- **Release `omega` SHA-256:** `45803063ff779a50c85c17ff0d3222588c00b1823b827126daccc3ec9e73a6f1` (`161,438,008` bytes)
+- **Rust `Psi 00` lexer comparator SHA-256:** `3196977aff0ced54eeddd6012d6c2434cea0aca5a0f102518e797a770fb8b5ac` (`lexing_lexer_timing`, `3,196,856` bytes)
+- **Conditions:** `suite/v1` and `runtime/v1` ran sequentially via `mbx xtask bench` with no concurrent repo builds; host is a developer laptop (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
 
 ---
 
 ## Profile: `Omega in Rust` (`source-rust/`)
 
-- **Compiler build wall time:** `5m 14s` (`314.0 s`, clean `mbx build --release -p omega`, `0` cache hits / `308` crates compiled locally)
+- **Compiler build wall time:** `302.4 s` (`mbx build --release -p omega`, `96` cache hits / `91` misses)
 
 ### Cost (`suite/v1 --mode build --runs 3`)
 
-13 of 13 workloads passed full compile + ELF emission (`0` failed). Medians are over 3 uninstrumented runs; top stages come from the separate `--timings-tsv` pass.
+13 of 13 workloads passed full compile + ELF emission (`0` failed). Medians are over 3 uninstrumented runs; top stages come from the separate `--timings-tsv` pass. Minimal `x86_64` ELF outputs use `0x1000` (4 KiB) page alignment and elide 64 KiB padding on `FileSiz = 0` RW segments (`4.0 KiB` for `floor`).
 
 | Workload | Status | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Top stages (instrumented pass) |
 | --- | --- | ---: | ---: | ---: | --- |
-| `floor` | PASS | 955.9 | 1,560.8 | 693.2 | `Psi 04` 291.0 ms (31.5%), `Psi 03` 165.1 ms (17.9%), `Psi 02` 141.0 ms (15.2%) |
-| `filesystem` | PASS | 8,254.5 | 25,235.8 | 1,305.4 | `Psi 04` 1,796.1 ms (21.9%), `Psi 06` 1,151.1 ms (14.0%), `Psi 05` 988.9 ms (12.0%) |
-| `compiler_snapshot` | PASS | 1,839.2 | 10,726.6 | 868.2 | `Psi 06` 668.1 ms (37.8%), `Psi 03` 293.2 ms (16.6%), `Psi 02` 247.9 ms (14.0%) |
-| `numerical` | PASS | 5,023.2 | 11,819.5 | 1,033.1 | `Psi 06` 520.8 ms (10.3%), `Psi 02` 494.1 ms (9.7%), `Psi 03` 395.5 ms (7.8%) |
-| `proof_heavy` | PASS | 3,792.5 | 8,598.4 | 925.2 | `Psi 06` 476.9 ms (12.6%), `Psi 04` 317.9 ms (8.4%), `Psi 03` 200.0 ms (5.3%) |
-| `generics_heavy` | PASS | 1,248.1 | 2,907.5 | 724.0 | `Psi 04` 302.8 ms (25.0%), `Psi 06` 267.8 ms (22.1%), `Psi 03` 166.1 ms (13.7%) |
-| `codegen_heavy` | PASS | 5,186.5 | 14,011.4 | 1,044.5 | `Psi 06` 741.0 ms (14.4%), `Psi 02` 481.7 ms (9.4%), `Psi 03` 396.2 ms (7.7%) |
-| `scale_files_1x` | PASS | 1,068.0 | 1,899.8 | 740.9 | `Psi 04` 314.1 ms (29.8%), `Psi 03` 166.8 ms (15.8%), `Psi 02` 144.8 ms (13.7%) |
-| `scale_files_4x` | PASS | 1,033.7 | 1,898.6 | 746.9 | `Psi 04` 295.4 ms (28.0%), `Psi 03` 179.8 ms (17.0%), `Psi 02` 157.7 ms (14.9%) |
-| `scale_files_16x` | PASS | 1,039.5 | 1,891.7 | 758.5 | `Psi 04` 291.0 ms (27.5%), `Psi 03` 172.8 ms (16.3%), `Psi 02` 152.8 ms (14.4%) |
-| `scale_joins_1x` | PASS | 993.1 | 1,618.5 | 771.6 | `Psi 04` 292.5 ms (30.2%), `Psi 03` 165.6 ms (17.1%), `Psi 02` 145.1 ms (15.0%) |
-| `scale_joins_4x` | PASS | 1,024.6 | 1,978.2 | 780.5 | `Psi 04` 292.4 ms (30.1%), `Psi 03` 166.3 ms (17.1%), `Psi 02` 143.4 ms (14.7%) |
-| `scale_joins_16x` | PASS | 1,193.8 | 3,999.8 | 804.4 | `Psi 04` 293.4 ms (24.1%), `Psi 06` 253.3 ms (20.8%), `Psi 03` 170.3 ms (14.0%) |
+| `floor` | PASS | 455.7 | 874.9 | 539.3 | `Psi 02` 56.3 ms (12.4%), `Psi 05` 48.2 ms (10.6%), `Psi 03` 40.3 ms (8.8%) |
+| `filesystem` | PASS | 4,518.8 | 15,187.3 | 1,351.1 | `Psi 04` 1,094.1 ms (24.2%), `Psi 05` 994.9 ms (22.0%), `Psi 06` 797.0 ms (17.6%) |
+| `compiler_snapshot` | PASS | 1,487.0 | 9,255.5 | 858.8 | `Psi 06` 606.9 ms (40.8%), `Product advisories` 194.5 ms (13.1%), `Psi 02` 166.3 ms (11.2%) |
+| `numerical` | PASS | 2,117.7 | 6,745.8 | 1,023.7 | `Psi 06` 418.7 ms (19.8%), `Psi 05` 283.7 ms (13.4%), `Psi 02` 110.3 ms (5.2%) |
+| `proof_heavy` | PASS | 1,104.6 | 3,610.7 | 844.8 | `Psi 06` 385.1 ms (34.9%), `Psi 05` 104.8 ms (9.5%), `Open \| dep handoff` 76.1 ms (6.9%) |
+| `generics_heavy` | PASS | 742.0 | 2,131.9 | 649.9 | `Psi 06` 232.6 ms (31.3%), `Psi 05` 64.9 ms (8.7%), `Psi 02` 61.9 ms (8.3%) |
+| `codegen_heavy` | PASS | 2,269.9 | 8,821.8 | 1,052.0 | `Psi 06` 700.1 ms (30.8%), `Psi 05` 286.4 ms (12.6%), `Psi 04` 109.8 ms (4.8%) |
+| `scale_files_1x` | PASS | 557.7 | 1,185.4 | 627.0 | `Psi 06` 112.1 ms (20.1%), `Psi 02` 60.6 ms (10.9%), `Psi 05` 47.6 ms (8.5%) |
+| `scale_files_4x` | PASS | 581.2 | 1,220.9 | 621.7 | `Psi 06` 110.9 ms (19.1%), `Psi 02` 62.0 ms (10.7%), `Psi 05` 47.9 ms (8.2%) |
+| `scale_files_16x` | PASS | 563.3 | 1,223.1 | 604.1 | `Psi 06` 113.6 ms (20.2%), `Psi 02` 60.9 ms (10.8%), `Psi 05` 46.6 ms (8.3%) |
+| `scale_joins_1x` | PASS | 505.3 | 962.6 | 576.9 | `Psi 06` 72.0 ms (14.2%), `Psi 02` 58.9 ms (11.7%), `Psi 05` 46.0 ms (9.1%) |
+| `scale_joins_4x` | PASS | 544.8 | 1,278.1 | 629.3 | `Psi 06` 74.2 ms (13.6%), `Psi 02` 59.0 ms (10.8%), `Psi 05` 46.5 ms (8.5%) |
+| `scale_joins_16x` | PASS | 698.8 | 3,024.9 | 805.5 | `Psi 06` 199.6 ms (28.6%), `Psi 02` 59.3 ms (8.5%), `Psi 05` 48.1 ms (6.9%) |
 
 **Superlinear scaling flags (`> 5.0x` on a `4x` step):**
+- None (`0` superlinear flags across both `scale_files` and `scale_joins`).
+- `scale_joins` (`4x -> 16x`, 16 -> 64 live locals across joins): `Native 02 lowering` (`0.55 -> 2.17 ms`, `3.99x`), `Native 11: encode` (`0.90 -> 3.23 ms`, `3.57x`), `Native 06: optimize` (`1.19 -> 3.86 ms`, `3.23x`), `Native 04: legalize` (`3.83 -> 11.24 ms`, `2.93x`), `Native 05: select` (`1.83 -> 5.28 ms`, `2.88x`), `Psi 06: check` (`72.58 -> 198.11 ms`, `2.73x`), and `Native/emit` (`12.32 -> 33.41 ms`, `2.71x`) all stay within `<= 5.0x`.
 - `scale_files`: none (`0` superlinear flags across `1x -> 4x` and `4x -> 16x`).
-- `scale_joins`: none (`0` superlinear flags across `1x -> 4x` and `4x -> 16x`). On `4x -> 16x` (16 -> 64 live locals across joins), `Native 06: optimize` scaled `4.5x` (`0.4 -> 1.8 ms`), `Native 07: allocate` scaled `4.3x` (`3.3 -> 14.7 ms`), `Native/emit` scaled `3.6x` (`12.7 -> 46.9 ms`), and `Psi 06: check` scaled `3.1x` (`79.8 -> 253.3 ms`).
 
 ### Payoff (`runtime/v1 --runs 5`)
 
@@ -50,16 +51,18 @@ refreshing measurements on this machine; Git history keeps earlier revisions.
 
 | Kernel | Verify | Kernel (ms) | Wall (ms) | Peak RSS (MiB) | Binary (KiB) | Throughput | Checksum |
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
-| `omega_lexer` (Omega-in-Omega) | AGREE | 238.7 | 248.9 | 663.1 | 128.0 | **259.9 MiB/s** (51.9 M tok/s) | `12868985339300746390` |
-| `rust_psi00_lexer` (Rust `Psi 00` comparator) | SKIP | 150.9 | 168.7 | 656.2 | — | **411.0 MiB/s** (132.4 M tok/s) | `12766003771389675526` |
-| `numerical` | AGREE | 90.8 | 98.9 | 657.3 | 64.0 | **70.4 M steps/s** | `4220119318516040904` |
-| `aggregate_memory` | AGREE | 59.4 | 67.7 | 657.9 | 64.0 | **43.0 M records/s** | `407038399449500783` |
-| `call_heavy` | AGREE | 80.4 | 88.2 | 658.2 | 64.0 | **63.6 M dispatches/s** | `14097135984413816762` |
-| `simd` | AGREE | 126.7 | 134.6 | 659.0 | 64.0 | **80.7 M lanes/s** | `9325280819600760624` |
-| `prism_dsp` | AGREE | 12.9 | 20.4 | 659.0 | 64.0 | **317.0 M ops/s** | `11857269905083354669` |
+| `omega_lexer` (Omega-in-Omega) | AGREE | 222.1 | 225.5 | 0.38 | 92.9 | **279.4 MiB/s** (55.9 M tok/s) | `12868985339300746390` |
+| `rust_psi00_lexer` (Rust `Psi 00` comparator) | SKIP | 157.2 | 168.2 | 5.10 | — | **394.7 MiB/s** (127.1 M tok/s) | `12766003771389675526` |
+| `numerical` | AGREE | 80.4 | 81.3 | 0.29 | 11.1 | **79.6 M steps/s** | `4220119318516040904` |
+| `aggregate_memory` | AGREE | 60.9 | 63.3 | 0.29 | 10.9 | **42.0 M records/s** | `407038399449500783` |
+| `call_heavy` | AGREE | 81.2 | 83.3 | 0.29 | 10.3 | **63.1 M dispatches/s** | `14097135984413816762` |
+| `simd` | AGREE | 7.2 | 8.2 | 0.29 | 10.4 | **1,415.2 M lanes/s** | `9325280819600760624` |
+| `prism_dsp` | AGREE | 1.0 | 1.9 | 0.29 | 17.9 | **4,016.8 M ops/s** | `11857269905083354669` |
 
-- **Lexer parity:** `omega_lexer` reaches **63.2% (0.63x)** of Rust `Psi 00`'s byte throughput (`259.9` vs `411.0 MiB/s` on 65.07 MB). (Rust counts whitespace/comment tokens separately.)
-- **Peak RSS note:** On Linux, `CapturedRunResult` reads `getrusage(RUSAGE_CHILDREN)` high-water RSS, so later child processes within one `tools/bench` session inherit the peak RSS of earlier `omega` compiler/verifier invocations (~656–663 MiB).
+- **Lexer parity:** `omega_lexer` reaches **70.8% (0.71x)** of Rust `Psi 00`'s byte throughput (`279.4` vs `394.7 MiB/s` on 65.07 MB) at `0.38 MiB` vs `5.10 MiB` Peak RSS. (Rust counts whitespace/comment tokens separately.)
+- **Comparator variance:** `rust_psi00_lexer` (the Rust comparator binary, not an Omega kernel) showed `10.3%` run-to-run spread (`141.7..158.0 ms`, median `157.2 ms`), while all 6 Omega kernels were quiet (`1.0%–7.5%` spread, `0` `NOISY` flags).
+- **Peak RSS:** `bounded-process` launches Linux children via a sealed low-RSS spawn trampoline, so `wait4` `ru_maxrss` reports each child's own Peak RSS (`0.29–0.38 MiB` for Omega kernels, `5.10 MiB` for the Rust comparator) instead of inheriting the parent `omega` process's RSS.
+- **ELF footprint:** `0x1000`-aligned minimal `linux_x86_64` binaries omit 64 KiB padding when the RW segment has `FileSiz = 0`: `floor` is `4.0 KiB` (`4,137 B`), the 5 minimal runtime kernels are `10.3–17.9 KiB` (`10,520–18,280 B`), and `omega_lexer` is `92.9 KiB` (`95,096 B`).
 
 ---
 
@@ -81,62 +84,20 @@ refreshing measurements on this machine; Git history keeps earlier revisions.
 mbx build --release -p omega < /dev/null
 mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run < /dev/null
 
-# 1. Cost: suite/v1 (--mode build)
-mkdir -p build/bench-out/bins
-target/release/omega run --psi-work-budget 100000000 \
-  --run-directories-readonly tools/bench/workloads::/workloads \
-  --run-directories-readwrite build/bench-out::/out \
-  --run-allow ProgramLaunch \
-  --run-program /tools/omega target/release/omega \
-  --run-program-read workloads \
-  --run-program-read out/generated \
-  --run-program-timeout 300000 \
-  tools/bench/build.omg -- run --mode build --runs 3 --out /out/suite_build.tsv < /dev/null
+# 1. Cost: suite/v1 (--mode build --runs 3)
+mbx xtask bench suite --mode build --runs 3 < /dev/null
 
-# 2. Payoff: runtime/v1 (build the 6 kernels, copy Rust comparator to build/bench-out/bins/rust_lexer)
-for k in omega_lexer numerical aggregate_memory call_heavy simd prism_dsp; do
-  target/release/omega build --build-dir "build/bench-out/build_$k" "tools/bench/runtime/$k/build.omg" < /dev/null
-  cp "build/bench-out/build_$k/omega-program" "build/bench-out/bins/bench_runtime_$k"
-done
-target/release/omega run --psi-work-budget 100000000 \
-  --run-directories-readonly tools/bench/workloads::/workloads \
-  --run-directories-readonly tools/bench/runtime::/tools/bench/runtime \
-  --run-directories-readonly source/subsystems/source::/source/subsystems/source \
-  --run-directories-readwrite build/bench-out::/out \
-  --run-allow ProgramLaunch \
-  --run-program /tools/omega target/release/omega \
-  --run-program-read workloads \
-  --run-program-read tools/bench/runtime \
-  --run-program-read source/subsystems/source \
-  --run-program-timeout 300000 \
-  --run-program /tools/rust_lexer build/bench-out/bins/rust_lexer \
-  --run-program-read workloads \
-  --run-program-timeout 120000 \
-  --run-program /kernels/omega_lexer build/bench-out/bins/bench_runtime_omega_lexer \
-  --run-program-read workloads \
-  --run-program-timeout 120000 \
-  --run-program /kernels/numerical build/bench-out/bins/bench_runtime_numerical \
-  --run-program-timeout 120000 \
-  --run-program /kernels/aggregate_memory build/bench-out/bins/bench_runtime_aggregate_memory \
-  --run-program-timeout 120000 \
-  --run-program /kernels/call_heavy build/bench-out/bins/bench_runtime_call_heavy \
-  --run-program-timeout 120000 \
-  --run-program /kernels/simd build/bench-out/bins/bench_runtime_simd \
-  --run-program-timeout 120000 \
-  --run-program /kernels/prism_dsp build/bench-out/bins/bench_runtime_prism_dsp \
-  --run-program-timeout 120000 \
-  tools/bench/build.omg -- runtime --runs 5 --out /out/runtime.tsv < /dev/null
+# 2. Payoff: runtime/v1 (--runs 5, with Rust lexer comparator)
+RUST_LEXER=$(find -L target/release -name 'lexing_lexer_timing-*' -perm -111 -type f | head -n 1)
+mbx xtask bench runtime --runs 5 --rust-lexer "$RUST_LEXER" < /dev/null
 
-# 3. Collect dashboard JSON
-target/release/omega run --psi-work-budget 100000000 \
-  --run-allow ProgramLaunch \
-  --run-directories-readonly build/bench-out::/out \
-  --run-directories-readwrite wiki/benchmarks/data::/data \
-  tools/bench/build.omg -- collect-dashboard \
-    --data-file /data/linux_x86_64--intel-i7-11800h-8c-32g.json \
-    --revision 1867ff53961 \
-    --date 2026-12-07 \
-    --build-wall-s 314.0 \
-    --compile-tsv /out/suite_build.tsv \
-    --runtime-tsv /out/runtime.tsv < /dev/null
+# 3. Collect into wiki/benchmarks/data/ and validate
+mbx xtask bench collect \
+  --data-file wiki/benchmarks/data/linux_x86_64--intel-i7-11800h-8c-32g.json \
+  --compile-tsv build/bench-out/suite_build.tsv \
+  --runtime-tsv build/bench-out/runtime.tsv \
+  --rust-lexer "$RUST_LEXER" \
+  --build-wall-s 302.4 \
+  --revision eb46ad17eeb < /dev/null
+mbx xtask bench validate < /dev/null
 ```
