@@ -29,7 +29,6 @@ mod execution;
 mod fmt;
 mod gamma_invoke;
 mod host_ceiling;
-mod package_reuse_benchmark;
 mod portable_services;
 mod producer;
 mod provenance;
@@ -79,7 +78,6 @@ verification and gates:
   sample-gate               Run differential native + Psi sample verification
   status-pack               Pack sample-gate JSON reports into the public /status/ snapshot
   qualify                   Run exact sample selections with retained producer evidence
-  measure-public-values     Measure and launch cold and edited Linux x86-64 filesystem builds
   bench                     Run suite/v1, runtime/v1, collect-dashboard, and validate benchmark data
   rust-producer-omission    Audit declared bootstrap dependencies (developer-only)
   vm                        Start a heavy job on a LAN VM under vm-heavy and watch its progress
@@ -117,7 +115,6 @@ fn main() -> ExitCode {
         "sample-gate" => samples::run(&args),
         "status-pack" => status::run(&args),
         "qualify" => qualification::run(&args),
-        "measure-public-values" => package_reuse_benchmark::run(&args),
         "bench" => bench::run(&args),
         "doctor" => doctor::run(&args),
         "claims" => claims::run(&args),
@@ -159,7 +156,6 @@ mod tests {
             "sample-gate",
             "status-pack",
             "qualify",
-            "measure-public-values",
             "bench",
             "doctor",
             "claims",
