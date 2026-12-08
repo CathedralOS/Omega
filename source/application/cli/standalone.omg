@@ -15,8 +15,12 @@ use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/driver/driver.omg as native;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use cli/standalone_core.omg as sa_cor;
 use cli/standalone_build.omg as sa_bld;
+use cli/diagnostics.omg as diag;
 
 machine pol_count_sat_matches(bsrc: @[u8], cfg: @|sa_cor|::BuildConfig, al0: u64, use_idx: u64, ns: u64, nl: u64, slot_did: u64, psrc: @[u8], prog: @|pops|::ProgramArena, did: u64, cnt: u64) -> u64 terminates? {
     transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
@@ -1991,13 +1995,13 @@ public machine cli_eval_build_source(
 public machine cli_host_read_file(path: @[u8] in |fshost|::Path, buffer: @mutable [u8], max_bytes: u64) -> |fs|::IoResult
 blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    |sa_cor|::cli_host_read_file(path, buffer, max_bytes)
+    blocks? |sa_cor|::cli_host_read_file(path, buffer, max_bytes)
 }
 
 public machine cli_host_write_file(path: @[u8] in |fshost|::Path, bytes: @[u8]) -> |fs|::UnitResult
 blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation terminates? {
-    |sa_cor|::cli_host_write_file(path, bytes)
+    blocks? |sa_cor|::cli_host_write_file(path, bytes)
 }
 
 public machine cli_inspect_loaded_machine_psi(

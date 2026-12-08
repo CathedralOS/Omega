@@ -1,6 +1,9 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_foundation}/check_state.omg as cst;
+use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
@@ -1740,7 +1743,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    |pl_deps|::find_enclosing_build(out_path)
+    blocks? |pl_deps|::find_enclosing_build(out_path)
 }
 
 public machine inspect_build_tokens(
@@ -1920,7 +1923,7 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
-    |pl_stm|::stream_project_passes(pool, sidx, mode, target, disable_opt, ts, prog, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
+    blocks? |pl_stm|::stream_project_passes(pool, sidx, mode, target, disable_opt, ts, prog, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target)
 }
 
 public const STREAM_SYM_BUCKETS: u64 = |pl_pool|::STREAM_SYM_BUCKETS;
