@@ -4746,3 +4746,93 @@ public machine main(packet: Packet in Packet::EntryPolicy) -> i64 reaches none {
     )
     .expect("projected entry parameter with evaluated Packet::EntryPolicy must lower and check");
 }
+
+#[test]
+fn statement_call_and_named_transition_arguments_use_statement_table_arena() {
+    let source = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Tag { val: i64; }
+public domain Tag::Stamped access TagAccess;
+public TagAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+public data Gate { val: i64; }
+public domain Gate::Passed access GateAccess;
+public GateAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+
+machine sink(a: i64, b: i64, c: i64, d: i64) reaches none {}
+machine take_tag(tag: Tag in Tag::Stamped) reaches none {}
+
+public machine main(x: i64) -> i64 reaches none {
+    // Populate statement_table.expression_handles past expression_table.expression_handles
+    // so reading statement argument spans from the wrong arena reliably panics.
+    sink(x, x, x, x);
+    sink(x, x, x, x);
+    sink(x, x, x, x);
+    sink(x, x, x, x);
+    take_tag(Tag { val: x } as +Tag::Stamped);
+    transition { _ -> finish(x, Gate { val: x } as +Gate::Passed) }
+
+    machine finish(a: i64, gate: Gate in Gate::Passed) -> i64 reaches none {
+        a
+    }
+}
+"#;
+    let mut typed = typed_source(source);
+    let main_sym = typed.realized_machine_named("main").unwrap().symbol;
+    let request = lowered_source_publication::Compilation {
+        calling: None,
+        providers: None,
+        declaration_metadata: &[],
+        entries: &[main_sym],
+        subjects: &[],
+        purpose: source_provenance::DependencyScope::Product,
+        selected: &[],
+        bindings: &[],
+        supplies: &[],
+    };
+
+    evaluate(
+        &mut typed,
+        request,
+        &mut SourceCompletionAccounting::default(),
+    )
+    .expect("statement call and named transition arguments must scan from statement_table");
+
+    for domain_name in ["Tag::Stamped", "Gate::Passed"] {
+        let plan = typed
+            .domain_definitions
+            .iter()
+            .map(|(_, d)| d)
+            .find(|d| d.name.as_str() == domain_name)
+            .and_then(|d| d.access_policy.as_ref())
+            .map(|p| p.plan.clone())
+            .unwrap();
+        assert!(
+            matches!(
+                plan,
+                crate::source_state::domain::AccessPlanJudgment::Checked(_)
+            ),
+            "{domain_name} established inside statement arguments must be Checked(_), got {plan:?}"
+        );
+    }
+
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        request,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("program using statement call and named transition domain casts must check");
+}

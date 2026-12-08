@@ -839,6 +839,9 @@ impl<'a> DomainDemandCollector<'a> {
                 self.scan_expression(assign.value, locals, params, seen_exprs);
             }
             StatementNode::Call(call) => {
+                if let Some(binding) = call.runtime_call {
+                    self.scan_expression(binding.callee, locals, params, seen_exprs);
+                }
                 if self
                     .program
                     .access_borrow_factory(call.target_symbol)
@@ -851,7 +854,7 @@ impl<'a> DomainDemandCollector<'a> {
                     );
                     for &arg in self
                         .program
-                        .expression_table
+                        .statement_table
                         .expression_handles(call.arguments)
                     {
                         self.scan_expr_type_domains(arg, locals, params, 0);
@@ -859,7 +862,7 @@ impl<'a> DomainDemandCollector<'a> {
                 }
                 for &arg in self
                     .program
-                    .expression_table
+                    .statement_table
                     .expression_handles(call.arguments)
                 {
                     self.scan_expression(arg, locals, params, seen_exprs);
@@ -889,7 +892,7 @@ impl<'a> DomainDemandCollector<'a> {
                             arguments,
                             ..
                         } => {
-                            for &arg in self.program.expression_table.expression_handles(*arguments)
+                            for &arg in self.program.statement_table.expression_handles(*arguments)
                             {
                                 self.scan_expression(arg, locals, params, seen_exprs);
                             }
