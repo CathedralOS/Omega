@@ -650,9 +650,7 @@ impl Program<'_> {
             _ => format!("({})", parts.join(", ")),
         };
         if let Some(names) = self.machine_names_mut(id) {
-            names
-                .arms
-                .push((span, format!("the `{label}` arm of a match")));
+            names.push_arm(span, &format!("the `{label}` arm of a match"));
         }
     }
 }

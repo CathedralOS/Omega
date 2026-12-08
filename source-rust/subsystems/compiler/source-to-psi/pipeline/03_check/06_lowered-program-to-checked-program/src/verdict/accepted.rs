@@ -76,11 +76,9 @@ impl<'program> AcceptedProgram<'program> {
             let names = self.elaboration.names.get(machine);
             for (branch, impossible) in impossible_authored_arms(branches, impossible) {
                 let arm = match (names, branch.arm) {
-                    (Some(names), SourceOrigin::Authored(span)) => names
-                        .arms
-                        .iter()
-                        .find(|(at, _)| *at == span)
-                        .map(|(_, label)| label.clone()),
+                    (Some(names), SourceOrigin::Authored(span)) => {
+                        names.arm(span).map(str::to_owned)
+                    }
                     _ => None,
                 }
                 .unwrap_or_else(|| String::from("an arm"));

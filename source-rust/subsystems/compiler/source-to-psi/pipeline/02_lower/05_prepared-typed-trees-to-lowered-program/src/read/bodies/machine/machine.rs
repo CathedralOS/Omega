@@ -27,7 +27,7 @@ use crate::body::{
 use crate::canonical::{self, Repeated};
 use crate::read::contracts::{ClauseScope, ResultTerm};
 use crate::read::{Program, Slot, crash_cause, span};
-use crate::{Binder, MachineNames, SourceOrigin, Unserved};
+use crate::{MachineNames, SourceOrigin, Unserved};
 use source_text::SourceSpan;
 
 impl<'t> Program<'t> {

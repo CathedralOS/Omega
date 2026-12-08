@@ -136,7 +136,7 @@ impl<'a> Lowering<'a> {
         let place: PlaceId = self.roots.push((kind, record));
         let exact = self.tables.places.push(PlaceRow {
             origin: PlaceOrigin::Root(place),
-            children: Vec::new(),
+            children: terminal_check_tables::bindings::Children::Empty,
         });
         if self.tables.roots.push(exact) != place {
             return Err(self.internal("a root place and its table row disagree"));

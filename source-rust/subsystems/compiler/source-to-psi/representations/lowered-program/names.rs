@@ -23,9 +23,26 @@ is its operator, which lies inside exactly one binding's expression tree.
 
 use source_text::SourceSpan;
 
+/// Byte slice inside `MachineNames::text`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NameSpan {
+    start: u32,
+    len: u32,
+}
+
+/// Compact handle stored per binding span inside `MachineNames::bindings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinderRef {
+    Local(NameSpan),
+    ReturnValue,
+}
+
 /// One machine's names, for diagnostics only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MachineNames {
+    /// Flat contiguous text slab holding binding names, call argument texts,
+    /// callee names, loan lender names, and arm labels for this machine.
+    pub text: String,
     /// The declaration's name as authored; for a machine stage 04 generated
     /// to close a static application, its template's.
     pub machine: String,
@@ -50,15 +67,17 @@ pub struct MachineNames {
     /// The span of every node of a value expression whose result a binder
     /// receives: a local's initializer or an assignment of a whole value,
     /// and the value an arm completes the machine with.
-    pub bindings: Vec<(SourceSpan, Binder)>,
-    /// The span of each call this machine makes and the authored text of
-    /// its arguments in position order.
-    pub calls: Vec<(SourceSpan, Vec<String>)>,
+    pub bindings: Vec<(SourceSpan, BinderRef)>,
+    /// Flat slab of call argument text spans referenced by `calls`.
+    pub call_args: Vec<NameSpan>,
+    /// The span of each call this machine makes and its slice `(start, len)`
+    /// into `call_args`.
+    pub calls: Vec<(SourceSpan, u32, u32)>,
     /// The span of each call to a named machine or boundary requirement and
     /// that callee's authored name, so a diagnostic can name a callee that
     /// has no `MachineNames` of its own, such as `SelectedForward::forward`.
     /// A call through a callable value names no declaration and has none.
-    pub callees: Vec<(SourceSpan, String)>,
+    pub callees: Vec<(SourceSpan, NameSpan)>,
     /// The span of each call to a boundary requirement and that
     /// requirement's formals and `requires` texts, in the canonical order of
     /// its signature, so a refused requirement can be stated over the call's
@@ -67,7 +86,7 @@ pub struct MachineNames {
     /// The span of each call that lends storage, the position among the
     /// call's runtime actuals of each argument that is a loan, and the
     /// binding at the root of the lent place as authored.
-    pub loans: Vec<(SourceSpan, usize, String)>,
+    pub loans: Vec<(SourceSpan, usize, NameSpan)>,
     /// The span of each exit, an arm's transition or the final value
     /// expression, and the position of its statement in the state's body,
     /// counted from 0 as the deleted checker counted "at statement N".
@@ -81,7 +100,7 @@ pub struct MachineNames {
     /// match". A transition arm is keyed by its span; a value `match` arm by
     /// the span of its value, which is how lowering knows the arm
     /// (`MachineSources::branches`).
-    pub arms: Vec<(SourceSpan, String)>,
+    pub arms: Vec<(SourceSpan, NameSpan)>,
     /// Checked pattern arms omitted because an earlier unconditional case
     /// or wildcard already matches them: (later arm, earlier covering arm).
     /// These source coordinates grant no proof or execution authority.
@@ -89,10 +108,10 @@ pub struct MachineNames {
 }
 
 /// What receives the value an operation computes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Binder {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Binder<'a> {
     /// A formal or local, by its authored name.
-    Local(String),
+    Local(&'a str),
     /// The value the machine completes with.
     ReturnValue,
 }
@@ -143,6 +162,91 @@ impl ClauseText {
 }
 
 impl MachineNames {
+    fn intern_text(&mut self, value: &str) -> NameSpan {
+        if value.is_empty() {
+            return NameSpan { start: 0, len: 0 };
+        }
+        let start = u32::try_from(self.text.len()).expect("machine diagnostic text fits in u32");
+        let len = u32::try_from(value.len()).expect("diagnostic name fits in u32");
+        self.text.push_str(value);
+        NameSpan { start, len }
+    }
+
+    fn text_slice(&self, span: NameSpan) -> &str {
+        let start = span.start as usize;
+        let end = start + span.len as usize;
+        &self.text[start..end]
+    }
+
+    pub fn intern_local_binder(&mut self, name: &str) -> BinderRef {
+        BinderRef::Local(self.intern_text(name))
+    }
+
+    pub fn push_binding(&mut self, site: SourceSpan, binder: BinderRef) {
+        self.bindings.push((site, binder));
+    }
+
+    pub fn push_call(
+        &mut self,
+        site: SourceSpan,
+        arguments: impl IntoIterator<Item = impl AsRef<str>>,
+    ) {
+        let start = u32::try_from(self.call_args.len()).expect("call arg slab fits in u32");
+        for arg in arguments {
+            let span = self.intern_text(arg.as_ref());
+            self.call_args.push(span);
+        }
+        let len = u32::try_from(self.call_args.len()).expect("call arg slab fits in u32") - start;
+        self.calls.push((site, start, len));
+    }
+
+    pub fn push_callee(&mut self, site: SourceSpan, name: &str) {
+        let span = self.intern_text(name);
+        self.callees.push((site, span));
+    }
+
+    pub fn push_loan(&mut self, site: SourceSpan, position: usize, lender: &str) {
+        let span = self.intern_text(lender);
+        self.loans.push((site, position, span));
+    }
+
+    pub fn push_arm(&mut self, site: SourceSpan, label: &str) {
+        let span = self.intern_text(label);
+        self.arms.push((site, span));
+    }
+
+    pub fn arm(&self, site: SourceSpan) -> Option<&str> {
+        self.arms
+            .iter()
+            .find(|(at, _)| *at == site)
+            .map(|(_, label)| self.text_slice(*label))
+    }
+
+    pub fn compact(&mut self) {
+        fn shrink<T>(vec: &mut Vec<T>) {
+            let len = vec.len();
+            let cap = vec.capacity();
+            if cap >= 16 && cap > len + len / 8 {
+                vec.shrink_to_fit();
+            }
+        }
+        if self.text.capacity() >= 32
+            && self.text.capacity() > self.text.len() + self.text.len() / 8
+        {
+            self.text.shrink_to_fit();
+        }
+        shrink(&mut self.bindings);
+        shrink(&mut self.call_args);
+        shrink(&mut self.calls);
+        shrink(&mut self.callees);
+        shrink(&mut self.loans);
+        shrink(&mut self.exits);
+        shrink(&mut self.arms);
+        shrink(&mut self.formals);
+        shrink(&mut self.requires);
+        shrink(&mut self.ensures);
+    }
+
     pub fn formal_name(&self, checked_position: usize) -> Option<&String> {
         let position = if self.formal_sources.is_empty() {
             checked_position
@@ -163,11 +267,14 @@ impl MachineNames {
     }
 
     /// What receives the value computed at `site`.
-    pub fn binder(&self, site: SourceSpan) -> Option<&Binder> {
+    pub fn binder(&self, site: SourceSpan) -> Option<Binder<'_>> {
         self.bindings
             .iter()
             .find(|(span, _)| *span == site)
-            .map(|(_, binder)| binder)
+            .map(|(_, binder)| match *binder {
+                BinderRef::Local(name) => Binder::Local(self.text_slice(name)),
+                BinderRef::ReturnValue => Binder::ReturnValue,
+            })
     }
 
     /// The statement position of the exit at `site`.
@@ -191,7 +298,7 @@ impl MachineNames {
         self.loans
             .iter()
             .find(|(span, at, _)| *span == site && *at == position)
-            .map(|(_, _, name)| name.as_str())
+            .map(|(_, _, name)| self.text_slice(*name))
     }
 
     /// The authored name of the machine or boundary requirement the call at
@@ -200,7 +307,7 @@ impl MachineNames {
         self.callees
             .iter()
             .find(|(span, _)| *span == site)
-            .map(|(_, name)| name.as_str())
+            .map(|(_, name)| self.text_slice(*name))
     }
 
     /// The formals and `requires` texts of the boundary requirement called
@@ -213,10 +320,17 @@ impl MachineNames {
     }
 
     /// The argument texts of the call at `site`.
-    pub fn arguments(&self, site: SourceSpan) -> Option<&[String]> {
+    pub fn arguments(&self, site: SourceSpan) -> Option<Vec<&str>> {
         self.calls
             .iter()
-            .find(|(span, _)| *span == site)
-            .map(|(_, arguments)| arguments.as_slice())
+            .find(|(span, _, _)| *span == site)
+            .map(|(_, start, len)| {
+                let start = *start as usize;
+                let end = start + *len as usize;
+                self.call_args[start..end]
+                    .iter()
+                    .map(|span| self.text_slice(*span))
+                    .collect()
+            })
     }
 }

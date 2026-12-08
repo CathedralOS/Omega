@@ -224,7 +224,7 @@ pub use terminal_check_tables::contracts::RequirementCeilings;
 #[cfg(any(test, feature = "test-support"))]
 pub use terminal_check_tables::names::{Binder, ClauseText, MachineNames, Piece};
 #[cfg(not(any(test, feature = "test-support")))]
-pub(crate) use terminal_check_tables::names::{Binder, ClauseText, MachineNames, Piece};
+pub(crate) use terminal_check_tables::names::{ClauseText, MachineNames, Piece};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use terminal_check_tables::program::{

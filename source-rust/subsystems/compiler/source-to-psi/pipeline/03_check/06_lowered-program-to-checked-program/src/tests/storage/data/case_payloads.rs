@@ -1379,7 +1379,7 @@ ensures result == 42 {
             .places
             .push(terminal_check_tables::bindings::PlaceRow {
                 origin: terminal_check_tables::bindings::PlaceOrigin::Root(new_place_id),
-                children: Vec::new(),
+                children: terminal_check_tables::bindings::Children::Empty,
             });
         assert_eq!(tables.roots.push(exact), new_place_id);
         let obligation =
@@ -1519,7 +1519,7 @@ machine build_entry() -> u64 {{
             .places
             .push(terminal_check_tables::bindings::PlaceRow {
                 origin: terminal_check_tables::bindings::PlaceOrigin::Root(place),
-                children: Vec::new(),
+                children: terminal_check_tables::bindings::Children::Empty,
             });
         assert_eq!(tables.roots.push(exact), place);
         terminal_check_tables::bindings::intern_projection(

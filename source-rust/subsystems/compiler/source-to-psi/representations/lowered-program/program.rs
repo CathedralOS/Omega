@@ -141,6 +141,37 @@ pub struct MachineSources {
     pub dead_wildcards: Vec<SourceOrigin>,
 }
 
+fn shrink_vec<T>(vec: &mut Vec<T>) {
+    let len = vec.len();
+    let cap = vec.capacity();
+    if cap >= 16 && cap > len + len / 8 {
+        vec.shrink_to_fit();
+    }
+}
+
+fn shrink_table<Id: arena::NumericId, T>(table: &mut IdTable<Id, T>) {
+    let len = table.len();
+    let cap = table.capacity();
+    if cap >= 16 && cap > len + len / 8 {
+        table.shrink_to_fit();
+    }
+}
+
+impl MachineSources {
+    pub fn compact(&mut self) {
+        shrink_table(&mut self.blocks);
+        shrink_table(&mut self.operations);
+        shrink_table(&mut self.edges);
+        shrink_table(&mut self.obligations);
+        shrink_vec(&mut self.call_targets);
+        shrink_vec(&mut self.heads);
+        shrink_vec(&mut self.predicate_establishments);
+        shrink_vec(&mut self.unreachable);
+        shrink_vec(&mut self.branches);
+        shrink_vec(&mut self.dead_wildcards);
+    }
+}
+
 /// One authored arm of a transition or a value `match`, and where control
 /// decides to take it.
 /// `wiki/spec/language/state_contracts.md`, "Unreachable branches": "issue an
@@ -242,7 +273,7 @@ pub struct Elaboration {
     pub module: TerminalModule,
     /// Checking tables per machine, in module identity order.
     pub tables: CheckTables,
-    pub sources: IdTable<MachineId, MachineSources>,
+    pub sources: crate::CheckingRows<MachineId, MachineSources>,
     /// Boundary requirement lowered by each `BoundaryMachineId` (empty for raw
     /// bodies). Publication uses this to recognize toolchain Build protocol calls.
     pub boundaries: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
@@ -250,7 +281,7 @@ pub struct Elaboration {
     /// `BoundaryMachineId` (for inherited requirements, names the boundary slot).
     pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
     /// Diagnostic names for each machine's constructs (empty under `lower_bodies`).
-    pub names: IdTable<MachineId, MachineNames>,
+    pub names: crate::CheckingRows<MachineId, MachineNames>,
     /// Authored application lowered by each semantic domain.
     pub domain_sources: IdTable<DomainSemanticId, DomainSource>,
     /// Source span of the `Calling<Policy>` relationship for each published
@@ -641,6 +672,33 @@ impl Elaboration {
                 .iter()
                 .map(move |arm| (machine, *arm))
         })
+    }
+
+    pub fn compact_storage(&mut self) {
+        self.tables.compact_storage();
+        self.sources.compact();
+        if let Some(sources) = self.sources.get_mut_if_unique() {
+            for (_, machine) in sources.iter_mut() {
+                machine.compact();
+            }
+        }
+        self.names.compact();
+        if let Some(names) = self.names.get_mut_if_unique() {
+            for (_, machine) in names.iter_mut() {
+                machine.compact();
+            }
+        }
+        shrink_vec(&mut self.module.machines);
+        for machine in &mut self.module.machines {
+            shrink_vec(&mut machine.blocks);
+            shrink_vec(&mut machine.structural_places);
+            shrink_vec(&mut machine.call_formations);
+            for block in &mut machine.blocks {
+                shrink_vec(&mut block.operations);
+                shrink_vec(&mut block.parameters);
+                shrink_vec(&mut block.structural_parameters);
+            }
+        }
     }
 
     /// Temporarily exposes prepared provider candidates and isolated witness

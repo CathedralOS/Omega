@@ -498,6 +498,7 @@ pub(super) fn finish_reading_into<'source>(
         providers: selected_providers,
     });
     elaboration.supplied = program.supplied;
+    elaboration.compact_storage();
     Ok(PreparedProgram {
         program: elaboration,
         outcomes,

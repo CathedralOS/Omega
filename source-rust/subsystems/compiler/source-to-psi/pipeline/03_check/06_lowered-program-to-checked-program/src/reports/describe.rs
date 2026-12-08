@@ -143,10 +143,11 @@ pub(crate) fn unproved(
                     .and_then(|span| names.and_then(|names| names.arguments(span)));
                 let over_actuals = clause.render(&|position| {
                     arguments
-                        .and_then(|arguments| arguments.get(position))
-                        .or_else(|| callee_names.formals.get(position))
-                        .cloned()
-                        .unwrap_or_else(|| String::from("?"))
+                        .as_deref()
+                        .and_then(|arguments| arguments.get(position).copied())
+                        .or_else(|| callee_names.formals.get(position).map(String::as_str))
+                        .unwrap_or("?")
+                        .to_owned()
                 });
                 Some((over_actuals, callee_names.authored(clause)))
             });
@@ -195,10 +196,11 @@ pub(crate) fn unproved(
                         let arguments = names.arguments(span);
                         let over_actuals = text.render(&|position| {
                             arguments
-                                .and_then(|arguments| arguments.get(position))
-                                .or_else(|| formals.get(position))
-                                .cloned()
-                                .unwrap_or_else(|| String::from("?"))
+                                .as_deref()
+                                .and_then(|arguments| arguments.get(position).copied())
+                                .or_else(|| formals.get(position).map(String::as_str))
+                                .unwrap_or("?")
+                                .to_owned()
                         });
                         let authored = text.render(&|position| {
                             formals
@@ -526,9 +528,10 @@ fn head_arrival(
             clause.render(&|position| {
                 arguments
                     .get(position)
-                    .or_else(|| callee.formals.get(position))
-                    .cloned()
-                    .unwrap_or_else(|| String::from("?"))
+                    .copied()
+                    .or_else(|| callee.formals.get(position).map(String::as_str))
+                    .unwrap_or("?")
+                    .to_owned()
             })
         })
         .collect();
@@ -997,7 +1000,7 @@ pub(crate) fn counterexample(
                                 .and_then(|origin| origin.span())
                                 .and_then(|span| names.and_then(|names| names.binder(span)))
                             {
-                                return name.clone();
+                                return name.to_owned();
                             }
                         }
                         terminal_check_tables::values::ValueOrigin::StorageContent {
@@ -1055,12 +1058,12 @@ pub(crate) fn counterexample(
                         _ => {}
                     }
                 }
-                if let Some((call, arguments)) = call_arguments
+                if let Some((call, arguments)) = &call_arguments
                     && let Some(position) = call.actuals.iter().position(|actual| {
                         *actual == terminal_check_tables::edges::Actual::Value(*id)
                     })
                 {
-                    return arguments[position].clone();
+                    return arguments[position].to_owned();
                 }
                 format!("v{}", id.get())
             }

@@ -513,6 +513,17 @@ impl MachineTables {
             Err(position) => self.crash_summaries.insert(position, (machine, routes)),
         }
     }
+
+    /// Reclaims excess backing-vector capacity across uniquely owned tables.
+    pub fn compact_storage(&mut self) {
+        self.values.compact();
+        bindings::compact_projection_storage(&mut self.places);
+        self.roots.compact();
+        self.obligations.compact();
+        self.edges.compact();
+        self.invocations.compact();
+        self.collection_contracts.compact();
+    }
 }
 
 /// One checked mathematical-evidence field citation in a record or
@@ -534,6 +545,19 @@ pub struct EvidenceFieldCitation {
 pub struct CheckTables {
     pub machines: IdTable<MachineId, MachineTables>,
     pub evidence_field_citations: Vec<EvidenceFieldCitation>,
+}
+
+impl CheckTables {
+    pub fn compact_storage(&mut self) {
+        let len = self.machines.len();
+        let cap = self.machines.capacity();
+        if cap >= 16 && cap > len + len / 8 {
+            self.machines.shrink_to_fit();
+        }
+        for (_, machine) in self.machines.iter_mut() {
+            machine.compact_storage();
+        }
+    }
 }
 
 #[cfg(test)]
