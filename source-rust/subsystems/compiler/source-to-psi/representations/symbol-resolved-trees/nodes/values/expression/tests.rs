@@ -376,20 +376,16 @@ struct RowFrontier {
 impl RowFrontier {
     fn of(table: &ExpressionTable) -> Self {
         Self {
-            expressions: table.nodes.expressions.storage_slice().len(),
-            occurrence_ids: table
-                .spans
-                .authored_selection_occurrence_ids
-                .storage_slice()
-                .len(),
-            expression_handles: table.spans.expression_handles.storage_slice().len(),
-            name_path_members: table.spans.name_path_members.storage_slice().len(),
-            name_path_member_symbols: table.spans.name_path_member_symbols.storage_slice().len(),
-            struct_fields: table.spans.struct_fields.storage_slice().len(),
-            match_arms: table.spans.match_arms.storage_slice().len(),
-            match_patterns: table.spans.match_patterns.storage_slice().len(),
-            match_subjects: table.spans.match_subjects.storage_slice().len(),
-            match_capture_handles: table.spans.match_capture_handles.storage_slice().len(),
+            expressions: table.nodes.expressions.len(),
+            occurrence_ids: table.spans.authored_selection_occurrence_ids.len(),
+            expression_handles: table.spans.expression_handles.len(),
+            name_path_members: table.spans.name_path_members.len(),
+            name_path_member_symbols: table.spans.name_path_member_symbols.len(),
+            struct_fields: table.spans.struct_fields.len(),
+            match_arms: table.spans.match_arms.len(),
+            match_patterns: table.spans.match_patterns.len(),
+            match_subjects: table.spans.match_subjects.len(),
+            match_capture_handles: table.spans.match_capture_handles.len(),
         }
     }
 }
@@ -399,7 +395,7 @@ fn render_rows_past(table: &ExpressionTable, frontier: &RowFrontier) -> String {
     for (handle, node) in table.iter_expressions().skip(frontier.expressions) {
         let span = table.source_span(handle);
         let occurrences =
-            table.nodes.authored_selection_occurrences[super::source_span_index(handle)];
+            table.nodes.metadata.authored_selection_occurrences[super::source_span_index(handle)];
         lines.push(format!(
             "expression {handle:?} = {node:?} at {}:{}..{} exposure {:?} partition {:?} occurrences {occurrences:?}",
             span.source_id.0,
@@ -409,78 +405,76 @@ fn render_rows_past(table: &ExpressionTable, frontier: &RowFrontier) -> String {
             table.compiler_selection_partition(handle),
         ));
     }
-    let occurrence_ids = table
+    for (handle, stored) in table
         .spans
         .authored_selection_occurrence_ids
-        .storage_slice()
-        .iter()
-        .map(|stored| stored.occurrence())
-        .collect::<Vec<_>>();
-    push_rows_past(
-        &mut lines,
-        "occurrence",
-        &occurrence_ids,
-        frontier.occurrence_ids,
-    );
+        .iter_from(frontier.occurrence_ids)
+    {
+        lines.push(format!(
+            "occurrence #{} = {:?}",
+            handle.arena_index(),
+            stored.occurrence()
+        ));
+    }
     push_rows_past(
         &mut lines,
         "handle",
-        table.spans.expression_handles.storage_slice(),
+        &table.spans.expression_handles,
         frontier.expression_handles,
     );
     push_rows_past(
         &mut lines,
         "member",
-        table.spans.name_path_members.storage_slice(),
+        &table.spans.name_path_members,
         frontier.name_path_members,
     );
     push_rows_past(
         &mut lines,
         "member symbol",
-        table.spans.name_path_member_symbols.storage_slice(),
+        &table.spans.name_path_member_symbols,
         frontier.name_path_member_symbols,
     );
     push_rows_past(
         &mut lines,
         "field",
-        table.spans.struct_fields.storage_slice(),
+        &table.spans.struct_fields,
         frontier.struct_fields,
     );
     push_rows_past(
         &mut lines,
         "arm",
-        table.spans.match_arms.storage_slice(),
+        &table.spans.match_arms,
         frontier.match_arms,
     );
     push_rows_past(
         &mut lines,
         "pattern",
-        table.spans.match_patterns.storage_slice(),
+        &table.spans.match_patterns,
         frontier.match_patterns,
     );
     push_rows_past(
         &mut lines,
         "subject",
-        table.spans.match_subjects.storage_slice(),
+        &table.spans.match_subjects,
         frontier.match_subjects,
     );
     push_rows_past(
         &mut lines,
         "capture",
-        table.spans.match_capture_handles.storage_slice(),
+        &table.spans.match_capture_handles,
         frontier.match_capture_handles,
     );
     shorten_handles(&lines.join("\n"))
 }
 
-fn push_rows_past<Row: std::fmt::Debug>(
+fn push_rows_past<Row: Default + std::fmt::Debug>(
     lines: &mut Vec<String>,
     label: &str,
-    rows: &[Row],
+    rows: &arena::RetainedArena<Row>,
     frontier: usize,
 ) {
-    for (row_index, row) in rows.iter().enumerate().skip(frontier) {
-        lines.push(format!("{label} #{} = {row:?}", row_index + 1));
+    for (handle, row) in rows.iter_from(frontier) {
+        lines.push(format!("{label} #{} = {row:?}", handle.arena_index()));
     }
 }
 
