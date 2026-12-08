@@ -83,6 +83,25 @@ impl Slots {
         self.values.get_whole(root).map(Arc::as_ref)
     }
 
+    pub(in crate::descriptors::replay) fn has_singleton(
+        &self,
+        location: &DescriptorLocation,
+        origin: &Origin,
+    ) -> bool {
+        matches!(
+            self.get(location),
+            Some(Some(existing)) if existing.len() == 1 && existing.contains(origin)
+        )
+    }
+
+    pub(in crate::descriptors::replay) fn has_origins(
+        &self,
+        location: &DescriptorLocation,
+        origins: &OriginSet,
+    ) -> bool {
+        matches!(self.get(location), Some(Some(existing)) if existing == origins)
+    }
+
     pub(in crate::descriptors::replay) fn insert(
         &mut self,
         location: DescriptorLocation,

@@ -101,9 +101,11 @@ impl ResultCases {
             })?;
             let mut destination = storage.clone();
             destination.path.extend_from_slice(path);
-            Arc::make_mut(&mut state.cases)
-                .facts
-                .insert(destination, active.clone());
+            if state.cases.facts.get(&destination) != Some(active) {
+                Arc::make_mut(&mut state.cases)
+                    .facts
+                    .insert(destination, active.clone());
+            }
         }
         Some(())
     }
