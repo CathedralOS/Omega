@@ -184,6 +184,8 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         Kind::ImageAddress { .. } => RowRoute::ByteLiteralAddress,
         Kind::ConditionalBranchNonZero
         | Kind::ConditionalBranchZero
+        | Kind::BranchIfNonZeroI64
+        | Kind::BranchIfZeroI64
         | Kind::ConditionalBranchU64LessThan
         | Kind::ConditionalBranchI64LessThan
         | Kind::ConditionalBranchU64GreaterOrEqual

@@ -2425,6 +2425,91 @@ fn scalar_float_compare_flags_encodes_single_fcmp_word_defining_nzcv() {
 }
 
 #[test]
+fn branch_if_zero_and_nonzero_encode_canonical_cbz_cbnz_and_widened_pairs() {
+    let p = phys();
+    let src = v(p, "x5");
+    for (fam, canonical_word, skip_word) in [
+        // cbz x5, +16 (+4 words): 0xb400_0000 | (4 << 5) | 5 = 0xb400_0085
+        // widened: cbnz x5, +8 (+2 words) = 0xb500_0045; b +20 (+5 words) = 0x1400_0005
+        (Fam::BranchIfZeroI64, 0xb400_0085u32, 0xb500_0045u32),
+        // cbnz x5, +16 (+4 words): 0xb500_0000 | (4 << 5) | 5 = 0xb500_0085
+        // widened: cbz x5, +8 (+2 words) = 0xb400_0045; b +20 (+5 words) = 0x1400_0005
+        (Fam::BranchIfNonZeroI64, 0xb500_0085u32, 0xb400_0045u32),
+    ] {
+        let k = key(fam);
+        let canonical = encode_aarch64_selected_branch_if_zero_form(
+            p,
+            k,
+            fam,
+            Aarch64ConditionalBranchForm::CanonicalWordV1,
+            src,
+            16,
+        )
+        .unwrap();
+        assert_eq!(canonical.bytes(), le(&[canonical_word]));
+        assert_eq!(canonical.footprint().register_reads, vec![src]);
+        assert_eq!(
+            canonical.footprint().encoded.external_operand_reads,
+            vec![0]
+        );
+        assert!(!canonical.footprint().writes_nzcv);
+        assert_eq!(
+            validate_aarch64_selected_branch_if_zero_form(
+                p,
+                k,
+                fam,
+                Aarch64ConditionalBranchForm::CanonicalWordV1,
+                src,
+                16,
+                canonical.bytes(),
+            )
+            .unwrap(),
+            canonical
+        );
+        // Negative: swapped opcode (cbz vs cbnz) must fail closed.
+        let mut swapped = canonical.bytes().to_vec();
+        swapped[3] ^= 1;
+        assert!(
+            validate_aarch64_selected_branch_if_zero_form(
+                p,
+                k,
+                fam,
+                Aarch64ConditionalBranchForm::CanonicalWordV1,
+                src,
+                16,
+                &swapped,
+            )
+            .is_err()
+        );
+
+        // Widened pair for disp = +24 from instruction (second word at +4 jumps +20 = +5 words).
+        let widened = encode_aarch64_selected_branch_if_zero_form(
+            p,
+            k,
+            fam,
+            Aarch64ConditionalBranchForm::WidenedPairV1,
+            src,
+            24,
+        )
+        .unwrap();
+        assert_eq!(widened.bytes(), le(&[skip_word, 0x1400_0005]));
+        assert_eq!(
+            validate_aarch64_selected_branch_if_zero_form(
+                p,
+                k,
+                fam,
+                Aarch64ConditionalBranchForm::WidenedPairV1,
+                src,
+                24,
+                widened.bytes(),
+            )
+            .unwrap(),
+            widened
+        );
+    }
+}
+
+#[test]
 fn select_i64_encodes_single_csel_word_reading_nzcv_for_all_conditions() {
     use selected_instructions::SelectI64Condition as C;
     let p = phys();

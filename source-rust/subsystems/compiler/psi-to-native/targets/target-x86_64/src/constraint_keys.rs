@@ -313,6 +313,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             scalar_float_compare_reg: Some(crate::X86_64_SCALAR_FLOAT_COMPARE_REG),
             scalar_float_compare_flags: None,
             select_i64: None,
+            branch_if_zero: None,
             vzeroupper: Some(crate::X86_64_VZEROUPPER),
             packed_load_256: Some(crate::X86_64_PACKED_LOAD_256),
             packed_store_256: Some(crate::X86_64_PACKED_STORE_256),

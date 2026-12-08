@@ -687,6 +687,8 @@ fn validate_non_return_effects(
         SelectedInstructionKind::Jump => MachineEncodedControlEffect::UnconditionalRelativeBranchV1,
         SelectedInstructionKind::ConditionalBranchNonZero
         | SelectedInstructionKind::ConditionalBranchZero
+        | SelectedInstructionKind::BranchIfNonZeroI64
+        | SelectedInstructionKind::BranchIfZeroI64
         | SelectedInstructionKind::ConditionalBranchU64LessThan
         | SelectedInstructionKind::ConditionalBranchI64LessThan
         | SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual

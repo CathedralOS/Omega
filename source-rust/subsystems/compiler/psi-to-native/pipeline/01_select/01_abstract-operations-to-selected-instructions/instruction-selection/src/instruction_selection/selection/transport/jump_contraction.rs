@@ -1899,5 +1899,108 @@ fn shift_settlements(
     }
 }
 
+/// Fuse trailing `CompareI64Zero(v)` or `CompareI64Immediate(v, 0)` followed by
+/// `ConditionalBranchNonZero` / `ConditionalBranchZero` into a single-instruction
+/// `BranchIfNonZeroI64(v)` (`cbnz`) / `BranchIfZeroI64(v)` (`cbz`) when the
+/// target constraint catalog supplies `keys.branch_if_zero`.
+pub(crate) fn fuse_compare_zero_branches(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    let Some(branch_if_zero_key) = constraints.keys.branch_if_zero else {
+        return Ok(());
+    };
+    let constraint_row = row(catalog, branch_if_zero_key)?;
+    let implicit_uses = constraint_row.implicit_uses.clone();
+    let implicit_defs = constraint_row.implicit_defs.clone();
+    let clobbers = constraint_row.clobbers.clone();
+    let expected_class = constraint_row
+        .operands
+        .first()
+        .ok_or_else(SelectedInstructionError::custody)?
+        .class;
+    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .map(|access| access.instruction)
+        .collect();
+    mem_inst_ids.sort_unstable();
+    let mut any_fused = false;
+    let is_expected_class: Vec<bool> = function
+        .virtual_registers
+        .iter()
+        .map(|reg| reg.class == expected_class)
+        .collect();
+    let settlements: Vec<(SelectedBlockId, usize)> = function
+        .boundary_settlements
+        .iter()
+        .map(|s| (s.block, s.instruction_index as usize))
+        .collect();
+    for block in function.blocks.iter_mut() {
+        let Some(last) = block.instructions.last() else {
+            continue;
+        };
+        if !matches!(
+            last.kind,
+            SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareI64Immediate {
+                    immediate: semantic_vocabulary::IntegerValue::Unsigned(0)
+                        | semantic_vocabulary::IntegerValue::Signed(0),
+                }
+        ) || last.operands.len() != 1
+            || last.operands[0].access != register_model::RegisterOperandAccess::Use
+            || !last.provenance.obligations.is_empty()
+            || mem_inst_ids.binary_search(&last.id).is_ok()
+        {
+            continue;
+        }
+        let last_index = block.instructions.len() - 1;
+        if settlements
+            .iter()
+            .any(|&(blk, idx)| blk == block.id && idx >= last_index)
+        {
+            continue;
+        }
+        let src_reg = last.operands[0].virtual_register;
+        if !is_expected_class
+            .get(src_reg.0 as usize)
+            .copied()
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let new_kind = match &block.terminator {
+            SelectedTerminator::ConditionalBranch { instruction, .. }
+                if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero
+                    && instruction.operands.is_empty() =>
+            {
+                SelectedInstructionKind::BranchIfNonZeroI64
+            }
+            SelectedTerminator::ConditionalBranchZero { instruction, .. }
+                if instruction.kind == SelectedInstructionKind::ConditionalBranchZero
+                    && instruction.operands.is_empty() =>
+            {
+                SelectedInstructionKind::BranchIfZeroI64
+            }
+            _ => continue,
+        };
+        let cmp = block.instructions.pop().expect("checked last above");
+        let term = terminator_instruction_mut(&mut block.terminator);
+        term.kind = new_kind;
+        term.constraint = branch_if_zero_key;
+        term.operands = cmp.operands;
+        term.implicit_uses = implicit_uses.clone();
+        term.implicit_defs = implicit_defs.clone();
+        term.clobbers = clobbers.clone();
+        merge_provenance(&mut term.provenance, cmp.provenance.into_data());
+        any_fused = true;
+    }
+    if any_fused {
+        selected_instructions::compaction::renumber_function(function);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

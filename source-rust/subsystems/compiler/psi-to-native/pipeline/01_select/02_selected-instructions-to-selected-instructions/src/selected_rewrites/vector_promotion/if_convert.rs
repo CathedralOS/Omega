@@ -307,7 +307,7 @@ fn extract_conditional_branch(
             instruction,
             when_nonzero,
             when_zero,
-        } => Some((
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchNonZero => Some((
             instruction,
             SelectI64Condition::NotEqual,
             when_nonzero,
@@ -317,7 +317,7 @@ fn extract_conditional_branch(
             instruction,
             when_zero,
             when_nonzero,
-        } => Some((
+        } if instruction.kind == SelectedInstructionKind::ConditionalBranchZero => Some((
             instruction,
             SelectI64Condition::Equal,
             when_zero,

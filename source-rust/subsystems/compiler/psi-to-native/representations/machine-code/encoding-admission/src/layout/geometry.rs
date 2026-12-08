@@ -511,7 +511,11 @@ pub fn conditional_branch_descriptor(
             when_nonzero,
             when_zero,
         } => Some(ConditionalBranchDescriptor {
-            predicate: ResolvedConditionalBranchPredicate::NonZeroV1,
+            predicate: if instruction.kind == EncodedLayoutOperation::BranchIfNonZeroI64 {
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+            } else {
+                ResolvedConditionalBranchPredicate::NonZeroV1
+            },
             terminator: instruction,
             when_taken: when_nonzero,
             when_fallthrough: when_zero,
@@ -521,7 +525,11 @@ pub fn conditional_branch_descriptor(
             when_zero,
             when_nonzero,
         } => Some(ConditionalBranchDescriptor {
-            predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+            predicate: if instruction.kind == EncodedLayoutOperation::BranchIfZeroI64 {
+                ResolvedConditionalBranchPredicate::BranchIfZeroI64V1
+            } else {
+                ResolvedConditionalBranchPredicate::ZeroV1
+            },
             terminator: instruction,
             when_taken: when_zero,
             when_fallthrough: when_nonzero,
@@ -581,6 +589,12 @@ pub const fn conditional_branch_family(
         }
         ResolvedConditionalBranchPredicate::ZeroV1 => {
             MachineAlternativeFamily::ConditionalBranchZero
+        }
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1 => {
+            MachineAlternativeFamily::BranchIfNonZeroI64
+        }
+        ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+            MachineAlternativeFamily::BranchIfZeroI64
         }
         ResolvedConditionalBranchPredicate::U64LessThanV1 => {
             MachineAlternativeFamily::ConditionalBranchU64LessThan

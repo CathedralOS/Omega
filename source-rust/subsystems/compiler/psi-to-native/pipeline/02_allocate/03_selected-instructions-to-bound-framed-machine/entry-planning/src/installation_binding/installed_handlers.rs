@@ -232,6 +232,8 @@ fn plan_fault_exclusion(
                         Kind::Jump
                             | Kind::ConditionalBranchNonZero
                             | Kind::ConditionalBranchZero
+                            | Kind::BranchIfNonZeroI64
+                            | Kind::BranchIfZeroI64
                             | Kind::ConditionalBranchU64LessThan
                             | Kind::ConditionalBranchI64LessThan
                             | Kind::ConditionalBranchU64GreaterOrEqual

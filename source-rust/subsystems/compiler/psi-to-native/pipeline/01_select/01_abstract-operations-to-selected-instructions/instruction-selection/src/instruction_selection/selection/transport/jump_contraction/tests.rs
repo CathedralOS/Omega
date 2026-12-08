@@ -1442,3 +1442,231 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
     assert!(framed.ids_are_positions());
     assert_eq!(framed.blocks.len(), 4);
 }
+
+#[test]
+fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
+        SelectedFunctionContracts, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        SelectedSelectionConstraints, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let build = |target: NativeTarget,
+                 cmp_kind: SelectedInstructionKind,
+                 branch_on_zero: bool|
+     -> (
+        SelectedFunction,
+        SelectedSelectionConstraints,
+        register_model::PreparedRegisterConstraintCatalog,
+    ) {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let catalog = env.constraints().clone();
+        let keys = env.selected_keys();
+        let constraints = SelectedSelectionConstraints {
+            keys: keys.clone(),
+            fixed_inputs: Vec::new(),
+        };
+        let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+        let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let v_in = VirtualRegisterId(0);
+        let cmp_key = match cmp_kind {
+            SelectedInstructionKind::CompareI64Zero => keys.compare_i64_zero,
+            SelectedInstructionKind::CompareI64Immediate { .. } => keys.compare_i64_immediate,
+            _ => unreachable!(),
+        };
+        let cmp = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(0),
+            cmp_kind,
+            cmp_key,
+            &[v_in],
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                values: vec![ValueId::new(1).unwrap()],
+                ..Default::default()
+            }),
+            &catalog,
+        )
+        .unwrap();
+        let branch_inst = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(1),
+            if branch_on_zero {
+                SelectedInstructionKind::ConditionalBranchZero
+            } else {
+                SelectedInstructionKind::ConditionalBranchNonZero
+            },
+            keys.conditional_branch,
+            &[],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let succ = |blk: u32, edge: u64, src_blk: u64| SelectedSuccessor {
+            block: SelectedBlockId(blk),
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(edge).unwrap()),
+            source_target: BlockId::new(src_blk).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let ret_inst = |id: u32| {
+            crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(id),
+                SelectedInstructionKind::ReturnUnit,
+                keys.return_unit,
+                &[],
+                SelectedInstructionProvenance::default(),
+                &catalog,
+            )
+            .unwrap()
+        };
+        let terminator = if branch_on_zero {
+            SelectedTerminator::ConditionalBranchZero {
+                instruction: branch_inst,
+                when_zero: succ(1, 10, 2),
+                when_nonzero: succ(2, 11, 3),
+            }
+        } else {
+            SelectedTerminator::ConditionalBranch {
+                instruction: branch_inst,
+                when_nonzero: succ(1, 10, 2),
+                when_zero: succ(2, 11, 3),
+            }
+        };
+        let func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![VirtualRegister {
+                    id: v_in,
+                    scalar_type: i64_scalar,
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: 0,
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                }],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![cmp],
+                    terminator,
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret_inst(2),
+                        psi_return_edge: EdgeId::new(12).unwrap(),
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret_inst(3),
+                        psi_return_edge: EdgeId::new(13).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        };
+        (func, constraints, catalog)
+    };
+
+    // Positive 1: AArch64 CompareI64Zero + ConditionalBranchZero -> BranchIfZeroI64 (cbz).
+    let (mut cbz_fn, c, cat) = build(
+        NativeTarget::macos_arm64(),
+        SelectedInstructionKind::CompareI64Zero,
+        true,
+    );
+    super::fuse_compare_zero_branches(&mut cbz_fn, &c, &cat).unwrap();
+    assert!(cbz_fn.blocks[0].instructions.is_empty());
+    let SelectedTerminator::ConditionalBranchZero { instruction, .. } =
+        &cbz_fn.blocks[0].terminator
+    else {
+        panic!("expected ConditionalBranchZero");
+    };
+    assert_eq!(instruction.kind, SelectedInstructionKind::BranchIfZeroI64);
+    assert_eq!(instruction.operands.len(), 1);
+    assert_eq!(
+        instruction.operands[0].virtual_register,
+        VirtualRegisterId(0)
+    );
+    assert_eq!(instruction.constraint, c.keys.branch_if_zero.unwrap());
+    let expected_row = super::row(&cat, c.keys.branch_if_zero.unwrap()).unwrap();
+    assert_eq!(instruction.implicit_uses, expected_row.implicit_uses);
+    assert_eq!(instruction.implicit_defs, expected_row.implicit_defs);
+    assert_eq!(instruction.clobbers, expected_row.clobbers);
+
+    // Positive 2: AArch64 CompareI64Immediate(0) + ConditionalBranchNonZero -> BranchIfNonZeroI64 (cbnz).
+    let (mut cbnz_fn, c, cat) = build(
+        NativeTarget::macos_arm64(),
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(0),
+        },
+        false,
+    );
+    super::fuse_compare_zero_branches(&mut cbnz_fn, &c, &cat).unwrap();
+    assert!(cbnz_fn.blocks[0].instructions.is_empty());
+    let SelectedTerminator::ConditionalBranch { instruction, .. } = &cbnz_fn.blocks[0].terminator
+    else {
+        panic!("expected ConditionalBranch");
+    };
+    assert_eq!(
+        instruction.kind,
+        SelectedInstructionKind::BranchIfNonZeroI64
+    );
+    assert_eq!(instruction.operands.len(), 1);
+
+    // Negative 1: AArch64 CompareI64Immediate(5) must not fuse.
+    let (mut nonzero_fn, c, cat) = build(
+        NativeTarget::macos_arm64(),
+        SelectedInstructionKind::CompareI64Immediate {
+            immediate: IntegerValue::Unsigned(5),
+        },
+        true,
+    );
+    super::fuse_compare_zero_branches(&mut nonzero_fn, &c, &cat).unwrap();
+    assert_eq!(nonzero_fn.blocks[0].instructions.len(), 1);
+    assert_eq!(
+        selected_instructions::terminator_instruction(&nonzero_fn.blocks[0].terminator).kind,
+        SelectedInstructionKind::ConditionalBranchZero
+    );
+
+    // Negative 2: x86-64 has no branch_if_zero key so CompareI64Zero stays untouched.
+    let (mut x86_fn, c, cat) = build(
+        NativeTarget::linux_x64(),
+        SelectedInstructionKind::CompareI64Zero,
+        true,
+    );
+    super::fuse_compare_zero_branches(&mut x86_fn, &c, &cat).unwrap();
+    assert_eq!(x86_fn.blocks[0].instructions.len(), 1);
+    assert_eq!(
+        selected_instructions::terminator_instruction(&x86_fn.blocks[0].terminator).kind,
+        SelectedInstructionKind::ConditionalBranchZero
+    );
+}

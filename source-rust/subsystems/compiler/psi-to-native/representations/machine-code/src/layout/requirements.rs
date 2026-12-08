@@ -44,6 +44,8 @@ pub enum EncodedLayoutOperation {
     CopyI64,
     ConditionalBranchNonZero,
     ConditionalBranchZero,
+    BranchIfNonZeroI64,
+    BranchIfZeroI64,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
     ConditionalBranchU64GreaterOrEqual,

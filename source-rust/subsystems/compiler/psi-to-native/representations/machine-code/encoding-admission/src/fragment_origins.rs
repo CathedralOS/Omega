@@ -248,7 +248,13 @@ fn control_provenance(
             when_nonzero,
             when_zero,
         } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+            predicate: if branch.kind
+                == selected_instructions::SelectedInstructionKind::BranchIfNonZeroI64
+            {
+                FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1
+            } else {
+                FunctionFragmentConditionalBranchPredicate::NonZeroV1
+            },
             when_taken: Box::new(successor_provenance(when_nonzero)),
             when_fallthrough: Box::new(successor_provenance(when_zero)),
         },
@@ -257,7 +263,13 @@ fn control_provenance(
             when_zero,
             when_nonzero,
         } if branch.id == instruction.id => FunctionFragmentControlProvenance::ConditionalBranch {
-            predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+            predicate: if branch.kind
+                == selected_instructions::SelectedInstructionKind::BranchIfZeroI64
+            {
+                FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1
+            } else {
+                FunctionFragmentConditionalBranchPredicate::ZeroV1
+            },
             when_taken: Box::new(successor_provenance(when_zero)),
             when_fallthrough: Box::new(successor_provenance(when_nonzero)),
         },
@@ -512,12 +524,30 @@ fn check_control_provenance(
             instruction,
             when_nonzero,
             when_zero,
-        } => (instruction, Predicate::NonZeroV1, (when_nonzero, when_zero)),
+        } => (
+            instruction,
+            if instruction.kind
+                == selected_instructions::SelectedInstructionKind::BranchIfNonZeroI64
+            {
+                Predicate::BranchIfNonZeroI64V1
+            } else {
+                Predicate::NonZeroV1
+            },
+            (when_nonzero, when_zero),
+        ),
         SelectedTerminator::ConditionalBranchZero {
             instruction,
             when_zero,
             when_nonzero,
-        } => (instruction, Predicate::ZeroV1, (when_zero, when_nonzero)),
+        } => (
+            instruction,
+            if instruction.kind == selected_instructions::SelectedInstructionKind::BranchIfZeroI64 {
+                Predicate::BranchIfZeroI64V1
+            } else {
+                Predicate::ZeroV1
+            },
+            (when_zero, when_nonzero),
+        ),
         SelectedTerminator::ConditionalBranchU64LessThan {
             instruction,
             when_less,

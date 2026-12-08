@@ -423,7 +423,7 @@ pub fn validate_row(
             SelectedFormMachineDisposition::RetainedV1,
             SelectedFormEncodingState::DeferredControl {
                 reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
-                ..
+                alternatives,
             },
         ) => validate_branch(
             architecture,
@@ -433,6 +433,7 @@ pub fn validate_row(
             block_offsets,
             branches,
             machine,
+            alternatives,
             physical,
             candidate,
             widened,
@@ -451,6 +452,7 @@ fn validate_branch(
     block_offsets: &BTreeMap<SelectedBlockId, u64>,
     branches: &BaselineBranchTargets,
     machine: &EncodedAlternativeRequirement,
+    alternatives: &machine_code::EncodedControlAlternatives,
     physical: &ValidatedPhysicalRegisterModel,
     candidate: &ResolvedSelectedFormRow,
     widened: bool,
@@ -642,6 +644,10 @@ fn validate_branch(
                         &candidate.bytes,
                     )
                 }
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    return Err(Error::ArtifactMismatch);
+                }
             }
             .map_err(|_| Error::ArtifactMismatch)?;
             (
@@ -655,14 +661,31 @@ fn validate_branch(
             } else {
                 isa_aarch64::Aarch64ConditionalBranchForm::CanonicalWordV1
             };
-            let decoded = isa_aarch64::validate_aarch64_selected_conditional_branch_form(
-                physical,
-                machine.alternative.key,
-                conditional_branch_family(predicate),
-                form,
-                displacement,
-                &candidate.bytes,
-            )
+            let decoded = match predicate {
+                ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
+                | ResolvedConditionalBranchPredicate::BranchIfZeroI64V1 => {
+                    let [source] = alternatives.baseline.footprint.register_reads.as_slice() else {
+                        return Err(Error::ArtifactMismatch);
+                    };
+                    isa_aarch64::validate_aarch64_selected_branch_if_zero_form(
+                        physical,
+                        machine.alternative.key,
+                        conditional_branch_family(predicate),
+                        form,
+                        *source,
+                        displacement,
+                        &candidate.bytes,
+                    )
+                }
+                _ => isa_aarch64::validate_aarch64_selected_conditional_branch_form(
+                    physical,
+                    machine.alternative.key,
+                    conditional_branch_family(predicate),
+                    form,
+                    displacement,
+                    &candidate.bytes,
+                ),
+            }
             .map_err(|_| Error::ArtifactMismatch)?;
             (
                 decoded.footprint().register_reads.clone(),

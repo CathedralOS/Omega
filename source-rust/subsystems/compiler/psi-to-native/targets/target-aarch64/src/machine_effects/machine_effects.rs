@@ -555,6 +555,8 @@ fn declaration(
             semantic,
             MachineSemanticKind::ConditionalBranchNonZero
                 | MachineSemanticKind::ConditionalBranchZero
+                | MachineSemanticKind::BranchIfNonZeroI64
+                | MachineSemanticKind::BranchIfZeroI64
                 | MachineSemanticKind::ConditionalBranchU64LessThan
                 | MachineSemanticKind::ConditionalBranchI64LessThan
                 | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
@@ -836,6 +838,14 @@ fn encoded_effects(
         | S::ExactAddI64
         | S::ExactSubtractI64
         | S::ExactMultiplyI64 => plain(vec![0, 1], vec![2]),
+        S::BranchIfNonZeroI64 | S::BranchIfZeroI64 => {
+            let mut effects = plain(vec![0], vec![]);
+            effects.implicit_unit_uses = units("pc")?;
+            effects.implicit_unit_defs = units("pc")?;
+            effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+            effects.control = MachineEncodedControlEffect::ConditionalRelativeBranchV1;
+            effects
+        }
         S::Jump
         | S::ConditionalBranchNonZero
         | S::ConditionalBranchZero
@@ -1756,6 +1766,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         },
         MachineSemanticKind::ConditionalBranchNonZero
         | MachineSemanticKind::ConditionalBranchZero
+        | MachineSemanticKind::BranchIfNonZeroI64
+        | MachineSemanticKind::BranchIfZeroI64
         | MachineSemanticKind::ConditionalBranchU64LessThan
         | MachineSemanticKind::ConditionalBranchI64LessThan
         | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual

@@ -121,6 +121,7 @@ fn keys() -> SelectedConstraintKeys {
             materialize_scalar_float_immediate: Some(instruction(1060)),
             scalar_float_compare_flags: Some(instruction(1061)),
             select_i64: Some(instruction(1218)),
+            branch_if_zero: Some(instruction(1219)),
             packed_from_gpr64_pair: Some(instruction(938)),
             packed_add_i16x8_reg: Some(instruction(939)),
             packed_sub_i16x8_reg: Some(instruction(940)),
@@ -520,6 +521,8 @@ fn declaration(semantic: MachineSemanticKind) -> MachineEffectDeclaration {
             semantic,
             MachineSemanticKind::ConditionalBranchNonZero
                 | MachineSemanticKind::ConditionalBranchZero
+                | MachineSemanticKind::BranchIfNonZeroI64
+                | MachineSemanticKind::BranchIfZeroI64
                 | MachineSemanticKind::ConditionalBranchU64LessThan
                 | MachineSemanticKind::ConditionalBranchI64LessThan
                 | MachineSemanticKind::ConditionalBranchU64GreaterOrEqual
@@ -1041,7 +1044,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 437] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 439] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1476,6 +1479,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 437] = [
     (MachineAlternativeFamily::ExactSubtractI64Immediate, 8),
     (MachineAlternativeFamily::ConditionalBranchNonZero, 6),
     (MachineAlternativeFamily::ConditionalBranchZero, 429),
+    (MachineAlternativeFamily::BranchIfNonZeroI64, 566),
+    (MachineAlternativeFamily::BranchIfZeroI64, 567),
     (MachineAlternativeFamily::ReturnScalar, 7),
     (MachineAlternativeFamily::ReturnUnit, 9),
     (MachineAlternativeFamily::CompareI64, 10),

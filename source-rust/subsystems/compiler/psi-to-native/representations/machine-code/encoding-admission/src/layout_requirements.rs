@@ -139,6 +139,8 @@ pub fn prepare_row_control(row: &selected_instructions::SelectedInstruction) -> 
         Kind::CopyI64 => Op::CopyI64,
         Kind::ConditionalBranchNonZero => Op::ConditionalBranchNonZero,
         Kind::ConditionalBranchZero => Op::ConditionalBranchZero,
+        Kind::BranchIfNonZeroI64 => Op::BranchIfNonZeroI64,
+        Kind::BranchIfZeroI64 => Op::BranchIfZeroI64,
         Kind::ConditionalBranchU64LessThan => Op::ConditionalBranchU64LessThan,
         Kind::ConditionalBranchI64LessThan => Op::ConditionalBranchI64LessThan,
         Kind::ConditionalBranchU64GreaterOrEqual => Op::ConditionalBranchU64GreaterOrEqual,
