@@ -1026,13 +1026,15 @@ impl Program<'_> {
                                     "fixed array length through an unestablished case payload",
                                 ));
                             }
-                            match length {
-                                terminal_psi::ArrayExtent::Literal(length) => ScalarTerm::Integer {
-                                    scalar_type,
-                                    value: semantic_vocabulary::IntegerValue::Unsigned(
-                                        length.into(),
-                                    ),
-                                },
+                            let extent_value = match length {
+                                terminal_psi::ArrayExtent::Literal(length) => {
+                                    Ok(ScalarTerm::Integer {
+                                        scalar_type,
+                                        value: semantic_vocabulary::IntegerValue::Unsigned(
+                                            length.into(),
+                                        ),
+                                    })
+                                }
                                 terminal_psi::ArrayExtent::Parameter { owner, value } => {
                                     let binding = self.extent_input(id, owner, value)?;
                                     let ScalarType::Integer(input_type) = binding.scalar_type
@@ -1041,20 +1043,13 @@ impl Program<'_> {
                                             "fixed-array length input is not an integer",
                                         ));
                                     };
-                                    let term = ScalarTerm::Value {
-                                        id: value,
-                                        scalar_type: binding.scalar_type,
-                                    };
-                                    if input_type == scalar_type {
-                                        term
-                                    } else {
-                                        ScalarTerm::integer_widen(input_type, scalar_type, term)
-                                            .map_err(|_| {
-                                                unavailable(
-                                                    "fixed-array length has no count conversion",
-                                                )
-                                            })?
-                                    }
+                                    Err((
+                                        input_type,
+                                        ScalarTerm::Value {
+                                            id: value,
+                                            scalar_type: binding.scalar_type,
+                                        },
+                                    ))
                                 }
                                 terminal_psi::ArrayExtent::Application(application) => {
                                     let input_scalar = self
@@ -1070,20 +1065,25 @@ impl Program<'_> {
                                             "fixed-array length application is not an integer",
                                         ));
                                     };
-                                    let term = ScalarTerm::Application {
-                                        application,
-                                        scalar_type: input_scalar,
-                                    };
-                                    if input_type == scalar_type {
-                                        term
-                                    } else {
-                                        ScalarTerm::integer_widen(input_type, scalar_type, term)
-                                            .map_err(|_| {
-                                                unavailable(
-                                                    "fixed-array length has no count conversion",
-                                                )
-                                            })?
-                                    }
+                                    Err((
+                                        input_type,
+                                        ScalarTerm::Application {
+                                            application,
+                                            scalar_type: input_scalar,
+                                        },
+                                    ))
+                                }
+                            };
+                            match extent_value {
+                                Ok(term) => term,
+                                Err((input_type, term)) if input_type == scalar_type => term,
+                                Err((input_type, term)) => {
+                                    ScalarTerm::integer_widen(input_type, scalar_type, term)
+                                        .map_err(|_| {
+                                            unavailable(
+                                                "fixed-array length has no count conversion",
+                                            )
+                                        })?
                                 }
                             }
                         } else if shape.length_operation().is_some() {
@@ -1126,7 +1126,7 @@ impl Program<'_> {
                                 ));
                             };
                             if matches!(scalar_type, ScalarType::Callable(_)) {
-                                return Err(unavailable("callable field in a clause"));
+                                return Err(violation("callable field cannot be used as a scalar clause term"));
                             }
                             break 'read (
                                 ScalarTerm::StructuralRead {
@@ -1158,7 +1158,7 @@ impl Program<'_> {
                                 ScalarTerm::ieee_float_field_path(root, path, format)
                             }
                             ValueType::Scalar(ScalarType::Callable(_), _) => {
-                                return Err(unavailable("callable field in a clause"));
+                                return Err(violation("callable field cannot be used as a scalar clause term"));
                             }
                             ValueType::Record(_, _, _) => {
                                 return Ok(ClauseTerm::Place(
@@ -1206,20 +1206,17 @@ impl Program<'_> {
                         let (operand, source) = self
                             .clause_term(id, scope, borrow.target, ClauseUse::Scalar(None))?
                             .scalar(id)?;
-                        let (
-                            ValueType::Scalar(ScalarType::IeeeFloat(format), Qualification::NONE),
-                            ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE),
-                        ) = (source, target)
-                        else {
-                            return Err(unavailable(
-                                "a clause reads a representation view other than a float's unsigned bits",
-                            ));
+                        let format = match (source, target) {
+                            (
+                                ValueType::Scalar(ScalarType::IeeeFloat(format), Qualification::NONE),
+                                ValueType::Scalar(ScalarType::Integer(integer), Qualification::NONE),
+                            ) if integer == format.bits_type() => format,
+                            _ => {
+                                return Err(unavailable(
+                                    "a clause reads a representation view other than a float's unsigned bits",
+                                ));
+                            }
                         };
-                        if integer != format.bits_type() {
-                            return Err(unavailable(
-                                "a clause reads a representation view other than a float's unsigned bits",
-                            ));
-                        }
                         let term = ScalarTerm::ieee_float_bits(format, operand)
                             .map_err(|_| identity("a float bits view reads another format"))?;
                         (term, target)
@@ -1227,17 +1224,19 @@ impl Program<'_> {
                     ExpressionNode::Unary(unary)
                         if unary.operator == UnaryOperator::Dereference =>
                     {
-                        let ExpressionNode::Name(path) = table.expression(unary.operand) else {
-                            return Err(unavailable(
-                                "dereference of other than a borrowed formal in a clause",
-                            ));
+                        let path = match table.expression(unary.operand) {
+                            ExpressionNode::Name(path)
+                                if !path.reserved_result_of.is_valid()
+                                    && !path.static_application.is_valid() =>
+                            {
+                                path
+                            }
+                            _ => {
+                                return Err(unavailable(
+                                    "dereference of other than a borrowed formal in a clause",
+                                ));
+                            }
                         };
-                        if path.reserved_result_of.is_valid() || path.static_application.is_valid()
-                        {
-                            return Err(unavailable(
-                                "dereference of other than a borrowed formal in a clause",
-                            ));
-                        }
                         let slot = self.slot_of(id, scope.slots, path)?;
                         if scope.slots[slot].borrowed.is_none() {
                             return Err(violation(
@@ -1282,7 +1281,7 @@ impl Program<'_> {
                                 ScalarTerm::ieee_float_field_path(root, Vec::new(), format)
                             }
                             ScalarType::Callable(_) => {
-                                return Err(unavailable("callable field in a clause"));
+                                return Err(violation("callable field cannot be used as a scalar clause term"));
                             }
                         };
                         (term, ValueType::Scalar(scalar_type, qualification))
@@ -1297,22 +1296,6 @@ impl Program<'_> {
                                 ty,
                             ));
                         }
-                        // A borrowed scalar named bare is the reference, not
-                        // the value it refers to. expressions.md, "Explicit
-                        // dereference": "Omega never inserts a dereference to
-                        // satisfy an expected value type", operator operands
-                        // included, so a clause reads it as a body does.
-                        if scope.slots[slot].borrowed.is_some() {
-                            let ValueType::Scalar(referent, _) = scope.slots[slot].value_type
-                            else {
-                                return Err(unavailable("record formal named whole in a clause"));
-                            };
-                            return Err(crate::read::rejections::implicit_dereference(
-                                id,
-                                SourceOrigin::of(table.source_span(read)),
-                                referent,
-                            ));
-                        }
                         // A record formal is a place, not a scalar value: a
                         // clause names it through the field projection above.
                         // A policy-qualified formal is named as its stored
@@ -1323,8 +1306,20 @@ impl Program<'_> {
                         else {
                             return Err(unavailable("record formal named whole in a clause"));
                         };
+                        // A borrowed scalar named bare is the reference, not
+                        // the value it refers to. expressions.md, "Explicit
+                        // dereference": "Omega never inserts a dereference to
+                        // satisfy an expected value type", operator operands
+                        // included, so a clause reads it as a body does.
+                        if scope.slots[slot].borrowed.is_some() {
+                            return Err(crate::read::rejections::implicit_dereference(
+                                id,
+                                SourceOrigin::of(table.source_span(read)),
+                                scalar_type,
+                            ));
+                        }
                         if matches!(scalar_type, ScalarType::Callable(_)) {
-                            return Err(unavailable("callable value in a clause"));
+                            return Err(violation("callable value cannot be used as a scalar clause term"));
                         }
                         // Contracts name the supplied scalar value in every
                         // clause. Lowering initializes the body's working
@@ -1514,8 +1509,8 @@ impl Program<'_> {
                     ExpressionNode::Binary(binary)
                         if binary.operator == BinaryOperator::CaseMembership =>
                     {
-                        return Err(unavailable(
-                            "case test as a value outside a Boolean comparison",
+                        return Err(violation(
+                            "case test is a proposition and cannot be used as a scalar value",
                         ));
                     }
                     ExpressionNode::Binary(binary) => {
@@ -1598,7 +1593,7 @@ impl Program<'_> {
                                 ),
                             )?;
                         let operation = operation.ok_or_else(|| {
-                            unavailable("short-circuit expression is not a scalar arithmetic term")
+                            violation("short-circuit expression is not a scalar arithmetic term")
                         })?;
                         // `a < b` is the Boolean value it computes wherever a
                         // clause writes one, as an operand (`flag == (a < b)`)
@@ -2239,17 +2234,7 @@ impl Program<'_> {
         {
             // An admitted storage projection was read at its own place above.
             // A formal or result reaching this path has no constructed fields to unpack.
-            if let ExpressionNode::Name(path) = table.expression(member.receiver)
-                && (path.reserved_result_of.is_valid()
-                    || path
-                        .resolved_symbol()
-                        .is_some_and(|symbol| scope.slots.iter().any(|slot| slot.symbol == symbol)))
-            {
-                if path.reserved_result_of.is_valid() {
-                    self.require_result_owner(id, scope, path.reserved_result_of)?;
-                }
-                return Err(unavailable("clause that projects a formal or result"));
-            }
+            self.reject_unprojected_formal_or_result(id, scope, member.receiver)?;
             let receiver = self.clause_term(id, scope, member.receiver, ClauseUse::Value(None))?;
             let ClauseTerm::Constructed(ValueType::Record(record, _, _), mut fields) = receiver
             else {
@@ -2281,17 +2266,7 @@ impl Program<'_> {
             }
             // An admitted storage index was read at its own place above.
             // A formal or result reaching this path has no constructed elements to unpack.
-            if let ExpressionNode::Name(path) = table.expression(indexed.collection)
-                && (path.reserved_result_of.is_valid()
-                    || path
-                        .resolved_symbol()
-                        .is_some_and(|symbol| scope.slots.iter().any(|slot| slot.symbol == symbol)))
-            {
-                if path.reserved_result_of.is_valid() {
-                    self.require_result_owner(id, scope, path.reserved_result_of)?;
-                }
-                return Err(unavailable("clause that projects a formal or result"));
-            }
+            self.reject_unprojected_formal_or_result(id, scope, indexed.collection)?;
             let count = ScalarType::Integer(
                 semantic_vocabulary::IntegerType::new(
                     semantic_vocabulary::IntegerSign::Unsigned,

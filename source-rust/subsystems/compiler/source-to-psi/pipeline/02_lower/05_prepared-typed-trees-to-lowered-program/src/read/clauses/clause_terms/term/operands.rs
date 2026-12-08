@@ -803,30 +803,8 @@ impl Program<'_> {
                     && !path.reserved_result_of.is_valid()
                     && table.name_path_members(path.members).len() == 1 =>
             {
-                let (position, slot) = scope
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .find(|(_, slot)| slot.symbol == path.symbol)
-                    .ok_or_else(|| unavailable("Identity operand has no bound formal"))?;
-                let borrowed_ok = match slot.borrowed {
-                    None => true,
-                    Some(language_core::ReferenceAccess::Shared) => !slot.erased,
-                    Some(
-                        language_core::ReferenceAccess::Mutable
-                        | language_core::ReferenceAccess::WriteOnly,
-                    ) => false,
-                };
-                if slot.value_type != expected {
-                    return Err(violation(
-                        "Identity operand differs from the written carrier",
-                    ));
-                }
-                if !borrowed_ok {
-                    return Err(unavailable(
-                        "Identity operand has no exact input observation",
-                    ));
-                }
+                let (position, _) =
+                    self.resolve_formal_operand(id, scope, path, expected, false, origin)?;
                 if matches!(
                     expected,
                     ValueType::Rigid(_) | ValueType::Scalar(ScalarType::Callable(_), _)
@@ -856,29 +834,13 @@ impl Program<'_> {
                     && !path.static_application.is_valid()
                     && !path.reserved_result_of.is_valid()
                     && table.name_path_members(path.members).len() == 1
-                    && let Some((position, slot)) = scope
+                    && scope
                         .slots
                         .iter()
-                        .enumerate()
-                        .find(|(_, slot)| slot.symbol == path.symbol)
-                    && slot.borrowed.is_some()
+                        .any(|slot| slot.symbol == path.symbol && slot.borrowed.is_some())
                 {
-                    // As for `$a` below: only a shared loan keeps the
-                    // referent the clause names.
-                    if slot.value_type != expected {
-                        return Err(violation(
-                            "Identity operand differs from the written carrier",
-                        ));
-                    }
-                    if slot.borrowed.as_ref().is_some_and(|borrowed| {
-                        *borrowed != language_core::ReferenceAccess::Shared
-                    }) || slot.erased
-                        || matches!(expected, ValueType::Rigid(_))
-                    {
-                        return Err(unavailable(
-                            "Identity operand has no exact input observation",
-                        ));
-                    }
+                    let (position, _) =
+                        self.resolve_formal_operand(id, scope, path, expected, true, origin)?;
                     ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
                         formal_place(id, scope.slots, position)?,
                         Vec::new(),
@@ -900,31 +862,8 @@ impl Program<'_> {
                     && !path.reserved_result_of.is_valid()
                     && table.name_path_members(path.members).len() == 1 =>
             {
-                let (position, slot) = scope
-                    .slots
-                    .iter()
-                    .enumerate()
-                    .find(|(_, slot)| slot.symbol == path.symbol)
-                    .ok_or_else(|| unavailable("Identity operand has no bound formal"))?;
-                // The Input is the referent at entry. Only a shared loan
-                // keeps it there: the machine may write through a
-                // `@mutable` formal, after which a fact about the entry
-                // value says nothing of the referent a call observes.
-                if slot.borrowed.is_none() {
-                    return Err(violation(
-                        "dereference of other than a borrowed formal in a clause",
-                    ));
-                }
-                if slot.value_type != expected {
-                    return Err(violation(
-                        "Identity operand differs from the written carrier",
-                    ));
-                }
-                if slot.borrowed != Some(language_core::ReferenceAccess::Shared) {
-                    return Err(unavailable(
-                        "Identity operand has no exact input observation",
-                    ));
-                }
+                let (position, _) =
+                    self.resolve_formal_operand(id, scope, path, expected, true, origin)?;
                 let owner = self.contract_operator_owner(id, scope)?;
                 self.complete_anonymous_operators(id, owner, &[expression])?;
                 ClauseOperand::Input(semantic_vocabulary::StructuralCaseSubject::new(
@@ -1290,5 +1229,55 @@ impl Program<'_> {
         }
         values.push(ClauseValue { carrier, operand });
         Ok((position, Some(expected)))
+    }
+
+    fn resolve_formal_operand<'a>(
+        &self,
+        id: MachineId,
+        scope: &'a ClauseScope<'a>,
+        path: &crate::source_state::expression::TableNamePath,
+        expected: ValueType,
+        require_borrowed: bool,
+        origin: SourceOrigin,
+    ) -> Checked<(usize, &'a crate::read::Slot)> {
+        let (position, slot) = scope
+            .slots
+            .iter()
+            .enumerate()
+            .find(|(_, slot)| slot.symbol == path.symbol)
+            .ok_or_else(|| {
+                refuse_at(id, Unserved::Contract("Identity operand has no bound formal"))
+            })?;
+        if require_borrowed && slot.borrowed.is_none() {
+            return Err(reject(
+                id,
+                origin,
+                "dereference of other than a borrowed formal in a clause",
+            ));
+        }
+        if slot.value_type != expected {
+            return Err(reject(
+                id,
+                origin,
+                "Identity operand differs from the written carrier",
+            ));
+        }
+        let observation_ok = match slot.borrowed {
+            None => !require_borrowed,
+            Some(language_core::ReferenceAccess::Shared) => {
+                !slot.erased && (!require_borrowed || !matches!(expected, ValueType::Rigid(_)))
+            }
+            Some(
+                language_core::ReferenceAccess::Mutable
+                | language_core::ReferenceAccess::WriteOnly,
+            ) => false,
+        };
+        if !observation_ok {
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("Identity operand has no exact input observation"),
+            ));
+        }
+        Ok((position, slot))
     }
 }

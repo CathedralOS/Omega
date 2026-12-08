@@ -69,7 +69,6 @@ impl Program<'_> {
                 .theorem_source(id, argument)
                 .map(crate::body::ProofSupply::plain);
         }
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         if argument.const_literal.is_some() || argument.evidence_projection.is_some() {
             return Err(foreign_at(
@@ -120,18 +119,7 @@ impl Program<'_> {
                 "instantiated theorem citation targets a machine with no static parameters",
             ));
         }
-        if !machine.conformance_bounds.is_empty()
-            || parameters.iter().any(|parameter| {
-                !matches!(
-                    parameter.kind,
-                    crate::source_state::data::TypeParameterKind::Proof { .. }
-                )
-            })
-        {
-            return Err(unavailable(
-                "instantiated theorem citation needs its complete logical correspondence",
-            ));
-        }
+        Self::check_theorem_static_header(id, typed, machine)?;
         let bindings = typed
             .expression_table
             .static_machine_application_bindings(handle);
@@ -165,16 +153,41 @@ impl Program<'_> {
         })
     }
 
+    fn check_theorem_static_header(
+        id: MachineId,
+        typed: &crate::read::TypedTrees,
+        machine: &crate::source_state::machine::Machine,
+    ) -> Checked<()> {
+        if !machine.conformance_bounds.is_empty()
+            || typed.machine_type_parameters(machine).iter().any(|parameter| {
+                !matches!(
+                    parameter.kind,
+                    crate::source_state::data::TypeParameterKind::Proof { .. }
+                )
+            })
+        {
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "instantiated theorem citation needs its complete logical correspondence",
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::read) fn theorem_source(
         &mut self,
         id: MachineId,
         argument: &crate::source_state::expression::StaticMachineArgument,
     ) -> Checked<terminal_psi::TheoremSource> {
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         if argument.authored_machine_application.is_valid() && argument.application.is_some() {
-            return Err(unavailable(
-                "a theorem given its own proof arguments cannot itself be given to another inside a citation",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "a theorem given its own proof arguments cannot itself be given to another inside a citation",
+                ),
             ));
         }
         if argument.evidence_projection.is_some()
@@ -295,21 +308,7 @@ impl Program<'_> {
         // A theorem with proof parameters of its own may be cited without
         // them when the expected contract declares the same ones in its own
         // header; stage 06 checks that correspondence and refuses any other.
-        if typed
-            .machine_type_parameters(machine)
-            .iter()
-            .any(|parameter| {
-                !matches!(
-                    parameter.kind,
-                    crate::source_state::data::TypeParameterKind::Proof { .. }
-                )
-            })
-            || !machine.conformance_bounds.is_empty()
-        {
-            return Err(unavailable(
-                "instantiated theorem citation needs its complete logical correspondence",
-            ));
-        }
+        Self::check_theorem_static_header(id, typed, machine)?;
         self.visible_to(id, target)?;
         // This retains the cited body's independent checking obligation. No
         // call, descriptor or code-selection identity is produced for it.
@@ -330,7 +329,6 @@ impl Program<'_> {
         argument: &crate::source_state::expression::StaticMachineArgument,
     ) -> Checked<terminal_psi::TheoremSource> {
         use crate::source_state::expression::ExpressionNode;
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         let projection = argument
             .evidence_projection
@@ -389,8 +387,11 @@ impl Program<'_> {
             || value.selected.const_literal.is_some()
             || value.selected.evidence_projection.is_some()
         {
-            return Err(unavailable(
-                "stored theorem citation selects a conformance member or static application",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "stored theorem citation selects a conformance member or static application",
+                ),
             ));
         }
         let target = self.entered_machine(value.selected.symbol).ok_or_else(|| {
@@ -405,8 +406,11 @@ impl Program<'_> {
         if !typed.machine_type_parameters(machine).is_empty()
             || !machine.conformance_bounds.is_empty()
         {
-            return Err(unavailable(
-                "stored theorem citation selects a theorem with parameters of its own",
+            return Err(refuse_at(
+                id,
+                Unserved::Call(
+                    "stored theorem citation selects a theorem with parameters of its own",
+                ),
             ));
         }
         self.visible_to(id, target)?;
@@ -953,14 +957,16 @@ impl Program<'_> {
         id: MachineId,
         sum: semantic_vocabulary::StructuralTypeId,
     ) -> Checked<proof_admission::DataSubjectShape> {
-        let unavailable = |reason| refuse_at(id, Unserved::Declaration(reason));
         let declared = self.data_type(id, sum)?;
         let crate::StorageShape::Sum(cases) = &declared.shape else {
             return Err(foreign_at(id, "logical sum subject is not a sum"));
         };
         if !declared.requires.is_empty() || !declared.erased.is_empty() {
-            return Err(unavailable(
-                "logical sum subject has an invariant or an erased payload",
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration(
+                    "logical sum subject has an invariant or an erased payload",
+                ),
             ));
         }
         let mut shape = proof_admission::DataSubjectShape {
@@ -978,8 +984,11 @@ impl Program<'_> {
                         proof_admission::DataFieldShape::Recursive
                     }
                     _ => {
-                        return Err(unavailable(
-                            "logical sum subject has a payload that is not a scalar or itself",
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Declaration(
+                                "logical sum subject has a payload that is not a scalar or itself",
+                            ),
                         ));
                     }
                 };
@@ -999,10 +1008,12 @@ impl Program<'_> {
         id: MachineId,
         record: semantic_vocabulary::StructuralTypeId,
     ) -> Checked<data_subjects::RecordSubject> {
-        let unavailable = |reason| refuse_at(id, Unserved::Declaration(reason));
         let declared = self.data_type(id, record)?;
         let crate::StorageShape::Record(fields) = &declared.shape else {
-            return Err(unavailable("logical data subject is not a plain record"));
+            return Err(refuse_at(
+                id,
+                Unserved::Declaration("logical data subject is not a plain record"),
+            ));
         };
         assert_eq!(
             crate::body::self_place(),
@@ -1035,8 +1046,11 @@ impl Program<'_> {
                     }
                 }
                 _ => {
-                    return Err(unavailable(
-                        "logical data subject has a field that is not a plain scalar",
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Declaration(
+                            "logical data subject has a field that is not a plain scalar",
+                        ),
                     ));
                 }
             }
@@ -1059,7 +1073,6 @@ impl Program<'_> {
     ) -> Checked<()> {
         use crate::source_state::expression::ExpressionNode;
         use crate::source_state::mathematical::MathematicalType;
-        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
         let typed = self.typed;
         let source_span = typed.expression_table.source_span(initializer);
         let initializer_origin = crate::SourceOrigin::of(source_span);
@@ -1184,8 +1197,11 @@ impl Program<'_> {
                                         });
                                     }
                                     _ => {
-                                        return Err(unavailable(
-                                            "mathematical evidence input needs a fixed scalar, plain record, or sum type",
+                                        return Err(refuse_at(
+                                            id,
+                                            Unserved::Call(
+                                                "mathematical evidence input needs a fixed scalar, plain record, or sum type",
+                                            ),
                                         ));
                                     }
                                 }
@@ -1208,8 +1224,11 @@ impl Program<'_> {
                                 premises.push(premise);
                             }
                             MathematicalType::Arrow { .. } => {
-                                return Err(unavailable(
-                                    "mathematical evidence field arrow domain must be a value type or proposition",
+                                return Err(refuse_at(
+                                    id,
+                                    Unserved::Call(
+                                        "mathematical evidence field arrow domain must be a value type or proposition",
+                                    ),
                                 ));
                             }
                         }
@@ -1237,7 +1256,8 @@ impl Program<'_> {
         let (sources, premises, codomain) = peeled?;
 
         let expected =
-            data_subjects::flatten(&sources, &premises, &[codomain]).map_err(unavailable)?;
+            data_subjects::flatten(&sources, &premises, &[codomain])
+                .map_err(|reason| refuse_at(id, Unserved::Call(reason)))?;
         self.evidence_field_citations
             .push(terminal_check_tables::EvidenceFieldCitation {
                 owner: id,

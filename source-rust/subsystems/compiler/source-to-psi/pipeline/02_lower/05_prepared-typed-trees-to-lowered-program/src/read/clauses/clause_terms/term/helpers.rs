@@ -411,4 +411,27 @@ impl Program<'_> {
         )?;
         Ok(term)
     }
+
+    pub(super) fn reject_unprojected_formal_or_result(
+        &self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        receiver: ExpressionHandle,
+    ) -> Checked<()> {
+        if let ExpressionNode::Name(path) = self.typed.expression_table.expression(receiver)
+            && (path.reserved_result_of.is_valid()
+                || path
+                    .resolved_symbol()
+                    .is_some_and(|symbol| scope.slots.iter().any(|slot| slot.symbol == symbol)))
+        {
+            if path.reserved_result_of.is_valid() {
+                self.require_result_owner(id, scope, path.reserved_result_of)?;
+            }
+            return Err(refuse_at(
+                id,
+                Unserved::Contract("clause that projects a formal or result"),
+            ));
+        }
+        Ok(())
+    }
 }
