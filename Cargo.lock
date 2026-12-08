@@ -1334,6 +1334,7 @@ dependencies = [
 name = "native-compiler"
 version = "0.1.0"
 dependencies = [
+ "abstract-operations",
  "abstract-operations-to-target-operations",
  "admitted-native-inputs-to-abstract-operations",
  "arena",
@@ -1366,6 +1367,7 @@ dependencies = [
  "native-body-plan",
  "native-compiler",
  "native-object",
+ "numerics",
  "optimization-core",
  "optimization-unit",
  "physical-program",
@@ -1379,6 +1381,7 @@ dependencies = [
  "psi-authorization",
  "psi-entry-memory",
  "psi-provider-selections",
+ "psi-publication-records",
  "psi-scalar-applications",
  "published-object",
  "published-object-verification",
@@ -1396,6 +1399,7 @@ dependencies = [
  "target-bound-proposal",
  "target-operations",
  "target-operations-to-selected-instructions",
+ "target-vocabulary",
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
