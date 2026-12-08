@@ -626,19 +626,26 @@ pub(super) fn encode(
             let b = resolve_vec(physical, b_id)?;
             let c = resolve_vec(physical, c_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            if d == a || d == b {
-                return Err(Error::EncodedFormMismatch);
-            }
-            let words = [
-                neon_rrr(0x4ea0_1c00, d, c, c), // orr vd.16b, vc.16b, vc.16b
-                neon_rrr(acc_op, d, a, b),
-            ];
+            let words: Vec<u32> = if d == c {
+                vec![neon_rrr(acc_op, d, a, b)]
+            } else if d != a && d != b {
+                vec![
+                    neon_rrr(0x4ea0_1c00, d, c, c), // orr vd.16b, vc.16b, vc.16b
+                    neon_rrr(acc_op, d, a, b),
+                ]
+            } else {
+                vec![
+                    neon_rrr(0x4ea0_1c00, 31, c, c), // mov.16b v31, vc
+                    neon_rrr(acc_op, 31, a, b),
+                    neon_rrr(0x4ea0_1c00, d, 31, 31), // mov.16b vd, v31
+                ]
+            };
             Ok(make_encoded(
                 &words,
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &[],
+                &["q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))

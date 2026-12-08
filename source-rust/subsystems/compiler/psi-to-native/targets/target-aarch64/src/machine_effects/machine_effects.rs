@@ -1368,10 +1368,12 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedFmaF32x4Reg
-        | S::PackedFmaF64x2Reg
-        | S::PackedBitSelectF32x4Reg
-        | S::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
+        S::PackedFmaF32x4Reg | S::PackedFmaF64x2Reg | S::PackedMulAddI32x4Reg => {
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            effects.implicit_unit_clobbers = units("q31")?;
+            effects
+        }
+        S::PackedBitSelectF32x4Reg => plain(vec![0, 1, 2], vec![3]),
         S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
@@ -1818,14 +1820,17 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedMulHighU16x8
         | MachineSemanticKind::PackedMulAddWordsToI32x4 => MachineSizeKnowledge::ExactBytes(24),
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
-        | MachineSemanticKind::PackedFmaF32x4Reg
-        | MachineSemanticKind::PackedFmaF64x2Reg
-        | MachineSemanticKind::PackedMulAddI32x4Reg
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg
         | MachineSemanticKind::PackedShiftLeftBytesU8x16Reg
         | MachineSemanticKind::PackedShiftRightBytesU8x16Reg
         | MachineSemanticKind::TrailingZerosU64
         | MachineSemanticKind::TrailingZerosU32 => MachineSizeKnowledge::ExactBytes(8),
+        MachineSemanticKind::PackedFmaF32x4Reg
+        | MachineSemanticKind::PackedFmaF64x2Reg
+        | MachineSemanticKind::PackedMulAddI32x4Reg => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 4,
+            maximum_bytes: Some(12),
+        },
         MachineSemanticKind::PackedBitSelectF32x4Reg => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 4,
             maximum_bytes: Some(8),

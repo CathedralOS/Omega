@@ -2848,15 +2848,43 @@ fn vfmaddpd_and_vpabsb_vpabsd_neon_words_match_golden() {
             encoded
         );
     }
-    // Negative: FMA destination must not alias multiplicative inputs `a` or `b`.
-    assert!(
-        encode_aarch64_selected_form(
+    // In-place accumulator (`d == c`) elides the leading copy to a single 4-byte word,
+    // and aliasing a multiplicative input (`d == a` or `d == b`, `d != c`) stages through q31.
+    let inplace = encode_aarch64_selected_form(
+        p,
+        Kind::PackedFmaF64x2Reg,
+        key(Fam::PackedFmaF64x2Reg),
+        &vs(p, &["q1", "q2", "q0", "q0"]),
+    )
+    .unwrap();
+    assert_eq!(inplace.bytes(), enc::to_bytes(&[0x4e62_cc20]).as_slice());
+
+    let aliased = encode_aarch64_selected_form(
+        p,
+        Kind::PackedFmaF64x2Reg,
+        key(Fam::PackedFmaF64x2Reg),
+        &vs(p, &["q0", "q2", "q3", "q0"]),
+    )
+    .unwrap();
+    assert_eq!(
+        aliased.bytes(),
+        enc::to_bytes(&[
+            0x4ea3_1c7f, // mov v31.16b, v3.16b
+            0x4e62_cc1f, // fmla v31.2d, v0.2d, v2.2d
+            0x4ebf_1fe0, // mov v0.16b, v31.16b
+        ])
+        .as_slice()
+    );
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
             p,
             Kind::PackedFmaF64x2Reg,
             key(Fam::PackedFmaF64x2Reg),
             &vs(p, &["q0", "q2", "q3", "q0"]),
+            aliased.bytes(),
         )
-        .is_err()
+        .unwrap(),
+        aliased
     );
 }
 
