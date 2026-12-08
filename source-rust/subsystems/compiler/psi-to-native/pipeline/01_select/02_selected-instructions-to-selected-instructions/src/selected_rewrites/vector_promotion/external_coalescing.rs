@@ -916,27 +916,12 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
 }
 
 /// The frame slot and byte window a direct frame load or store reaches:
-/// `(slot, writes, byte_offset, width)`.
+/// `(slot, writes, byte_offset, width)`, delegating to the exhaustive
+/// `SelectedInstructionKind::direct_frame_access`.
 pub(super) fn direct_frame_access(
     kind: &SelectedInstructionKind,
 ) -> Option<(FrameStorageSlotId, bool, u32, usize)> {
-    Some(match *kind {
-        SelectedInstructionKind::Load8Frame { slot, byte_offset } => (slot, false, byte_offset, 1),
-        SelectedInstructionKind::Load16Frame { slot, byte_offset } => (slot, false, byte_offset, 2),
-        SelectedInstructionKind::Load32Frame { slot, byte_offset } => (slot, false, byte_offset, 4),
-        SelectedInstructionKind::Load64Frame { slot, byte_offset } => (slot, false, byte_offset, 8),
-        SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => {
-            (slot, false, byte_offset, 16)
-        }
-        SelectedInstructionKind::Store8Frame { slot, byte_offset } => (slot, true, byte_offset, 1),
-        SelectedInstructionKind::Store16Frame { slot, byte_offset } => (slot, true, byte_offset, 2),
-        SelectedInstructionKind::Store32Frame { slot, byte_offset } => (slot, true, byte_offset, 4),
-        SelectedInstructionKind::Store64 { slot, byte_offset } => (slot, true, byte_offset, 8),
-        SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
-            (slot, true, byte_offset, 16)
-        }
-        _ => return None,
-    })
+    kind.direct_frame_access()
 }
 
 /// The byte window a load or store reaches through its pointer operand

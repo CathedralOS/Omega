@@ -1124,12 +1124,14 @@ fn instruction_is_inline_safe(
             FrameStorageSlotId::Outgoing(id) => callee_outgoing_map.contains_key(&id),
         };
     }
+    if matches!(
+        inst.kind.slot_ref(),
+        Some(selected_instructions::InstructionSlotRef::DedicatedLocal { .. })
+    ) {
+        return false;
+    }
     match inst.kind {
-        SelectedInstructionKind::SaveFloatingControl { .. }
-        | SelectedInstructionKind::RestoreFloatingControl { .. }
-        | SelectedInstructionKind::NormalizedForeignCall { .. }
-        | SelectedInstructionKind::HostedReadByte { .. }
-        | SelectedInstructionKind::HostedWriteByteI32 { .. }
+        SelectedInstructionKind::NormalizedForeignCall { .. }
         // Stage 14 matches `ImageAddress` byte literals to the owning function's `row.operation`,
         // so callees referencing byte literals cannot be inlined.
         | SelectedInstructionKind::ImageAddress { .. } => false,
@@ -1933,51 +1935,25 @@ fn remap_callee_instruction(
 }
 
 /// Returns `(slot, byte_offset, allows_incoming)` for every selected instruction
-/// kind carrying a `FrameStorageSlotId`.
+/// kind carrying a `FrameStorageSlotId`, delegating to the exhaustive
+/// `SelectedInstructionKind::frame_slot_access`.
 fn frame_slot_and_offset(
     kind: &SelectedInstructionKind,
 ) -> Option<(FrameStorageSlotId, u32, bool)> {
-    match *kind {
-        SelectedInstructionKind::FrameAddress { slot, byte_offset }
-        | SelectedInstructionKind::Load8Frame { slot, byte_offset }
-        | SelectedInstructionKind::Load16Frame { slot, byte_offset }
-        | SelectedInstructionKind::Load32Frame { slot, byte_offset }
-        | SelectedInstructionKind::Load64Frame { slot, byte_offset }
-        | SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => {
-            Some((slot, byte_offset, true))
-        }
-        SelectedInstructionKind::Store64 { slot, byte_offset }
-        | SelectedInstructionKind::Store8Frame { slot, byte_offset }
-        | SelectedInstructionKind::Store16Frame { slot, byte_offset }
-        | SelectedInstructionKind::Store32Frame { slot, byte_offset }
-        | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
-            Some((slot, byte_offset, false))
-        }
-        _ => None,
-    }
+    kind.frame_slot_access().map(|access| {
+        (
+            access.slot,
+            access.byte_offset,
+            access.access.allows_incoming(),
+        )
+    })
 }
 
 fn frame_slot_and_offset_mut(
     kind: &mut SelectedInstructionKind,
 ) -> Option<(&mut FrameStorageSlotId, &mut u32, bool)> {
-    match kind {
-        SelectedInstructionKind::FrameAddress { slot, byte_offset }
-        | SelectedInstructionKind::Load8Frame { slot, byte_offset }
-        | SelectedInstructionKind::Load16Frame { slot, byte_offset }
-        | SelectedInstructionKind::Load32Frame { slot, byte_offset }
-        | SelectedInstructionKind::Load64Frame { slot, byte_offset }
-        | SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => {
-            Some((slot, byte_offset, true))
-        }
-        SelectedInstructionKind::Store64 { slot, byte_offset }
-        | SelectedInstructionKind::Store8Frame { slot, byte_offset }
-        | SelectedInstructionKind::Store16Frame { slot, byte_offset }
-        | SelectedInstructionKind::Store32Frame { slot, byte_offset }
-        | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
-            Some((slot, byte_offset, false))
-        }
-        _ => None,
-    }
+    kind.frame_slot_mut()
+        .map(|(slot, byte_offset, access)| (slot, byte_offset, access.allows_incoming()))
 }
 
 fn merge_provenance_and_work(

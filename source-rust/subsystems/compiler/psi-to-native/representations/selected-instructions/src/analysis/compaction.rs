@@ -10,11 +10,10 @@ and rewrites every reference to them.
 */
 
 use crate::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId,
-    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccessRole,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
-    terminator_successors, terminator_successors_mut,
+    LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedCaseDispatchSource,
+    SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedMemoryAccessRole, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    terminator_instruction_mut, terminator_successors, terminator_successors_mut,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -29,58 +28,8 @@ pub fn prune_dead_metadata(function: &mut SelectedFunction) {
             for op in &inst.operands {
                 live_vregs.insert(op.virtual_register);
             }
-            match &inst.kind {
-                SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Load8Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Load16Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Load32Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Store8Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Store16Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::Store32Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::PackedLoad128Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::PackedStore128Frame {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
-                }
-                | SelectedInstructionKind::HostedReadByte { slot: s }
-                | SelectedInstructionKind::HostedWriteByteI32 { slot: s }
-                | SelectedInstructionKind::SaveFloatingControl { slot: s }
-                | SelectedInstructionKind::RestoreFloatingControl { slot: s } => {
-                    live_slots.insert(*s);
-                }
-                _ => {}
+            if let Some(slot) = inst.kind.local_slot() {
+                live_slots.insert(slot);
             }
         }
         for succ in terminator_successors(&block.terminator) {

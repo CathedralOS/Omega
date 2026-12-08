@@ -170,6 +170,7 @@ pub enum SelectedInstructionOptimizationError {
     Rewrite(OptimizedLiteralFoldCustodyError),
     PreAllocation(OptimizedPreAllocationCustodyError),
     StructuralRewrite(StructuralRewriteError),
+    InvariantViolation(selected_instructions::SelectedFunctionInvariantError),
     UnsupportedComposition,
 }
 

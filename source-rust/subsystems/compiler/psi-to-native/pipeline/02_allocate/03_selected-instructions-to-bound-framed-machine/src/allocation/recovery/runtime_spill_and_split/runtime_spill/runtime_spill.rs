@@ -52,6 +52,7 @@ pub enum RuntimeSpillError {
     ConstraintMismatch,
     WorkBudgetExceeded,
     IdentityOverflow,
+    ClobberedSpillReload,
 }
 
 failed_display!(RuntimeSpillError, "invalid runtime-value spill");

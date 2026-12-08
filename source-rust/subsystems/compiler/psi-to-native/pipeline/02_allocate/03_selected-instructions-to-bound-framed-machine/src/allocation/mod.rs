@@ -50,6 +50,12 @@ mod assignment;
 mod fixed_view_copy_recovery;
 #[path = "home_assignment/home_assignment.rs"]
 mod home_assignment;
+pub mod invariants;
+pub use invariants::{
+    PostAllocationInvariantError, verify_frame_layout_disjointness, verify_function_register_homes,
+    verify_post_allocation_invariants, verify_spill_reload_not_clobbered,
+    verify_spill_slot_disjointness,
+};
 #[path = "output/output.rs"]
 mod output;
 #[path = "preservation/preservation.rs"]

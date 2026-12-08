@@ -495,12 +495,18 @@ pub enum RegisterOperandAccess {
 }
 
 impl RegisterOperandAccess {
-    const fn reads(self) -> bool {
-        matches!(self, Self::Use | Self::UseDef)
+    pub const fn reads(self) -> bool {
+        match self {
+            Self::Use | Self::UseDef => true,
+            Self::Def => false,
+        }
     }
 
-    const fn writes(self) -> bool {
-        matches!(self, Self::Def | Self::UseDef)
+    pub const fn writes(self) -> bool {
+        match self {
+            Self::Def | Self::UseDef => true,
+            Self::Use => false,
+        }
     }
 
     pub const fn access_tag(self) -> u8 {

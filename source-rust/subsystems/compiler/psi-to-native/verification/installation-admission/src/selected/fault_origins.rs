@@ -68,45 +68,36 @@ pub fn capture(
 
 pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
     use machine_code::fault_origins::FaultOperation;
-    let memory = matches!(
-        *kind,
-        Kind::CopyBytes
-            | Kind::ZeroBytes
-            | Kind::LoadEncodedScalar
-            | Kind::StoreEncodedScalar
-            | Kind::ScanByteSequence { .. }
-            | Kind::CompareByteSequences
-            | Kind::LoadPacked { .. }
-            | Kind::StorePacked { .. }
-            | Kind::Store { .. }
-            | Kind::Load8Indexed
-            | Kind::Load16Indexed
-            | Kind::Load32Indexed
-            | Kind::Load64Indexed
-            | Kind::LoadIndexed { .. }
-            | Kind::StoreIndexed { .. }
-            | Kind::CompareMemI64 { .. }
-            | Kind::CompareMemI64Immediate { .. }
-            | Kind::AddMemI64 { .. }
-            | Kind::Load8 { .. }
-            | Kind::Load16 { .. }
-            | Kind::Load32 { .. }
-            | Kind::Load64 { .. }
-            | Kind::Store64 { .. }
-            | Kind::Load8Frame { .. }
-            | Kind::Load16Frame { .. }
-            | Kind::Load32Frame { .. }
-            | Kind::Load64Frame { .. }
-            | Kind::Store8Frame { .. }
-            | Kind::Store16Frame { .. }
-            | Kind::Store32Frame { .. }
-            | Kind::PackedLoad128Frame { .. }
-            | Kind::PackedStore128Frame { .. }
-            | Kind::AtomicAccess { .. }
-            | Kind::ReturnUnit
-            | Kind::ReturnScalar
-            | Kind::ReturnAggregate { .. }
-    );
+    let memory = kind.direct_frame_access().is_some()
+        || matches!(
+            *kind,
+            Kind::CopyBytes
+                | Kind::ZeroBytes
+                | Kind::LoadEncodedScalar
+                | Kind::StoreEncodedScalar
+                | Kind::ScanByteSequence { .. }
+                | Kind::CompareByteSequences
+                | Kind::LoadPacked { .. }
+                | Kind::StorePacked { .. }
+                | Kind::Store { .. }
+                | Kind::Load8Indexed
+                | Kind::Load16Indexed
+                | Kind::Load32Indexed
+                | Kind::Load64Indexed
+                | Kind::LoadIndexed { .. }
+                | Kind::StoreIndexed { .. }
+                | Kind::CompareMemI64 { .. }
+                | Kind::CompareMemI64Immediate { .. }
+                | Kind::AddMemI64 { .. }
+                | Kind::Load8 { .. }
+                | Kind::Load16 { .. }
+                | Kind::Load32 { .. }
+                | Kind::Load64 { .. }
+                | Kind::AtomicAccess { .. }
+                | Kind::ReturnUnit
+                | Kind::ReturnScalar
+                | Kind::ReturnAggregate { .. }
+        );
     let privileged = match *kind {
         Kind::PrivilegedCrash | Kind::PortWrite { .. } => true,
         Kind::RegisterAccess { operation } => matches!(
