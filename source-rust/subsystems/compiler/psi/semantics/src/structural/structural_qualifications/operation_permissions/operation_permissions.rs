@@ -1336,6 +1336,12 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
+            if let Some(op) = operation
+                && self.ungoverned_boundary_call(machine, *position, op, call, scalar_type)?
+            {
+                sites.push((*position, call.owner));
+                continue;
+            }
             if !only_memory_rules {
                 return Ok(None);
             }
@@ -1380,6 +1386,397 @@ impl<'a> Permissions<'_, 'a> {
         self.analysis
             .direct_accesses_outside_checked_calls(machine, &sites)
             .map_err(|detail| failure(machine, detail))
+    }
+
+    /// A boundary call whose arguments and result carry no governed memory
+    /// access rules (and cannot alias governed storage through raw addresses or
+    /// nested borrows) cannot violate any caller's access policy, even when the
+    /// caller also owns separate governed storage such as a `Run::Live`.
+    fn ungoverned_boundary_call(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        operation: &Operation,
+        call: &crate::descriptor_results::DescriptorInvocation,
+        scalar_type: impl Fn(ValueId) -> Option<semantic_vocabulary::ScalarType>,
+    ) -> Judged<bool> {
+        let OperationKind::BoundaryCall {
+            boundary,
+            arguments,
+            structural_arguments,
+            ..
+        } = &operation.kind
+        else {
+            return Ok(false);
+        };
+        if call.owner != terminal_psi::InvocationOwner::Operation(operation.id) {
+            return Ok(false);
+        }
+        let Some(header) = self.module.boundary_machine(*boundary) else {
+            return Ok(false);
+        };
+        if header.declaration.is_none()
+            || header.attachment.is_some()
+            || arguments.len() != header.scalar_parameters.len()
+            || !arguments
+                .iter()
+                .zip(&header.scalar_parameters)
+                .all(|(actual, declared)| {
+                    boundary_accesses::non_address_scalar(*declared)
+                        && scalar_type(*actual) == Some(*declared)
+                })
+            || header.structural_parameters.len() != structural_arguments.len()
+            || structural_arguments.len() != call.argument_contents.len()
+            || !header.reference_outputs.is_empty()
+            || !header.result_reference_regions.is_empty()
+            || !header.program_local_root_introductions.is_empty()
+            || !header.membership_requires.is_empty()
+            || !header.scalar_domain_requirements.is_empty()
+            || !header.content_guarantees.is_empty()
+            || header
+                .requires
+                .iter()
+                .any(|requirement| has_operation_rules(self.module, requirement.domain))
+        {
+            return Ok(false);
+        }
+        match &header.result {
+            terminal_psi::BoundaryMachineResult::Unit => {}
+            terminal_psi::BoundaryMachineResult::Scalar(value) => {
+                if !boundary_accesses::non_address_scalar(value.scalar_type) {
+                    return Ok(false);
+                }
+            }
+            terminal_psi::BoundaryMachineResult::Structural(result) => {
+                if result
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(result.projected_qualifications.iter().map(|row| row.domain))
+                    .any(|id| has_operation_rules(self.module, id))
+                    || type_has_governed_scalar(self.module, result.structural_type)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        for ((formal, actual), query) in header
+            .structural_parameters
+            .iter()
+            .zip(structural_arguments)
+            .zip(&call.argument_contents)
+        {
+            if formal.access != actual.access
+                || formal
+                    .qualifications
+                    .iter()
+                    .copied()
+                    .chain(
+                        formal
+                            .projected_qualifications
+                            .iter()
+                            .chain(&formal.additional_input_qualifications)
+                            .map(|row| row.domain),
+                    )
+                    .any(|id| has_operation_rules(self.module, id))
+                || type_has_governed_scalar(self.module, formal.structural_type)
+                || !crate::borrowed_result_leaves(
+                    self.module.types.structural_types.iter(),
+                    formal.structural_type,
+                    formal.multiplicity,
+                    0,
+                )
+                .is_ok_and(|leaves| leaves.is_empty())
+            {
+                return Ok(false);
+            }
+            let Some(query) = query else {
+                return Ok(false);
+            };
+            let may_write = formal.access != terminal_psi::StructuralAccess::SharedBorrow
+                || crate::shared_mutation(
+                    self.module.types.structural_types.iter(),
+                    formal.structural_type,
+                    &[],
+                ) != crate::SharedMutation::None;
+            if !self.query_is_ungoverned(machine, position, query, may_write)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn has_any_operation_rule(&self, requirements: &[PolicyRequirement]) -> bool {
+        requirements.iter().any(|requirement| match requirement {
+            PolicyRequirement::Structural(id, _, _) => has_operation_rules(self.module, *id),
+            PolicyRequirement::Scalar(id) => scalar_has_operation_rules(self.module, *id),
+        })
+    }
+
+    fn query_is_ungoverned(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        query: &DescriptorContentsQuery,
+        may_write: bool,
+    ) -> Judged<bool> {
+        let mut displayed = Vec::new();
+        self.requirements(machine, position, query, true, &mut displayed)?;
+        if self.has_any_operation_rule(&displayed) {
+            return Ok(false);
+        }
+        let root_type = match self.descriptor(machine)?.place_types.get(&query.root) {
+            Some(ty) => *ty,
+            None => return Ok(false),
+        };
+        if query
+            .access_byte_carrier_indexed(self.analysis.type_index(), root_type)
+            .flatten()
+            .is_some_and(|carrier| carrier.is_borrowed())
+        {
+            let Some(origins) = self
+                .analysis
+                .symbolic_contents_origins(machine, position, query)
+            else {
+                return Ok(false);
+            };
+            for source in origins {
+                if matches!(
+                    source,
+                    DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+                ) {
+                    continue;
+                }
+                if !self.origin_is_ungoverned(machine, position, source, may_write)? {
+                    return Ok(false);
+                }
+            }
+        }
+        match self.analysis.payload_targets(machine, position, query) {
+            Some(targets) => {
+                for target in targets {
+                    let source = match target {
+                        DescriptorPayloadTarget::Incoming(query) => {
+                            DescriptorSourceOrigin::IncomingContents {
+                                query,
+                                projection: Projection::new(&[]),
+                            }
+                        }
+                        DescriptorPayloadTarget::Storage {
+                            location,
+                            completed: None,
+                        } => {
+                            let Some(path) = self.descriptor(machine)?.location_path_indexed(
+                                self.analysis.type_index(),
+                                &location,
+                                None,
+                            ) else {
+                                return Ok(false);
+                            };
+                            DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                                source: location.root,
+                                projection: Projection::new(&path),
+                            })
+                        }
+                        DescriptorPayloadTarget::Storage {
+                            completed: Some(_), ..
+                        } => return Ok(false),
+                    };
+                    if !self.origin_is_ungoverned(machine, position, source, may_write)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            None => {
+                let run_slice_origins = query
+                    .steps
+                    .iter()
+                    .position(|step| {
+                        matches!(
+                            step,
+                            DescriptorContentsStep::Element { .. }
+                                | DescriptorContentsStep::Address(
+                                    crate::descriptor_lifetimes::DescriptorPathSegment::Referent
+                                )
+                        )
+                    })
+                    .and_then(|index| {
+                        let inline =
+                            query.inline_steps_indexed(self.analysis.type_index(), root_type)?;
+                        if !inline.get(index + 1..)?.iter().all(|is_inline| *is_inline) {
+                            return None;
+                        }
+                        let prefix = DescriptorContentsQuery {
+                            root: query.root,
+                            steps: query.steps[..index].to_vec(),
+                        };
+                        let origins = self
+                            .analysis
+                            .symbolic_contents_origins(machine, position, &prefix)?;
+                        (!origins.is_empty()
+                            && origins.iter().all(|origin| {
+                                let DescriptorSourceOrigin::Provider(provider) = origin else {
+                                    return false;
+                                };
+                                self.module
+                                    .boundary_machine(provider.boundary)
+                                    .and_then(|boundary| boundary.declaration.as_ref())
+                                    .is_some_and(|decl| {
+                                        matches!(
+                                            decl.execution,
+                                            terminal_psi::CheckedBoundaryExecution::RunSlice(_)
+                                        )
+                                    })
+                            }))
+                        .then_some(origins)
+                    });
+                let Some(origins) = run_slice_origins else {
+                    return Ok(false);
+                };
+                for source in origins {
+                    if !self.origin_is_ungoverned(machine, position, source, may_write)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    fn origin_is_ungoverned(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        source: DescriptorSourceOrigin,
+        may_write: bool,
+    ) -> Judged<bool> {
+        let original = Subject {
+            machine,
+            position,
+            source,
+            active_principal: true,
+            public_input: None,
+        };
+        let mut pending = vec![(original, false)];
+        let mut visited = std::collections::BTreeMap::new();
+        while let Some((subject, completed)) = pending.pop() {
+            if completed {
+                visited.insert(subject, true);
+                continue;
+            }
+            match visited.get(&subject) {
+                Some(true) => continue,
+                Some(false) => return Ok(false),
+                None => {}
+            }
+            let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
+            visited.insert(subject.clone(), !retained);
+            if matches!(
+                subject.source,
+                DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
+            ) {
+                continue;
+            }
+            let mut requirements = Vec::new();
+            if let DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
+                machine,
+                place,
+            }) = &subject.source
+            {
+                if may_write
+                    || !matches!(
+                        self.descriptor(*machine)?.place_definition(*place),
+                        Some(DescriptorDefinition::Literal)
+                    )
+                {
+                    return Ok(false);
+                }
+                let Some(contract) = terminal_payload_contract(self.machine(*machine)?, *place)
+                else {
+                    return Ok(false);
+                };
+                self.policy_requirements(
+                    *machine,
+                    &[],
+                    &contract.qualifications,
+                    contract.projected_qualifications.iter(),
+                    true,
+                    &mut requirements,
+                )?;
+            } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
+                && let Some(boundary) = self.module.boundary_machine(provider.boundary)
+                && let Some(terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op)) =
+                    boundary.declaration.as_ref().map(|decl| decl.execution)
+            {
+                if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
+                    && may_write
+                {
+                    return Ok(false);
+                }
+                if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
+                    self.policy_requirements(
+                        subject.machine,
+                        &[],
+                        &result.qualifications,
+                        result.projected_qualifications.iter(),
+                        true,
+                        &mut requirements,
+                    )?;
+                    self.scalar_policy_requirements(
+                        result.structural_type,
+                        &[],
+                        true,
+                        &mut requirements,
+                    );
+                }
+            } else if !retained {
+                let Ok(query) = self.query(subject.machine, &subject.source) else {
+                    return Ok(false);
+                };
+                self.requirements(
+                    subject.machine,
+                    subject.position,
+                    &query,
+                    true,
+                    &mut requirements,
+                )?;
+            }
+            if let Some(input) = &subject.public_input {
+                let Some(formal) = input
+                    .contract
+                    .formals(self.module)
+                    .and_then(|formals| formals.get(input.ordinal))
+                else {
+                    return Ok(false);
+                };
+                self.policy_requirements(
+                    subject.machine,
+                    &input.selected,
+                    &formal.qualifications,
+                    formal
+                        .projected_qualifications
+                        .iter()
+                        .chain(&formal.additional_input_qualifications),
+                    true,
+                    &mut requirements,
+                )?;
+            }
+            if self.has_any_operation_rule(&requirements) {
+                return Ok(false);
+            }
+            let Ok(callers) = self.callers(&subject) else {
+                return Ok(false);
+            };
+            if retained {
+                if callers.subjects.is_empty() && !callers.has_empty_actuals {
+                    return Ok(false);
+                }
+                pending.push((subject, true));
+            }
+            pending.extend(callers.subjects.into_iter().map(|caller| (caller, false)));
+        }
+        Ok(true)
     }
 
     fn operation(

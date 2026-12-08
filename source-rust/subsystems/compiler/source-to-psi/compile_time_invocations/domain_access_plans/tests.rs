@@ -549,9 +549,10 @@ fn park_requires_the_source_revision_of_its_nominal_reply() {
     let park = boundary.id;
     let shape = park_shape(&module, boundary).unwrap();
     let domain = boundary.structural_parameters[0].qualifications[0];
-    let generator =
-        std::fs::read(fixture_repository::root().join("source/library/core/concurrency/generator.omg"))
-            .unwrap();
+    let generator = std::fs::read(
+        fixture_repository::root().join("source/library/core/concurrency/generator.omg"),
+    )
+    .unwrap();
     let digest = source_provenance::toolchain_owned_identity_digest(
         "core",
         vec!["concurrency".into(), "generator.omg".into()],
@@ -3937,4 +3938,143 @@ ensures embed(destination.base) == 4096 && destination.length == 64
 "#;
     judge_activation(negative, &["probe_mutated"])
         .expect_err("mutable borrow of Extent.length must invalidate destination.length");
+}
+
+#[test]
+fn ungoverned_run_slice_element_can_cross_boundary_call_but_governed_storage_cannot() {
+    // Positive: a caller owns a `Run::Live` (which has `RunLiveAccess`
+    // `allow_writers([])`), borrows an element from `Run::as_mut_slice`, and
+    // hands that ungoverned `@mutable WorkState` through a helper to a boundary
+    // trait while an observation-governed domain also exists in the module.
+    let positive = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public domain<T> T::WorkPlacement;
+
+public data WorkState {
+    count: u64;
+}
+
+public data ObservedCell {
+    word: u64;
+}
+public domain ObservedCell::Observed access ObservedAccess;
+public ObservedAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(ObservedCell::word),
+            |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: true, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+public boundary trait WorkSink {
+    machine run(work: @mutable WorkState) -> bool reaches none;
+}
+
+machine relay(work: @mutable WorkState) -> bool
+reaches WorkSink {
+    WorkSink::run(work)
+}
+
+public machine launch(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> bool
+reaches WorkSink {
+    mutable work_run: |run|::Run<WorkState in WorkPlacement, WorkState> in |run|::Run::Live<WorkState in WorkPlacement, WorkState> =
+        |run|::Run::initialize_zeroed::<WorkState in WorkPlacement, WorkState>(move storage);
+    let slice: @mutable [WorkState] = |run|::Run::as_mut_slice(@mutable work_run);
+    let ok: bool = step(slice);
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain(move work_run);
+    let raw: |extent|::Extent = retired as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    let { base, length } = raw;
+    let _b: address = base;
+    let _l: u64 = length;
+    ok
+}
+
+machine step(slice: @mutable [WorkState]) -> bool
+reaches WorkSink {
+    transition slice.length >= 1u64 {
+        true -> relay(@mutable slice[0]),
+        _ -> false
+    }
+}
+"#;
+    judge_activation_with_layouts(positive, &["launch"])
+        .expect("ungoverned Run::as_mut_slice element must be allowed to cross a boundary call");
+
+    // Negative twin 1: passing the governed `Run::Live` itself across a
+    // boundary call must still be refused because `RunLiveAccess` denies writes.
+    let negative_run_live = r#"use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+
+public domain<T> T::WorkPlacement;
+public data WorkState { count: u64; }
+
+public boundary trait RunSink {
+    machine take(r: @mutable |run|::Run<WorkState in WorkPlacement, WorkState> in |run|::Run::Live<WorkState in WorkPlacement, WorkState>) -> bool reaches none;
+}
+
+machine relay_run(r: @mutable |run|::Run<WorkState in WorkPlacement, WorkState> in |run|::Run::Live<WorkState in WorkPlacement, WorkState>) -> bool
+reaches RunSink {
+    RunSink::take(r)
+}
+
+public machine launch_bad_run(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> bool
+reaches RunSink {
+    mutable work_run: |run|::Run<WorkState in WorkPlacement, WorkState> in |run|::Run::Live<WorkState in WorkPlacement, WorkState> =
+        |run|::Run::initialize_zeroed::<WorkState in WorkPlacement, WorkState>(move storage);
+    let ok: bool = relay_run(@mutable work_run);
+    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+        |run|::Run::retire_plain(move work_run);
+    let raw: |extent|::Extent = retired as - |extent|::Extent::Granted - |extent|::Extent::Vacant;
+    let { base, length } = raw;
+    let _b: address = base;
+    let _l: u64 = length;
+    ok
+}
+"#;
+    judge_activation_with_layouts(negative_run_live, &["launch_bad_run"])
+        .expect_err("passing governed Run::Live across an opaque boundary call must be refused");
+
+    // Negative twin 2: passing a governed struct (whose writer policy only
+    // permits `launch_bad_secret`) across an opaque boundary call must be
+    // refused even when the caller itself is authorized.
+    let negative_secret = r#"use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Secret { value: u64; }
+public domain Secret::Guarded access SecretAccess;
+public SecretAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(launch_bad_secret)]);
+        plan
+    }
+}
+
+public boundary trait SecretSink {
+    machine take(s: @mutable Secret) -> bool reaches none;
+}
+
+machine relay_secret(s: @mutable Secret) -> bool
+reaches SecretSink {
+    SecretSink::take(s)
+}
+
+public machine launch_bad_secret() -> bool
+reaches SecretSink {
+    mutable s: Secret in Secret::Guarded = Secret { value: 1u64 } as +Secret::Guarded;
+    relay_secret(@mutable s)
+}
+"#;
+    judge_activation_with_layouts(negative_secret, &["launch_bad_secret"]).expect_err(
+        "passing a write-restricted Secret across an opaque boundary call must be refused",
+    );
 }
