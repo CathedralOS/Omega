@@ -303,14 +303,13 @@ pub(super) fn coalesce_packed_dest_copies(
                         SelectedInstructionKind::FrameAddress {
                             slot: FrameStorageSlotId::Local(s),
                             ..
-                        }
-                        | SelectedInstructionKind::Store64 {
-                            slot: FrameStorageSlotId::Local(s),
-                            ..
                         } => s == slot,
                         SelectedInstructionKind::HostedReadByte { slot: s }
                         | SelectedInstructionKind::HostedWriteByteI32 { slot: s } => s == slot,
-                        _ => false,
+                        _ => matches!(
+                            direct_frame_access(&inst.kind),
+                            Some((FrameStorageSlotId::Local(s), ..)) if s == slot
+                        ),
                     })
                 });
                 let tail = &insts[copy_idx + 1..];
@@ -321,10 +320,10 @@ pub(super) fn coalesce_packed_dest_copies(
                             SelectedInstructionKind::FrameAddress {
                                 slot: FrameStorageSlotId::Local(s),
                                 ..
-                            } | SelectedInstructionKind::Store64 {
-                                slot: FrameStorageSlotId::Local(s),
-                                ..
                             } if s == slot
+                        ) || matches!(
+                            direct_frame_access(&inst.kind),
+                            Some((FrameStorageSlotId::Local(s), ..)) if s == slot
                         );
                         mentions_slot
                             || inst.operands.iter().any(|op| {
@@ -474,14 +473,13 @@ pub(super) fn coalesce_packed_dest_copies(
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(s),
                     ..
-                }
-                | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
                 } => s == slot,
                 SelectedInstructionKind::HostedReadByte { slot: s }
                 | SelectedInstructionKind::HostedWriteByteI32 { slot: s } => s == slot,
-                _ => false,
+                _ => matches!(
+                    direct_frame_access(&inst.kind),
+                    Some((FrameStorageSlotId::Local(s), ..)) if s == slot
+                ),
             })
         });
         if slot_in_other_block {
@@ -495,10 +493,10 @@ pub(super) fn coalesce_packed_dest_copies(
                 SelectedInstructionKind::FrameAddress {
                     slot: FrameStorageSlotId::Local(s),
                     ..
-                } | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(s),
-                    ..
                 } if s == slot
+            ) || matches!(
+                direct_frame_access(&inst.kind),
+                Some((FrameStorageSlotId::Local(s), ..)) if s == slot
             );
             mentions_slot
                 || inst.operands.iter().any(|op| {
@@ -621,10 +619,10 @@ pub(super) fn is_memory_barrier_free_for_coalesce(
 ) -> bool {
     match &inst.kind {
         _ if register_op_purity(&inst.kind).is_some() => true,
-        SelectedInstructionKind::Store64 {
-            slot: FrameStorageSlotId::Local(s),
-            ..
-        } => local_slots.contains(s),
+        _ if direct_frame_access(&inst.kind).is_some() => matches!(
+            direct_frame_access(&inst.kind),
+            Some((FrameStorageSlotId::Local(s), ..)) if local_slots.contains(&s)
+        ),
         _ if pointer_access(&inst.kind).is_some() => {
             !inst.operands.is_empty()
                 && block_local_ptrs.contains_key(&inst.operands[0].virtual_register)
@@ -808,6 +806,30 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedShuffleGeneralI16x8Reg { .. } => Some(false),
         _ => None,
     }
+}
+
+/// The frame slot and byte window a direct frame load or store reaches:
+/// `(slot, writes, byte_offset, width)`.
+pub(super) fn direct_frame_access(
+    kind: &SelectedInstructionKind,
+) -> Option<(FrameStorageSlotId, bool, u32, usize)> {
+    Some(match *kind {
+        SelectedInstructionKind::Load8Frame { slot, byte_offset } => (slot, false, byte_offset, 1),
+        SelectedInstructionKind::Load16Frame { slot, byte_offset } => (slot, false, byte_offset, 2),
+        SelectedInstructionKind::Load32Frame { slot, byte_offset } => (slot, false, byte_offset, 4),
+        SelectedInstructionKind::Load64Frame { slot, byte_offset } => (slot, false, byte_offset, 8),
+        SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => {
+            (slot, false, byte_offset, 16)
+        }
+        SelectedInstructionKind::Store8Frame { slot, byte_offset } => (slot, true, byte_offset, 1),
+        SelectedInstructionKind::Store16Frame { slot, byte_offset } => (slot, true, byte_offset, 2),
+        SelectedInstructionKind::Store32Frame { slot, byte_offset } => (slot, true, byte_offset, 4),
+        SelectedInstructionKind::Store64 { slot, byte_offset } => (slot, true, byte_offset, 8),
+        SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
+            (slot, true, byte_offset, 16)
+        }
+        _ => return None,
+    })
 }
 
 /// The byte window a load or store reaches through its pointer operand

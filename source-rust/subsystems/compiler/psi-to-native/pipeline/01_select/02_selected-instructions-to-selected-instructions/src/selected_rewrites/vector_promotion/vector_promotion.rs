@@ -814,6 +814,12 @@ fn collect_slot_raw_read_blocks(
             }
         }
         for inst in &block.instructions {
+            if let Some((FrameStorageSlotId::Local(slot), false, ..)) =
+                direct_frame_access(&inst.kind)
+            {
+                raw_read_blocks.entry(slot).or_default().insert(b_idx);
+                continue;
+            }
             if let Some(spec) = packed_op_spec(&inst.kind) {
                 let unpromoted_or_mem_read = !can_promote_packed_keys(packed_keys, &inst.kind)
                     || matches!(
@@ -1172,18 +1178,20 @@ fn compute_chunk_liveness(
     for (b_idx, block) in function.blocks.iter().enumerate() {
         let mut written_mask = vec![0u16; m];
         for inst in &block.instructions {
-            if let SelectedInstructionKind::Store64 {
-                slot: FrameStorageSlotId::Local(s),
-                byte_offset,
-            } = inst.kind
+            if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
+                direct_frame_access(&inst.kind)
             {
                 if let Some(indices) = slot_chunk_indices.get(&s) {
                     for &ci in indices {
-                        let mask = overlap_mask(chunks[ci].1, byte_offset, 8);
+                        let mask = overlap_mask(chunks[ci].1, byte_offset, width as u32);
                         if mask != 0 {
-                            written_mask[ci] |= mask;
-                            if written_mask[ci] == 0xFFFF {
-                                chunk_kill[b_idx][ci] = true;
+                            if writes {
+                                written_mask[ci] |= mask;
+                                if written_mask[ci] == 0xFFFF {
+                                    chunk_kill[b_idx][ci] = true;
+                                }
+                            } else if (mask & !written_mask[ci]) != 0 {
+                                chunk_use[b_idx][ci] = true;
                             }
                         }
                     }
@@ -2408,7 +2416,7 @@ use cleanup::{
 };
 use external_coalescing::{
     coalesce_external_stores, coalesce_packed_dest_copies, collect_block_local_ptrs,
-    pointer_access, register_op_purity,
+    direct_frame_access, pointer_access, register_op_purity,
 };
 use slot_analysis::{SlotAnalysis, analyze_non_escaping_slots, collect_multi_def_vregs};
 

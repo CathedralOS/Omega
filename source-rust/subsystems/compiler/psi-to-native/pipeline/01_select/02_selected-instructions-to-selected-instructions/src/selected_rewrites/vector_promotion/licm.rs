@@ -408,9 +408,11 @@ fn analyze_loop_writes(
         for inst in &function.blocks[b].instructions {
             loop_inst_ids.insert(inst.id);
             match inst.kind {
-                SelectedInstructionKind::Store64 { slot, .. } => {
+                _ if matches!(direct_frame_access(&inst.kind), Some((_, true, ..))) => {
                     summary.has_any_write = true;
-                    if let FrameStorageSlotId::Local(s) = slot {
+                    if let Some((FrameStorageSlotId::Local(s), ..)) =
+                        direct_frame_access(&inst.kind)
+                    {
                         summary.written_locals.insert(s);
                     } else {
                         summary.has_unknown_write = true;
