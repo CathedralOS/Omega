@@ -78,7 +78,7 @@ def cases():
     )
     data, _, _, _ = encode([("app", 0), ("installed", 1)], [],
                            [(0, order_reader), (1, ordering)], 0, b"main",
-                           paths=["main.omg", "fence_ordering.omg"])
+                           paths=["main.omg", "concurrency/fence_ordering.omg"])
     yield "core-product-declaration", data, 42
 
     core_import = b"use {omega}/language/core/sub/x.omg; machine main() -> u8 { |x|::score() }"
@@ -203,16 +203,11 @@ def invokes_cases(packet):
     ]:
         yield name, packet([source], ["main.omg"])[0], 42
 
-    # Preserve the original four authored wait names. Supplying their imports
-    # as memberless services isolates checking of the Clock requirement.
+    # Production Clock no longer declares plumbing `invokes` rows (#7622),
+    # so the standalone Clock declaration compiles cleanly alongside main.
     clock = (ROOT / "source/library/system/clock.omg").read_bytes()
-    services = [("linux_arm64", "LinuxArmClockWait"), ("linux_x86_64", "LinuxClockWait"),
-                ("macos_arm64", "DarwinClockWait"), ("windows_x86_64", "WindowsClockWait")]
-    sources = [b"machine main()->u8{42}", clock,
-               *(f"public boundary trait {entry} {{}}".encode() for _, entry in services)]
-    paths = ["main.omg", "clock.omg", *(f"targets/{target}/wait.omg" for target, _ in services)]
-    wire, rows = packet(sources, paths)
-    yield "invokes-production-clock", wire, struct.pack("<BII", 0, 2, rows[1][1] + clock.index(b"boundary trait Clock"))
+    wire, _ = packet([b"machine main()->u8{42}", clock], ["main.omg", "clock.omg"])
+    yield "invokes-production-clock", wire, 42
 
 
 def quoted_byte_cases(packet):
@@ -386,8 +381,8 @@ machine main()->u8 {
                              units, 0, b"main", paths=names)
     yield "forward-product-records", packet, 42
 
-    # The caller can import the public function. Its return type is private.
-    caller = b"use {packets}/pass.omg; machine main()->u8 {42}"
+    # The caller demands the public function. Its signature exposes a private type.
+    caller = b"use {packets}/pass.omg; machine main()->u8 { _ = |pass|::pass(0); 42 }"
     relay = b"use declaration.omg;public machine pass(x:|declaration|::Packet)->|declaration|::Packet{x}"
     packet, _, _, rows = encode(
         [("app", 0), ("packets", 0)], [(0, 1, "packets")],
@@ -586,8 +581,8 @@ def nominal_sum_cases(encode):
     data, _ = packet([main, score, hit, record], paths)
     yield "forward-nominal-case-payload", data, 42
 
-    data, rows = packet([b"use {numeric}/score.omg;machine main()->u8{42}", score, hit,
-                         record.replace(b"public data", b"data")], paths)
+    data, rows = packet([b"use {numeric}/hit.omg;use {numeric}/score.omg;machine main()->u8{|score|::score(|hit|::Hit::Miss)}",
+                         score, hit, record.replace(b"public data", b"data")], paths)
     coordinate = rows[2][1] + hit.index(b"item:|packet|::Packet")
     yield "private-type-in-case-payload", data, struct.pack("<BII", 0, 1, coordinate)
 
