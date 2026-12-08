@@ -118,6 +118,12 @@ public machine div(
     |simd|::Lanes { values: values }
 }
 
+public machine sqrt(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
+    mutable values: [f32; 4];
+    asm { vsqrtps values, input.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine neg(input: @|simd|::Lanes<f32, 4>) -> |simd|::Lanes<f32, 4> {
     |simd|::Lanes {
         values: [

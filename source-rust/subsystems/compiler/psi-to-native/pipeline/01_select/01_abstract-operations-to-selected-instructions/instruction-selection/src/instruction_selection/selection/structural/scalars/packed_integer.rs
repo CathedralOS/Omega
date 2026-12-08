@@ -926,6 +926,42 @@ pub(crate) fn emit(
                 key,
             )
         }
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            result,
+            operation,
+            source: arg,
+        } => {
+            terminal_semantics::packed_float_unary_operand_type(
+                geometry.iter(),
+                result.structural_type,
+                *operation,
+                terminal_semantics::PackedFloatRole::Result,
+            )
+            .ok_or_else(invalid)?;
+            let (kind, key) = match operation {
+                semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4 => (
+                    SelectedInstructionKind::PackedSqrtF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sqrt_f32x4
+                        .ok_or_else(invalid)?,
+                ),
+                semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => (
+                    SelectedInstructionKind::PackedSqrtF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sqrt_f64x2
+                        .ok_or_else(invalid)?,
+                ),
+                semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => {
+                    unreachable!("handled by emit_f32x8")
+                }
+            };
+            (result, vec![(arg, 16)], kind, key)
+        }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
             operation,
@@ -1019,6 +1055,18 @@ pub(crate) fn emit(
                     selected.id,
                     *operation,
                     role,
+                )
+                .is_none()
+                {
+                    return Err(invalid());
+                }
+            }
+            LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
+                if terminal_semantics::packed_float_unary_operand_type(
+                    geometry.iter(),
+                    selected.id,
+                    *operation,
+                    terminal_semantics::PackedFloatRole::FirstInput,
                 )
                 .is_none()
                 {
@@ -1482,6 +1530,8 @@ fn packed_reg_equivalent(
         )),
         K::PackedAbsDiffI16x8 => Some((K::PackedAbsDiffI16x8Reg, keys.packed_abs_diff_i16x8_reg?)),
         K::PackedAbsI16x8 => Some((K::PackedAbsI16x8Reg, keys.packed_abs_i16x8_reg?)),
+        K::PackedSqrtF32x4 => Some((K::PackedSqrtF32x4Reg, keys.packed_sqrt_f32x4_reg?)),
+        K::PackedSqrtF64x2 => Some((K::PackedSqrtF64x2Reg, keys.packed_sqrt_f64x2_reg?)),
         K::PackedAddU32x4 => Some((K::PackedAddU32x4Reg, keys.packed_add_u32x4_reg?)),
         K::PackedSubI32x4 => Some((K::PackedSubI32x4Reg, keys.packed_sub_i32x4_reg?)),
         K::PackedMulI32x4 => Some((K::PackedMulI32x4Reg, keys.packed_mul_i32x4_reg?)),
@@ -1964,6 +2014,26 @@ fn packed_consumer_admits_aarch64_vector(
                 && check_arg(left, 16)
                 && check_arg(right, 16)
         }
+        LegalizedScalarInstructionKind::PackedFloatUnary {
+            result,
+            operation,
+            source,
+        } => {
+            if result.place == target {
+                return false;
+            }
+            let sel_kind = match operation {
+                semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4 => {
+                    SelectedInstructionKind::PackedSqrtF32x4
+                }
+                semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => {
+                    SelectedInstructionKind::PackedSqrtF64x2
+                }
+                semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => return false,
+            };
+            packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, 16)
+        }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
             operation,
@@ -2096,6 +2166,7 @@ fn emit_f32x8(
             let in_bytes = match operation {
                 Un::SplatF32x8 => 4,
                 Un::HsumF32x8 => 32,
+                Un::SqrtF32x4 | Un::SqrtF64x2 => unreachable!("handled by emit"),
             };
             (result, vec![(arg, in_bytes, PackedFloatRole::FirstInput)])
         }

@@ -564,6 +564,14 @@ pub const AARCH64_PACKED_CMPEQ_U64X2_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1168);
 pub const AARCH64_PACKED_CMPGT_I64X2_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1169);
+pub const AARCH64_PACKED_SQRT_F32X4: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1170);
+pub const AARCH64_PACKED_SQRT_F64X2: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1171);
+pub const AARCH64_PACKED_SQRT_F32X4_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1172);
+pub const AARCH64_PACKED_SQRT_F64X2_REG: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1173);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -576,7 +584,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 326] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 330] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -903,6 +911,10 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 326] = 
     AARCH64_PACKED_MUL_ADD_WORDS_TO_I32X4_REG,
     AARCH64_PACKED_CMPEQ_U64X2_REG,
     AARCH64_PACKED_CMPGT_I64X2_REG,
+    AARCH64_PACKED_SQRT_F32X4,
+    AARCH64_PACKED_SQRT_F64X2,
+    AARCH64_PACKED_SQRT_F32X4_REG,
+    AARCH64_PACKED_SQRT_F64X2_REG,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

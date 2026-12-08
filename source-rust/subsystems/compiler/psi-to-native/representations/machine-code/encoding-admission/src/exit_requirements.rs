@@ -1023,6 +1023,8 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | SelectedInstructionKind::PackedAbsI16x8
+            | SelectedInstructionKind::PackedSqrtF32x4
+            | SelectedInstructionKind::PackedSqrtF64x2
             | SelectedInstructionKind::PackedDeinterleave3U8x16
             | SelectedInstructionKind::PackedInterleave3U8x16
             | SelectedInstructionKind::PackedDeinterleave4U8x16
@@ -1591,6 +1593,8 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
                 | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
                 | SelectedInstructionKind::PackedAbsI16x8
+                | SelectedInstructionKind::PackedSqrtF32x4
+                | SelectedInstructionKind::PackedSqrtF64x2
         ),
         _ => false,
     };

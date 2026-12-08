@@ -43,6 +43,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitAndI16x8
             | Kind::PackedBitAndNotI16x8
             | Kind::PackedAbsI16x8
+            | Kind::PackedSqrtF32x4
+            | Kind::PackedSqrtF64x2
             | Kind::PackedAddU32x4
             | Kind::PackedUdotU8x16ToU32x4
             | Kind::PackedBitXorU64x2
@@ -147,6 +149,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedBitAndI16x8Reg
             | Kind::PackedBitAndNotI16x8Reg
             | Kind::PackedAbsI16x8Reg
+            | Kind::PackedSqrtF32x4Reg
+            | Kind::PackedSqrtF64x2Reg
             | Kind::PackedAddU32x4Reg
             | Kind::PackedUdotU8x16ToU32x4Reg
             | Kind::PackedBitXorU64x2Reg
@@ -928,6 +932,8 @@ fn encode(
             ))
         }
         Kind::PackedAbsI16x8
+        | Kind::PackedSqrtF32x4
+        | Kind::PackedSqrtF64x2
         | Kind::PackedShiftRightArithmeticI16x8 { .. }
         | Kind::PackedWidenU8x8ToI16x8
         | Kind::PackedNarrowI16x8ToU8x8Saturating
@@ -942,6 +948,20 @@ fn encode(
             let (family, memory) = match kind {
                 Kind::PackedAbsI16x8 => (
                     Fam::PackedAbsI16x8,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedSqrtF32x4 => (
+                    Fam::PackedSqrtF32x4,
+                    MemEff::PackedUnary16To16BytesV1 {
+                        source_pointer_operand: 0,
+                        destination_pointer_operand: 1,
+                    },
+                ),
+                Kind::PackedSqrtF64x2 => (
+                    Fam::PackedSqrtF64x2,
                     MemEff::PackedUnary16To16BytesV1 {
                         source_pointer_operand: 0,
                         destination_pointer_operand: 1,
@@ -1035,6 +1055,16 @@ fn encode(
                 Kind::PackedAbsI16x8 => words.extend([
                     0x3dc0_0000 | (u32::from(r[0]) << 5),
                     0x4e60_b800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedSqrtF32x4 => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    0x6ea1_f800,
+                    0x3d80_0000 | (u32::from(r[1]) << 5),
+                ]),
+                Kind::PackedSqrtF64x2 => words.extend([
+                    0x3dc0_0000 | (u32::from(r[0]) << 5),
+                    0x6ee1_f800,
                     0x3d80_0000 | (u32::from(r[1]) << 5),
                 ]),
                 Kind::PackedShiftRightArithmeticI16x8 { count } => {
@@ -1986,6 +2016,8 @@ fn encode(
             ))
         }
         Kind::PackedAbsI16x8Reg
+        | Kind::PackedSqrtF32x4Reg
+        | Kind::PackedSqrtF64x2Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
@@ -1999,6 +2031,8 @@ fn encode(
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
+                Kind::PackedSqrtF32x4Reg => Fam::PackedSqrtF32x4Reg,
+                Kind::PackedSqrtF64x2Reg => Fam::PackedSqrtF64x2Reg,
                 Kind::PackedShiftRightArithmeticI16x8Reg { .. } => {
                     Fam::PackedShiftRightArithmeticI16x8Reg
                 }
@@ -2029,6 +2063,8 @@ fn encode(
             let d = resolve_vec(physical, dst_id)?;
             let word = match kind {
                 Kind::PackedAbsI16x8Reg => neon_rr(0x4e60_b800, d, s),
+                Kind::PackedSqrtF32x4Reg => neon_rr(0x6ea1_f800, d, s),
+                Kind::PackedSqrtF64x2Reg => neon_rr(0x6ee1_f800, d, s),
                 Kind::PackedShiftRightArithmeticI16x8Reg { count } => {
                     if count >= 16 {
                         return Err(Error::EncodedFormMismatch);

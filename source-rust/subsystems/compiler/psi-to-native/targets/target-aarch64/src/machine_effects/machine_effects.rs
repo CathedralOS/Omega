@@ -325,6 +325,8 @@ fn declaration(
         } else if matches!(
             semantic,
             MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedSqrtF32x4
+                | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
@@ -469,6 +471,8 @@ fn declaration(
                 | MachineSemanticKind::PackedCmpEqU64x2
                 | MachineSemanticKind::PackedCmpGtI64x2
                 | MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedSqrtF32x4
+                | MachineSemanticKind::PackedSqrtF64x2
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
@@ -1088,6 +1092,8 @@ fn encoded_effects(
         | S::PackedWidenU8x8ToI16x8Reg
         | S::PackedNarrowI16x8ToU8x8SaturatingReg
         | S::PackedAbsI16x8Reg
+        | S::PackedSqrtF32x4Reg
+        | S::PackedSqrtF64x2Reg
         | S::PackedShiftRightArithmeticI32x4Reg
         | S::PackedRoundingShiftRightArithmeticI32x4Reg
         | S::PackedShiftLeftU32x4Reg
@@ -1252,6 +1258,8 @@ fn encoded_effects(
             effects
         }
         S::PackedAbsI16x8
+        | S::PackedSqrtF32x4
+        | S::PackedSqrtF64x2
         | S::PackedShiftRightArithmeticI16x8
         | S::PackedShiftRightArithmeticI32x4
         | S::PackedRoundingShiftRightArithmeticI32x4
@@ -1539,6 +1547,8 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             }
         }
         MachineSemanticKind::PackedAbsI16x8
+        | MachineSemanticKind::PackedSqrtF32x4
+        | MachineSemanticKind::PackedSqrtF64x2
         | MachineSemanticKind::PackedShiftRightArithmeticI16x8
         | MachineSemanticKind::PackedShiftRightArithmeticI32x4
         | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4

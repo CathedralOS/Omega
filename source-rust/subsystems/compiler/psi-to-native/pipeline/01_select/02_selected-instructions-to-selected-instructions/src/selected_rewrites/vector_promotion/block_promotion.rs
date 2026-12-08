@@ -2325,6 +2325,33 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
+            SelectedInstructionKind::PackedSqrtF32x4 | SelectedInstructionKind::PackedSqrtF64x2 => {
+                let (reg_kind, reg_key) = match inst.kind {
+                    SelectedInstructionKind::PackedSqrtF32x4 => (
+                        SelectedInstructionKind::PackedSqrtF32x4Reg,
+                        self.packed_keys
+                            .sqrt_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSqrtF64x2 => (
+                        SelectedInstructionKind::PackedSqrtF64x2Reg,
+                        self.packed_keys
+                            .sqrt_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    _ => unreachable!(),
+                };
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    reg_kind,
+                    reg_key,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
             SelectedInstructionKind::PackedLoadI16x4ZeroExtend => {
                 // resolve_packed_input already got prov_for_only and returned zero-extended v.
                 if remapped_reads.is_empty() && !is_pure_provenance(&inst.provenance) {

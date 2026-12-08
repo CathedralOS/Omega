@@ -319,6 +319,8 @@ pub enum SelectedInstructionKind {
     PackedCmpEqU64x2,
     PackedCmpGtI64x2,
     PackedAbsI16x8,
+    PackedSqrtF32x4,
+    PackedSqrtF64x2,
     PackedLoad128 {
         byte_offset: u32,
     },
@@ -444,6 +446,8 @@ pub enum SelectedInstructionKind {
     PackedCmpEqU64x2Reg,
     PackedCmpGtI64x2Reg,
     PackedAbsI16x8Reg,
+    PackedSqrtF32x4Reg,
+    PackedSqrtF64x2Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
         count: u8,
@@ -881,6 +885,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedAbsI16x8
+            | $crate::SelectedInstructionKind::PackedSqrtF32x4
+            | $crate::SelectedInstructionKind::PackedSqrtF64x2
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
             | $crate::SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
@@ -981,6 +987,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSqrtF32x4Reg
+            | $crate::SelectedInstructionKind::PackedSqrtF64x2Reg
             | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
                 ..

@@ -877,6 +877,34 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc4, 0xe2, 0x71, 0x37, 0xc2],
         ),
         (
+            Kind::PackedSqrtF32x4,
+            Family::PackedSqrtF32x4,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf8, 0x51, 0xc0, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedSqrtF64x2,
+            Family::PackedSqrtF64x2,
+            &["rdi", "rsi"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xc5, 0xf9, 0x51, 0xc0, 0xf3, 0x0f, 0x7f, 0x06,
+            ],
+        ),
+        (
+            Kind::PackedSqrtF32x4Reg,
+            Family::PackedSqrtF32x4Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf8, 0x51, 0xc1],
+        ),
+        (
+            Kind::PackedSqrtF64x2Reg,
+            Family::PackedSqrtF64x2Reg,
+            &["xmm1", "xmm0"],
+            &[0xc5, 0xf9, 0x51, 0xc1],
+        ),
+        (
             Kind::PackedMulHighRoundScaleI16x8,
             Family::PackedMulHighRoundScaleI16x8,
             &["rdi", "rsi", "rdx"],

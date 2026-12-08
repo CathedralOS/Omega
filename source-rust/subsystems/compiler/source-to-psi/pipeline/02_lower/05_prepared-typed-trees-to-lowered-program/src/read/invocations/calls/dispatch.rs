@@ -416,6 +416,12 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::DivF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2,
             ),
+            PackedIntegerPrimitive::SqrtF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4,
+            ),
+            PackedIntegerPrimitive::SqrtF64x2 => crate::body::PackedIntegerOperation::FloatUnary(
+                semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2,
+            ),
             PackedIntegerPrimitive::MulHighI16x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MulHighI16x8,
             ),

@@ -733,6 +733,14 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vsqrtps {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    Vsqrtpd {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
     VmovapsReg {
         destination_xmm: u8,
         source_xmm: u8,
@@ -1597,6 +1605,34 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x5e, destination_xmm, left_xmm, right_xmm),
+            Self::Vsqrtps {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 0,
+                w: false,
+                vvvv: 0,
+                opcode: 0x51,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vsqrtpd {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x51,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::VmovapsReg {
                 destination_xmm,
                 source_xmm,
@@ -2055,6 +2091,20 @@ impl Instruction {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x51) if vvvv == 0 => (
+                    Self::Vsqrtps {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x51) if vvvv == 0 => (
+                    Self::Vsqrtpd {
+                        destination_xmm: reg,
+                        source_xmm: rm,
                     },
                     after_modrm,
                 ),
@@ -4389,6 +4439,14 @@ mod tests {
                         destination_xmm: r0,
                         left_xmm: r1,
                         right_xmm: (r0 + 8) & 15,
+                    },
+                    Vsqrtps {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                    },
+                    Vsqrtpd {
+                        destination_xmm: r0,
+                        source_xmm: (r1 + 3) & 15,
                     },
                 ] {
                     let mut bytes = Vec::new();

@@ -518,6 +518,8 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
         match value {
             SplatF32x8 => writer.u8(0),
             HsumF32x8 => writer.u8(1),
+            SqrtF32x4 => writer.u8(2),
+            SqrtF64x2 => writer.u8(3),
         }
         Ok(())
     }
@@ -528,6 +530,8 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
         Ok(match reader.u8()? {
             0 => SplatF32x8,
             1 => HsumF32x8,
+            2 => SqrtF32x4,
+            3 => SqrtF64x2,
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }

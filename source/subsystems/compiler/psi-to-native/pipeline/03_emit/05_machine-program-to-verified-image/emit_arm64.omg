@@ -2718,6 +2718,8 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             107 -> (emit_word(out, enc_neon_rrr(241221632u32, REG_V30, vn, vm)) && emit_word(out, enc_neon_rrr(1314963456u32, REG_V31, vn, vm)) && emit_word(out, enc_neon_rrr(1319156736u32, vd, REG_V30, REG_V31))), // vpmaddwd: smull.4s + smull2.4s + addp.4s
             108 -> emit_word(out, enc_neon_rrr(1860209664u32, vd, vn, vm)), // vpcmpeqq: cmeq.2d (0x6ee08c00)
             109 -> emit_word(out, enc_neon_rrr(1323316224u32, vd, vn, vm)), // vpcmpgtq: cmgt.2d (0x4ee03400)
+            110 -> emit_word(out, enc_neon_rr(1856108544u32, vd, vn)),      // vsqrtps: fsqrt.4s (0x6ea1f800)
+            111 -> emit_word(out, enc_neon_rr(1860302848u32, vd, vn)),      // vsqrtpd: fsqrt.2d (0x6ee1f800)
             _ -> false
         }
     }
