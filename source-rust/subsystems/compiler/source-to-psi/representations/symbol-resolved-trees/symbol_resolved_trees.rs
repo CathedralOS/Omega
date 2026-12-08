@@ -110,6 +110,62 @@ impl SymbolResolvedTrees {
         self.symbols.replace_sources(sources);
     }
 
+    pub fn write_deduplicated_symbols(
+        &self,
+        shared_symbols: Option<&SymbolTable>,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        use record_storage::Record;
+        let reuse_symbols =
+            shared_symbols.is_some_and(|shared| shared.same_without_sources(&self.symbols));
+        output.record(|output| {
+            self.roots.write(output)?;
+            self.tables.write(output)?;
+            reuse_symbols.write(output)?;
+            if !reuse_symbols {
+                self.symbols.write(output)?;
+            }
+            self.service_reaches.write(output)?;
+            self.service_reach_rows.write(output)?;
+            self.authored_service_reach_rows.write(output)?;
+            self.semantic_domains.write(output)?;
+            self.external_bindings.write(output)?;
+            self.evidence_forwardings.write(output)?;
+            self.generic_binding_overlaps.write(output)?;
+            self.pending_token_shape_comparisons.write(output)
+        })
+    }
+
+    pub fn read_deduplicated_symbols<Context>(
+        shared_symbols: &SymbolTable,
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        use record_storage::Record;
+        input.record(|input| {
+            let roots = SymbolResolvedRoots::read(input)?;
+            let tables = SymbolResolvedTableStorage::read(input)?;
+            let reuse_symbols = bool::read(input)?;
+            let symbols = if reuse_symbols {
+                shared_symbols.clone()
+            } else {
+                SymbolTable::read(input)?
+            };
+            Ok(Self {
+                roots,
+                tables,
+                symbols,
+                service_reaches: Record::read(input)?,
+                service_reach_rows: Record::read(input)?,
+                authored_service_reach_rows: Record::read(input)?,
+                semantic_domains: Record::read(input)?,
+                external_bindings: Record::read(input)?,
+                evidence_forwardings: Record::read(input)?,
+                generic_binding_overlaps: Record::read(input)?,
+                pending_token_shape_comparisons: Record::read(input)?,
+            })
+        })
+    }
+
     pub fn with_roots(
         roots: SymbolResolvedRoots,
         tables: SymbolResolvedTableStorage,

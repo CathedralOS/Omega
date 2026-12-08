@@ -17,24 +17,38 @@ use std::sync::{Arc, Mutex, OnceLock};
 use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
-const CORE_MAGIC: &[u8; 8] = b"OMGCOR01";
+const CORE_MAGIC: &[u8; 8] = b"OMGCOR02";
+const BASE_MAGIC: &[u8; 8] = b"OMGBAS02";
 const KEY_DOMAIN: &[u8] = b"omega-prechecked-core-key-v1";
 const BASE_KEY_DOMAIN: &[u8] = b"omega-prechecked-core-base-key-v1";
-const PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-payload-v1";
+const PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-payload-v2";
+const BASE_PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-base-payload-v2";
 const MAXIMUM_CORE_ENTRY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_IN_PROCESS_CORES: usize = 8;
+
+pub(super) struct PrecheckedBaseEntry {
+    pub(super) typing: SeededTypingBase,
+    pub(super) pending_pre_checks: Vec<PreCheckEvaluation>,
+}
+
+pub(super) enum LoadedPrecheckedCore {
+    Finalized {
+        typed: Arc<typed_trees::TypedTrees>,
+        pending_pre_checks: Vec<PreCheckEvaluation>,
+    },
+    Full(Arc<SourceCompletionInput>),
+}
 
 static RETAINED_CORES: OnceLock<Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>> =
     OnceLock::new();
 
-static RETAINED_BASES: OnceLock<Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>> =
-    OnceLock::new();
+static RETAINED_BASES: OnceLock<Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>>> = OnceLock::new();
 
 fn retained_cores() -> &'static Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>> {
     RETAINED_CORES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>> {
+fn retained_bases() -> &'static Mutex<Vec<([u8; 32], Arc<PrecheckedBaseEntry>)>> {
     RETAINED_BASES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
@@ -49,19 +63,6 @@ struct StoredPreCheck {
     has_scope: bool,
     scope: StoredScopeMatrix,
     needs_scope_check: bool,
-}
-
-#[derive(record_storage::Record)]
-struct StoredCoreRecord {
-    typing: SeededTypingBase,
-    pending_bodies: resolution::DeferredResolvedFrontier,
-    bindings: Vec<SourceScopedTopLevelBinding>,
-    build_helper_identity: String,
-    purpose: DependencyScope,
-    has_declaration_scope: bool,
-    declaration_scope: StoredScopeMatrix,
-    pending_pre_checks: Vec<StoredPreCheck>,
-    demand_completed: bool,
 }
 
 fn core_record_limits() -> RecordLimits {
@@ -367,58 +368,62 @@ pub(super) fn prechecked_base_key(
 pub(super) fn load_prechecked_base_by_key(
     key: [u8; 32],
     activation_sources: &Arc<SourceMap>,
-) -> Option<SourceCompletionInput> {
+    retain_in_process: bool,
+) -> Option<PrecheckedBaseEntry> {
     if let Ok(guard) = retained_bases().lock()
-        && let Some((_, input)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-        && input
+        && let Some((_, entry)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
+        && entry
             .typing
             .typed()
             .symbols
             .source_map()
             .is_some_and(|stored| stored.equivalent_selected_for_base_reuse(activation_sources))
     {
-        let mut rebound = (**input).clone();
-        rebound
-            .typing
-            .replace_sources(Arc::clone(activation_sources));
-        rebound
-            .pending_bodies
-            .replace_sources(Arc::clone(activation_sources));
-        return Some(rebound);
+        let mut typing = entry.typing.clone();
+        typing.replace_sources(Arc::clone(activation_sources));
+        return Some(PrecheckedBaseEntry {
+            typing,
+            pending_pre_checks: entry.pending_pre_checks.clone(),
+        });
     }
     let backend = core_store::backend()?;
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("base", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
-    let mut restored = decode_core_entry(&bytes, &key)?;
-    if !restored
-        .typing
-        .typed()
-        .symbols
-        .source_map()
-        .is_some_and(|stored| stored.equivalent_selected_for_base_reuse(activation_sources))
-    {
-        return None;
+    let restored = decode_base_entry(&bytes, &key, activation_sources)?;
+    if retain_in_process {
+        insert_in_process_table(
+            retained_bases(),
+            key,
+            Arc::new(PrecheckedBaseEntry {
+                typing: restored.typing.clone(),
+                pending_pre_checks: restored.pending_pre_checks.clone(),
+            }),
+        );
     }
-    restored
-        .typing
-        .replace_sources(Arc::clone(activation_sources));
-    restored
-        .pending_bodies
-        .replace_sources(Arc::clone(activation_sources));
-    insert_in_process_table(retained_bases(), key, Arc::new(restored.clone()));
     Some(restored)
 }
 
 pub(super) fn store_prechecked_base_with_key(
     key: [u8; 32],
     base_sources: &SourceMap,
-    input: &Arc<SourceCompletionInput>,
+    typing: &SeededTypingBase,
+    pending_pre_checks: &[PreCheckEvaluation],
+    retain_in_process: bool,
 ) {
-    insert_in_process_table(retained_bases(), key, Arc::clone(input));
+    if retain_in_process || core_store::backend().is_none() {
+        insert_in_process_table(
+            retained_bases(),
+            key,
+            Arc::new(PrecheckedBaseEntry {
+                typing: typing.clone(),
+                pending_pre_checks: pending_pre_checks.to_vec(),
+            }),
+        );
+    }
     let Some(backend) = core_store::backend() else {
         return;
     };
-    let Some(bytes) = encode_core_entry(base_sources, input, &key) else {
+    let Some(bytes) = encode_base_entry(base_sources, typing, pending_pre_checks, &key) else {
         return;
     };
     let key_hex = core_store::format_hex_digest(&key);
@@ -443,51 +448,51 @@ pub(super) fn load_prechecked_core(
         &request.core_scope,
         body_demand,
     )?;
-    load_prechecked_core_by_key(key, &request.sources)
+    match load_prechecked_core_by_key(key, &request.sources, true)? {
+        LoadedPrecheckedCore::Full(input) => Some(input),
+        LoadedPrecheckedCore::Finalized { .. } => None,
+    }
 }
 
 pub(super) fn load_prechecked_core_by_key(
     key: [u8; 32],
     sources: &Arc<SourceMap>,
-) -> Option<Arc<SourceCompletionInput>> {
+    need_full: bool,
+) -> Option<LoadedPrecheckedCore> {
     if let Ok(guard) = retained_cores().lock()
         && let Some((_, input)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
         && let Some(stored) = input.typing.typed().symbols.source_map()
     {
         if stored.as_ref() == sources.as_ref() {
-            return Some(Arc::clone(input));
+            return Some(LoadedPrecheckedCore::Full(Arc::clone(input)));
         }
         if stored.equivalent_for_core_reuse(sources.as_ref()) {
             let mut rebound = (**input).clone();
             rebound.typing.replace_sources(Arc::clone(sources));
             rebound.pending_bodies.replace_sources(Arc::clone(sources));
-            return Some(Arc::new(rebound));
+            return Some(LoadedPrecheckedCore::Full(Arc::new(rebound)));
         }
         return None;
     }
     let backend = core_store::backend()?;
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("core", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
-    let mut restored = decode_core_entry(&bytes, &key)?;
-    let stored = restored.typing.typed().symbols.source_map()?;
-    if !stored.equivalent_for_core_reuse(sources.as_ref()) {
-        return None;
+    let loaded = decode_core_entry(&bytes, &key, sources, need_full)?;
+    if need_full && let LoadedPrecheckedCore::Full(ref restored) = loaded {
+        insert_in_process(key, Arc::clone(restored));
     }
-    if stored.as_ref() != sources.as_ref() {
-        restored.typing.replace_sources(Arc::clone(sources));
-        restored.pending_bodies.replace_sources(Arc::clone(sources));
-    }
-    let restored = Arc::new(restored);
-    insert_in_process(key, Arc::clone(&restored));
-    Some(restored)
+    Some(loaded)
 }
 
 pub(super) fn store_prechecked_core_with_key(
     key: [u8; 32],
     sources: &SourceMap,
     input: &Arc<SourceCompletionInput>,
+    retain_in_process: bool,
 ) {
-    insert_in_process(key, Arc::clone(input));
+    if retain_in_process || core_store::backend().is_none() {
+        insert_in_process(key, Arc::clone(input));
+    }
     let Some(backend) = core_store::backend() else {
         return;
     };
@@ -502,10 +507,10 @@ fn insert_in_process(key: [u8; 32], input: Arc<SourceCompletionInput>) {
     insert_in_process_table(retained_cores(), key, input);
 }
 
-fn insert_in_process_table(
-    table: &Mutex<Vec<([u8; 32], Arc<SourceCompletionInput>)>>,
+fn insert_in_process_table<T>(
+    table: &Mutex<Vec<([u8; 32], Arc<T>)>>,
     key: [u8; 32],
-    input: Arc<SourceCompletionInput>,
+    input: Arc<T>,
 ) {
     if let Ok(mut guard) = table.lock() {
         if guard.iter().any(|(entry_key, _)| *entry_key == key) {
@@ -518,62 +523,26 @@ fn insert_in_process_table(
     }
 }
 
-fn encode_core_entry(
-    sources: &SourceMap,
-    input: &SourceCompletionInput,
-    key: &[u8; 32],
-) -> Option<Vec<u8>> {
-    let packages = non_toolchain_packages(sources);
-    let (has_declaration_scope, declaration_scope) =
-        snapshot_scope(input.context.declaration_scope.as_deref(), &packages);
-    let pending_pre_checks = input
-        .pending_pre_checks
+fn snapshot_pre_checks(
+    pending_pre_checks: &[PreCheckEvaluation],
+    packages: &[PackageKeyIdentity],
+) -> Vec<StoredPreCheck> {
+    pending_pre_checks
         .iter()
         .map(|pending| {
             let (scope, needs_scope_check) = pending.parts();
-            let (has_scope, scope) = snapshot_scope(scope.map(Arc::as_ref), &packages);
+            let (has_scope, scope) = snapshot_scope(scope.map(Arc::as_ref), packages);
             StoredPreCheck {
                 has_scope,
                 scope,
                 needs_scope_check,
             }
         })
-        .collect();
-    let record = StoredCoreRecord {
-        typing: input.typing.clone(),
-        pending_bodies: input.pending_bodies.clone(),
-        bindings: input.context.bindings.clone(),
-        build_helper_identity: input.context.build_helper_identity.to_string(),
-        purpose: input.context.purpose,
-        has_declaration_scope,
-        declaration_scope,
-        pending_pre_checks,
-        demand_completed: input.demand_completed,
-    };
-    let payload = record_storage::encode(&record, core_record_limits()).ok()?;
-    let digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[key, &payload]);
-    let mut out = Vec::with_capacity(CORE_MAGIC.len() + digest.len() + payload.len());
-    out.extend_from_slice(CORE_MAGIC);
-    out.extend_from_slice(&digest);
-    out.extend_from_slice(&payload);
-    Some(out)
+        .collect()
 }
 
-fn decode_core_entry(bytes: &[u8], expected_key: &[u8; 32]) -> Option<SourceCompletionInput> {
-    let header_len = CORE_MAGIC.len() + 32;
-    if bytes.len() < header_len || &bytes[..CORE_MAGIC.len()] != CORE_MAGIC {
-        return None;
-    }
-    let stored_digest = &bytes[CORE_MAGIC.len()..header_len];
-    let payload = &bytes[header_len..];
-    let actual_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, payload]);
-    if stored_digest != actual_digest {
-        return None;
-    }
-    let record: StoredCoreRecord = record_storage::decode(payload, core_record_limits()).ok()?;
-    let declaration_scope = restore_scope(record.has_declaration_scope, record.declaration_scope);
-    let pending_pre_checks = record
-        .pending_pre_checks
+fn restore_pre_checks(stored: Vec<StoredPreCheck>) -> Vec<PreCheckEvaluation> {
+    stored
         .into_iter()
         .map(|pending| {
             PreCheckEvaluation::from_parts(
@@ -581,19 +550,234 @@ fn decode_core_entry(bytes: &[u8], expected_key: &[u8; 32]) -> Option<SourceComp
                 pending.needs_scope_check,
             )
         })
-        .collect();
-    Some(SourceCompletionInput {
-        typing: record.typing,
-        pending_bodies: record.pending_bodies,
-        pending_pre_checks,
-        context: SourceContext {
-            bindings: record.bindings,
-            declaration_scope,
-            build_helper_identity: std::borrow::Cow::Owned(record.build_helper_identity),
-            purpose: record.purpose,
-        },
-        demand_completed: record.demand_completed,
+        .collect()
+}
+
+fn encode_base_entry(
+    base_sources: &SourceMap,
+    typing: &SeededTypingBase,
+    pending_pre_checks: &[PreCheckEvaluation],
+    key: &[u8; 32],
+) -> Option<Vec<u8>> {
+    use record_storage::Record;
+    let packages = non_toolchain_packages(base_sources);
+    let stored_pre_checks = snapshot_pre_checks(pending_pre_checks, &packages);
+    let stored_sources = typing.typed().symbols.source_map()?;
+    let payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
+        let mut writer = record_storage::RecordWriter::new(core_record_limits());
+        stored_sources.as_ref().write(&mut writer)?;
+        typing.typed().write(&mut writer)?;
+        typing
+            .resolved()
+            .write_deduplicated_symbols(Some(&typing.typed().symbols), &mut writer)?;
+        stored_pre_checks.write(&mut writer)?;
+        Ok::<_, record_storage::RecordError>(writer.finish())
     })
+    .ok()?;
+    let digest = core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[key, &payload]);
+    let mut out = Vec::with_capacity(BASE_MAGIC.len() + digest.len() + payload.len());
+    out.extend_from_slice(BASE_MAGIC);
+    out.extend_from_slice(&digest);
+    out.extend_from_slice(&payload);
+    Some(out)
+}
+
+fn decode_base_entry(
+    bytes: &[u8],
+    expected_key: &[u8; 32],
+    activation_sources: &Arc<SourceMap>,
+) -> Option<PrecheckedBaseEntry> {
+    use record_storage::Record;
+    let header_len = BASE_MAGIC.len() + 32;
+    if bytes.len() < header_len || &bytes[..BASE_MAGIC.len()] != BASE_MAGIC {
+        return None;
+    }
+    let stored_digest = &bytes[BASE_MAGIC.len()..header_len];
+    let payload = &bytes[header_len..];
+    let actual_digest = core_store::hash_domain(BASE_PAYLOAD_DOMAIN, &[expected_key, payload]);
+    if stored_digest != actual_digest {
+        return None;
+    }
+    let mut reader = record_storage::RecordReader::<()>::new(payload, core_record_limits()).ok()?;
+    let stored_sources = SourceMap::read(&mut reader).ok()?;
+    if !stored_sources.equivalent_selected_for_base_reuse(activation_sources) {
+        return None;
+    }
+    let mut typed = typed_trees::TypedTrees::read(&mut reader).ok()?;
+    typed.replace_sources(Arc::clone(activation_sources));
+    let resolved = SeededTypingBase::read_resolved_deduplicated(
+        &typed.symbols,
+        activation_sources,
+        &mut reader,
+    )
+    .ok()?;
+    let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut reader).ok()?;
+    reader.finish().ok()?;
+    Some(PrecheckedBaseEntry {
+        typing: SeededTypingBase::from_parts(resolved, Arc::new(typed)),
+        pending_pre_checks: restore_pre_checks(stored_pre_checks),
+    })
+}
+
+fn encode_core_entry(
+    sources: &SourceMap,
+    input: &SourceCompletionInput,
+    key: &[u8; 32],
+) -> Option<Vec<u8>> {
+    use record_storage::Record;
+    let packages = non_toolchain_packages(sources);
+    let (has_declaration_scope, declaration_scope) =
+        snapshot_scope(input.context.declaration_scope.as_deref(), &packages);
+    let stored_pre_checks = snapshot_pre_checks(&input.pending_pre_checks, &packages);
+    let stored_sources = input.typing.typed().symbols.source_map()?;
+    let has_no_pending = input.pending_bodies.pending_machines().next().is_none();
+
+    let fast_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
+        let mut writer = record_storage::RecordWriter::new(core_record_limits());
+        stored_sources.as_ref().write(&mut writer)?;
+        input.typing.typed().write(&mut writer)?;
+        stored_pre_checks.write(&mut writer)?;
+        Ok::<_, record_storage::RecordError>(writer.finish())
+    })
+    .ok()?;
+
+    let full_payload = crate::source_symbols::with_omitted_symbol_table_sources(|| {
+        let mut writer = record_storage::RecordWriter::new(core_record_limits());
+        input
+            .typing
+            .resolved()
+            .write_deduplicated_symbols(Some(&input.typing.typed().symbols), &mut writer)?;
+        input.pending_bodies.write_deduplicated(
+            &input.typing.shared_resolved(),
+            Some(stored_sources.as_ref()),
+            &mut writer,
+        )?;
+        input.context.bindings.write(&mut writer)?;
+        input
+            .context
+            .build_helper_identity
+            .to_string()
+            .write(&mut writer)?;
+        input.context.purpose.write(&mut writer)?;
+        has_declaration_scope.write(&mut writer)?;
+        declaration_scope.write(&mut writer)?;
+        input.demand_completed.write(&mut writer)?;
+        Ok::<_, record_storage::RecordError>(writer.finish())
+    })
+    .ok()?;
+
+    let fast_len = u32::try_from(fast_payload.len()).ok()?;
+    let pending_flag = [u8::from(has_no_pending)];
+    let fast_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[key, &pending_flag, &fast_payload]);
+    let full_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[key, &fast_digest, &full_payload]);
+    let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
+    let mut out = Vec::with_capacity(header_len + fast_payload.len() + full_payload.len());
+    out.extend_from_slice(CORE_MAGIC);
+    out.extend_from_slice(&pending_flag);
+    out.extend_from_slice(&fast_len.to_le_bytes());
+    out.extend_from_slice(&fast_digest);
+    out.extend_from_slice(&full_digest);
+    out.extend_from_slice(&fast_payload);
+    out.extend_from_slice(&full_payload);
+    Some(out)
+}
+
+fn decode_core_entry(
+    bytes: &[u8],
+    expected_key: &[u8; 32],
+    sources: &Arc<SourceMap>,
+    need_full: bool,
+) -> Option<LoadedPrecheckedCore> {
+    use record_storage::Record;
+    let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
+    if bytes.len() < header_len || &bytes[..CORE_MAGIC.len()] != CORE_MAGIC {
+        return None;
+    }
+    let pending_byte = bytes[CORE_MAGIC.len()];
+    if pending_byte > 1 {
+        return None;
+    }
+    let has_no_pending = pending_byte == 1;
+    let fast_len = u32::from_le_bytes(
+        bytes[CORE_MAGIC.len() + 1..CORE_MAGIC.len() + 5]
+            .try_into()
+            .ok()?,
+    ) as usize;
+    let fast_digest_start = CORE_MAGIC.len() + 5;
+    let full_digest_start = fast_digest_start + 32;
+    let fast_digest = &bytes[fast_digest_start..full_digest_start];
+    let full_digest = &bytes[full_digest_start..header_len];
+    let fast_end = header_len.checked_add(fast_len)?;
+    if fast_end > bytes.len() {
+        return None;
+    }
+    let fast_payload = &bytes[header_len..fast_end];
+    let full_payload = &bytes[fast_end..];
+    let actual_fast_digest = core_store::hash_domain(
+        PAYLOAD_DOMAIN,
+        &[expected_key, &[pending_byte], fast_payload],
+    );
+    if fast_digest != actual_fast_digest {
+        return None;
+    }
+
+    let mut fast_reader =
+        record_storage::RecordReader::<()>::new(fast_payload, core_record_limits()).ok()?;
+    let stored_sources = SourceMap::read(&mut fast_reader).ok()?;
+    if !stored_sources.equivalent_for_core_reuse(sources.as_ref()) {
+        return None;
+    }
+    let mut typed = typed_trees::TypedTrees::read(&mut fast_reader).ok()?;
+    let stored_pre_checks = Vec::<StoredPreCheck>::read(&mut fast_reader).ok()?;
+    fast_reader.finish().ok()?;
+    typed.replace_sources(Arc::clone(sources));
+    let pending_pre_checks = restore_pre_checks(stored_pre_checks);
+
+    if !need_full && has_no_pending {
+        return Some(LoadedPrecheckedCore::Finalized {
+            typed: Arc::new(typed),
+            pending_pre_checks,
+        });
+    }
+
+    let actual_full_digest =
+        core_store::hash_domain(PAYLOAD_DOMAIN, &[expected_key, fast_digest, full_payload]);
+    if full_digest != actual_full_digest {
+        return None;
+    }
+    let mut full_reader =
+        record_storage::RecordReader::<()>::new(full_payload, core_record_limits()).ok()?;
+    let resolved =
+        SeededTypingBase::read_resolved_deduplicated(&typed.symbols, sources, &mut full_reader)
+            .ok()?;
+    let pending_bodies = resolution::DeferredResolvedFrontier::read_deduplicated(
+        &resolved,
+        Some(sources),
+        &mut full_reader,
+    )
+    .ok()?;
+    let bindings = Vec::<SourceScopedTopLevelBinding>::read(&mut full_reader).ok()?;
+    let build_helper_identity = String::read(&mut full_reader).ok()?;
+    let purpose = DependencyScope::read(&mut full_reader).ok()?;
+    let has_declaration_scope = bool::read(&mut full_reader).ok()?;
+    let declaration_scope_matrix = StoredScopeMatrix::read(&mut full_reader).ok()?;
+    let demand_completed = bool::read(&mut full_reader).ok()?;
+    full_reader.finish().ok()?;
+    let declaration_scope = restore_scope(has_declaration_scope, declaration_scope_matrix);
+    Some(LoadedPrecheckedCore::Full(Arc::new(
+        SourceCompletionInput {
+            typing: SeededTypingBase::from_parts(resolved, Arc::new(typed)),
+            pending_bodies,
+            pending_pre_checks,
+            context: SourceContext {
+                bindings,
+                declaration_scope,
+                build_helper_identity: std::borrow::Cow::Owned(build_helper_identity),
+                purpose,
+            },
+            demand_completed,
+        },
+    )))
 }
 
 #[cfg(test)]
@@ -908,5 +1092,137 @@ mod tests {
         assert_eq!(key_a, key_b);
         assert_ne!(key_a, key_rel);
         assert_ne!(key_a, key_src);
+    }
+
+    #[test]
+    fn base_and_two_section_core_entries_round_trip_and_reject_tampered_digests() {
+        let mut sources = SourceMap::default();
+        let user_id = sources
+            .add_checked_instance(
+                PathBuf::from("/pkg/app/main.omg"),
+                "machine main() -> u64 { helper(1) }\n",
+                PathBuf::from("/pkg/app"),
+                None,
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let _core_id = sources
+            .add_checked_instance(
+                PathBuf::from("/toolchain/core/helper.omg"),
+                "machine helper(x: u64) -> u64 { x }\n",
+                PathBuf::from("/toolchain"),
+                None,
+                SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let sources = Arc::new(sources);
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::clone(&sources), vec![user_id], Vec::new())
+                .unwrap();
+        let req = parsed
+            .into_request("", DependencyScope::Product, user_id)
+            .unwrap();
+        let frontier = resolution::resolve(resolution::ResolutionRequest {
+            syntax: req.syntax.trees,
+            sources: Some(Arc::clone(&sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+        .unwrap();
+        let mut frontier = frontier;
+        let pending = frontier
+            .pending_machines_in(resolution::DeferredBodyScope::All)
+            .unwrap();
+        if !pending.is_empty() {
+            frontier = frontier.advance_machine_bodies(&pending).unwrap();
+        }
+        let typing =
+            symbol_resolved_trees_to_typed_trees::lower_symbol_resolved_trees_to_seeded_base(
+                frontier.shared_trees(),
+            )
+            .unwrap();
+        let key = [0x42u8; 32];
+
+        // 1. Dedicated base format (`OMGBAS02`) round-trip + tamper negative twin.
+        let base_bytes = encode_base_entry(&sources, &typing, &[], &key).unwrap();
+        assert_eq!(&base_bytes[..BASE_MAGIC.len()], BASE_MAGIC);
+        let restored_base = decode_base_entry(&base_bytes, &key, &sources).unwrap();
+        assert_eq!(
+            restored_base.typing.typed().machines().len(),
+            typing.typed().machines().len()
+        );
+        assert!(restored_base.typing.typed().symbols.source_map().is_some());
+        assert!(
+            restored_base
+                .typing
+                .resolved()
+                .symbols
+                .source_map()
+                .is_some()
+        );
+        let mut tampered_base = base_bytes.clone();
+        let last = tampered_base.len() - 1;
+        tampered_base[last] ^= 0xff;
+        assert!(decode_base_entry(&tampered_base, &key, &sources).is_none());
+
+        // 2. Two-section core format (`OMGCOR02`): fast finalized decode and full decode.
+        let input = SourceCompletionInput {
+            typing,
+            pending_bodies: frontier,
+            pending_pre_checks: Vec::new(),
+            context: SourceContext {
+                bindings: Vec::new(),
+                declaration_scope: None,
+                build_helper_identity: std::borrow::Cow::Borrowed(""),
+                purpose: DependencyScope::Product,
+            },
+            demand_completed: true,
+        };
+        let core_bytes = encode_core_entry(&sources, &input, &key).unwrap();
+        assert_eq!(&core_bytes[..CORE_MAGIC.len()], CORE_MAGIC);
+
+        let fast = decode_core_entry(&core_bytes, &key, &sources, false).unwrap();
+        match fast {
+            LoadedPrecheckedCore::Finalized { typed, .. } => {
+                assert_eq!(
+                    typed.machines().len(),
+                    input.typing.typed().machines().len()
+                );
+                assert!(typed.symbols.source_map().is_some());
+            }
+            LoadedPrecheckedCore::Full(_) => panic!("expected fast finalized decode"),
+        }
+
+        let full = decode_core_entry(&core_bytes, &key, &sources, true).unwrap();
+        match full {
+            LoadedPrecheckedCore::Full(restored) => {
+                assert!(Arc::ptr_eq(
+                    &restored.typing.shared_resolved(),
+                    &restored.pending_bodies.shared_trees()
+                ));
+                assert_eq!(
+                    restored.typing.typed().machines().len(),
+                    input.typing.typed().machines().len()
+                );
+            }
+            LoadedPrecheckedCore::Finalized { .. } => panic!("expected full decode"),
+        }
+
+        // Negative twin: tampering Section 2 rejects full decode.
+        let mut tampered_full = core_bytes.clone();
+        let last = tampered_full.len() - 1;
+        tampered_full[last] ^= 0xff;
+        assert!(decode_core_entry(&tampered_full, &key, &sources, true).is_none());
+
+        // Negative twin: tampering Section 1 rejects both fast and full decode.
+        let header_len = CORE_MAGIC.len() + 1 + 4 + 32 + 32;
+        let mut tampered_fast = core_bytes;
+        tampered_fast[header_len] ^= 0xff;
+        assert!(decode_core_entry(&tampered_fast, &key, &sources, false).is_none());
+        assert!(decode_core_entry(&tampered_fast, &key, &sources, true).is_none());
     }
 }
