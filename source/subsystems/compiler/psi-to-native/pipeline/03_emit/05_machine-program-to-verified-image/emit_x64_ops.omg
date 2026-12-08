@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/constant_bytes.omg;
 use representations/output_buffer.omg as obuf;
+use representations/regalloc_plan.omg as ra;
 
 public machine is_sysv_abi(abi: u8) -> bool terminates? {
     abi == |obuf|::ABI_SYSV64 || abi == |obuf|::ABI_MACOS_X64
@@ -548,10 +549,14 @@ public machine val_base(ir: @|fir|::FlatIR) -> u64 terminates? {
     |fir|::align_up(ir.frame_bytes, 8)
 }
 
-public machine val_off(vb: u64, vid: u64) -> u64
+public machine val_off(plan: @|ra|::RegAllocPlan, vb: u64, vid: u64) -> u64
 requires vb <= 16777216, vid <= |fir|::MAX_VALS
-ensures result <= 16785408 terminates? {
-    vb + vid * 8
+ensures result <= 16793600 terminates? {
+    let slot: u64 = |ra|::get_val_spill_slot(plan, vid);
+    match slot > 0 && slot <= 2048 {
+        true -> vb + slot * 8,
+        _ -> 0
+    }
 }
 
 public machine place_off(ir: @|fir|::FlatIR, pid: u64) -> u64
@@ -598,9 +603,9 @@ public machine emit_epilogue(out: @mutable |obuf|::OutputBuffer) -> bool termina
     machine fail_e(out: @mutable |obuf|::OutputBuffer) -> bool terminates? { out.ok = false; false }
 }
 
-public machine emit_const(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool terminates? {
+public machine emit_const(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && out.len <= 65519 {
-        true -> do_emit(out, val_off(vb, dst_v), neg_flag, imm),
+        true -> do_emit(out, val_off(plan, vb, dst_v), neg_flag, imm),
         _ -> fail_c(out)
     }
     machine fail_c(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
@@ -712,50 +717,50 @@ requires pid < |fir|::MAX_PLACES terminates? {
 }
 
 // Borrow: lea rax, [rbp - target.byte_offset]; mov [dst], rax
-public machine emit_borrow(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, target_p: u64) -> bool terminates? {
+public machine emit_borrow(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, target_p: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && target_p > 0 && target_p <= ir.place_count && target_p < |fir|::MAX_PLACES {
-        true -> (emit_rbp_byte(out, 141, place_off(ir, target_p)) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+        true -> (emit_rbp_byte(out, 141, place_off(ir, target_p)) && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
 }
 
 // Borrow field: lea rax, [rbp - (target.byte_offset - f_off)]; mov [dst], rax
-public machine emit_borrow_field(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, target_p: u64, f_off: u64) -> bool terminates? {
+public machine emit_borrow_field(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, target_p: u64, f_off: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && target_p > 0 && target_p <= ir.place_count && target_p < |fir|::MAX_PLACES && f_off <= 33554432 {
-        true -> do_bf(ir, out, vb, dst_v, target_p, f_off),
+        true -> do_bf(ir, out, plan, vb, dst_v, target_p, f_off),
         _ -> false
     }
-    machine do_bf(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, target_p: u64, f_off: u64) -> bool
+    machine do_bf(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, target_p: u64, f_off: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, target_p < |fir|::MAX_PLACES terminates? {
         let base: u64 = place_off(ir, target_p);
         transition base > f_off {
-            true -> (emit_rbp_byte(out, 141, base - f_off) && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            true -> (emit_rbp_byte(out, 141, base - f_off) && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
             _ -> false
         }
     }
 }
 
 // Reborrow: mov rax, [rbp - parent.byte_offset]; (if f_off > 0: add rax, f_off); mov [dst], rax
-public machine emit_reborrow(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, parent_p: u64, f_off: u64) -> bool terminates? {
+public machine emit_reborrow(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, parent_p: u64, f_off: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && parent_p > 0 && parent_p <= ir.place_count && parent_p < |fir|::MAX_PLACES && f_off <= 33554432 {
-        true -> do_rb(ir, out, vb, dst_v, parent_p, f_off as u32),
+        true -> do_rb(ir, out, plan, vb, dst_v, parent_p, f_off as u32),
         _ -> false
     }
-    machine do_rb(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, parent_p: u64, f_off: u32) -> bool
+    machine do_rb(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, parent_p: u64, f_off: u32) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, parent_p < |fir|::MAX_PLACES terminates? {
         let ok_ld: bool = emit_rbp_byte(out, 139, place_off(ir, parent_p));
         let ok_add: bool = match f_off > 0 {
             true -> (push_u8(out, 72) && push_u8(out, 5) && push_u32_le(out, f_off)), // 48 05 imm32: add rax, f_off
             _ -> true
         };
-        ok_ld && ok_add && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+        ok_ld && ok_add && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
     }
 }
 
 // Multiply: mov rax, [a0]; imul rax, [a1] (48 0F AF 85 disp32); mov [dst], rax
-public machine emit_mul(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64) -> bool terminates? {
+public machine emit_mul(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, a1: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS && a1 > 0 && a1 <= |fir|::MAX_VALS {
-        true -> do_mul(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v)),
+        true -> do_mul(out, val_off(plan, vb, a0), val_off(plan, vb, a1), val_off(plan, vb, dst_v)),
         _ -> false
     }
     machine do_mul(out: @mutable |obuf|::OutputBuffer, o0: u64, o1: u64, od: u64) -> bool
@@ -770,9 +775,9 @@ public machine emit_mul(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64,
 // Div/Mod (divisor != 0 and !(MIN / -1) proved by Pass 3):
 //   Signed:   mov rax,[a0]; cqo (48 99); idiv qword [a1] (48 F7 BD disp32); mov [dst], rax/rdx
 //   Unsigned: mov rax,[a0]; xor edx,edx (31 D2); div qword [a1] (48 F7 B5 disp32); mov [dst], rax/rdx
-public machine emit_divmod(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, is_mod: bool, is_signed: bool) -> bool terminates? {
+public machine emit_divmod(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, a1: u64, is_mod: bool, is_signed: bool) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS && a1 > 0 && a1 <= |fir|::MAX_VALS {
-        true -> do_dm(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), is_mod, is_signed),
+        true -> do_dm(out, val_off(plan, vb, a0), val_off(plan, vb, a1), val_off(plan, vb, dst_v), is_mod, is_signed),
         _ -> false
     }
     machine do_dm(out: @mutable |obuf|::OutputBuffer, o0: u64, o1: u64, od: u64, is_mod: bool, is_signed: bool) -> bool
@@ -792,22 +797,22 @@ public machine emit_divmod(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u
 }
 
 // Cast (range already proved by Pass 3): mov rax, [a0]; mov [dst], rax
-public machine emit_cast(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
+public machine emit_cast(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS {
-        true -> emit_qword_mov2(out, val_off(vb, a0), val_off(vb, dst_v)),
+        true -> emit_qword_mov2(out, val_off(plan, vb, a0), val_off(plan, vb, dst_v)),
         _ -> false
     }
 }
 
 // Branchless select: mov rax,[v2]; mov rcx,[v1]; mov rdx,[cond]; cmp rdx,0; cmovne rax,rcx; mov [dst],rax
-machine emit_select(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, cond_v: u64, v1: u64, v2: u64) -> bool terminates? {
+machine emit_select(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, cond_v: u64, v1: u64, v2: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && cond_v > 0 && cond_v <= |fir|::MAX_VALS && v1 > 0 && v1 <= |fir|::MAX_VALS && v2 > 0 && v2 <= |fir|::MAX_VALS {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, v2))
-            && emit_rbp_reg_byte(out, 139, 141, val_off(vb, v1))   // mov rcx, [v1]
-            && emit_rbp_reg_byte(out, 139, 149, val_off(vb, cond_v)) // mov rdx, [cond]
+        true -> (emit_rbp_byte(out, 139, val_off(plan, vb, v2))
+            && emit_rbp_reg_byte(out, 139, 141, val_off(plan, vb, v1))   // mov rcx, [v1]
+            && emit_rbp_reg_byte(out, 139, 149, val_off(plan, vb, cond_v)) // mov rdx, [cond]
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 250) && push_u8(out, 0) // cmp rdx, 0
             && push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 69) && push_u8(out, 193) // cmovne rax, rcx
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
 }
@@ -827,31 +832,31 @@ public machine is_callee_param_erased(prog: @|pops|::ProgramArena, callee_did: u
 }
 
 // Tail call (O(1) stack): load register args per ABI (skipping [erased] params); mov rsp,rbp; pop rbp; jmp rel32 (FIXUP_CALL).
-machine emit_tail_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine emit_tail_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let reg_cnt: u64 = abi_reg_count(abi);
     transition vb <= 16777216 && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && argc <= reg_cnt && first_a <= 512 && first_a + argc <= 512 {
-        true -> load_args(prog, ir, vb, ins, abi, first_a, 0, 0, argc, out),
+        true -> load_args(prog, ir, plan, vb, ins, abi, first_a, 0, 0, argc, out),
         _ -> false
     }
-    machine load_args(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine load_args(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 6, first_a + argc <= 512, phys_k <= 6 terminates? {
         transition k < argc && first_a + k < 512 {
-            true -> load_one(prog, ir, vb, ins, abi, first_a, k, phys_k, argc, first_a + k, out),
+            true -> load_one(prog, ir, plan, vb, ins, abi, first_a, k, phys_k, argc, first_a + k, out),
             _ -> do_jmp(ins.arg0, out)
         }
     }
-    machine load_one(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine load_one(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 6, first_a + argc <= 512, k < argc, phys_k <= 6, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
         let er_a: bool = is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
         let rex: u8 = arg_reg_rex(abi, phys_k);
         let modrm: u8 = arg_reg_modrm(abi, phys_k);
         transition {
-            er_a -> load_args(prog, ir, vb, ins, abi, first_a, k + 1, phys_k, argc, out),
-            phys_k < 6 && vid > 0 && vid <= |fir|::MAX_VALS && modrm != 0 && emit_rbp_rex_byte(out, rex, 139, modrm, val_off(vb, vid))
-                -> load_args(prog, ir, vb, ins, abi, first_a, k + 1, phys_k + 1, argc, out),
+            er_a -> load_args(prog, ir, plan, vb, ins, abi, first_a, k + 1, phys_k, argc, out),
+            phys_k < 6 && vid > 0 && vid <= |fir|::MAX_VALS && modrm != 0 && emit_rbp_rex_byte(out, rex, 139, modrm, val_off(plan, vb, vid))
+                -> load_args(prog, ir, plan, vb, ins, abi, first_a, k + 1, phys_k + 1, argc, out),
             _ -> false
         }
     }
@@ -866,36 +871,36 @@ machine emit_tail_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64,
 
 // Shift (shift < bit width proved by Pass 3):
 //   mov rax,[a0]; mov rcx,[a1]; shl/shr/sar rax,cl (48 D3 E0 / E8 / F8); mov [dst],rax
-public machine emit_shift(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, is_shr: bool, is_signed: bool) -> bool terminates? {
+public machine emit_shift(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, a1: u64, is_shr: bool, is_signed: bool) -> bool terminates? {
     let sh_modrm: u8 = match is_shr {
         true -> match is_signed { true -> 248, _ -> 232 }, // 0xF8 = sar, 0xE8 = shr
         _ -> 224                                           // 0xE0 = shl
     };
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS && a1 > 0 && a1 <= |fir|::MAX_VALS {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, a0))
-            && emit_rbp_reg_byte(out, 139, 141, val_off(vb, a1)) // mov rcx, [a1]
+        true -> (emit_rbp_byte(out, 139, val_off(plan, vb, a0))
+            && emit_rbp_reg_byte(out, 139, 141, val_off(plan, vb, a1)) // mov rcx, [a1]
             && push_u8(out, 72) && push_u8(out, 211) && push_u8(out, sh_modrm)
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
 }
 
 // Logical NOT on 0/1 bool: mov rax, [a0]; xor rax, 1 (48 83 F0 01); mov [dst], rax
-machine emit_log_not(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
+machine emit_log_not(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, a0))
+        true -> (emit_rbp_byte(out, 139, val_off(plan, vb, a0))
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 240) && push_u8(out, 1)
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
 }
 
 // Signed negation (overflow proved impossible by Pass 3): mov rax, [a0]; neg rax (48 F7 D8); mov [dst], rax
-public machine emit_neg(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
+public machine emit_neg(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, a0))
+        true -> (emit_rbp_byte(out, 139, val_off(plan, vb, a0))
             && push_u8(out, 72) && push_u8(out, 247) && push_u8(out, 216) // 48 F7 D8: neg rax
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
 }
@@ -921,12 +926,12 @@ public machine emit_mask_width(out: @mutable |obuf|::OutputBuffer, ty: u16) -> b
 
 // Deref field read through `@Record` / `@mutable Record` (positive `+f_off`, width/sign-aware):
 //   mov rax, [rbp - borrow.byte_offset]; mov* rax, [rax + f_off]; mov [dst], rax
-public machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, borrow_p: u64, f_off: u64, ty: u16) -> bool terminates? {
+public machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, borrow_p: u64, f_off: u64, ty: u16) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |fir|::MAX_PLACES && f_off <= 33554432 {
-        true -> do_dfr(ir, out, vb, dst_v, borrow_p, f_off as u32, ty),
+        true -> do_dfr(ir, out, plan, vb, dst_v, borrow_p, f_off as u32, ty),
         _ -> false
     }
-    machine do_dfr(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, borrow_p: u64, f_off: u32, ty: u16) -> bool
+    machine do_dfr(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, borrow_p: u64, f_off: u32, ty: u16) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, borrow_p < |fir|::MAX_PLACES terminates? {
         let sz: u64 = |fir|::scalar_byte_size(ty);
         let sig: bool = |fir|::is_signed_type(ty);
@@ -953,7 +958,7 @@ public machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::O
                 }
             }
         };
-        ok_ld && ok_f && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+        ok_ld && ok_f && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
     }
 }
 
@@ -1003,9 +1008,9 @@ public machine emit_clamp_s64(out: @mutable |obuf|::OutputBuffer, cmin: u64, cma
 }
 
 // Bare ALU binop (0x03 ADD, 0x2B SUB, 0x23 AND, 0x0B OR, 0x33 XOR) — zero overflow/underflow branch!
-public machine emit_binop(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool terminates? {
+public machine emit_binop(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS && a1 > 0 && a1 <= |fir|::MAX_VALS && out.len <= 65515 {
-        true -> write_b3(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), alu_op),
+        true -> write_b3(out, val_off(plan, vb, a0), val_off(plan, vb, a1), val_off(plan, vb, dst_v), alu_op),
         _ -> fail_b3(out)
     }
     machine write_b3(out: @mutable |obuf|::OutputBuffer, o0: u64, o1: u64, od: u64, alu_op: u8) -> bool
@@ -1027,9 +1032,9 @@ public machine emit_binop(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u6
 }
 
 // Wrapping ADD/SUB: optional `89 C0` (mov eax, eax) truncates u32 wrap to modulo 2^32.
-machine emit_wrap_binop(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8, is_u32: bool) -> bool terminates? {
+machine emit_wrap_binop(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, a1: u64, alu_op: u8, is_u32: bool) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS && a1 > 0 && a1 <= |fir|::MAX_VALS {
-        true -> do_wrap(out, val_off(vb, a0), val_off(vb, a1), val_off(vb, dst_v), alu_op, is_u32),
+        true -> do_wrap(out, val_off(plan, vb, a0), val_off(plan, vb, a1), val_off(plan, vb, dst_v), alu_op, is_u32),
         _ -> false
     }
     machine do_wrap(out: @mutable |obuf|::OutputBuffer, o0: u64, o1: u64, od: u64, alu_op: u8, is_u32: bool) -> bool terminates? {
@@ -1040,12 +1045,12 @@ machine emit_wrap_binop(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64,
 }
 
 // Compare: mov rax,[a0]; cmp rax,[a1]; setcc al; movzx eax,al; mov [dst],rax
-machine emit_cmp(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8) -> bool terminates? {
+machine emit_cmp(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, a1: u64, setcc_op: u8) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && a0 > 0 && a0 <= |fir|::MAX_VALS && a1 > 0 && a1 <= |fir|::MAX_VALS {
-        true -> (emit_rbp_byte(out, 139, val_off(vb, a0))
-            && emit_rbp_byte(out, 59, val_off(vb, a1))
+        true -> (emit_rbp_byte(out, 139, val_off(plan, vb, a0))
+            && emit_rbp_byte(out, 59, val_off(plan, vb, a1))
             && emit_setcc_zext(out, setcc_op)
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
     machine emit_setcc_zext(out: @mutable |obuf|::OutputBuffer, setcc_op: u8) -> bool terminates? {
@@ -1087,9 +1092,9 @@ public machine push_fixup(out: @mutable |obuf|::OutputBuffer, kind: u8, patch_po
 }
 
 // Branch: mov rax,[cond]; cmp rax,0; jne rel32(t_blk); jmp rel32(f_blk)
-machine emit_branch(out: @mutable |obuf|::OutputBuffer, vb: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool terminates? {
+machine emit_branch(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, cond_v: u64, t_blk: u64, f_blk: u64) -> bool terminates? {
     transition vb <= 16777216 && cond_v > 0 && cond_v <= |fir|::MAX_VALS && t_blk > 0 && t_blk < 256 && f_blk > 0 && f_blk < 256 {
-        true -> do_branch(out, val_off(vb, cond_v), t_blk, f_blk),
+        true -> do_branch(out, val_off(plan, vb, cond_v), t_blk, f_blk),
         _ -> false
     }
     machine do_branch(out: @mutable |obuf|::OutputBuffer, cond_off: u64, t_blk: u64, f_blk: u64) -> bool terminates? {
@@ -1132,12 +1137,12 @@ public data ArgCursor [copy] {
 }
 
 // Make borrowed slice header (data_ptr at +0, len at +8) in 16B hdr_p and return ptr to hdr_p in dst_v.
-public machine emit_make_slice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool terminates? {
+public machine emit_make_slice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && arr_p > 0 && arr_p <= ir.place_count && arr_p < |fir|::MAX_PLACES && hdr_p > 0 && hdr_p <= ir.place_count && hdr_p < |fir|::MAX_PLACES {
-        true -> do_ms(prog, ir, out, vb, dst_v, arr_p, hdr_p, arr_len),
+        true -> do_ms(prog, ir, out, plan, vb, dst_v, arr_p, hdr_p, arr_len),
         _ -> false
     }
-    machine do_ms(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool
+    machine do_ms(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, hdr_p < |fir|::MAX_PLACES terminates? {
         let a_off: u64 = place_off(ir, arr_p);
         let h_off: u64 = place_off(ir, hdr_p);
@@ -1146,14 +1151,14 @@ public machine emit_make_slice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let is_static_str: bool = ir.places[arr_p].lifetime_origin == 255 && arr_bt == |fir|::TY_ARRAY;
         transition {
             h_off <= 8 -> false,
-            is_static_str -> do_static_str(ir, out, vb, dst_v, arr_p, h_off, arr_len),
+            is_static_str -> do_static_str(ir, out, plan, vb, dst_v, arr_p, h_off, arr_len),
             _ -> {
                 let ok_p: bool = emit_rbp_byte(out, ptr_op, a_off);
-                finish_ms(ok_p, out, vb, dst_v, h_off, arr_len)
+                finish_ms(ok_p, out, plan, vb, dst_v, h_off, arr_len)
             }
         }
     }
-    machine do_static_str(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, h_off: u64, arr_len: u64) -> bool
+    machine do_static_str(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, arr_p: u64, h_off: u64, arr_len: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, h_off > 8 terminates? {
         let at: u64 = match dst_v < |fir|::MAX_VALS { true -> ir.vals[dst_v].def_inst, _ -> 0 };
         let ok: bool = arr_len <= |obuf|::OUT_BUF_CAP && push_u8(out, 233) && push_u32_le(out, arr_len as u32);
@@ -1161,7 +1166,7 @@ public machine emit_make_slice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         transition ok && arr_len <= |obuf|::OUT_BUF_CAP && start <= |obuf|::OUT_BUF_CAP && arr_len <= |obuf|::OUT_BUF_CAP - start {
             true -> {
                 let placed: bool = write_static_backing(ir, arr_p, at, start, arr_len, out);
-                finish_ms(placed, out, vb, dst_v, h_off, arr_len)
+                finish_ms(placed, out, plan, vb, dst_v, h_off, arr_len)
             },
             _ -> false
         }
@@ -1179,33 +1184,33 @@ public machine emit_make_slice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             _ -> false
         }
     }
-    machine finish_ms(ok_ptr: bool, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, h_off: u64, arr_len: u64) -> bool
+    machine finish_ms(ok_ptr: bool, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, h_off: u64, arr_len: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, h_off > 8 terminates? {
         ok_ptr
             && emit_rbp_byte(out, 137, h_off)                               // mov [rbp - h_off], rax (data_ptr)
             && push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, arr_len)
             && emit_rbp_byte(out, 137, h_off - 8)                           // mov [rbp - h_off + 8], arr_len
             && emit_rbp_byte(out, 141, h_off)                               // lea rax, [rbp - h_off]
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
     }
 }
 
 // Slice length: mov rcx, [slice_p]; mov rax, [rcx + 8] (48 8B 41 08); mov [dst], rax
-public machine emit_slice_len(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, slice_p: u64) -> bool terminates? {
+public machine emit_slice_len(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, slice_p: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && slice_p > 0 && slice_p <= ir.place_count && slice_p < |fir|::MAX_PLACES {
-        true -> do_sl(ir, out, vb, dst_v, slice_p),
+        true -> do_sl(ir, out, plan, vb, dst_v, slice_p),
         _ -> false
     }
-    machine do_sl(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, slice_p: u64) -> bool
+    machine do_sl(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, slice_p: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, slice_p < |fir|::MAX_PLACES terminates? {
         emit_rbp_reg_byte(out, 139, 141, place_off(ir, slice_p)) // mov rcx, [slice_p]
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 65) && push_u8(out, 8) // mov rax, [rcx + 8]
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
     }
 }
 
 // Win32 I/O runtime call: legacy fixed PE32+ stubs (1..5) + Win64 multi-DLL FIXUP_DLL_IMPORT calls (6..13).
-public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64) -> bool terminates? {
+public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64) -> bool terminates? {
     let is_con: bool = |fir|::is_stream_write(ins.imm);
     let is_line: bool = ins.imm == |fir|::IO_CONSOLE_WRITE_LINE || ins.imm == |fir|::IO_ERROR_WRITE_LINE;
     let is_error: bool = ins.imm == |fir|::IO_ERROR_WRITE || ins.imm == |fir|::IO_ERROR_WRITE_LINE;
@@ -1229,19 +1234,19 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
     let arg2: u64 = ins.imm >> 8;
     transition {
         vb > 16777216 || ins.arg0 > |fir|::MAX_VALS || ins.arg1 > |fir|::MAX_VALS || ins.dst > |fir|::MAX_VALS -> false,
-        is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, vb, ins, is_line, is_error, abi == |obuf|::ABI_MACOS_X64),
+        is_con && is_sysv_abi(abi) -> do_con_io_sysv(out, plan, vb, ins, is_line, is_error, abi == |obuf|::ABI_MACOS_X64),
         // The remaining operations call Windows imports or fixed PE runtime stubs.
         abi != |obuf|::ABI_WIN64 -> false,
-        is_con -> do_con_io_win64(out, vb, ins, is_line, is_error),
-        io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, vb, ins),
-        (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, vb, ins, call_sret_off),
-        (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE) && call_sret_off > 8 -> do_fs_rw_win64(out, vb, ins, call_sret_off),
-        (io_kind == |fir|::IO_FS_READ_AT || io_kind == |fir|::IO_FS_WRITE_AT) && arg2 > 0 && arg2 <= |fir|::MAX_VALS && call_sret_off > 8 -> do_fs_rwat_win64(out, vb, ins, arg2, call_sret_off),
-        io_kind == |fir|::IO_FS_CLOSE && call_sret_off > 0 -> do_fs_close_win64(out, vb, ins, call_sret_off),
-        io_kind == |fir|::IO_FS_REMOVE -> do_fs_remove_win64(out, vb, ins, call_sret_off),
-        io_kind == |fir|::IO_FS_RENAME && call_sret_off > 0 -> do_fs_rename_win64(out, vb, ins, call_sret_off),
-        io_kind == |fir|::IO_FS_METADATA && call_sret_off > 32 -> do_fs_meta_win64(out, vb, ins, call_sret_off),
-        tgt_rva > 0 -> do_io(out, vb, ins, abi, tgt_rva),
+        is_con -> do_con_io_win64(out, plan, vb, ins, is_line, is_error),
+        io_kind == |fir|::IO_CMDLINE_READ -> do_cmdline_win64(out, plan, vb, ins),
+        (io_kind == |fir|::IO_FS_OPEN || io_kind == |fir|::IO_FS_CREATE || io_kind == |fir|::IO_FS_CREATE_NEW) && call_sret_off > 8 -> do_fs_open_win64(out, plan, vb, ins, call_sret_off),
+        (io_kind == |fir|::IO_FS_READ || io_kind == |fir|::IO_FS_WRITE) && call_sret_off > 8 -> do_fs_rw_win64(out, plan, vb, ins, call_sret_off),
+        (io_kind == |fir|::IO_FS_READ_AT || io_kind == |fir|::IO_FS_WRITE_AT) && arg2 > 0 && arg2 <= |fir|::MAX_VALS && call_sret_off > 8 -> do_fs_rwat_win64(out, plan, vb, ins, arg2, call_sret_off),
+        io_kind == |fir|::IO_FS_CLOSE && call_sret_off > 0 -> do_fs_close_win64(out, plan, vb, ins, call_sret_off),
+        io_kind == |fir|::IO_FS_REMOVE -> do_fs_remove_win64(out, plan, vb, ins, call_sret_off),
+        io_kind == |fir|::IO_FS_RENAME && call_sret_off > 0 -> do_fs_rename_win64(out, plan, vb, ins, call_sret_off),
+        io_kind == |fir|::IO_FS_METADATA && call_sret_off > 32 -> do_fs_meta_win64(out, plan, vb, ins, call_sret_off),
+        tgt_rva > 0 -> do_io(out, plan, vb, ins, abi, tgt_rva),
         _ -> false
     }
     machine emit_dll_imp_call(out: @mutable |obuf|::OutputBuffer, imp_id: u64) -> bool
@@ -1253,12 +1258,12 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
         out.dll_imp_mask = out.dll_imp_mask | (1u64 << (imp_id as u8));
         ok
     }
-    machine do_con_io_sysv(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool, is_darwin: bool) -> bool
+    machine do_con_io_sysv(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool, is_darwin: bool) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
         let fd: u8 = match is_error { true -> 2, _ -> 1 };
         let sys_wr: u32 = match is_darwin { true -> 33554436, _ -> 1 }; // Darwin 0x2000004 vs Linux 1
         let ok0: bool = ins.arg0 > 0
-            && emit_rbp_rex_byte(out, 72, 139, 181, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 181, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 86) && push_u8(out, 8)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 54)
             && push_u8(out, 191) && push_u8(out, fd) && push_u8(out, 0) && push_u8(out, 0) && push_u8(out, 0)
@@ -1277,14 +1282,14 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             _ -> true
         }
     }
-    machine do_con_io_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool) -> bool
+    machine do_con_io_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, is_line: bool, is_error: bool) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
         let standard_handle: u32 = match is_error { true -> 4294967284, _ -> 4294967285 }; // STD_ERROR_HANDLE / STD_OUTPUT_HANDLE
         let ok0: bool = ins.arg0 > 0
             // sub rsp, 80
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 80)
             // mov rcx, [rbp - off]; mov rax, [rcx]; mov [rsp+40], rax; mov rax, [rcx+8]; mov [rsp+48], rax
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 40)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 65) && push_u8(out, 8)
@@ -1318,12 +1323,12 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
         // add rsp, 80
         ok1 && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 80)
     }
-    machine do_cmdline_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool
+    machine do_cmdline_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
         ins.arg0 > 0 && ins.dst > 0
             // sub rsp, 48; mov rax, [rbp - arg0]; mov [rsp+32], rax; call GetCommandLineA
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 48)
-            && emit_rbp_byte(out, 139, val_off(vb, ins.arg0))
+            && emit_rbp_byte(out, 139, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 32)
             && emit_dll_imp_call(out, |obuf|::WIN32_IMP_GET_CMDLINE_A as u64)
             // mov r8, [rsp+32]; xor ecx, ecx
@@ -1341,9 +1346,9 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             // .D: mov rax, rcx; add rsp, 48; mov [rbp - dst], rax
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 200)
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 48)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_fs_open_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    machine do_fs_open_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 8 terminates? {
         let is_cr: bool = ins.imm == |fir|::IO_FS_CREATE;
         let is_cn: bool = ins.imm == |fir|::IO_FS_CREATE_NEW;
@@ -1353,7 +1358,7 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             // sub rsp, 576
             && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, 576)
             // mov rcx, [rbp - arg0]; mov rax, [rcx]; mov rdx, [rcx+8]; lea r8, [rsp+64]; xor ecx, ecx
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
             && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
@@ -1412,9 +1417,9 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && emit_rbp_byte(out, 137, sret_off)
             && emit_rbp_reg_byte(out, 137, 149, sret_off - 8)
             && emit_rbp_byte(out, 141, sret_off)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_fs_rwat_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, arg2: u64, sret_off: u64) -> bool
+    machine do_fs_rwat_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, arg2: u64, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, arg2 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 8 terminates? {
         let imp: u64 = match (ins.imm & 255) == |fir|::IO_FS_WRITE_AT { true -> |obuf|::WIN32_IMP_WRITE_FILE as u64, _ -> |obuf|::WIN32_IMP_READ_FILE as u64 };
         ins.arg0 > 0 && ins.arg1 > 0 && arg2 > 0 && ins.dst > 0
@@ -1426,16 +1431,16 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 56)
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 72)
             // mov rax, [rbp - arg2]; mov [rsp+64], rax (OVERLAPPED.Offset / OffsetHigh)
-            && emit_rbp_byte(out, 139, val_off(vb, arg2))
+            && emit_rbp_byte(out, 139, val_off(plan, vb, arg2))
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
             // lea rax, [rsp+48]; mov [rsp+32], rax (lpOverlapped)
             && push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 48)
             && push_u8(out, 72) && push_u8(out, 137) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 32)
             // mov rcx, [rbp - arg0]; mov rcx, [rcx]
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 9)
             // mov rdx, [rbp - arg1]; mov r8, [rdx+8]; mov rdx, [rdx]
-            && emit_rbp_rex_byte(out, 72, 139, 149, val_off(vb, ins.arg1))
+            && emit_rbp_rex_byte(out, 72, 139, 149, val_off(plan, vb, ins.arg1))
             && push_u8(out, 76) && push_u8(out, 139) && push_u8(out, 66) && push_u8(out, 8)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 18)
             // lea r9, [rsp+40]; call ReadFile/WriteFile
@@ -1451,13 +1456,13 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && emit_rbp_byte(out, 137, sret_off)
             && emit_rbp_reg_byte(out, 137, 149, sret_off - 8)
             && emit_rbp_byte(out, 141, sret_off)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_fs_remove_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    machine do_fs_remove_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS terminates? {
         let ok_del: bool = ins.arg0 > 0 && ins.dst > 0
             && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, 576)
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
             && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
@@ -1481,18 +1486,18 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             true -> (
                 emit_rbp_byte(out, 137, sret_off)
                 && emit_rbp_byte(out, 141, sret_off)
-                && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+                && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
             ),
-            _ -> emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            _ -> emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
         }
     }
-    machine do_fs_rename_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    machine do_fs_rename_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 0 terminates? {
         ins.arg0 > 0 && ins.arg1 > 0 && ins.dst > 0
             // sub rsp, 1088
             && push_u8(out, 72) && push_u8(out, 129) && push_u8(out, 236) && push_u32_le(out, 1088)
             // copy arg0 to [rsp+64]
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
             && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 68) && push_u8(out, 36) && push_u8(out, 64)
@@ -1507,7 +1512,7 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && push_u8(out, 235) && push_u8(out, 229)
             && push_u8(out, 65) && push_u8(out, 198) && push_u8(out, 4) && push_u8(out, 8) && push_u8(out, 0)
             // copy arg1 to [rsp+576]
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg1))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg1))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 1)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 81) && push_u8(out, 8)
             && push_u8(out, 76) && push_u8(out, 141) && push_u8(out, 132) && push_u8(out, 36) && push_u32_le(out, 576)
@@ -1532,9 +1537,9 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 192)
             && emit_rbp_byte(out, 137, sret_off)
             && emit_rbp_byte(out, 141, sret_off)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_fs_meta_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    machine do_fs_meta_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 32 terminates? {
         ins.arg0 > 0 && ins.dst > 0
             // mov eax, 1; xor edx, edx
@@ -1547,19 +1552,19 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && emit_rbp_byte(out, 137, sret_off - 20)
             && emit_rbp_reg_byte(out, 137, 149, sret_off - 24)
             && emit_rbp_byte(out, 141, sret_off)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_fs_rw_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    machine do_fs_rw_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 8 terminates? {
         let imp: u64 = match ins.imm == |fir|::IO_FS_WRITE { true -> |obuf|::WIN32_IMP_WRITE_FILE as u64, _ -> |obuf|::WIN32_IMP_READ_FILE as u64 };
         ins.arg0 > 0 && ins.arg1 > 0 && ins.dst > 0
             // sub rsp, 64
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 64)
             // mov rcx, [rbp - arg0]; mov rcx, [rcx]
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 9)
             // mov rdx, [rbp - arg1]; mov r8, [rdx+8]; mov rdx, [rdx]
-            && emit_rbp_rex_byte(out, 72, 139, 149, val_off(vb, ins.arg1))
+            && emit_rbp_rex_byte(out, 72, 139, 149, val_off(plan, vb, ins.arg1))
             && push_u8(out, 76) && push_u8(out, 139) && push_u8(out, 66) && push_u8(out, 8)
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 18)
             // mov qword [rsp+40], 0; lea r9, [rsp+40]; mov qword [rsp+32], 0; call ReadFile/WriteFile
@@ -1577,14 +1582,14 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && emit_rbp_byte(out, 137, sret_off)
             && emit_rbp_reg_byte(out, 137, 149, sret_off - 8)
             && emit_rbp_byte(out, 141, sret_off)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_fs_close_win64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
+    machine do_fs_close_win64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, sret_off: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, sret_off > 0 terminates? {
         ins.arg0 > 0 && ins.dst > 0
             // sub rsp, 48; mov rcx, [rbp - arg0]; mov rcx, [rcx]; call CloseHandle; add rsp, 48
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 236) && push_u8(out, 48)
-            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(vb, ins.arg0))
+            && emit_rbp_rex_byte(out, 72, 139, 141, val_off(plan, vb, ins.arg0))
             && push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 9)
             && emit_dll_imp_call(out, |obuf|::WIN32_IMP_CLOSE_HANDLE as u64)
             && push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 196) && push_u8(out, 48)
@@ -1592,26 +1597,26 @@ public machine emit_io_call(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |f
             && push_u8(out, 184) && push_u32_le(out, 1)
             && emit_rbp_byte(out, 137, sret_off)
             && emit_rbp_byte(out, 141, sret_off)
-            && emit_rbp_byte(out, 137, val_off(vb, ins.dst))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst))
     }
-    machine do_io(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, abi: u8, tgt_rva: u64) -> bool
+    machine do_io(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, tgt_rva: u64) -> bool
     requires vb <= 16777216, ins.arg0 <= |fir|::MAX_VALS, ins.arg1 <= |fir|::MAX_VALS, ins.dst <= |fir|::MAX_VALS, tgt_rva <= 70000 terminates? {
-        let ok0: bool = match ins.arg0 > 0 { true -> emit_rbp_rex_byte(out, arg_reg_rex(abi, 0), 139, arg_reg_modrm(abi, 0), val_off(vb, ins.arg0)), _ -> true };
-        let ok1: bool = match ins.arg1 > 0 { true -> emit_rbp_rex_byte(out, arg_reg_rex(abi, 1), 139, arg_reg_modrm(abi, 1), val_off(vb, ins.arg1)), _ -> true };
+        let ok0: bool = match ins.arg0 > 0 { true -> emit_rbp_rex_byte(out, arg_reg_rex(abi, 0), 139, arg_reg_modrm(abi, 0), val_off(plan, vb, ins.arg0)), _ -> true };
+        let ok1: bool = match ins.arg1 > 0 { true -> emit_rbp_rex_byte(out, arg_reg_rex(abi, 1), 139, arg_reg_modrm(abi, 1), val_off(plan, vb, ins.arg1)), _ -> true };
         let cur_len: u64 = out.len;
         transition ok0 && ok1 && cur_len <= 65180 {
-            true -> emit_call_rel(out, vb, ins, tgt_rva, cur_len),
+            true -> emit_call_rel(out, plan, vb, ins, tgt_rva, cur_len),
             _ -> false
         }
     }
-    machine emit_call_rel(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, tgt_rva: u64, cur_len: u64) -> bool
+    machine emit_call_rel(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, tgt_rva: u64, cur_len: u64) -> bool
     requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, tgt_rva <= 70000, cur_len <= 65180 terminates? {
         let next_rva: u32 in |numeric_policy|::Wrapping = ((4437 + cur_len) as u32) as + |numeric_policy|::Wrapping;
         let tgt: u32 in |numeric_policy|::Wrapping = (tgt_rva as u32) as + |numeric_policy|::Wrapping;
         let rel: u32 = (tgt - next_rva) as - |numeric_policy|::Wrapping;
         let ok_c: bool = push_u8(out, 232) && push_u32_le(out, rel);
         let ok_s: bool = match ins.dst > 0 && ins.type_id != |fir|::TY_UNIT {
-            true -> emit_rbp_byte(out, 137, val_off(vb, ins.dst)),
+            true -> emit_rbp_byte(out, 137, val_off(plan, vb, ins.dst)),
             _ -> true
         };
         ok_c && ok_s
@@ -1703,61 +1708,61 @@ public data FramePlan [copy] {
     max_call_ret_bytes: u64;
 }
 
-public machine emit_m16_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_m16_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition ins.op {
-        110 -> emit_sel_x64(out, vb, ins.dst, ins.arg0),      // OP_SELECT_MACHINE: lea rax, [rip+disp32]
-        111 -> emit_call_ind_x64(out, vb, ins),               // OP_CALL_INDIRECT: mov r10, rax; call r10
+        110 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0),      // OP_SELECT_MACHINE: lea rax, [rip+disp32]
+        111 -> emit_call_ind_x64(out, plan, vb, ins),               // OP_CALL_INDIRECT: mov r10, rax; call r10
         112 -> true,                                          // OP_PACK_SOME (uniform fields already stored)
-        113 -> emit_m16_imm(out, vb, ins.dst, ins.arg0),      // OP_OPEN_SOME (erased witness handle)
-        114 -> emit_m16_imm(out, vb, ins.dst, ins.arg0),      // OP_REFLECT_QUERY
-        115 -> emit_saddr_x64(ir, out, vb, ins.dst, ins.arg0),// OP_STORAGE_ADDR: lea rax, [rbp-off]
-        116 -> emit_sel_x64(out, vb, ins.dst, ins.arg0),      // OP_MACHINE_ADDR: lea rax, [rip+disp32]
-        117 -> emit_m16_imm(out, vb, ins.dst, 64),            // OP_CODE_LAYOUT (late native metadata)
+        113 -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0),      // OP_OPEN_SOME (erased witness handle)
+        114 -> emit_m16_imm(out, plan, vb, ins.dst, ins.arg0),      // OP_REFLECT_QUERY
+        115 -> emit_saddr_x64(ir, out, plan, vb, ins.dst, ins.arg0),// OP_STORAGE_ADDR: lea rax, [rbp-off]
+        116 -> emit_sel_x64(out, plan, vb, ins.dst, ins.arg0),      // OP_MACHINE_ADDR: lea rax, [rip+disp32]
+        117 -> emit_m16_imm(out, plan, vb, ins.dst, 64),            // OP_CODE_LAYOUT (late native metadata)
         118 -> true,                                          // OP_ADDR_BOUND_CHK (erased)
         119 -> true,                                          // OP_WITNESS_LOAN (erased)
-        120 -> emit_m16_imm(out, vb, ins.dst, ins.imm),       // OP_FIXED_ARR_LEN
+        120 -> emit_m16_imm(out, plan, vb, ins.dst, ins.imm),       // OP_FIXED_ARR_LEN
         _ -> false
     }
-    machine emit_m16_imm(out: @mutable |obuf|::OutputBuffer, vb: u64, dst: u64, imm: u64) -> bool terminates? {
+    machine emit_m16_imm(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, imm: u64) -> bool terminates? {
         transition vb <= 16777216 && dst > 0 && dst <= |fir|::MAX_VALS {
             true -> (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, imm)
-                && emit_rbp_byte(out, 137, val_off(vb, dst))),
+                && emit_rbp_byte(out, 137, val_off(plan, vb, dst))),
             _ -> false
         }
     }
-    machine emit_sel_x64(out: @mutable |obuf|::OutputBuffer, vb: u64, dst: u64, tgt_did: u64) -> bool terminates? {
+    machine emit_sel_x64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, tgt_did: u64) -> bool terminates? {
         // 48 8D 05 <disp32> => lea rax, [rip + disp32] (8-byte code-address descriptor)
         transition vb <= 16777216 && dst > 0 && dst <= |fir|::MAX_VALS {
             true -> (push_u8(out, 72) && push_u8(out, 141) && push_u8(out, 5) && push_u32_le(out, 0)
-                && emit_rbp_byte(out, 137, val_off(vb, dst))),
+                && emit_rbp_byte(out, 137, val_off(plan, vb, dst))),
             _ -> false
         }
     }
-    machine emit_saddr_x64(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst: u64, pid: u64) -> bool terminates? {
+    machine emit_saddr_x64(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, pid: u64) -> bool terminates? {
         let off: u64 = match pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].byte_offset > 0 && ir.places[pid].byte_offset <= 33554432 {
             true -> ir.places[pid].byte_offset,
             _ -> 8
         };
         // 48 8D 85 <disp32> => lea rax, [rbp - off]
         transition vb <= 16777216 && dst > 0 && dst <= |fir|::MAX_VALS {
-            true -> (emit_rbp_byte(out, 141, off) && emit_rbp_byte(out, 137, val_off(vb, dst))),
+            true -> (emit_rbp_byte(out, 141, off) && emit_rbp_byte(out, 137, val_off(plan, vb, dst))),
             _ -> false
         }
     }
-    machine emit_call_ind_x64(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+    machine emit_call_ind_x64(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
         transition vb <= 16777216 && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS && ins.dst <= |fir|::MAX_VALS {
-            true -> do_ci(out, vb, ins.arg0, ins.dst),
+            true -> do_ci(out, plan, vb, ins.arg0, ins.dst),
             _ -> false
         }
     }
-    machine do_ci(out: @mutable |obuf|::OutputBuffer, vb: u64, a0: u64, dst: u64) -> bool
+    machine do_ci(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, a0: u64, dst: u64) -> bool
     requires vb <= 16777216, a0 <= |fir|::MAX_VALS, dst <= |fir|::MAX_VALS terminates? {
         // Load descriptor into rax, move to r10 (49 89 C2), call r10 (41 FF D2), store return rax if dst > 0.
-        let ok_call: bool = emit_rbp_byte(out, 139, val_off(vb, a0))
+        let ok_call: bool = emit_rbp_byte(out, 139, val_off(plan, vb, a0))
             && push_u8(out, 73) && push_u8(out, 137) && push_u8(out, 194)
             && push_u8(out, 65) && push_u8(out, 255) && push_u8(out, 210);
         transition ok_call && dst > 0 {
-            true -> emit_rbp_byte(out, 137, val_off(vb, dst)),
+            true -> emit_rbp_byte(out, 137, val_off(plan, vb, dst)),
             _ -> ok_call
         }
     }
@@ -1765,33 +1770,33 @@ public machine emit_m16_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffe
 
 // --- M17 Native x86-64 Emitters (suspension frames, LIFO stack claims, O(1) Run math, real DMA barriers) ---
 
-public machine emit_m17_op(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_m17_op(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition ins.op {
-        121 -> emit_m17_imm(out, vb, ins.dst, ins.arg0),      // OP_PARK (Fixed/Split crossing save)
+        121 -> emit_m17_imm(out, plan, vb, ins.dst, ins.arg0),      // OP_PARK (Fixed/Split crossing save)
         122 -> true,                                          // OP_TASK_START (descriptor handoff)
-        123 -> emit_m17_imm(out, vb, ins.dst, ins.imm),       // OP_TASK_CONTROL
-        124 -> emit_m17_imm(out, vb, ins.dst, ins.imm >> 8),  // OP_ACT_OP
+        123 -> emit_m17_imm(out, plan, vb, ins.dst, ins.imm),       // OP_TASK_CONTROL
+        124 -> emit_m17_imm(out, plan, vb, ins.dst, ins.imm >> 8),  // OP_ACT_OP
         125 -> emit_act_claim_x64(out, ins.imm),              // OP_ACT_CLAIM: sub rsp, align16(bound)
         126 -> emit_act_rel_x64(out, ins.imm),                // OP_ACT_RELEASE: add rsp, align16(bound)
         127 -> true,                                          // OP_RUN_INIT (O(1) descriptor)
-        128 -> emit_m17_imm(out, vb, ins.dst, 0),             // OP_RUN_EXTRACT (O(1) descriptor)
+        128 -> emit_m17_imm(out, plan, vb, ins.dst, 0),             // OP_RUN_EXTRACT (O(1) descriptor)
         129 -> true,                                          // OP_RUN_SPLIT (O(1) descriptor math)
         130 -> true,                                          // OP_RUN_MERGE (O(1) descriptor math)
         131 -> true,                                          // OP_RUN_RELOCATE (O(1) descriptor)
-        132 -> emit_m17_imm(out, vb, ins.dst, ins.imm & 15),  // OP_DMA_LOAN
+        132 -> emit_m17_imm(out, plan, vb, ins.dst, ins.imm & 15),  // OP_DMA_LOAN
         133 -> emit_dma_barrier_x64(out, ins.imm & 15),       // OP_DMA_BARRIER: sfence/mfence/lfence
         134 -> true,                                          // OP_CONTENT_CHECK (erased)
         135 -> true,                                          // OP_CARRIER_GROW
-        136 -> emit_m17_imm(out, vb, ins.dst, ins.imm & 15),  // OP_READ_LINE
+        136 -> emit_m17_imm(out, plan, vb, ins.dst, ins.imm & 15),  // OP_READ_LINE
         137 -> true,                                          // OP_ENTRY_STACK (erased)
         138 -> true,                                          // OP_CRITICAL_SECTION (erased)
         _   -> false
     }
-    machine emit_m17_imm(out: @mutable |obuf|::OutputBuffer, vb: u64, dst: u64, imm: u64) -> bool terminates? {
+    machine emit_m17_imm(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, imm: u64) -> bool terminates? {
         transition {
             dst == 0 -> true,
             vb <= 16777216 && dst <= |fir|::MAX_VALS -> (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, imm)
-                && emit_rbp_byte(out, 137, val_off(vb, dst))),
+                && emit_rbp_byte(out, 137, val_off(plan, vb, dst))),
             _ -> false
         }
     }
@@ -1971,15 +1976,15 @@ public machine emit_xchg_rcx_rax(out: @mutable |obuf|::OutputBuffer, sz: u64) ->
     }
 }
 
-public machine emit_extent_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_extent_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES {
-        true -> do_ext(ir, out, vb, ins.dst, ins.arg0),
+        true -> do_ext(ir, out, plan, vb, ins.dst, ins.arg0),
         _ -> false
     }
-    machine do_ext(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst: u64, pid: u64) -> bool
+    machine do_ext(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst: u64, pid: u64) -> bool
     requires vb <= 16777216, dst <= |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let poff: u64 = place_off(ir, pid);
-        poff > 0 && emit_rbp_byte(out, 139, poff) && emit_rbp_byte(out, 137, val_off(vb, dst))
+        poff > 0 && emit_rbp_byte(out, 139, poff) && emit_rbp_byte(out, 137, val_off(plan, vb, dst))
     }
 }
 
@@ -2033,31 +2038,31 @@ requires pid < |fir|::MAX_PLACES terminates? {
 }
 
 // OP_RECAST (81): zero-copy pointer copy (or slice header -> data_ptr deref for SLICE_TO_ARR).
-public machine emit_recast(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_recast(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     let flags: u64 = ins.imm >> 8;
     let is_sl_to_arr: bool = (flags & |fir|::RECAST_FLAG_SLICE_TO_ARR) != 0;
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
-        true -> do_rc(out, vb, ins.dst, ins.arg0, is_sl_to_arr),
+        true -> do_rc(out, plan, vb, ins.dst, ins.arg0, is_sl_to_arr),
         _ -> false
     }
-    machine do_rc(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, src_v: u64, deref_hdr: bool) -> bool
+    machine do_rc(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, src_v: u64, deref_hdr: bool) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, src_v <= |fir|::MAX_VALS terminates? {
-        emit_rbp_byte(out, 139, val_off(vb, src_v)) // mov rax, [rbp - src]
+        emit_rbp_byte(out, 139, val_off(plan, vb, src_v)) // mov rax, [rbp - src]
             && match deref_hdr { true -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 0)), _ -> true } // 48 8B 00: mov rax, [rax]
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v)) // mov [rbp - dst], rax
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v)) // mov [rbp - dst], rax
     }
 }
 
 // OP_BYTE_VIEW_EST (82): zero-copy 16B slice header (ptr, len) in hdr_p, returning ptr to hdr_p.
-public machine emit_byte_view_est(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_byte_view_est(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS
         && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES
         && ins.arg1 > 0 && ins.arg1 <= ir.place_count && ins.arg1 < |fir|::MAX_PLACES
     {
-        true -> do_bv(prog, ir, out, vb, ins.dst, ins.arg0, ins.arg1),
+        true -> do_bv(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1),
         _ -> false
     }
-    machine do_bv(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, src_p: u64, hdr_p: u64) -> bool
+    machine do_bv(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, src_p: u64, hdr_p: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, src_p < |fir|::MAX_PLACES, hdr_p < |fir|::MAX_PLACES terminates? {
         let s_off: u64 = place_off(ir, src_p);
         let h_off: u64 = place_off(ir, hdr_p);
@@ -2082,7 +2087,7 @@ public machine emit_byte_view_est(prog: @|pops|::ProgramArena, ir: @|fir|::FlatI
                 && push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, vlen) // mov rax, vlen
                 && emit_rbp_byte(out, 137, h_off - 8)                           // mov [rbp - h_off + 8], vlen
                 && emit_rbp_byte(out, 141, h_off)                               // lea rax, [rbp - h_off]
-                && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+                && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
             _ -> false
         }
     }
@@ -2099,33 +2104,33 @@ public machine emit_be_swap_rax(out: @mutable |obuf|::OutputBuffer, w: u64) -> b
 }
 
 // OP_BITS_EXTRACT (85): shr rax, dst_lsb; and rax, mask
-public machine emit_bits_extract(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_bits_extract(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     let dst_lsb: u64 = (ins.imm >> 16) & 63;
     let w: u64 = ins.imm & 63;
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS && w > 0 {
-        true -> do_bx(out, vb, ins.dst, ins.arg0, dst_lsb, w),
+        true -> do_bx(out, plan, vb, ins.dst, ins.arg0, dst_lsb, w),
         _ -> false
     }
-    machine do_bx(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, src_v: u64, lsb: u64, w: u64) -> bool
+    machine do_bx(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, src_v: u64, lsb: u64, w: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, src_v <= |fir|::MAX_VALS, lsb <= 63, w > 0, w <= 63 terminates? {
         let mask: u64 = (1u64 << w) - 1u64;
-        emit_rbp_byte(out, 139, val_off(vb, src_v))
+        emit_rbp_byte(out, 139, val_off(plan, vb, src_v))
             && match lsb > 0 { true -> (push_u8(out, 72) && push_u8(out, 193) && push_u8(out, 232) && push_u8(out, lsb as u8)), _ -> true }
             && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, mask) // mov rcx, mask
             && push_u8(out, 72) && push_u8(out, 33) && push_u8(out, 200)       // 48 21 C8: and rax, rcx
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
     }
 }
 
 // OP_BITS_INSERT (86): clear target bit range in container place, shift & OR field value.
-public machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     let dst_lsb: u64 = (ins.imm >> 16) & 63;
     let w: u64 = ins.imm & 63;
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS && w > 0 && dst_lsb + w <= 64 {
-        true -> do_bi(ir, out, vb, ins.dst, ins.arg0, dst_lsb, w),
+        true -> do_bi(ir, out, plan, vb, ins.dst, ins.arg0, dst_lsb, w),
         _ -> false
     }
-    machine do_bi(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_p: u64, val_v: u64, lsb: u64, w: u64) -> bool
+    machine do_bi(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_p: u64, val_v: u64, lsb: u64, w: u64) -> bool
     requires vb <= 16777216, dst_p < |fir|::MAX_PLACES, val_v <= |fir|::MAX_VALS, w > 0, w <= 63, lsb <= 63 terminates? {
         let mask: u64 = (1u64 << w) - 1u64;
         let wm: u64 in |numeric_policy|::Wrapping = mask as + |numeric_policy|::Wrapping;
@@ -2135,7 +2140,7 @@ public machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
         emit_rbp_reg_byte(out, 139, 149, poff)                                      // mov rdx, [dst_p]
             && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, clr_mask)  // mov rcx, ~shifted_mask
             && push_u8(out, 72) && push_u8(out, 33) && push_u8(out, 202)            // 48 21 CA: and rdx, rcx
-            && emit_rbp_byte(out, 139, val_off(vb, val_v))                          // mov rax, [val_v]
+            && emit_rbp_byte(out, 139, val_off(plan, vb, val_v))                          // mov rax, [val_v]
             && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, mask)      // mov rcx, mask
             && push_u8(out, 72) && push_u8(out, 33) && push_u8(out, 200)            // 48 21 C8: and rax, rcx
             && match lsb > 0 { true -> (push_u8(out, 72) && push_u8(out, 193) && push_u8(out, 224) && push_u8(out, lsb as u8)), _ -> true }
@@ -2145,16 +2150,16 @@ public machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
 }
 
 // OP_ALIGN_OF_LOC (87): mov rax, known_align; mov [dst], rax
-public machine emit_align_of_loc(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_align_of_loc(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES {
-        true -> do_al(prog, ir, out, vb, ins.dst, ins.arg0),
+        true -> do_al(prog, ir, out, plan, vb, ins.dst, ins.arg0),
         _ -> false
     }
-    machine do_al(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, pid: u64) -> bool
+    machine do_al(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, pid: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let al: u64 = emit_place_align(prog, ir, pid);
         push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, al)
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))
     }
 }
 
@@ -2191,27 +2196,27 @@ public machine emit_sse_rbp_x2(out: @mutable |obuf|::OutputBuffer, prefix: u8, o
 }
 
 // OP_CONST_FLOAT (88): mov rax, imm64; mov [rbp - dst], rax
-machine emit_const_float(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, bits: u64) -> bool terminates? {
+machine emit_const_float(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, bits: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS {
         true -> (push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, bits)
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))),
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))),
         _ -> false
     }
 }
 
 // OP_FNEG (93): IEEE sign-bit XOR preserving NaN payload
-machine emit_fneg(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, bty: u16) -> bool terminates? {
+machine emit_fneg(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, bty: u16) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
-        true -> do_fn(out, vb, ins.dst, ins.arg0, bty == |fir|::TY_F64),
+        true -> do_fn(out, plan, vb, ins.dst, ins.arg0, bty == |fir|::TY_F64),
         _ -> false
     }
-    machine do_fn(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, is_f64: bool) -> bool
+    machine do_fn(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_v: u64, a0: u64, is_f64: bool) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, a0 <= |fir|::MAX_VALS terminates? {
         let sbit: u64 = match is_f64 { true -> 9223372036854775808u64, _ -> 2147483648u64 };
-        emit_rbp_byte(out, 139, val_off(vb, a0))                                // mov rax, [a0]
+        emit_rbp_byte(out, 139, val_off(plan, vb, a0))                                // mov rax, [a0]
             && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, sbit)  // mov rcx, sbit
             && push_u8(out, 72) && push_u8(out, 49) && push_u8(out, 200)        // xor rax, rcx
-            && emit_rbp_byte(out, 137, val_off(vb, dst_v))                      // mov [dst], rax
+            && emit_rbp_byte(out, 137, val_off(plan, vb, dst_v))                      // mov [dst], rax
     }
 }
 

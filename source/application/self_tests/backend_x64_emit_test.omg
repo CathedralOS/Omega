@@ -128,7 +128,8 @@ machine test_emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mu
         && lower_plain(@src[..], prog, mono, 2, ts, ir)
         && |chk|::check_machine(prog, ir, cs)
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
-    ok && out.ok && out.len > 20 && out.bytes[0] == 85
+    // Register-aware casts emit a compact frameless leaf (no `push rbp`, ends with `ret`).
+    ok && out.ok && out.len > 0 && out.len < 64 && out.bytes[0] != 85 && out.bytes[out.len - 1] == 195
 }
 
 machine test_emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {

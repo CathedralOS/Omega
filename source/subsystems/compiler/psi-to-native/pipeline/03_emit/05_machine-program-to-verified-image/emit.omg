@@ -33,12 +33,12 @@ public machine lifecycle_example(
 machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u64, ty: u16) -> bool terminates? {
     transition vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS && borrow_p > 0 && borrow_p <= ir.place_count && borrow_p < |fir|::MAX_PLACES && f_off <= 33554432 {
         true -> match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
-            true -> do_dfw_agg(prog, ir, out, vb, borrow_p, src_v, f_off as u32, ty),
+            true -> do_dfw_agg(prog, ir, out, plan, vb, borrow_p, src_v, f_off as u32, ty),
             _ -> do_dfw(ir, plan, out, vb, borrow_p, src_v, f_off as u32, ty)
         },
         _ -> false
     }
-    machine do_dfw_agg(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, borrow_p: u64, src_v: u64, f_off: u32, ty: u16) -> bool
+    machine do_dfw_agg(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, borrow_p: u64, src_v: u64, f_off: u32, ty: u16) -> bool
     requires vb <= 16777216, src_v <= |fir|::MAX_VALS, borrow_p < |fir|::MAX_PLACES terminates? {
         let sdi: u64 = match src_v < |fir|::MAX_VALS { true -> ir.vals[src_v].def_inst, _ -> 0 };
         let is_pk_v: bool = sdi > 0 && sdi < |fir|::MAX_INSTS && ir.insts[sdi].op == |fir|::OP_SIMD_PACKED && (ir.insts[sdi].imm & 255) != 59;
@@ -53,13 +53,13 @@ machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             true -> (
                 |xops|::emit_rbp_byte(out, 139, |xops|::place_off(ir, borrow_p)) // mov rax, [borrow_p]
                 && |xops|::emit_add_rax_imm(out, f_off)
-                && |xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::val_off(vb, src_v)) // movdqu xmm0, [src_v]
+                && |xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::val_off(plan, vb, src_v)) // movdqu xmm0, [src_v]
                 && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 127) && |xops|::push_u8(out, 0) // movdqu [rax], xmm0
             ),
             _ -> {
                 let ok_p: bool = match is_zero_const {
                     true -> |xops|::emit_rbp_rex_byte(out, 76, 139, 157, |xops|::place_off(ir, borrow_p)),            // mov r11, [borrow_p]
-                    _ -> (|xops|::emit_rbp_rex_byte(out, 76, 139, 149, |xops|::val_off(vb, src_v))                    // mov r10, [src_v]
+                    _ -> (|xops|::emit_rbp_rex_byte(out, 76, 139, 149, |xops|::val_off(plan, vb, src_v))                    // mov r10, [src_v]
                         && |xops|::emit_rbp_rex_byte(out, 76, 139, 157, |xops|::place_off(ir, borrow_p)))             // mov r11, [borrow_p]
                 };
                 let ok_add: bool = |xops|::emit_add_r11_imm(out, f_off);
@@ -173,7 +173,7 @@ machine emit_param_spills(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, abi: 
 }
 
 // Direct call: load args per Win64/SysV64 ABI (regs + stack + sret); E8 rel32 (FIXUP_CALL); store result to dst.
-machine emit_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine emit_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let ret_sz: u64 = |xops|::aggregate_result_size(prog, ins.arg0, ins.type_id);
@@ -184,34 +184,34 @@ machine emit_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins:
     };
     let start_rk: u64 = match use_sret { true -> 1, _ -> 0 };
     transition ok_sret && vb <= 16777216 && ins.arg0 > 0 && ins.arg0 < |arena|::MAX_DECLS && first_a <= 512 && argc <= 512 && first_a + argc <= 512 {
-        true -> walk(prog, ir, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, 0, argc, start_rk, 0, out),
+        true -> walk(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, 0, argc, start_rk, 0, out),
         _ -> false
     }
-    machine walk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine walk(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512 terminates? {
         transition {
-            k < argc && first_a + k < 512 && reg_k <= 64 && stk_k <= |xops|::X64_STACK_WORDS -> step(prog, ir, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k, first_a + k, argc, reg_k, stk_k, out),
+            k < argc && first_a + k < 512 && reg_k <= 64 && stk_k <= |xops|::X64_STACK_WORDS -> step(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k, first_a + k, argc, reg_k, stk_k, out),
             k < argc && first_a + k < 512 -> false,
-            _ -> do_call(prog, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
+            _ -> do_call(prog, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
         }
     }
-    machine step(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, slot: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine step(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, slot: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < argc, slot < 512, reg_k <= 64, stk_k <= |xops|::X64_STACK_WORDS terminates? {
         let vid: u64 = ir.call_args[slot];
         let is_er: bool = |xops|::is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
         let cur: |xops|::ArgCursor = match is_er {
             true -> |xops|::ArgCursor { ok: true, reg_k: reg_k, stk_k: stk_k },
             _ -> match vid > 0 && vid < |fir|::MAX_VALS {
-                true -> |xpln|::emit_one_call_arg(prog, ir, vb, vid, abi, reg_k, stk_k, out),
+                true -> |xpln|::emit_one_call_arg(prog, ir, plan, vb, vid, abi, reg_k, stk_k, out),
                 _ -> |xops|::ArgCursor { ok: false, reg_k: reg_k, stk_k: stk_k }
             }
         };
         transition cur.ok {
-            true -> walk(prog, ir, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k + 1, argc, cur.reg_k, cur.stk_k, out),
+            true -> walk(prog, ir, plan, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k + 1, argc, cur.reg_k, cur.stk_k, out),
             _ -> false
         }
     }
-    machine do_call(prog: @|pops|::ProgramArena, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine do_call(prog: @|pops|::ProgramArena, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216 terminates? {
         let ok_op: bool = |xops|::push_u8(out, 232); // 0xE8: call rel32
         let p_call: u64 = out.len;
@@ -221,19 +221,19 @@ machine emit_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins:
             !ok_call -> false,
             ins.dst == 0 -> true,
             ins.dst > |fir|::MAX_VALS -> false,
-            is_agg_ret && use_sret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst)),
+            is_agg_ret && use_sret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),
             is_agg_ret && ret_sz <= 8 && call_sret_off > 0 -> (
                 |xops|::emit_rbp_byte(out, 137, call_sret_off)
                 && |xops|::emit_rbp_byte(out, 141, call_sret_off)
-                && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
+                && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
             ),
             is_agg_ret && |xops|::is_sysv_abi(abi) && ret_sz <= 16 && call_sret_off > 8 -> (
                 |xops|::emit_rbp_byte(out, 137, call_sret_off)
                 && |xops|::emit_rbp_reg_byte(out, 137, 149, call_sret_off - 8) // mov [rbp - call_sret_off + 8], rdx
                 && |xops|::emit_rbp_byte(out, 141, call_sret_off)
-                && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
+                && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
             ),
-            !is_agg_ret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst)),
+            !is_agg_ret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),
             _ -> false
         }
     }
@@ -281,7 +281,7 @@ machine emit_make_subslice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan
                 && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 41) && |xops|::push_u8(out, 200) // 48 29 C8: sub rax, rcx
                 && |xops|::emit_rbp_byte(out, 137, h_off - 8)                        // mov [rbp - h_off + 8], len
                 && |xops|::emit_rbp_byte(out, 141, h_off)                            // lea rax, [rbp - h_off]
-                && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, dst_v))),
+                && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, dst_v))),
             _ -> false
         }
     }
@@ -549,7 +549,7 @@ machine emit_self_tail_loop_x64(
         let ok: bool = match preg != |ra|::REG_NONE && !is_fp {
             true -> push_gpr(gpc, preg, ir, plan, vb, vid, vreg),
             _ -> match preg != |ra|::REG_NONE && is_fp {
-                true -> push_fp(fpc, preg, vb, vid, vreg),
+                true -> push_fp(fpc, preg, plan, vb, vid, vreg),
                 _ -> (|xpln|::x64_load_val_gpr(ir, plan, out, vb, vid, 0) && |xops|::emit_rbp_store_typed(out, |xops|::place_off(ir, pid), |fir|::strip_domains(prog, ir.places[pid].type_id)))
             }
         };
@@ -571,24 +571,24 @@ machine emit_self_tail_loop_x64(
         pc.dst[c] = dst_r;
         pc.src_kind[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
         pc.src_reg[c] = vreg;
-        pc.src_val[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> |xops|::val_off(vb, vid) } };
+        pc.src_val[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> |xops|::val_off(plan, vb, vid) } };
         pc.count = c + 1;
         true
     }
-    machine push_fp(pc: @mutable |xops|::ParCopySet, dst_x: u8, vb: u64, vid: u64, vreg: u8) -> bool
+    machine push_fp(pc: @mutable |xops|::ParCopySet, dst_x: u8, plan: @|ra|::RegAllocPlan, vb: u64, vid: u64, vreg: u8) -> bool
     requires vb <= 16777216, vid <= |fir|::MAX_VALS terminates? {
         let c: u64 = pc.count;
         transition c < 8 {
-            true -> wr_f(pc, c, dst_x, vb, vid, vreg),
+            true -> wr_f(pc, c, dst_x, plan, vb, vid, vreg),
             _ -> false
         }
     }
-    machine wr_f(pc: @mutable |xops|::ParCopySet, c: u64, dst_x: u8, vb: u64, vid: u64, vreg: u8) -> bool
+    machine wr_f(pc: @mutable |xops|::ParCopySet, c: u64, dst_x: u8, plan: @|ra|::RegAllocPlan, vb: u64, vid: u64, vreg: u8) -> bool
     requires c < 8, vb <= 16777216, vid <= |fir|::MAX_VALS terminates? {
         pc.dst[c] = dst_x;
         pc.src_kind[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> 1 };
         pc.src_reg[c] = vreg;
-        pc.src_val[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> |xops|::val_off(vb, vid) };
+        pc.src_val[c] = match vreg != |ra|::REG_NONE { true -> 0, _ -> |xops|::val_off(plan, vb, vid) };
         pc.count = c + 1;
         true
     }
@@ -608,13 +608,13 @@ machine emit_store_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @
     let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
     transition {
         is_fp && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |xpln|::x64_mov_xmm_rr(out, is_f64, pr, sr),
-        is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, pfx, 16, pr, |xops|::val_off(vb, src_v)),
+        is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS -> |xops|::x64_sse_rbp_reg(out, pfx, 16, pr, |xops|::val_off(plan, vb, src_v)),
         is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p < |fir|::MAX_PLACES -> |xops|::x64_sse_rbp_reg(out, pfx, 17, sr, |xops|::place_off(ir, dst_p)),
         !is_fp && pr != |ra|::REG_NONE -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, src_v, pr),
         !is_fp && sr != |ra|::REG_NONE && dst_p > 0 && dst_p <= ir.place_count && dst_p < |fir|::MAX_PLACES && !|fir|::is_data_type(ty) && ty != |fir|::TY_ARRAY -> (
             |xpln|::x64_mov_rr(out, 0, sr) && |xops|::emit_rbp_store_typed(out, |xops|::place_off(ir, dst_p), ty)
         ),
-        _ -> |xpln|::emit_store(prog, ir, out, vb, dst_p, src_v, ty)
+        _ -> |xpln|::emit_store(prog, ir, out, plan, vb, dst_p, src_v, ty)
     }
 }
 
@@ -655,7 +655,7 @@ requires rr_op <= 200 terminates? {
                     _ -> (|xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, target) && |xpln|::x64_alu_rr(out, rr_op, target, r1))
                 },
                 _ -> (|xpln|::x64_load_val_gpr(ir, plan, out, vb, a0, 0)
-                    && match vb <= 16777216 && a1 > 0 && a1 <= |fir|::MAX_VALS { true -> |xops|::emit_rbp_byte(out, rr_op + 2, |xops|::val_off(vb, a1)), _ -> false }
+                    && match vb <= 16777216 && a1 > 0 && a1 <= |fir|::MAX_VALS { true -> |xops|::emit_rbp_byte(out, rr_op + 2, |xops|::val_off(plan, vb, a1)), _ -> false }
                     && |xpln|::x64_mov_rr(out, target, 0))
             }
         }
@@ -679,7 +679,7 @@ machine emit_mul_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutab
     let r0: u8 = |ra|::get_val_reg(plan, a0);
     let r1: u8 = |ra|::get_val_reg(plan, a1);
     let target: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
-    let off_a1: u64 = match vb <= 16777216 && a1 > 0 && a1 <= |fir|::MAX_VALS { true -> |xops|::val_off(vb, a1), _ -> 0 };
+    let off_a1: u64 = match vb <= 16777216 && a1 > 0 && a1 <= |fir|::MAX_VALS { true -> |xops|::val_off(plan, vb, a1), _ -> 0 };
     let ok: bool = match r1 != |ra|::REG_NONE {
         true -> match target == r1 && target != r0 {
             true -> match r0 != |ra|::REG_NONE {
@@ -791,7 +791,7 @@ machine emit_cast_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @muta
         let pfx: u8 = match is_f64 { true -> 242, _ -> 243 };
         transition dr != |ra|::REG_NONE {
             true -> |xpln|::x64_load_val_xmm(ir, plan, out, vb, a0, dr, is_f64),
-            _ -> (|xpln|::x64_load_val_xmm(ir, plan, out, vb, a0, 5, is_f64) && |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(vb, dst_v)))
+            _ -> (|xpln|::x64_load_val_xmm(ir, plan, out, vb, a0, 5, is_f64) && |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(plan, vb, dst_v)))
         }
     }
     machine do_cp_gpr(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, a0: u64, dr: u8) -> bool terminates? {
@@ -966,7 +966,7 @@ machine emit_select_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mu
         let ok_patch: bool = ok_v1 && patch_rel8(out, jz_pos, body_start);
         ok_patch && match dr != |ra|::REG_NONE {
             true -> |xpln|::x64_mov_xmm_rr(out, is_f64, dr, 5),
-            _ -> |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(vb, dst_v))
+            _ -> |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(plan, vb, dst_v))
         }
     }
     machine patch_rel8(out: @mutable |obuf|::OutputBuffer, jz_pos: u64, body_start: u64) -> bool terminates? {
@@ -1053,7 +1053,7 @@ machine x64_emit_cmp_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @m
             _ -> match r1 != |ra|::REG_NONE {
                 true -> |xpln|::x64_alu_rr(out, 57, lhs_r, r1), // cmp lhs_r, r1
                 _ -> match vb <= 16777216 && a1 > 0 && a1 <= |fir|::MAX_VALS {
-                    true -> |xops|::emit_rbp_rex_byte(out, 72 | (|xops|::x64_reg_hi(lhs_r) << 2), 59, 133 | (|xops|::x64_reg_lo(lhs_r) << 3), |xops|::val_off(vb, a1)),
+                    true -> |xops|::emit_rbp_rex_byte(out, 72 | (|xops|::x64_reg_hi(lhs_r) << 2), 59, 133 | (|xops|::x64_reg_lo(lhs_r) << 3), |xops|::val_off(plan, vb, a1)),
                     _ -> false
                 }
             }
@@ -1165,7 +1165,7 @@ machine emit_return_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: 
     let is_fp: bool = |ra|::is_scalar_float_type(rty);
     transition {
         ret_v == 0 -> (|xops|::push_u8(out, 49) && |xops|::push_u8(out, 192) && |xpln|::emit_epilogue_plan(plan, cs_base_off, out)),
-        |xops|::aggregate_carrier(rty) -> (|xpln|::emit_callee_saved_x64(plan, cs_base_off, true, out) && |xpln|::emit_return(prog, ir, out, vb, ret_v, abi, sret_save_off)),
+        |xops|::aggregate_carrier(rty) -> (|xpln|::emit_callee_saved_x64(plan, cs_base_off, true, out) && |xpln|::emit_return(prog, ir, out, plan, vb, ret_v, abi, sret_save_off)),
         is_fp && |ra|::get_val_reg(plan, ret_v) != |ra|::REG_NONE -> (|xpln|::x64_movq_gpr_xmm(out, 0, |ra|::get_val_reg(plan, ret_v)) && |xpln|::emit_epilogue_plan(plan, cs_base_off, out)),
         _ -> (|xpln|::x64_load_val_gpr(ir, plan, out, vb, ret_v, 0) && |xpln|::emit_epilogue_plan(plan, cs_base_off, out))
     }
@@ -1243,11 +1243,11 @@ machine emit_float_binop_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out
                 && |xops|::push_u8(out, pfx) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, op) && |xops|::push_u8(out, |xops|::x64_modrm_rr(target, r1)))
         },
         _ -> (|xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, target, is_f64)
-            && match vb <= 16777216 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS { true -> |xops|::x64_sse_rbp_reg(out, pfx, op, target, |xops|::val_off(vb, ins.arg1)), _ -> false })
+            && match vb <= 16777216 && ins.arg1 > 0 && ins.arg1 <= |fir|::MAX_VALS { true -> |xops|::x64_sse_rbp_reg(out, pfx, op, target, |xops|::val_off(plan, vb, ins.arg1)), _ -> false })
     };
     ok_core && match dr != |ra|::REG_NONE {
         true -> true,
-        _ -> match vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS { true -> |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(vb, ins.dst)), _ -> false }
+        _ -> match vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS { true -> |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(plan, vb, ins.dst)), _ -> false }
     }
 }
 
@@ -1293,7 +1293,7 @@ machine emit_ffma_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @muta
         let h0: bool = r0 != |ra|::REG_NONE;
         let h1: bool = r1 != |ra|::REG_NONE;
         let h2: bool = r2 != |ra|::REG_NONE;
-        let dst_off: u64 = |xops|::val_off(vb, ins.dst);
+        let dst_off: u64 = |xops|::val_off(plan, vb, ins.dst);
         transition {
             h0 && h1 && h2 && hd && dr != r1 && dr != r2 -> (
                 match dr == r0 { true -> true, _ -> |xpln|::x64_mov_xmm_rr(out, is_f64, dr, r0) }
@@ -1310,7 +1310,7 @@ machine emit_ffma_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @muta
                 |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
                     && match h2 {
                         true -> emit_vex3_rr(out, is_f64, 169, 5, r1, r2),
-                        _ -> emit_vex3_rbp(out, is_f64, 169, 5, r1, |xops|::val_off(vb, ins.imm))
+                        _ -> emit_vex3_rbp(out, is_f64, 169, 5, r1, |xops|::val_off(plan, vb, ins.imm))
                     }
                     && finish_xmm5(out, is_f64, dr, dst_off)
             ),
@@ -1318,13 +1318,13 @@ machine emit_ffma_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @muta
                 |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg1, 5, is_f64)
                     && match h2 {
                         true -> emit_vex3_rr(out, is_f64, 169, 5, r0, r2),
-                        _ -> emit_vex3_rbp(out, is_f64, 169, 5, r0, |xops|::val_off(vb, ins.imm))
+                        _ -> emit_vex3_rbp(out, is_f64, 169, 5, r0, |xops|::val_off(plan, vb, ins.imm))
                     }
                     && finish_xmm5(out, is_f64, dr, dst_off)
             ),
             h2 -> (
                 |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
-                    && emit_vex3_rbp(out, is_f64, 153, 5, r2, |xops|::val_off(vb, ins.arg1))
+                    && emit_vex3_rbp(out, is_f64, 153, 5, r2, |xops|::val_off(plan, vb, ins.arg1))
                     && finish_xmm5(out, is_f64, dr, dst_off)
             ),
             _ -> (
@@ -1333,7 +1333,7 @@ machine emit_ffma_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @muta
                     && |xops|::push_u8(out, 242) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 17) && |xops|::push_u8(out, 4) && |xops|::push_u8(out, 36) // movsd [rsp], xmm0
                     && |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, 5, is_f64)
                     && |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg1, 0, is_f64)
-                    && emit_vex3_rbp(out, is_f64, 169, 5, 0, |xops|::val_off(vb, ins.imm))
+                    && emit_vex3_rbp(out, is_f64, 169, 5, 0, |xops|::val_off(plan, vb, ins.imm))
                     && |xops|::push_u8(out, 242) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 16) && |xops|::push_u8(out, 4) && |xops|::push_u8(out, 36) // movsd xmm0, [rsp]
                     && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 131) && |xops|::push_u8(out, 196) && |xops|::push_u8(out, 16) // add rsp, 16
                     && finish_xmm5(out, is_f64, dr, dst_off)
@@ -1360,7 +1360,7 @@ machine emit_fcmp_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true })
             && match r1 != |ra|::REG_NONE {
                 true -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, |xops|::x64_modrm_rr(x0, r1))),
-                _ -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, 133 | (|xops|::x64_reg_lo(x0) << 3)) && |xops|::push_u32_le(out, |xops|::neg_disp32(|xops|::val_off(vb, ins.arg1) as u32)))
+                _ -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, 133 | (|xops|::x64_reg_lo(x0) << 3)) && |xops|::push_u32_le(out, |xops|::neg_disp32(|xops|::val_off(plan, vb, ins.arg1) as u32)))
             };
         let set_ok: bool = match ins.imm {
             0 -> |xops|::push_u8(out, 15) && |xops|::push_u8(out, 148) && |xops|::push_u8(out, 192)
@@ -1419,12 +1419,12 @@ machine emit_fcvt_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             true -> |xpln|::x64_load_val_xmm(ir, plan, out, vb, ins.arg0, target, dst_f64),
             _ -> match r0 != |ra|::REG_NONE {
                 true -> (|xops|::push_u8(out, cvt_pfx) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 90) && |xops|::push_u8(out, |xops|::x64_modrm_rr(target, r0))),
-                _ -> |xops|::x64_sse_rbp_reg(out, cvt_pfx, 90, target, |xops|::val_off(vb, ins.arg0))
+                _ -> |xops|::x64_sse_rbp_reg(out, cvt_pfx, 90, target, |xops|::val_off(plan, vb, ins.arg0))
             }
         };
         core && match dr != |ra|::REG_NONE {
             true -> true,
-            _ -> |xops|::x64_sse_rbp_reg(out, st_pfx, 17, 5, |xops|::val_off(vb, ins.dst))
+            _ -> |xops|::x64_sse_rbp_reg(out, st_pfx, 17, 5, |xops|::val_off(plan, vb, ins.dst))
         }
     }
     machine do_i2f(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, dst_f64: bool, dr: u8, r0: u8) -> bool
@@ -1436,7 +1436,7 @@ machine emit_fcvt_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         ok_l && |xops|::push_u8(out, pfx) && |xops|::push_u8(out, |xops|::x64_rex_w(target, g0)) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 42) && |xops|::push_u8(out, |xops|::x64_modrm_rr(target, g0))
             && match dr != |ra|::REG_NONE {
                 true -> true,
-                _ -> |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(vb, ins.dst))
+                _ -> |xops|::x64_sse_rbp_reg(out, pfx, 17, 5, |xops|::val_off(plan, vb, ins.dst))
             }
     }
     machine do_f2i(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst, src_f64: bool, dr: u8, r0: u8) -> bool
@@ -1456,14 +1456,14 @@ machine emit_fcvt_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         let ok_ld: bool = match src_fp {
             true -> match r0 != |ra|::REG_NONE {
                 true -> |xpln|::x64_movq_gpr_xmm(out, 0, r0),
-                _ -> |xops|::emit_rbp_byte(out, 139, |xops|::val_off(vb, ins.arg0))
+                _ -> |xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, ins.arg0))
             },
             _ -> |xpln|::x64_load_val_gpr(ir, plan, out, vb, ins.arg0, 0)
         };
         ok_ld && match dst_fp {
             true -> match dr != |ra|::REG_NONE {
                 true -> |xpln|::x64_movq_xmm_gpr(out, dr, 0),
-                _ -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
+                _ -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
             },
             _ -> match dr != |ra|::REG_NONE {
                 true -> |xpln|::x64_mov_rr(out, dr, 0),
@@ -1616,7 +1616,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         pc.dst[c] = dst_r;
         pc.src_kind[c] = match vr != |ra|::REG_NONE { true -> match is_fp { true -> 3, _ -> 0 }, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
         pc.src_reg[c] = vr;
-        pc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> |xops|::val_off(vb, vid) } };
+        pc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> |xops|::val_off(plan, vb, vid) } };
         pc.count = c + 1;
         pass1_stk_and_collect(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, rk + 1, sk, pc, call_sret_off, ret_sz, use_sret, out)
     }
@@ -1673,7 +1673,7 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         call_sret_off: u64, ret_sz: u64, use_sret: bool, out: @mutable |obuf|::OutputBuffer
     ) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 512, first_a + argc <= 512, k < 512, rk <= 64, sk <= |xops|::X64_STACK_WORDS, vid < |fir|::MAX_VALS terminates? {
-        let cur: |xops|::ArgCursor = |xpln|::emit_one_call_arg(prog, ir, vb, vid, abi, rk, sk, out);
+        let cur: |xops|::ArgCursor = |xpln|::emit_one_call_arg(prog, ir, plan, vb, vid, abi, rk, sk, out);
         transition cur.ok {
             true -> pass2_aggs(prog, ir, plan, vb, ins, abi, first_a, k + 1, argc, cur.reg_k, cur.stk_k, call_sret_off, ret_sz, use_sret, out),
             _ -> false
@@ -1692,13 +1692,13 @@ machine emit_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             !ok_call -> false,
             ins.dst == 0 -> true,
             ins.dst > |fir|::MAX_VALS -> false,
-            is_agg_ret && use_sret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst)),
+            is_agg_ret && use_sret -> |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst)),
             is_agg_ret && ret_sz <= 8 && call_sret_off > 0 -> (
-                |xops|::emit_rbp_byte(out, 137, call_sret_off) && |xops|::emit_rbp_byte(out, 141, call_sret_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
+                |xops|::emit_rbp_byte(out, 137, call_sret_off) && |xops|::emit_rbp_byte(out, 141, call_sret_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
             ),
             is_agg_ret && |xops|::is_sysv_abi(abi) && ret_sz <= 16 && call_sret_off > 8 -> (
                 |xops|::emit_rbp_byte(out, 137, call_sret_off) && |xops|::emit_rbp_reg_byte(out, 137, 149, call_sret_off - 8)
-                && |xops|::emit_rbp_byte(out, 141, call_sret_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
+                && |xops|::emit_rbp_byte(out, 141, call_sret_off) && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(plan, vb, ins.dst))
             ),
             is_fp && dr != |ra|::REG_NONE -> |xpln|::x64_movq_xmm_gpr(out, dr, 0),
             !is_agg_ret -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, ins.dst),
@@ -1763,7 +1763,7 @@ machine emit_tail_call_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pla
         pc.dst[c] = dst_r;
         pc.src_kind[c] = match vr != |ra|::REG_NONE { true -> match is_fp { true -> 3, _ -> 0 }, _ -> match |ra|::is_const_imm(plan, vid) { true -> 2, _ -> 1 } };
         pc.src_reg[c] = vr;
-        pc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> |xops|::val_off(vb, vid) } };
+        pc.src_val[c] = match vr != |ra|::REG_NONE { true -> 0, _ -> match |ra|::is_const_imm(plan, vid) { true -> |ra|::val_const_bits(ir, plan, vid), _ -> |xops|::val_off(plan, vb, vid) } };
         pc.count = c + 1;
         load_a(prog, ir, plan, vb, ins, first_a, k + 1, pk + 1, sk, argc, reg_cnt, shadow, pc, cs_base_off, out)
     }
@@ -1862,7 +1862,7 @@ public machine emit_x64_with_ready_plan(prog: @|pops|::ProgramArena, ir: @|fir|:
         let self_sret: bool = |xops|::needs_sret(abi, ret_sz);
         let arch: u8 = match abi == |obuf|::ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
         let plan_ok: bool = plan.plan_ready != 0 && plan.arch == arch && (plan.plan_sret != 0) == self_sret;
-        let vals_end: u64 = vb + ir.val_count * 8;
+        let vals_end: u64 = vb + (plan.spill_slot_count as u64) * 8;
         let sret_save_off: u64 = match self_sret { true -> (vals_end + 8), _ -> 0 };
         let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
         let call_ret_al: u64 = match fp.max_call_ret_bytes > 0 && fp.max_call_ret_bytes <= 16777216 {
@@ -1977,33 +1977,33 @@ public machine emit_x64_with_ready_plan(prog: @|pops|::ProgramArena, ir: @|fir|:
 
 // OP_SIMD_PACKED_MEM (106): x86-64 AoS <-> SoA structure load/store primitives (46..=50).
 // Uses only caller-saved GPRs (`rax`, `rcx`, `rdx`, `r8`, `r9`) so both Win64 and SysV64 ABIs are preserved.
-machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     let pk: u64 = ins.imm & 255;
     let aux: u64 = (ins.imm >> 8) & 65535;
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= ir.place_count && ins.dst < |fir|::MAX_PLACES && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
         true -> match pk >= 56 && pk <= 62 {
-            true -> do_pm_arr(ir, out, vb, ins.dst, ins.arg0, ins.arg1, pk, aux),
-            _ -> do_pm(ir, out, vb, ins.dst, ins.arg0, pk)
+            true -> do_pm_arr(ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, pk, aux),
+            _ -> do_pm(ir, out, plan, vb, ins.dst, ins.arg0, pk)
         },
         _ -> false
     }
 
-    machine do_pm_arr(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_pid: u64, a0: u64, a1: u64, pk: u64, aux: u64) -> bool
+    machine do_pm_arr(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_pid: u64, a0: u64, a1: u64, pk: u64, aux: u64) -> bool
     requires vb <= 16777216, dst_pid < |fir|::MAX_PLACES, a0 <= |fir|::MAX_VALS terminates? {
         let poff: u64 = |xops|::place_off(ir, dst_pid);
         transition poff > 0 && poff <= 33554432 {
-            true -> run_pm_arr(out, vb, poff, a0, a1, pk, aux),
+            true -> run_pm_arr(out, plan, vb, poff, a0, a1, pk, aux),
             _ -> false
         }
     }
-    machine run_pm_arr(out: @mutable |obuf|::OutputBuffer, vb: u64, poff: u64, a0: u64, a1: u64, pk: u64, aux: u64) -> bool
+    machine run_pm_arr(out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, poff: u64, a0: u64, a1: u64, pk: u64, aux: u64) -> bool
     requires vb <= 16777216, poff > 0, poff <= 33554432, a0 <= |fir|::MAX_VALS terminates? {
         let is_bin: bool = pk == 56 || pk == 57 || pk == 58 || pk == 62;
-        let ok0: bool = |xops|::emit_rbp_byte(out, 139, |xops|::val_off(vb, a0))                // mov rax, [a0] (ptr to [u8;16])
+        let ok0: bool = |xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, a0))                // mov rax, [a0] (ptr to [u8;16])
             && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 111) && |xops|::push_u8(out, 0); // movdqu xmm0, [rax]
         let ok1: bool = ok0 && match is_bin {
             true -> match a1 > 0 && a1 <= |fir|::MAX_VALS {
-                true -> (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(vb, a1))               // mov rax, [a1]
+                true -> (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, a1))               // mov rax, [a1]
                     && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 111) && |xops|::push_u8(out, 8)), // movdqu xmm1, [rax]
                 _ -> false
             },
@@ -2025,11 +2025,11 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
         }
     }
 
-    machine do_pm(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_pid: u64, src_vid: u64, pk: u64) -> bool
+    machine do_pm(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, plan: @|ra|::RegAllocPlan, vb: u64, dst_pid: u64, src_vid: u64, pk: u64) -> bool
     requires vb <= 16777216, dst_pid < |fir|::MAX_PLACES, src_vid <= |fir|::MAX_VALS terminates? {
         let poff: u64 = |xops|::place_off(ir, dst_pid);
         transition poff > 0 && poff <= 33554432 {
-            true -> run_pm(out, poff, |xops|::val_off(vb, src_vid), pk),
+            true -> run_pm(out, poff, |xops|::val_off(plan, vb, src_vid), pk),
             _ -> false
         }
     }
@@ -2122,8 +2122,8 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             1  -> |xpln|::emit_const_plan(plan, out, vb, ins.dst, ins.arg0, ins.imm), // OP_CONST_INT
             2  -> |xpln|::emit_read_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty),  // OP_READ
             3  -> emit_store_plan(prog, ir, plan, out, vb, ins.dst, ins.arg0, bty), // OP_STORE
-            4  -> match ins.imm == 0 { true -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, false), _ -> |xpln|::emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) }, // OP_ADD_TRAP
-            5  -> match ins.imm == 0 { true -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, false), _ -> |xpln|::emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) }, // OP_SUB_TRAP
+            4  -> match ins.imm == 0 { true -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, false), _ -> |xpln|::emit_policy_arith(out, plan, vb, ins.dst, ins.arg0, ins.arg1, 0, ins.imm, bty) }, // OP_ADD_TRAP
+            5  -> match ins.imm == 0 { true -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, false), _ -> |xpln|::emit_policy_arith(out, plan, vb, ins.dst, ins.arg0, ins.arg1, 1, ins.imm, bty) }, // OP_SUB_TRAP
             6  -> emit_return_plan(prog, ir, plan, out, vb, ins.arg0, abi, sret_save_off, cs_base_off), // OP_RETURN
             7  -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 156, _ -> 146 }, false), // OP_CMP_LT
             8  -> emit_cmp_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, match val_is_signed(prog, ir, ins.arg0) { true -> 158, _ -> 150 }, false), // OP_CMP_LE
@@ -2132,49 +2132,49 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             11 -> emit_branch_plan(prog, ir, plan, out, vb, cur_blk, ins.arg0, ins.arg1, ins.imm), // OP_BRANCH
             12 -> emit_jump_plan(prog, ir, plan, out, vb, cur_blk, ins.arg0, abi, sret_save_off, cs_base_off), // OP_JUMP
             13 -> emit_call_plan(prog, ir, plan, vb, ins, abi, call_sret_off, out),                 // OP_CALL
-            14 -> |xpln|::emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_READ
-            15 -> |xpln|::emit_field_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_WRITE
-            16 -> |xpln|::emit_index_read(prog, ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm, bty), // OP_INDEX_READ
-            17 -> |xpln|::emit_index_write(prog, ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm, bty), // OP_INDEX_WRITE
-            18 -> |xops|::emit_borrow(ir, out, vb, ins.dst, ins.arg0), // OP_BORROW
-            19 -> match ins.imm == 0 { true -> emit_mul_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1), _ -> |xpln|::emit_policy_arith(out, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) }, // OP_MUL_TRAP
-            20 -> match ins.imm == 0 { true -> emit_divmod_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_DIV_TRAP
-            21 -> match ins.imm == 0 { true -> emit_divmod_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_divmod(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_MOD_TRAP
+            14 -> |xpln|::emit_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_READ
+            15 -> |xpln|::emit_field_write(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_FIELD_WRITE
+            16 -> |xpln|::emit_index_read(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm, bty), // OP_INDEX_READ
+            17 -> |xpln|::emit_index_write(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm, bty), // OP_INDEX_WRITE
+            18 -> |xops|::emit_borrow(ir, out, plan, vb, ins.dst, ins.arg0), // OP_BORROW
+            19 -> match ins.imm == 0 { true -> emit_mul_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1), _ -> |xpln|::emit_policy_arith(out, plan, vb, ins.dst, ins.arg0, ins.arg1, 2, ins.imm, bty) }, // OP_MUL_TRAP
+            20 -> match ins.imm == 0 { true -> emit_divmod_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_divmod(out, plan, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_DIV_TRAP
+            21 -> match ins.imm == 0 { true -> emit_divmod_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_divmod(out, plan, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_MOD_TRAP
             22 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_BIT_AND
             23 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false),  // OP_BIT_OR
             24 -> emit_cast_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_CAST
             25 -> emit_select_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_SELECT
-            26 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_SHL
-            27 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_shift(out, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_SHR
+            26 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, false, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_shift(out, plan, vb, ins.dst, ins.arg0, ins.arg1, false, ins.imm, bty) }, // OP_SHL
+            27 -> match ins.imm == 0 { true -> emit_shift_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, true, |fir|::is_signed_type(bty)), _ -> |xpln|::emit_policy_shift(out, plan, vb, ins.dst, ins.arg0, ins.arg1, true, ins.imm, bty) }, // OP_SHR
             28 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 33, 4, true, false), // OP_LOG_AND
             29 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 9, 1, true, false),  // OP_LOG_OR
             30 -> emit_log_not_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_LOG_NOT
-            31 -> |xops|::emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_READ
+            31 -> |xops|::emit_deref_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_DEREF_FIELD_READ
             32 -> emit_deref_field_write(prog, ir, plan, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_FIELD_WRITE
             33 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 1, 0, true, ins.type_id == |fir|::TY_U32_WRAP), // OP_ADD_WRAP
             34 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 41, 5, false, ins.type_id == |fir|::TY_U32_WRAP), // OP_SUB_WRAP
-            35 -> |xops|::emit_slice_len(ir, out, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
-            36 -> |xpln|::emit_slice_read(prog, ir, out, vb, ins), // OP_SLICE_READ
-            37 -> |xops|::emit_make_slice(prog, ir, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
-            38 -> |xops|::emit_io_call(out, vb, ins, abi, call_sret_off), // OP_IO_CALL
-            39 -> match ins.imm == 0 { true -> emit_neg_plan(ir, plan, out, vb, ins.dst, ins.arg0), _ -> |xpln|::emit_policy_neg(out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_NEG_TRAP
+            35 -> |xops|::emit_slice_len(ir, out, plan, vb, ins.dst, ins.arg0), // OP_SLICE_LEN
+            36 -> |xpln|::emit_slice_read(prog, ir, out, plan, vb, ins), // OP_SLICE_READ
+            37 -> |xops|::emit_make_slice(prog, ir, out, plan, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_SLICE
+            38 -> |xops|::emit_io_call(out, plan, vb, ins, abi, call_sret_off), // OP_IO_CALL
+            39 -> match ins.imm == 0 { true -> emit_neg_plan(ir, plan, out, vb, ins.dst, ins.arg0), _ -> |xpln|::emit_policy_neg(out, plan, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_NEG_TRAP
             40 -> emit_bit_not_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty), // OP_BIT_NOT
             41 -> emit_binop_plan(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, 49, 6, true, false), // OP_BIT_XOR
-            42 -> |xpln|::emit_slice_write(prog, ir, out, vb, ins), // OP_SLICE_WRITE
+            42 -> |xpln|::emit_slice_write(prog, ir, out, plan, vb, ins), // OP_SLICE_WRITE
             43 -> emit_make_subslice(prog, ir, plan, out, vb, ins), // OP_MAKE_SUBSLICE
             44 -> emit_make_case(ir, plan, out, vb, ins.dst, ins.arg0, ins.arg1, ins.imm), // OP_MAKE_CASE
-            45 -> |xpln|::emit_get_tag(ir, out, vb, ins.dst, ins.arg0, ins.imm), // OP_GET_TAG
-            46 -> |xpln|::emit_case_payload(ir, out, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_CASE_PAYLOAD
+            45 -> |xpln|::emit_get_tag(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm), // OP_GET_TAG
+            46 -> |xpln|::emit_case_payload(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, ins.type_id), // OP_CASE_PAYLOAD
             47 -> |xops|::emit_unreachable(out), // OP_UNREACHABLE
             48 -> true, // OP_ASSUME
             49 -> true, // OP_ASSERT_REQ
             50 -> true, // OP_ASSERT_ENS
-            51 -> match ins.arg1 == |fir|::FIELD_WHOLE { true -> |xpln|::emit_read(ir, out, vb, ins.dst, ins.arg0, bty), _ -> |xpln|::emit_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_MOVE
-            52 -> |xops|::emit_borrow_field(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_BORROW_FIELD
-            53 -> |xops|::emit_reborrow(ir, out, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_REBORROW
-            54 -> |xops|::emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, 0, bty), // OP_DEREF_READ
+            51 -> match ins.arg1 == |fir|::FIELD_WHOLE { true -> |xpln|::emit_read(ir, out, plan, vb, ins.dst, ins.arg0, bty), _ -> |xpln|::emit_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty) }, // OP_MOVE
+            52 -> |xops|::emit_borrow_field(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_BORROW_FIELD
+            53 -> |xops|::emit_reborrow(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm & 4294967295), // OP_REBORROW
+            54 -> |xops|::emit_deref_field_read(ir, out, plan, vb, ins.dst, ins.arg0, 0, bty), // OP_DEREF_READ
             55 -> emit_deref_field_write(prog, ir, plan, out, vb, ins.dst, ins.arg0, 0, bty), // OP_DEREF_WRITE
-            56 -> |xops|::emit_deref_field_read(ir, out, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_MOVE_FIELD
+            56 -> |xops|::emit_deref_field_read(ir, out, plan, vb, ins.dst, ins.arg0, ins.imm, bty), // OP_DEREF_MOVE_FIELD
             57 -> |xops|::emit_unreachable(out), // OP_CRASH
             58 -> emit_process_exit_plan(ir, plan, out, vb, ins.arg0, abi), // OP_PROCESS_EXIT
             59 -> emit_cast_plan(ir, plan, out, vb, ins.dst, ins.arg0), // OP_ADMIT_DOMAIN
@@ -2193,69 +2193,69 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             68 -> true, // OP_PROOF_ASSUME
             69 -> true, // OP_SQUASH_INTRO
             70 -> true, // OP_SQUASH_ELIM
-            71 -> |xpln|::emit_atomic_load(prog, ir, out, vb, ins, bty),  // OP_ATOMIC_LOAD
-            72 -> |xpln|::emit_atomic_store(prog, ir, out, vb, ins, bty), // OP_ATOMIC_STORE
-            73 -> |xpln|::emit_atomic_swap(prog, ir, out, vb, ins, bty),  // OP_ATOMIC_SWAP
-            74 -> |xpln|::emit_atomic_cas(prog, ir, out, vb, ins, bty),   // OP_ATOMIC_CAS
-            75 -> |xpln|::emit_atomic_rmw(prog, ir, out, vb, ins, bty),   // OP_ATOMIC_RMW
+            71 -> |xpln|::emit_atomic_load(prog, ir, out, plan, vb, ins, bty),  // OP_ATOMIC_LOAD
+            72 -> |xpln|::emit_atomic_store(prog, ir, out, plan, vb, ins, bty), // OP_ATOMIC_STORE
+            73 -> |xpln|::emit_atomic_swap(prog, ir, out, plan, vb, ins, bty),  // OP_ATOMIC_SWAP
+            74 -> |xpln|::emit_atomic_cas(prog, ir, out, plan, vb, ins, bty),   // OP_ATOMIC_CAS
+            75 -> |xpln|::emit_atomic_rmw(prog, ir, out, plan, vb, ins, bty),   // OP_ATOMIC_RMW
             76 -> true,                                           // OP_ATOMIC_FENCE (0B compiler barrier on x86-64 TSO)
-            77 -> |xops|::emit_cast(out, vb, ins.dst, ins.arg0),          // OP_NATIVE_BORROW_AT (0-cost ptr copy)
-            78 -> |xpln|::emit_read(ir, out, vb, ins.dst, ins.arg0, |fir|::TY_U64), // OP_NATIVE_UPGRADE_MUT (0-cost ptr copy)
-            79 -> |xops|::emit_extent_op(ir, out, vb, ins),               // OP_EXTENT_SPLIT (pure register arith)
-            80 -> |xops|::emit_extent_op(ir, out, vb, ins),               // OP_EXTENT_MERGE (pure register arith)
-            81 -> |xops|::emit_recast(out, vb, ins),                      // OP_RECAST (zero-copy ptr copy / slice->arr)
-            82 -> |xops|::emit_byte_view_est(prog, ir, out, vb, ins),     // OP_BYTE_VIEW_EST (zero-copy 16B slice hdr)
-            83 -> |xpln|::emit_wire_load(ir, out, vb, ins, bty),          // OP_WIRE_LOAD (LE/BE + rol ax,8 / bswap)
-            84 -> |xpln|::emit_wire_store(ir, out, vb, ins),              // OP_WIRE_STORE (LE/BE + rol ax,8 / bswap)
-            85 -> |xops|::emit_bits_extract(out, vb, ins),                // OP_BITS_EXTRACT
-            86 -> |xops|::emit_bits_insert(ir, out, vb, ins),             // OP_BITS_INSERT
-            87 -> |xops|::emit_align_of_loc(prog, ir, out, vb, ins),      // OP_ALIGN_OF_LOC
+            77 -> |xops|::emit_cast(out, plan, vb, ins.dst, ins.arg0),          // OP_NATIVE_BORROW_AT (0-cost ptr copy)
+            78 -> |xpln|::emit_read(ir, out, plan, vb, ins.dst, ins.arg0, |fir|::TY_U64), // OP_NATIVE_UPGRADE_MUT (0-cost ptr copy)
+            79 -> |xops|::emit_extent_op(ir, out, plan, vb, ins),               // OP_EXTENT_SPLIT (pure register arith)
+            80 -> |xops|::emit_extent_op(ir, out, plan, vb, ins),               // OP_EXTENT_MERGE (pure register arith)
+            81 -> |xops|::emit_recast(out, plan, vb, ins),                      // OP_RECAST (zero-copy ptr copy / slice->arr)
+            82 -> |xops|::emit_byte_view_est(prog, ir, out, plan, vb, ins),     // OP_BYTE_VIEW_EST (zero-copy 16B slice hdr)
+            83 -> |xpln|::emit_wire_load(ir, out, plan, vb, ins, bty),          // OP_WIRE_LOAD (LE/BE + rol ax,8 / bswap)
+            84 -> |xpln|::emit_wire_store(ir, out, plan, vb, ins),              // OP_WIRE_STORE (LE/BE + rol ax,8 / bswap)
+            85 -> |xops|::emit_bits_extract(out, plan, vb, ins),                // OP_BITS_EXTRACT
+            86 -> |xops|::emit_bits_insert(ir, out, plan, vb, ins),             // OP_BITS_INSERT
+            87 -> |xops|::emit_align_of_loc(prog, ir, out, plan, vb, ins),      // OP_ALIGN_OF_LOC
             88 -> |xpln|::emit_const_float_plan(plan, out, vb, ins.dst, ins.imm), // OP_CONST_FLOAT
-            89 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, vb, ins, bty) }, // OP_FADD
-            90 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, vb, ins, bty) }, // OP_FSUB
-            91 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, vb, ins, bty) }, // OP_FMUL
-            92 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, vb, ins, bty) }, // OP_FDIV
+            89 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, plan, vb, ins, bty) }, // OP_FADD
+            90 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, plan, vb, ins, bty) }, // OP_FSUB
+            91 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, plan, vb, ins, bty) }, // OP_FMUL
+            92 -> match ins.imm == 0 { true -> emit_float_binop_plan(ir, plan, out, vb, ins, bty), _ -> |xpln|::emit_float_binop(out, plan, vb, ins, bty) }, // OP_FDIV
             93 -> |xpln|::emit_fneg_plan(plan, out, vb, ins, bty),        // OP_FNEG
             94 -> emit_ffma_plan(ir, plan, out, vb, ins, bty),    // OP_FFMA
             95 -> emit_fcmp_plan(prog, ir, plan, out, vb, ins),   // OP_FCMP
             96 -> emit_fcvt_plan(prog, ir, plan, out, vb, ins, bty), // OP_FCVT
             97 -> emit_fclass_plan(prog, ir, plan, out, vb, ins), // OP_FCLASS
-            98 -> |xpln|::emit_simd_op(ir, out, vb, ins),                 // OP_SIMD_SPLAT
-            99 -> |xpln|::emit_simd_op(ir, out, vb, ins),                 // OP_SIMD_LOAD
-            100 -> |xpln|::emit_simd_op(ir, out, vb, ins),                // OP_SIMD_STORE
-            101 -> |xpln|::emit_simd_op(ir, out, vb, ins),                // OP_SIMD_BINOP
-            102 -> |xpln|::emit_simd_op(ir, out, vb, ins),                // OP_SIMD_UNOP
-            103 -> |xpln|::emit_simd_op(ir, out, vb, ins),                // OP_SIMD_SHUFFLE
-            104 -> |xpln|::emit_simd_op(ir, out, vb, ins),                // OP_SIMD_LANE
-            105 -> |xpln|::emit_simd_packed(ir, out, vb, ins),                // OP_SIMD_PACKED
-            106 -> emit_simd_packed_mem(ir, out, vb, ins),        // OP_SIMD_PACKED_MEM
-            110 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_SELECT_MACHINE
-            111 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_CALL_INDIRECT
-            112 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_PACK_SOME
-            113 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_OPEN_SOME
-            114 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_REFLECT_QUERY
-            115 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_STORAGE_ADDR
-            116 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_MACHINE_ADDR
-            117 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_CODE_LAYOUT
+            98 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                 // OP_SIMD_SPLAT
+            99 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                 // OP_SIMD_LOAD
+            100 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                // OP_SIMD_STORE
+            101 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                // OP_SIMD_BINOP
+            102 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                // OP_SIMD_UNOP
+            103 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                // OP_SIMD_SHUFFLE
+            104 -> |xpln|::emit_simd_op(ir, out, plan, vb, ins),                // OP_SIMD_LANE
+            105 -> |xpln|::emit_simd_packed(ir, out, plan, vb, ins),                // OP_SIMD_PACKED
+            106 -> emit_simd_packed_mem(ir, out, plan, vb, ins),        // OP_SIMD_PACKED_MEM
+            110 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_SELECT_MACHINE
+            111 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_CALL_INDIRECT
+            112 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_PACK_SOME
+            113 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_OPEN_SOME
+            114 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_REFLECT_QUERY
+            115 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_STORAGE_ADDR
+            116 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_MACHINE_ADDR
+            117 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_CODE_LAYOUT
             118 -> true,                                          // OP_ADDR_BOUND_CHK (erased)
             119 -> true,                                          // OP_WITNESS_LOAN (erased)
-            120 -> |xops|::emit_m16_op(ir, out, vb, ins),                 // OP_FIXED_ARR_LEN
-            121 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_PARK
-            122 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_TASK_START
-            123 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_TASK_CONTROL
-            124 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_ACT_OP
-            125 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_ACT_CLAIM
-            126 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_ACT_RELEASE
-            127 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_RUN_INIT
-            128 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_RUN_EXTRACT
-            129 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_RUN_SPLIT
-            130 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_RUN_MERGE
-            131 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_RUN_RELOCATE
-            132 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_DMA_LOAN
-            133 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_DMA_BARRIER
+            120 -> |xops|::emit_m16_op(ir, out, plan, vb, ins),                 // OP_FIXED_ARR_LEN
+            121 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_PARK
+            122 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_TASK_START
+            123 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_TASK_CONTROL
+            124 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_ACT_OP
+            125 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_ACT_CLAIM
+            126 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_ACT_RELEASE
+            127 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_RUN_INIT
+            128 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_RUN_EXTRACT
+            129 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_RUN_SPLIT
+            130 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_RUN_MERGE
+            131 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_RUN_RELOCATE
+            132 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_DMA_LOAN
+            133 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_DMA_BARRIER
             134 -> true,                                          // OP_CONTENT_CHECK (erased)
             135 -> true,                                          // OP_CARRIER_GROW
-            136 -> |xops|::emit_m17_op(out, vb, ins),                     // OP_READ_LINE
+            136 -> |xops|::emit_m17_op(out, plan, vb, ins),                     // OP_READ_LINE
             137 -> true,                                          // OP_ENTRY_STACK (erased)
             138 -> true,                                          // OP_CRITICAL_SECTION (erased)
             140 -> |xops|::emit_m18_op(out, vb, ins),                     // OP_ASM_BEGIN
@@ -2276,7 +2276,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuf
             155 -> |xops|::emit_m18_op(out, vb, ins),                     // OP_STATE_PLAN_CHK
             156 -> |xops|::emit_m18_op(out, vb, ins),                     // OP_ASM_HALT
             157 -> |xops|::emit_m18_op(out, vb, ins),                     // OP_PTR_MARSHAL
-            177 -> |xpln|::emit_byte_obs(out, vb, ins),                   // OP_BYTE_OBS
+            177 -> |xpln|::emit_byte_obs(out, plan, vb, ins),                   // OP_BYTE_OBS
             178 -> true,                                          // OP_MATH_APP (INST_ERASED)
             179 -> emit_int_bit_op_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty, ins.imm), // OP_INT_BIT_OP
             _  -> false
@@ -2375,7 +2375,7 @@ public machine emit_x64_append_debug(
         let arch: u8 = match abi == |obuf|::ABI_WIN64 { true -> |ra|::ARCH_X64_WIN, _ -> |ra|::ARCH_X64_SYSV };
         mutable plan: |ra|::RegAllocPlan;
         |ra|::plan_regalloc(prog, ir, arch, self_sret, @mutable plan);
-        let vals_end: u64 = vb + ir.val_count * 8;
+        let vals_end: u64 = vb + (plan.spill_slot_count as u64) * 8;
         let after_self_sret: u64 = match self_sret { true -> (vals_end + 8), _ -> vals_end };
         let call_ret_al: u64 = match fp.max_call_ret_bytes > 0 && fp.max_call_ret_bytes <= 16777216 {
             true -> (((fp.max_call_ret_bytes + 7) / 8) * 8),
