@@ -2148,9 +2148,20 @@ public machine emit_arm64_with_ready_plan(
         true
     }
     machine emit_sub_sp(out: @mutable |obuf|::OutputBuffer, frame_bytes: u64) -> bool terminates? {
-        match frame_bytes <= 4095 {
-            true -> emit_word(out, enc_sub_imm(REG_SP, REG_SP, frame_bytes as u32)),
-            _ -> emit_mov_imm64(out, REG_X16, frame_bytes) && emit_word(out, enc_sub_reg(REG_SP, REG_SP, REG_X16))
+        transition {
+            frame_bytes == 0 -> true,
+            frame_bytes <= 4095 -> emit_word(out, enc_sub_imm(REG_SP, REG_SP, frame_bytes as u32)),
+            frame_bytes <= 16777215 -> emit_sub_sp_split(out, frame_bytes as u32),
+            _ -> (emit_mov_imm64(out, REG_X16, frame_bytes) && emit_word(out, |enc|::enc_sub_ext_uxtx(REG_SP, REG_SP, REG_X16)))
+        }
+    }
+    machine emit_sub_sp_split(out: @mutable |obuf|::OutputBuffer, frame_bytes: u32) -> bool terminates? {
+        let hi: u32 = (frame_bytes >> 12) & 4095;
+        let lo: u32 = frame_bytes & 4095;
+        let ok_hi: bool = emit_word(out, |enc|::enc_sub_imm_lsl12(REG_SP, REG_SP, hi));
+        ok_hi && match lo == 0 {
+            true -> true,
+            _ -> emit_word(out, enc_sub_imm(REG_SP, REG_SP, lo))
         }
     }
     machine setup_params(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {

@@ -49,24 +49,46 @@ public machine enc_neon_rr(base: u32, rd: u32, rn: u32) -> u32 terminates? {
     base | ((rn & 31) << 5) | (rd & 31)
 }
 
-// Unscaled 128-bit load/store (`ldur q, [sp, #off]` / `stur q, [sp, #off]`) when off is 8-byte aligned.
-public machine a64_ldr_q_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    transition (off & 15) == 0 {
-        true -> emit_word(out, enc_ldr_q(vt, REG_SP, off)),
-        _ -> match off <= 255 {
-            true -> emit_word(out, (1019215872u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
-            _ -> (emit_word(out, enc_add_imm(REG_X16, REG_SP, off & 4095)) && emit_word(out, enc_ldr_q(vt, REG_X16, 0)))
+// Compute `rd = sp + off` using 12-bit immediate (`off <= 4095`) or exact
+// 24-bit `add rd, sp, #(off >> 12), lsl #12` + optional low 12-bit add.
+// Fails closed above 16 MiB rather than silently truncating `off`.
+public machine a64_add_sp_off(rd: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        off <= 4095 -> emit_word(out, enc_add_imm(rd, REG_SP, off)),
+        off <= 16777215 -> emit_split(rd, off, out),
+        _ -> fail_off(out)
+    }
+    machine emit_split(rd: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        let hi: u32 = (off >> 12) & 4095;
+        let lo: u32 = off & 4095;
+        let ok_hi: bool = emit_word(out, enc_add_imm_lsl12(rd, REG_SP, hi));
+        ok_hi && match lo == 0 {
+            true -> true,
+            _ -> emit_word(out, enc_add_imm(rd, rd, lo))
         }
+    }
+    machine fail_off(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+        out.ok = false;
+        false
+    }
+}
+
+// 128-bit load/store off `sp`: scaled `ldr/str q, [sp, #off]` when 16-byte aligned
+// and within 65520, unscaled `ldur/stur q, [sp, #off]` when `off <= 255`, or exact
+// `a64_add_sp_off(x16, off)` + `ldr/str q, [x16, #0]` up to 16 MiB.
+public machine a64_ldr_q_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    transition {
+        (off & 15) == 0 && off <= 65520 -> emit_word(out, enc_ldr_q(vt, REG_SP, off)),
+        off <= 255 -> emit_word(out, (1019215872u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
+        _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_ldr_q(vt, REG_X16, 0)))
     }
 }
 
 public machine a64_str_q_sp(vt: u32, off: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    transition (off & 15) == 0 {
-        true -> emit_word(out, enc_str_q(vt, REG_SP, off)),
-        _ -> match off <= 255 {
-            true -> emit_word(out, (1015021568u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
-            _ -> (emit_word(out, enc_add_imm(REG_X16, REG_SP, off & 4095)) && emit_word(out, enc_str_q(vt, REG_X16, 0)))
-        }
+    transition {
+        (off & 15) == 0 && off <= 65520 -> emit_word(out, enc_str_q(vt, REG_SP, off)),
+        off <= 255 -> emit_word(out, (1015021568u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
+        _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_str_q(vt, REG_X16, 0)))
     }
 }
 
@@ -107,14 +129,35 @@ public machine enc_add_imm(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
     w as - |numeric_policy|::Wrapping
 }
 
+// ADD Xd|SP, Xn|SP, #imm12, LSL #12 (0x91400000).
+public machine enc_add_imm_lsl12(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 2436890624u32 as + |numeric_policy|::Wrapping; // 0x91400000
+    let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_sub_reg(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 3405774848u32 as + |numeric_policy|::Wrapping; // 0xCB000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
 }
 
+// SUB (extended register) Xd|SP, Xn|SP, Xm, UXTX (0xCB206000): treats Rd=31/Rn=31 as SP rather than XZR.
+public machine enc_sub_ext_uxtx(rd: u32, rn: u32, rm: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 3407896576u32 as + |numeric_policy|::Wrapping; // 0xCB206000
+    let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
 public machine enc_sub_imm(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 3506438144u32 as + |numeric_policy|::Wrapping; // 0xD1000000
+    let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
+    w as - |numeric_policy|::Wrapping
+}
+
+// SUB Xd|SP, Xn|SP, #imm12, LSL #12 (0xD1400000).
+public machine enc_sub_imm_lsl12(rd: u32, rn: u32, imm12: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 3510632448u32 as + |numeric_policy|::Wrapping; // 0xD1400000
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
 }
