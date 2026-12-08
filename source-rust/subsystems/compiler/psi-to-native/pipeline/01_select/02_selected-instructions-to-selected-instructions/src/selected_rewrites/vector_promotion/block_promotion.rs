@@ -1981,6 +1981,10 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedSubF64x2
             | SelectedInstructionKind::PackedMulF64x2
             | SelectedInstructionKind::PackedDivF64x2
+            | SelectedInstructionKind::PackedMinF32x4
+            | SelectedInstructionKind::PackedMaxF32x4
+            | SelectedInstructionKind::PackedMinF64x2
+            | SelectedInstructionKind::PackedMaxF64x2
             | SelectedInstructionKind::PackedCmpEqF32x4
             | SelectedInstructionKind::PackedCmpLtF32x4
             | SelectedInstructionKind::PackedCmpLeF32x4
@@ -2212,6 +2216,30 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedDivF64x2Reg,
                         self.packed_keys
                             .div_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMinF32x4 => (
+                        SelectedInstructionKind::PackedMinF32x4Reg,
+                        self.packed_keys
+                            .min_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxF32x4 => (
+                        SelectedInstructionKind::PackedMaxF32x4Reg,
+                        self.packed_keys
+                            .max_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMinF64x2 => (
+                        SelectedInstructionKind::PackedMinF64x2Reg,
+                        self.packed_keys
+                            .min_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxF64x2 => (
+                        SelectedInstructionKind::PackedMaxF64x2Reg,
+                        self.packed_keys
+                            .max_f64x2_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedCmpEqF32x4 => (

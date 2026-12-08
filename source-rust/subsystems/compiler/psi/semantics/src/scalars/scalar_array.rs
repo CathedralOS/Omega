@@ -356,11 +356,11 @@ pub fn packed_float_binary_operand_type<'types>(
     use semantic_vocabulary::PackedFloatBinaryOperation::*;
     match (operation, role) {
         (
-            AddF32x4 | SubF32x4 | MulF32x4 | DivF32x4,
+            AddF32x4 | SubF32x4 | MulF32x4 | DivF32x4 | MinF32x4 | MaxF32x4,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f32_array_type(types, root, 4).map(ScalarType::IeeeFloat),
         (
-            AddF64x2 | SubF64x2 | MulF64x2 | DivF64x2,
+            AddF64x2 | SubF64x2 | MulF64x2 | DivF64x2 | MinF64x2 | MaxF64x2,
             PackedFloatRole::FirstInput | PackedFloatRole::SecondInput | PackedFloatRole::Result,
         ) => plain_f64_array_type(types, root, 2).map(ScalarType::IeeeFloat),
         (

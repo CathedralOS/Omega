@@ -654,6 +654,14 @@ fn encoded_effects(
             e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
             e
         }
+        Semantic::PackedMinF32x4Reg
+        | Semantic::PackedMaxF32x4Reg
+        | Semantic::PackedMinF64x2Reg
+        | Semantic::PackedMaxF64x2Reg => {
+            let mut e = plain(vec![0, 1], vec![2]);
+            e.implicit_unit_clobbers = units_of(&["xmm0", "xmm1", "xmm2", "xmm3"]);
+            e
+        }
         Semantic::ExactDivideU64 => {
             let mut effects = clobber_flags(vec![0, 1, 3], vec![2]);
             effects.implicit_unit_clobbers = units_of(&["rdx", "condition_flags"]);
@@ -901,6 +909,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSqrtF64x2Reg
         | Semantic::PackedConvertI32x4ToF32x4Reg => crate::encoder_resolved(4, Some(5)),
         Semantic::PackedConvertF32x4ToI32x4SaturatingReg => crate::encoder_resolved(50, Some(56)),
+        Semantic::PackedMinF32x4Reg
+        | Semantic::PackedMaxF32x4Reg
+        | Semantic::PackedMinF64x2Reg
+        | Semantic::PackedMaxF64x2Reg => crate::encoder_resolved(42, Some(56)),
         Semantic::PackedCmpEqF32x4Reg
         | Semantic::PackedCmpLtF32x4Reg
         | Semantic::PackedCmpLeF32x4Reg

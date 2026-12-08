@@ -1005,6 +1005,42 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                     (16, 16),
                 ),
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF32x4 => (
+                    SelectedInstructionKind::PackedMinF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x4 => (
+                    SelectedInstructionKind::PackedMaxF32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_f32x4
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF64x2 => (
+                    SelectedInstructionKind::PackedMinF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2 => (
+                    SelectedInstructionKind::PackedMaxF64x2,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_f64x2
+                        .ok_or_else(invalid)?,
+                    (16, 16),
+                ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4 => (
                     SelectedInstructionKind::PackedCmpEqF32x4,
                     builder
@@ -1792,6 +1828,10 @@ fn packed_reg_equivalent(
         K::PackedSubF64x2 => Some((K::PackedSubF64x2Reg, keys.packed_sub_f64x2_reg?)),
         K::PackedMulF64x2 => Some((K::PackedMulF64x2Reg, keys.packed_mul_f64x2_reg?)),
         K::PackedDivF64x2 => Some((K::PackedDivF64x2Reg, keys.packed_div_f64x2_reg?)),
+        K::PackedMinF32x4 => Some((K::PackedMinF32x4Reg, keys.packed_min_f32x4_reg?)),
+        K::PackedMaxF32x4 => Some((K::PackedMaxF32x4Reg, keys.packed_max_f32x4_reg?)),
+        K::PackedMinF64x2 => Some((K::PackedMinF64x2Reg, keys.packed_min_f64x2_reg?)),
+        K::PackedMaxF64x2 => Some((K::PackedMaxF64x2Reg, keys.packed_max_f64x2_reg?)),
         K::PackedSaturatingAddU8x16 => Some((
             K::PackedSaturatingAddU8x16Reg,
             keys.packed_saturating_add_u8x16_reg?,
@@ -2264,6 +2304,18 @@ fn packed_consumer_admits_aarch64_vector(
                 }
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => {
                     SelectedInstructionKind::PackedDivF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF32x4 => {
+                    SelectedInstructionKind::PackedMinF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x4 => {
+                    SelectedInstructionKind::PackedMaxF32x4
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF64x2 => {
+                    SelectedInstructionKind::PackedMinF64x2
+                }
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2 => {
+                    SelectedInstructionKind::PackedMaxF64x2
                 }
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4 => {
                     SelectedInstructionKind::PackedCmpEqF32x4

@@ -35,7 +35,9 @@
 */
 
 use super::*;
-use selected_instructions::{SelectI64Condition, SelectedStructuralTransport};
+use selected_instructions::{
+    SelectI64Condition, SelectedCasePayloadTransport, SelectedStructuralTransport,
+};
 
 const MAX_PER_ARM_INSTS: usize = 6;
 const MAX_PER_ARM_NON_COPY: usize = 3;
@@ -100,12 +102,20 @@ fn is_pure_flag_setter(inst: &SelectedInstruction) -> bool {
 }
 
 fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {
-    succ.structural_case.is_none()
-        && succ.work.is_empty()
-        && succ
-            .structural_bindings
-            .iter()
-            .all(|sb| matches!(sb.transport, SelectedStructuralTransport::Unused))
+    succ.structural_case.as_ref().is_none_or(|case| {
+        case.cleanup_actions.is_empty()
+            && case
+                .payloads
+                .iter()
+                .all(|p| matches!(p.transport, SelectedCasePayloadTransport::Unused))
+    }) && succ
+        .structural_bindings
+        .iter()
+        .all(|sb| matches!(sb.transport, SelectedStructuralTransport::Unused))
+}
+
+fn work_units(work: &[operation_evidence::provenance::WorkSettlement]) -> u64 {
+    work.iter().map(|s| s.units).sum()
 }
 
 fn bindings_all_unused(bindings: &[SelectedValueBinding]) -> bool {
@@ -143,7 +153,7 @@ fn arm_instructions_are_safe(
         if mem_access_insts.contains(&inst.id) {
             return false;
         }
-        if !inst.provenance.obligations.is_empty() || !inst.provenance.work.is_empty() {
+        if !inst.provenance.obligations.is_empty() {
             return false;
         }
         let mut def_count = 0usize;
@@ -200,6 +210,7 @@ fn lower_arm_shared_defs(
     gpr64_class: RegisterClassId,
     next_vreg_id: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
+    merged_prov: &mut SelectedInstructionProvenance,
 ) -> (
     Vec<SelectedInstruction>,
     HashMap<VirtualRegisterId, VirtualRegisterId>,
@@ -227,9 +238,9 @@ fn lower_arm_shared_defs(
                 if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
                     && inst.operands[0].access == RegisterOperandAccess::Use
-                    && inst.provenance.is_empty()
                 {
                     let src = inst.operands[0].virtual_register;
+                    merge_provenance_data(merged_prov, inst.provenance);
                     remap.insert(def_vreg, src);
                     continue;
                 }
@@ -282,6 +293,11 @@ fn merge_provenance_data(
     for obl in src.obligations {
         if !dst_data.obligations.contains(&obl) {
             dst_data.obligations.push(obl);
+        }
+    }
+    for work in src.work {
+        if !dst_data.work.iter().any(|w| w.site == work.site) {
+            dst_data.work.push(work);
         }
     }
     for edge in src.edges {
@@ -468,6 +484,69 @@ fn replace_vreg_uses(
     }
 }
 
+const MAX_ARM_CHAIN_LEN: usize = 4;
+
+/// Follows a linear chain of up to `MAX_ARM_CHAIN_LEN` single-predecessor
+/// `Jump` blocks starting from `start_edge`, stopping at the first block that
+/// cannot be absorbed into the arm (such as the `Join` block, which has
+/// `pred_counts >= 2`). Returns the landed block index, the incoming
+/// `SelectedSuccessor` edge into that landed block, and the ordered list of
+/// absorbed arm blocks (which are exclusively reachable along this arm and
+/// removed on conversion).
+#[allow(clippy::too_many_arguments)]
+fn follow_arm_chain<'a>(
+    start_edge: &'a selected_instructions::SelectedSuccessor,
+    header_idx: usize,
+    entry_idx: usize,
+    blocks: &'a selected_instructions::SelectedBlocks,
+    index_by_id: &HashMap<SelectedBlockId, usize>,
+    pred_counts: &[usize],
+    block_has_params: &HashSet<SelectedBlockId>,
+    removed: &[bool],
+    touched: &[bool],
+) -> Option<(
+    usize,
+    &'a selected_instructions::SelectedSuccessor,
+    Vec<usize>,
+)> {
+    let mut cur_edge = start_edge;
+    let mut cur_idx = *index_by_id.get(&cur_edge.block)?;
+    let mut chain = Vec::new();
+    for _ in 0..MAX_ARM_CHAIN_LEN {
+        if cur_idx == entry_idx
+            || cur_idx == header_idx
+            || removed[cur_idx]
+            || touched[cur_idx]
+            || pred_counts[cur_idx] != 1
+            || !bindings_all_unused(&cur_edge.bindings)
+            || block_has_params.contains(&blocks[cur_idx].id)
+            || chain.contains(&cur_idx)
+        {
+            break;
+        }
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &blocks[cur_idx].terminator
+        else {
+            break;
+        };
+        if !instruction.provenance.obligations.is_empty() || !successor_is_plain(successor) {
+            break;
+        }
+        let Some(&next_idx) = index_by_id.get(&successor.block) else {
+            break;
+        };
+        if next_idx == cur_idx {
+            break;
+        }
+        chain.push(cur_idx);
+        cur_edge = successor;
+        cur_idx = next_idx;
+    }
+    Some((cur_idx, cur_edge, chain))
+}
+
 /// Runs one pass of diamond/triangle if-conversion to `SelectI64`.
 /// Returns `true` if at least one conditional branch was converted.
 pub(super) fn if_convert_diamonds(
@@ -567,183 +646,126 @@ pub(super) fn if_convert_diamonds(
         if !nzcv_units
             .iter()
             .all(|u| branch_inst.implicit_uses.contains(u))
-            || !branch_inst.provenance.work.is_empty()
             || !branch_inst.provenance.obligations.is_empty()
             || !successor_is_plain(taken)
             || !successor_is_plain(fallthrough)
         {
             continue;
         }
-        let (Some(&taken_idx), Some(&fall_idx)) = (
-            index_by_id.get(&taken.block),
-            index_by_id.get(&fallthrough.block),
+        let Some((join_idx, then_join_succ, then_blocks)) = follow_arm_chain(
+            taken,
+            header_idx,
+            entry_idx,
+            &function.blocks,
+            &index_by_id,
+            &pred_counts,
+            &block_has_params,
+            &removed,
+            &touched,
         ) else {
             continue;
         };
-        if taken_idx == fall_idx
-            || taken_idx == header_idx
-            || fall_idx == header_idx
-            || removed[taken_idx]
-            || removed[fall_idx]
-        {
-            continue;
-        }
-
-        let taken_is_single_jump = taken_idx != entry_idx
-            && pred_counts[taken_idx] == 1
-            && bindings_all_unused(&taken.bindings)
-            && !block_has_params.contains(&taken.block)
-            && matches!(
-                &function.blocks[taken_idx].terminator,
-                SelectedTerminator::Jump { instruction, successor }
-                    if instruction.provenance.work.is_empty()
-                        && instruction.provenance.obligations.is_empty()
-                        && successor_is_plain(successor)
-            );
-        let fall_is_single_jump = fall_idx != entry_idx
-            && pred_counts[fall_idx] == 1
-            && bindings_all_unused(&fallthrough.bindings)
-            && !block_has_params.contains(&fallthrough.block)
-            && matches!(
-                &function.blocks[fall_idx].terminator,
-                SelectedTerminator::Jump { instruction, successor }
-                    if instruction.provenance.work.is_empty()
-                        && instruction.provenance.obligations.is_empty()
-                        && successor_is_plain(successor)
-            );
-
-        let (then_arm, else_arm, join_id) = if taken_is_single_jump && fall_is_single_jump {
-            let SelectedTerminator::Jump {
-                successor: then_succ,
-                ..
-            } = &function.blocks[taken_idx].terminator
-            else {
-                unreachable!()
-            };
-            let SelectedTerminator::Jump {
-                successor: else_succ,
-                ..
-            } = &function.blocks[fall_idx].terminator
-            else {
-                unreachable!()
-            };
-            if then_succ.block == else_succ.block {
-                (Some(taken_idx), Some(fall_idx), then_succ.block)
-            } else if else_succ.block == taken.block {
-                (None, Some(fall_idx), taken.block)
-            } else if then_succ.block == fallthrough.block {
-                (Some(taken_idx), None, fallthrough.block)
-            } else {
-                continue;
-            }
-        } else if fall_is_single_jump {
-            let SelectedTerminator::Jump {
-                successor: else_succ,
-                ..
-            } = &function.blocks[fall_idx].terminator
-            else {
-                unreachable!()
-            };
-            if else_succ.block == taken.block {
-                (None, Some(fall_idx), taken.block)
-            } else {
-                continue;
-            }
-        } else if taken_is_single_jump {
-            let SelectedTerminator::Jump {
-                successor: then_succ,
-                ..
-            } = &function.blocks[taken_idx].terminator
-            else {
-                unreachable!()
-            };
-            if then_succ.block == fallthrough.block {
-                (Some(taken_idx), None, fallthrough.block)
-            } else {
-                continue;
-            }
-        } else {
+        let Some((else_join_idx, else_join_succ, else_blocks)) = follow_arm_chain(
+            fallthrough,
+            header_idx,
+            entry_idx,
+            &function.blocks,
+            &index_by_id,
+            &pred_counts,
+            &block_has_params,
+            &removed,
+            &touched,
+        ) else {
             continue;
         };
-
-        let Some(&join_idx) = index_by_id.get(&join_id) else {
-            continue;
-        };
-        if join_idx == header_idx
+        if join_idx != else_join_idx
+            || join_idx == header_idx
             || removed[join_idx]
             || touched[join_idx]
-            || then_arm == Some(join_idx)
-            || else_arm == Some(join_idx)
+            || (then_blocks.is_empty() && else_blocks.is_empty())
+            || then_blocks.contains(&join_idx)
+            || else_blocks.contains(&join_idx)
+            || then_blocks.iter().any(|b| else_blocks.contains(b))
         {
             continue;
         }
 
-        let then_insts = then_arm
-            .map(|idx| function.blocks[idx].instructions.as_slice())
-            .unwrap_or(&[]);
-        let else_insts = else_arm
-            .map(|idx| function.blocks[idx].instructions.as_slice())
-            .unwrap_or(&[]);
-        if count_non_copy(then_insts) + count_non_copy(else_insts) > MAX_TOTAL_NON_COPY
-            || !arm_instructions_are_safe(then_insts, &mem_access_insts, &vreg_info, gpr64_class)
-            || !arm_instructions_are_safe(else_insts, &mem_access_insts, &vreg_info, gpr64_class)
+        let join_id = function.blocks[join_idx].id;
+
+        let total_non_copy: usize = then_blocks
+            .iter()
+            .chain(else_blocks.iter())
+            .map(|&idx| count_non_copy(&function.blocks[idx].instructions))
+            .sum();
+        if total_non_copy > MAX_TOTAL_NON_COPY
+            || !then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
+                arm_instructions_are_safe(
+                    &function.blocks[idx].instructions,
+                    &mem_access_insts,
+                    &vreg_info,
+                    gpr64_class,
+                )
+            })
         {
             continue;
         }
 
         // Check shared multi-def destinations across the two arms.
-        let then_mdefs = collect_arm_mdefs(then_insts, &multi_def_vregs);
-        let else_mdefs = collect_arm_mdefs(else_insts, &multi_def_vregs);
-        let shared_mdefs: BTreeSet<VirtualRegisterId> = if then_arm.is_some() && else_arm.is_some()
-        {
-            // Full diamond: every multi-def written by one arm must be written by the other.
-            if then_mdefs != else_mdefs {
-                continue;
-            }
-            then_mdefs
-        } else {
-            // Triangle: any multi-def written by the single arm must already be defined
-            // in `header_idx` so its pre-branch value is guaranteed live for the other path.
-            let active_mdefs = if then_arm.is_some() {
-                then_mdefs
-            } else {
-                else_mdefs
-            };
-            if !active_mdefs.is_empty() {
-                let header_defs: HashSet<VirtualRegisterId> = function.blocks[header_idx]
-                    .instructions
-                    .iter()
-                    .flat_map(|i| i.operands.iter())
-                    .filter(|o| o.access == RegisterOperandAccess::Def)
-                    .map(|o| o.virtual_register)
-                    .collect();
-                if !active_mdefs.iter().all(|v| header_defs.contains(v)) {
-                    continue;
+        let mut then_mdefs = BTreeSet::new();
+        for &idx in &then_blocks {
+            then_mdefs.extend(collect_arm_mdefs(
+                &function.blocks[idx].instructions,
+                &multi_def_vregs,
+            ));
+        }
+        let mut else_mdefs = BTreeSet::new();
+        for &idx in &else_blocks {
+            else_mdefs.extend(collect_arm_mdefs(
+                &function.blocks[idx].instructions,
+                &multi_def_vregs,
+            ));
+        }
+        let mut shared_mdefs = BTreeSet::new();
+        shared_mdefs.extend(then_mdefs.iter().copied());
+        shared_mdefs.extend(else_mdefs.iter().copied());
+        let asymmetric_mdefs: Vec<VirtualRegisterId> = then_mdefs
+            .symmetric_difference(&else_mdefs)
+            .copied()
+            .collect();
+        if !asymmetric_mdefs.is_empty() {
+            // Any multi-def written by only one arm must already be live before
+            // the branch at `header_idx` so its pre-branch value is guaranteed
+            // defined for the other path.
+            let header_id = function.blocks[header_idx].id;
+            let mut live_before_branch: HashSet<VirtualRegisterId> = function
+                .virtual_registers
+                .iter()
+                .filter(|r| {
+                    matches!(r.origin, VirtualRegisterOrigin::EntryParameter { .. })
+                        || matches!(
+                            r.origin,
+                            VirtualRegisterOrigin::BlockParameter { block, .. }
+                                if block == header_id || block == function.entry_block
+                        )
+                })
+                .map(|r| r.id)
+                .collect();
+            for block_i in [header_idx, entry_idx] {
+                for inst in &function.blocks[block_i].instructions {
+                    for op in &inst.operands {
+                        if op.access == RegisterOperandAccess::Def {
+                            live_before_branch.insert(op.virtual_register);
+                        }
+                    }
                 }
             }
-            active_mdefs
-        };
-
-        let then_join_succ = match then_arm {
-            Some(idx) => {
-                let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
-                else {
-                    unreachable!()
-                };
-                successor
+            if !asymmetric_mdefs
+                .iter()
+                .all(|v| live_before_branch.contains(v))
+            {
+                continue;
             }
-            None => taken,
-        };
-        let else_join_succ = match else_arm {
-            Some(idx) => {
-                let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
-                else {
-                    unreachable!()
-                };
-                successor
-            }
-            None => fallthrough,
-        };
+        }
 
         if then_join_succ.bindings.len() != else_join_succ.bindings.len() {
             continue;
@@ -803,6 +825,26 @@ pub(super) fn if_convert_diamonds(
             continue;
         }
 
+        // Preserve logical work settlements soundly: both paths must settle the
+        // exact same total work units, and we carry one path's settlements onto
+        // the replacement `Jump` to `Join`.
+        let collect_path_work = |branch_edge: &selected_instructions::SelectedSuccessor,
+                                 arm_blocks: &[usize]| {
+            let mut work = branch_edge.work.clone();
+            for &idx in arm_blocks {
+                if let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
+                {
+                    work.extend(successor.work.iter().cloned());
+                }
+            }
+            work
+        };
+        let then_path_work = collect_path_work(taken, &then_blocks);
+        let else_path_work = collect_path_work(fallthrough, &else_blocks);
+        if work_units(&then_path_work) != work_units(&else_path_work) {
+            continue;
+        }
+
         // All checks passed! Perform the rewrite.
         let mut new_bindings = then_join_succ.bindings.clone();
         let join_role = then_join_succ.role;
@@ -812,14 +854,7 @@ pub(super) fn if_convert_diamonds(
 
         let branch_id = branch_inst.id;
         let mut merged_prov = branch_inst.provenance.clone();
-        if let Some(idx) = then_arm {
-            let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
-            else {
-                unreachable!()
-            };
-            merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
-        }
-        if let Some(idx) = else_arm {
+        for &idx in then_blocks.iter().chain(else_blocks.iter()) {
             let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
             else {
                 unreachable!()
@@ -827,12 +862,14 @@ pub(super) fn if_convert_diamonds(
             merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
         }
 
-        let raw_then = then_arm
-            .map(|idx| std::mem::take(&mut function.blocks[idx].instructions))
-            .unwrap_or_default();
-        let raw_else = else_arm
-            .map(|idx| std::mem::take(&mut function.blocks[idx].instructions))
-            .unwrap_or_default();
+        let mut raw_then = Vec::new();
+        for &idx in &then_blocks {
+            raw_then.extend(std::mem::take(&mut function.blocks[idx].instructions));
+        }
+        let mut raw_else = Vec::new();
+        for &idx in &else_blocks {
+            raw_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
+        }
 
         let mut new_vregs = Vec::new();
         let (moved_then, then_remap) = lower_arm_shared_defs(
@@ -842,6 +879,7 @@ pub(super) fn if_convert_diamonds(
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
+            &mut merged_prov,
         );
         let (moved_else, else_remap) = lower_arm_shared_defs(
             raw_else,
@@ -850,6 +888,7 @@ pub(super) fn if_convert_diamonds(
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
+            &mut merged_prov,
         );
 
         let mut select_insts = Vec::with_capacity(binding_selects.len() + shared_mdefs.len());
@@ -1072,15 +1111,13 @@ pub(super) fn if_convert_diamonds(
                 bindings: new_bindings,
                 structural_bindings: join_structural_bindings,
                 structural_case: None,
-                work: Vec::new(),
+                work: then_path_work,
             },
         };
 
-        if let Some(idx) = then_arm {
+        for &idx in then_blocks.iter().chain(else_blocks.iter()) {
             removed[idx] = true;
-        }
-        if let Some(idx) = else_arm {
-            removed[idx] = true;
+            touched[idx] = true;
         }
         touched[header_idx] = true;
         touched[join_idx] = true;
@@ -1111,4 +1148,414 @@ pub(super) fn if_convert_diamonds(
     }
 
     true
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveCompare {
+    Pair(VirtualRegisterId, VirtualRegisterId),
+    Immediate(VirtualRegisterId, IntegerValue),
+    Zero(VirtualRegisterId),
+}
+
+impl LiveCompare {
+    fn uses_vreg(self, vreg: VirtualRegisterId) -> bool {
+        match self {
+            Self::Pair(lhs, rhs) => lhs == vreg || rhs == vreg,
+            Self::Immediate(lhs, _) | Self::Zero(lhs) => lhs == vreg,
+        }
+    }
+}
+
+fn extract_live_compare(inst: &SelectedInstruction) -> Option<LiveCompare> {
+    if !inst.provenance.obligations.is_empty()
+        || inst.operands.iter().any(|op| {
+            op.access != RegisterOperandAccess::Use
+                || op.fixed_view.is_some()
+                || op.tied_to.is_some()
+        })
+    {
+        return None;
+    }
+    match inst.kind {
+        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => Some(LiveCompare::Pair(
+            inst.operands[0].virtual_register,
+            inst.operands[1].virtual_register,
+        )),
+        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
+            Some(LiveCompare::Immediate(
+                inst.operands[0].virtual_register,
+                immediate,
+            ))
+        }
+        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
+            Some(LiveCompare::Zero(inst.operands[0].virtual_register))
+        }
+        _ => None,
+    }
+}
+
+fn extract_zero_compare_operand(inst: &SelectedInstruction) -> Option<VirtualRegisterId> {
+    match extract_live_compare(inst)? {
+        LiveCompare::Zero(v) => Some(v),
+        LiveCompare::Immediate(v, IntegerValue::Unsigned(0) | IntegerValue::Signed(0)) => Some(v),
+        _ => None,
+    }
+}
+
+fn inst_writes_nzcv(
+    inst: &SelectedInstruction,
+    nzcv_units: &[register_model::RegisterUnitId],
+) -> bool {
+    inst.implicit_defs.iter().any(|u| nzcv_units.contains(u))
+        || inst.clobbers.iter().any(|u| nzcv_units.contains(u))
+}
+
+fn inst_reads_nzcv(
+    inst: &SelectedInstruction,
+    nzcv_units: &[register_model::RegisterUnitId],
+) -> bool {
+    inst.implicit_uses.iter().any(|u| nzcv_units.contains(u))
+}
+
+fn count_function_vreg_uses(function: &SelectedFunction) -> HashMap<VirtualRegisterId, usize> {
+    let mut uses: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    let count_succ = |uses: &mut HashMap<VirtualRegisterId, usize>,
+                      succ: &selected_instructions::SelectedSuccessor| {
+        for b in &succ.bindings {
+            if let SelectedValueTransport::Registers { argument, .. } = b.transport {
+                *uses.entry(argument).or_insert(0) += 1;
+            }
+        }
+        for sb in &succ.structural_bindings {
+            match sb.transport {
+                SelectedStructuralTransport::WholeValue { argument, .. } => {
+                    *uses.entry(argument).or_insert(0) += 1;
+                }
+                SelectedStructuralTransport::ScalarReference {
+                    base: selected_instructions::SelectedAddressBase::Register(argument),
+                    ..
+                }
+                | SelectedStructuralTransport::Address {
+                    base: selected_instructions::SelectedAddressBase::Register(argument),
+                    ..
+                } => {
+                    *uses.entry(argument).or_insert(0) += 1;
+                }
+                _ => {}
+            }
+        }
+        if let Some(case) = &succ.structural_case {
+            if let selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } =
+                case.source
+            {
+                *uses.entry(pointer).or_insert(0) += 1;
+            }
+            for p in &case.payloads {
+                if let SelectedCasePayloadTransport::Registers { argument, .. } = p.transport {
+                    *uses.entry(argument).or_insert(0) += 1;
+                }
+            }
+        }
+    };
+    for block in function.blocks.iter() {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Def) {
+                    *uses.entry(op.virtual_register).or_insert(0) += 1;
+                }
+            }
+        }
+        for op in &terminator_instruction(&block.terminator).operands {
+            if !matches!(op.access, RegisterOperandAccess::Def) {
+                *uses.entry(op.virtual_register).or_insert(0) += 1;
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            count_succ(&mut uses, succ);
+        }
+    }
+    uses
+}
+
+/// Folds `MaterializeBoolean*` / boolean `SelectI64` + `CompareI64Zero` /
+/// `CompareI64Immediate(0)` + `SelectI64` sharing live NZCV flags, and elides
+/// duplicate consecutive compares with identical live operands.
+///
+/// For example, two selects on `off_s >= rng1` collapse from
+/// `cmp; cset b, hs; sub; cmp b, #0; csel; cmp b, #0; csel`
+/// into `cmp; sub; csel hs; csel hs`.
+pub(super) fn fold_select_flag_reuse(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> bool {
+    let Some(select_key) = keys.select_i64 else {
+        return false;
+    };
+    let Some(select_row) = environment.constraint(select_key) else {
+        return false;
+    };
+    let nzcv_units = &select_row.implicit_uses;
+    if nzcv_units.is_empty() {
+        return false;
+    }
+
+    let mem_access_insts: HashSet<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .map(|a| a.instruction)
+        .collect();
+    let multi_def_vregs = collect_multi_def_vregs(function);
+    let mut use_counts = count_function_vreg_uses(function);
+    let mut changed = false;
+
+    for block in function.blocks.iter_mut() {
+        let len = block.instructions.len();
+        if len < 2 {
+            continue;
+        }
+        let term_reads_nzcv =
+            inst_reads_nzcv(terminator_instruction(&block.terminator), nzcv_units);
+        let mut const_01: HashMap<VirtualRegisterId, u8> = HashMap::new();
+        let mut bool_producers: HashMap<VirtualRegisterId, SelectI64Condition> = HashMap::new();
+        let mut live_cmp: Option<(usize, LiveCompare)> = None;
+        let mut delete = vec![false; len];
+        let mut block_changed = false;
+
+        for i in 0..len {
+            if delete[i] {
+                continue;
+            }
+            // 1. Fold `CompareI64Zero(b)` / `CompareI64Immediate(0)(b)` when `b`
+            //    was materialized from the currently live NZCV flags and every
+            //    flag consumer before the next flag write is `SelectI64(NE|EQ)`.
+            if !mem_access_insts.contains(&block.instructions[i].id)
+                && let Some(cond_vreg) = extract_zero_compare_operand(&block.instructions[i])
+                && let Some(&orig_cond) = bool_producers.get(&cond_vreg)
+            {
+                let mut select_targets: Vec<(usize, SelectI64Condition)> = Vec::new();
+                let mut can_fold = true;
+                let mut hit_flag_write = false;
+                for (j, cand) in block.instructions.iter().enumerate().skip(i + 1) {
+                    if inst_reads_nzcv(cand, nzcv_units) {
+                        match cand.kind {
+                            SelectedInstructionKind::SelectI64 {
+                                condition: SelectI64Condition::NotEqual,
+                            } => select_targets.push((j, orig_cond)),
+                            SelectedInstructionKind::SelectI64 {
+                                condition: SelectI64Condition::Equal,
+                            } => select_targets.push((j, orig_cond.invert())),
+                            _ => {
+                                can_fold = false;
+                                break;
+                            }
+                        }
+                    }
+                    if inst_writes_nzcv(cand, nzcv_units) {
+                        hit_flag_write = true;
+                        break;
+                    }
+                }
+                if !hit_flag_write && term_reads_nzcv {
+                    can_fold = false;
+                }
+                if can_fold && !select_targets.is_empty() {
+                    let first_target = select_targets[0].0;
+                    for (j, new_cond) in select_targets {
+                        block.instructions[j].kind = SelectedInstructionKind::SelectI64 {
+                            condition: new_cond,
+                        };
+                    }
+                    let folded_prov = std::mem::take(&mut block.instructions[i].provenance);
+                    merge_provenance_data(
+                        &mut block.instructions[first_target].provenance,
+                        folded_prov,
+                    );
+                    delete[i] = true;
+                    if let Some(c) = use_counts.get_mut(&cond_vreg) {
+                        *c = c.saturating_sub(1);
+                    }
+                    block_changed = true;
+                    continue;
+                }
+            }
+
+            // 2. Elide duplicate consecutive compare with identical live operands.
+            if !mem_access_insts.contains(&block.instructions[i].id)
+                && let Some(cur_cmp) = extract_live_compare(&block.instructions[i])
+                && let Some((prev_idx, prev_cmp)) = live_cmp
+                && prev_cmp == cur_cmp
+            {
+                let dup_prov = std::mem::take(&mut block.instructions[i].provenance);
+                merge_provenance_data(&mut block.instructions[prev_idx].provenance, dup_prov);
+                delete[i] = true;
+                for op in &block.instructions[i].operands {
+                    if let Some(c) = use_counts.get_mut(&op.virtual_register) {
+                        *c = c.saturating_sub(1);
+                    }
+                }
+                block_changed = true;
+                continue;
+            }
+
+            // 3. Advance flag / boolean / constant state across `block.instructions[i]`.
+            let inst = &block.instructions[i];
+            if inst_writes_nzcv(inst, nzcv_units) {
+                bool_producers.clear();
+                live_cmp = extract_live_compare(inst).map(|c| (i, c));
+            }
+            for op in &inst.operands {
+                if !matches!(op.access, RegisterOperandAccess::Use) {
+                    const_01.remove(&op.virtual_register);
+                    bool_producers.remove(&op.virtual_register);
+                    if live_cmp.is_some_and(|(_, c)| c.uses_vreg(op.virtual_register)) {
+                        live_cmp = None;
+                    }
+                }
+            }
+            let no_fixed = inst
+                .operands
+                .iter()
+                .all(|op| op.fixed_view.is_none() && op.tied_to.is_none());
+            if no_fixed && !mem_access_insts.contains(&inst.id) {
+                match inst.kind {
+                    SelectedInstructionKind::MaterializeI64 { value }
+                        if inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def =>
+                    {
+                        match value {
+                            IntegerValue::Unsigned(0) | IntegerValue::Signed(0) => {
+                                const_01.insert(inst.operands[0].virtual_register, 0);
+                            }
+                            IntegerValue::Unsigned(1) | IntegerValue::Signed(1) => {
+                                const_01.insert(inst.operands[0].virtual_register, 1);
+                            }
+                            _ => {}
+                        }
+                    }
+                    kind if SelectI64Condition::from_materialize_boolean(kind).is_some()
+                        && inst.operands.len() == 1
+                        && inst.operands[0].access == RegisterOperandAccess::Def
+                        && inst_reads_nzcv(inst, nzcv_units) =>
+                    {
+                        if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
+                            bool_producers.insert(inst.operands[0].virtual_register, cond);
+                        }
+                    }
+                    SelectedInstructionKind::SelectI64 { condition }
+                        if inst.operands.len() == 3
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Use
+                            && inst.operands[2].access == RegisterOperandAccess::Def
+                            && inst_reads_nzcv(inst, nzcv_units) =>
+                    {
+                        let t = const_01.get(&inst.operands[0].virtual_register).copied();
+                        let f = const_01.get(&inst.operands[1].virtual_register).copied();
+                        match (t, f) {
+                            (Some(1), Some(0)) => {
+                                bool_producers.insert(inst.operands[2].virtual_register, condition);
+                            }
+                            (Some(0), Some(1)) => {
+                                bool_producers
+                                    .insert(inst.operands[2].virtual_register, condition.invert());
+                            }
+                            _ => {}
+                        }
+                    }
+                    SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU8
+                        if inst.operands.len() == 2
+                            && inst.operands[0].access == RegisterOperandAccess::Use
+                            && inst.operands[1].access == RegisterOperandAccess::Def =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if let Some(&cond) = bool_producers.get(&src) {
+                            bool_producers.insert(dst, cond);
+                        }
+                        if let Some(&c) = const_01.get(&src) {
+                            const_01.insert(dst, c);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if block_changed {
+            // Remove now-dead `MaterializeBoolean*`, boolean `SelectI64`, `CopyI64`,
+            // `ZeroExtendU8`, and `MaterializeI64` instructions left unused after folding.
+            for i in (0..len).rev() {
+                if delete[i] {
+                    continue;
+                }
+                let inst = &block.instructions[i];
+                let dce_eligible = SelectI64Condition::from_materialize_boolean(inst.kind)
+                    .is_some()
+                    || matches!(
+                        inst.kind,
+                        SelectedInstructionKind::SelectI64 { .. }
+                            | SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::ZeroExtendU8
+                            | SelectedInstructionKind::MaterializeI64 { .. }
+                    );
+                if !dce_eligible
+                    || mem_access_insts.contains(&inst.id)
+                    || !inst.implicit_defs.is_empty()
+                    || !inst.clobbers.is_empty()
+                    || !inst.provenance.obligations.is_empty()
+                    || inst
+                        .operands
+                        .iter()
+                        .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+                {
+                    continue;
+                }
+                let mut defs = inst
+                    .operands
+                    .iter()
+                    .filter(|op| op.access == RegisterOperandAccess::Def);
+                let Some(def_op) = defs.next() else {
+                    continue;
+                };
+                if defs.next().is_some()
+                    || multi_def_vregs.contains(&def_op.virtual_register)
+                    || use_counts
+                        .get(&def_op.virtual_register)
+                        .copied()
+                        .unwrap_or(0)
+                        != 0
+                {
+                    continue;
+                }
+                for op in &inst.operands {
+                    if op.access == RegisterOperandAccess::Use
+                        && let Some(c) = use_counts.get_mut(&op.virtual_register)
+                    {
+                        *c = c.saturating_sub(1);
+                    }
+                }
+                let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
+                if let Some(host_idx) = (i + 1..len).find(|&k| !delete[k]) {
+                    merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
+                } else {
+                    let term_prov = &mut selected_instructions::terminator_instruction_mut(
+                        &mut block.terminator,
+                    )
+                    .provenance;
+                    merge_provenance_data(term_prov, dead_prov);
+                }
+                delete[i] = true;
+            }
+
+            let mut idx = 0usize;
+            block.instructions.retain(|_| {
+                let keep = !delete[idx];
+                idx += 1;
+                keep
+            });
+            changed = true;
+        }
+    }
+
+    changed
 }

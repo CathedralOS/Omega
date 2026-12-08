@@ -259,6 +259,38 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 0, false, 0x5d) => (
+                    Self::Vminps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 0, false, 0x5f) => (
+                    Self::Vmaxps {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x5d) => (
+                    Self::Vminpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (1, 1, false, 0x5f) => (
+                    Self::Vmaxpd {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 0, false, 0xc2) => {
                     let (&predicate, tail) = after_modrm.split_first()?;
                     if predicate >= 32 {

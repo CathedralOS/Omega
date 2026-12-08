@@ -2764,6 +2764,117 @@ fn spec(
             spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
             Ok(spec)
         }
+        Kind::PackedMinF32x4
+        | Kind::PackedMaxF32x4
+        | Kind::PackedMinF64x2
+        | Kind::PackedMaxF64x2 => {
+            let (family, is_max, is_f64) = match kind {
+                Kind::PackedMinF32x4 => (Family::PackedMinF32x4, false, false),
+                Kind::PackedMaxF32x4 => (Family::PackedMaxF32x4, true, false),
+                Kind::PackedMinF64x2 => (Family::PackedMinF64x2, false, true),
+                Kind::PackedMaxF64x2 => (Family::PackedMaxF64x2, true, true),
+                _ => unreachable!(),
+            };
+            let [left, right, dst] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
+            let mut insns = Vec::with_capacity(13);
+            insns.push(Insn::VmovdquLoad {
+                destination_xmm: 0,
+                base: left,
+                disp: 0,
+            });
+            insns.push(Insn::VmovdquLoad {
+                destination_xmm: 1,
+                base: right,
+                disp: 0,
+            });
+            insns.extend(float_minmax_num_insns(is_max, is_f64, 0));
+            insns.push(Insn::VmovdquStore {
+                base: dst,
+                disp: 0,
+                source_xmm: 0,
+            });
+            Ok(mem_spec(
+                insns,
+                operands,
+                &["xmm0", "xmm1", "xmm2", "xmm3"],
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedMinF32x4Reg
+        | Kind::PackedMaxF32x4Reg
+        | Kind::PackedMinF64x2Reg
+        | Kind::PackedMaxF64x2Reg => {
+            let (family, is_max, is_f64) = match kind {
+                Kind::PackedMinF32x4Reg => (Family::PackedMinF32x4Reg, false, false),
+                Kind::PackedMaxF32x4Reg => (Family::PackedMaxF32x4Reg, true, false),
+                Kind::PackedMinF64x2Reg => (Family::PackedMinF64x2Reg, false, true),
+                Kind::PackedMaxF64x2Reg => (Family::PackedMaxF64x2Reg, true, true),
+                _ => unreachable!(),
+            };
+            check_alt(physical, alternative, family)?;
+            let &[left_id, right_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (l, r, d) = (
+                resolve_xmm(physical, left_id)?,
+                resolve_xmm(physical, right_id)?,
+                resolve_xmm(physical, dst_id)?,
+            );
+            let mut insns = Vec::with_capacity(13);
+            if l == 1 && r == 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 2,
+                    source_xmm: 0,
+                });
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: 1,
+                });
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 1,
+                    source_xmm: 2,
+                });
+            } else if l == 1 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 0,
+                    source_xmm: 1,
+                });
+                if r != 1 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 1,
+                        source_xmm: r,
+                    });
+                }
+            } else if r == 0 {
+                insns.push(Insn::VmovapsReg {
+                    destination_xmm: 1,
+                    source_xmm: 0,
+                });
+                if l != 0 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 0,
+                        source_xmm: l,
+                    });
+                }
+            } else {
+                if l != 0 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 0,
+                        source_xmm: l,
+                    });
+                }
+                if r != 1 {
+                    insns.push(Insn::VmovapsReg {
+                        destination_xmm: 1,
+                        source_xmm: r,
+                    });
+                }
+            }
+            insns.extend(float_minmax_num_insns(is_max, is_f64, d));
+            let mut spec = pure_spec(insns, operands, 2);
+            spec.clobbers = &["xmm0", "xmm1", "xmm2", "xmm3"];
+            Ok(spec)
+        }
         Kind::PackedCopy128Reg => {
             check_alt(physical, alternative, Family::PackedCopy128Reg)?;
             let &[src_id, dst_id] = operands else {
@@ -2862,6 +2973,9 @@ pub(super) fn validate(
     }
     build_validated(physical, spec, bytes.to_vec())
 }
+
+mod float_minmax;
+use float_minmax::float_minmax_num_insns;
 
 #[cfg(test)]
 mod tests;

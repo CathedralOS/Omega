@@ -668,3 +668,23 @@ public machine vpshufd<'input, const Control: u64>(source: @'input [u32; 4]) -> 
 reaches none
 requires Control < 256u64
 ;
+
+// Lane-wise IEEE-754 `minNum` on four binary32 lanes (`-0.0 < +0.0`, non-NaN wins over NaN).
+public machine vminps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
+reaches none
+;
+
+// Lane-wise IEEE-754 `maxNum` on four binary32 lanes (`+0.0 > -0.0`, non-NaN wins over NaN).
+public machine vmaxps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [f32; 4]
+reaches none
+;
+
+// Lane-wise IEEE-754 `minNum` on two binary64 lanes (`-0.0 < +0.0`, non-NaN wins over NaN).
+public machine vminpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
+reaches none
+;
+
+// Lane-wise IEEE-754 `maxNum` on two binary64 lanes (`+0.0 > -0.0`, non-NaN wins over NaN).
+public machine vmaxpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [f64; 2]
+reaches none
+;

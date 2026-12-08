@@ -227,6 +227,10 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         130 -> emit_pk_shufd(aux, vd, vn, out),                                       // vpshufd: dup/mov/rev64/ext or 4x ins.s
         131 -> emit_pk_sqshrun_pair(aux, vd, vn, vm, out),                            // sqshrun.8b + sqshrun2.16b
         132 -> emit_pk_sqshrun_low8(aux, vd, vn, out),                                // sqshrun.8b
+        133 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1319158784u32, vd, vn, vm)), // vminps: fminnm.4s (0x4ea0c400)
+        134 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1310770176u32, vd, vn, vm)), // vmaxps: fmaxnm.4s (0x4e20c400)
+        135 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1323353088u32, vd, vn, vm)), // vminpd: fminnm.2d (0x4ee0c400)
+        136 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1314964480u32, vd, vn, vm)), // vmaxpd: fmaxnm.2d (0x4e60c400)
         _ -> false
     }
 }

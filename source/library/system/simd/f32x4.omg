@@ -148,16 +148,18 @@ public machine min(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    let lt: |mask|::Mask<u32, 4> = cmp_lt(left, right);
-    select(@lt, left, right)
+    mutable values: [f32; 4];
+    asm { vminps values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine max(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    let gt: |mask|::Mask<u32, 4> = cmp_gt(left, right);
-    select(@gt, left, right)
+    mutable values: [f32; 4];
+    asm { vmaxps values, left.values, right.values }
+    |simd|::Lanes { values: values }
 }
 
 public machine clamp(

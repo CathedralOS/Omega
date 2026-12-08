@@ -1037,6 +1037,18 @@ public machine vdivq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
     Float32x4 { lanes: out }
 }
 
+public machine vminnmq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vminps out, a.lanes, b.lanes }
+    Float32x4 { lanes: out }
+}
+
+public machine vmaxnmq_f32(a: @Float32x4, b: @Float32x4) -> Float32x4 {
+    mutable out: [f32; 4];
+    asm { vmaxps out, a.lanes, b.lanes }
+    Float32x4 { lanes: out }
+}
+
 public machine vsqrtq_f32(a: @Float32x4) -> Float32x4 {
     mutable out: [f32; 4];
     asm { vsqrtps out, a.lanes }
@@ -1090,6 +1102,18 @@ public machine vmulq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
 public machine vdivq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
     mutable out: [f64; 2];
     asm { vdivpd out, a.lanes, b.lanes }
+    Float64x2 { lanes: out }
+}
+
+public machine vminnmq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
+    mutable out: [f64; 2];
+    asm { vminpd out, a.lanes, b.lanes }
+    Float64x2 { lanes: out }
+}
+
+public machine vmaxnmq_f64(a: @Float64x2, b: @Float64x2) -> Float64x2 {
+    mutable out: [f64; 2];
+    asm { vmaxpd out, a.lanes, b.lanes }
     Float64x2 { lanes: out }
 }
 

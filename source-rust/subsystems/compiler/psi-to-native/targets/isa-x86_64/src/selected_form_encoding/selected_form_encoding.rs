@@ -309,6 +309,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF64x2
             | SelectedInstructionKind::PackedMulF64x2
             | SelectedInstructionKind::PackedDivF64x2
+            | SelectedInstructionKind::PackedMinF32x4
+            | SelectedInstructionKind::PackedMaxF32x4
+            | SelectedInstructionKind::PackedMinF64x2
+            | SelectedInstructionKind::PackedMaxF64x2
             | SelectedInstructionKind::PackedCmpEqF32x4
             | SelectedInstructionKind::PackedCmpLtF32x4
             | SelectedInstructionKind::PackedCmpLeF32x4
@@ -377,6 +381,10 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF64x2Reg
             | SelectedInstructionKind::PackedMulF64x2Reg
             | SelectedInstructionKind::PackedDivF64x2Reg
+            | SelectedInstructionKind::PackedMinF32x4Reg
+            | SelectedInstructionKind::PackedMaxF32x4Reg
+            | SelectedInstructionKind::PackedMinF64x2Reg
+            | SelectedInstructionKind::PackedMaxF64x2Reg
             | SelectedInstructionKind::PackedCmpEqF32x4Reg
             | SelectedInstructionKind::PackedCmpLtF32x4Reg
             | SelectedInstructionKind::PackedCmpLeF32x4Reg

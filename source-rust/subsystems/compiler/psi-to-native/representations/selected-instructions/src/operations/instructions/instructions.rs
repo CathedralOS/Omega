@@ -81,6 +81,10 @@ pub enum SelectI64Condition {
     I64LessThan,
     U64GreaterOrEqual,
     I64GreaterOrEqual,
+    U64LessOrEqual,
+    I64LessOrEqual,
+    U64GreaterThan,
+    I64GreaterThan,
 }
 
 impl SelectI64Condition {
@@ -97,6 +101,32 @@ impl SelectI64Condition {
                 Some(Self::I64GreaterOrEqual)
             }
             _ => None,
+        }
+    }
+
+    pub const fn from_materialize_boolean(kind: SelectedInstructionKind) -> Option<Self> {
+        match kind {
+            SelectedInstructionKind::MaterializeBooleanEqual => Some(Self::Equal),
+            SelectedInstructionKind::MaterializeBooleanU64LessThan => Some(Self::U64LessThan),
+            SelectedInstructionKind::MaterializeBooleanI64LessThan => Some(Self::I64LessThan),
+            SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => Some(Self::U64LessOrEqual),
+            SelectedInstructionKind::MaterializeBooleanI64LessOrEqual => Some(Self::I64LessOrEqual),
+            _ => None,
+        }
+    }
+
+    pub const fn invert(self) -> Self {
+        match self {
+            Self::Equal => Self::NotEqual,
+            Self::NotEqual => Self::Equal,
+            Self::U64LessThan => Self::U64GreaterOrEqual,
+            Self::U64GreaterOrEqual => Self::U64LessThan,
+            Self::I64LessThan => Self::I64GreaterOrEqual,
+            Self::I64GreaterOrEqual => Self::I64LessThan,
+            Self::U64LessOrEqual => Self::U64GreaterThan,
+            Self::U64GreaterThan => Self::U64LessOrEqual,
+            Self::I64LessOrEqual => Self::I64GreaterThan,
+            Self::I64GreaterThan => Self::I64LessOrEqual,
         }
     }
 }
@@ -343,6 +373,10 @@ pub enum SelectedInstructionKind {
     PackedSubF64x2,
     PackedMulF64x2,
     PackedDivF64x2,
+    PackedMinF32x4,
+    PackedMaxF32x4,
+    PackedMinF64x2,
+    PackedMaxF64x2,
     PackedCmpEqF32x4,
     PackedCmpLtF32x4,
     PackedCmpLeF32x4,
@@ -505,6 +539,10 @@ pub enum SelectedInstructionKind {
     PackedSubF64x2Reg,
     PackedMulF64x2Reg,
     PackedDivF64x2Reg,
+    PackedMinF32x4Reg,
+    PackedMaxF32x4Reg,
+    PackedMinF64x2Reg,
+    PackedMaxF64x2Reg,
     PackedCmpEqF32x4Reg,
     PackedCmpLtF32x4Reg,
     PackedCmpLeF32x4Reg,
@@ -1002,6 +1040,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF64x2
             | $crate::SelectedInstructionKind::PackedMulF64x2
             | $crate::SelectedInstructionKind::PackedDivF64x2
+            | $crate::SelectedInstructionKind::PackedMinF32x4
+            | $crate::SelectedInstructionKind::PackedMaxF32x4
+            | $crate::SelectedInstructionKind::PackedMinF64x2
+            | $crate::SelectedInstructionKind::PackedMaxF64x2
             | $crate::SelectedInstructionKind::PackedCmpEqF32x4
             | $crate::SelectedInstructionKind::PackedCmpLtF32x4
             | $crate::SelectedInstructionKind::PackedCmpLeF32x4
@@ -1130,6 +1172,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF64x2Reg
             | $crate::SelectedInstructionKind::PackedMulF64x2Reg
             | $crate::SelectedInstructionKind::PackedDivF64x2Reg
+            | $crate::SelectedInstructionKind::PackedMinF32x4Reg
+            | $crate::SelectedInstructionKind::PackedMaxF32x4Reg
+            | $crate::SelectedInstructionKind::PackedMinF64x2Reg
+            | $crate::SelectedInstructionKind::PackedMaxF64x2Reg
             | $crate::SelectedInstructionKind::PackedCmpEqF32x4Reg
             | $crate::SelectedInstructionKind::PackedCmpLtF32x4Reg
             | $crate::SelectedInstructionKind::PackedCmpLeF32x4Reg

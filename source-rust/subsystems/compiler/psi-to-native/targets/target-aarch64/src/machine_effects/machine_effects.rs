@@ -288,6 +288,10 @@ fn declaration(
                 | MachineSemanticKind::PackedSubF64x2
                 | MachineSemanticKind::PackedMulF64x2
                 | MachineSemanticKind::PackedDivF64x2
+                | MachineSemanticKind::PackedMinF32x4
+                | MachineSemanticKind::PackedMaxF32x4
+                | MachineSemanticKind::PackedMinF64x2
+                | MachineSemanticKind::PackedMaxF64x2
                 | MachineSemanticKind::PackedCmpEqF32x4
                 | MachineSemanticKind::PackedCmpLtF32x4
                 | MachineSemanticKind::PackedCmpLeF32x4
@@ -490,6 +494,10 @@ fn declaration(
                 | MachineSemanticKind::PackedSubF64x2
                 | MachineSemanticKind::PackedMulF64x2
                 | MachineSemanticKind::PackedDivF64x2
+                | MachineSemanticKind::PackedMinF32x4
+                | MachineSemanticKind::PackedMaxF32x4
+                | MachineSemanticKind::PackedMinF64x2
+                | MachineSemanticKind::PackedMaxF64x2
                 | MachineSemanticKind::PackedCmpEqF32x4
                 | MachineSemanticKind::PackedCmpLtF32x4
                 | MachineSemanticKind::PackedCmpLeF32x4
@@ -977,6 +985,10 @@ fn encoded_effects(
         | S::PackedSubF64x2
         | S::PackedMulF64x2
         | S::PackedDivF64x2
+        | S::PackedMinF32x4
+        | S::PackedMaxF32x4
+        | S::PackedMinF64x2
+        | S::PackedMaxF64x2
         | S::PackedCmpEqF32x4
         | S::PackedCmpLtF32x4
         | S::PackedCmpLeF32x4
@@ -1299,6 +1311,10 @@ fn encoded_effects(
         | S::PackedSubF64x2Reg
         | S::PackedMulF64x2Reg
         | S::PackedDivF64x2Reg
+        | S::PackedMinF32x4Reg
+        | S::PackedMaxF32x4Reg
+        | S::PackedMinF64x2Reg
+        | S::PackedMaxF64x2Reg
         | S::PackedCmpEqF32x4Reg
         | S::PackedCmpLtF32x4Reg
         | S::PackedCmpLeF32x4Reg
@@ -1659,6 +1675,10 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedSubF64x2
         | MachineSemanticKind::PackedMulF64x2
         | MachineSemanticKind::PackedDivF64x2
+        | MachineSemanticKind::PackedMinF32x4
+        | MachineSemanticKind::PackedMaxF32x4
+        | MachineSemanticKind::PackedMinF64x2
+        | MachineSemanticKind::PackedMaxF64x2
         | MachineSemanticKind::PackedCmpEqF32x4
         | MachineSemanticKind::PackedCmpLtF32x4
         | MachineSemanticKind::PackedCmpLeF32x4

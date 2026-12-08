@@ -5728,3 +5728,222 @@ public machine main() {}
         "vpshufd with control 256 must be refused, but succeeded:\n{report}"
     );
 }
+
+#[test]
+fn hardware_vminps_vmaxps_vminpd_vmaxpd_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/arch/aarch64.omg as arm;
+use {system}/arch/x86_64.omg as x86;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/simd/f64x4.omg as f64x4;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    let pos0_32: f32 = 0.0f32;
+    let neg0_32: f32 = |flt|::from_bits(2147483648u32);
+    let inf_32: f32 = |flt|::from_bits(2139095040u32);
+    let ninf_32: f32 = |flt|::from_bits(4286578688u32);
+    let nan_32: f32 = |flt|::from_bits(2143289344u32);
+
+    // 1. f32x4 normal, signed zeros, infinities, and NaN (both operand orders + both NaN)
+    let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[-3.5f32, neg0_32, pos0_32, inf_32]);
+    let b32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[2.25f32, pos0_32, neg0_32, ninf_32]);
+    let mn32: |simd|::Lanes<f32, 4> = |f32x4|::min(@a32, @b32);
+    let mx32: |simd|::Lanes<f32, 4> = |f32x4|::max(@a32, @b32);
+    let cl32: |simd|::Lanes<f32, 4> = |f32x4|::clamp(@a32, @|f32x4|::splat(-1.0f32), @|f32x4|::splat(1.0f32));
+
+    let na32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[nan_32, 4.5f32, nan_32, -2.0f32]);
+    let nb32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[7.25f32, nan_32, nan_32, 3.0f32]);
+    let nmn32: |simd|::Lanes<f32, 4> = |f32x4|::min(@na32, @nb32);
+    let nmx32: |simd|::Lanes<f32, 4> = |f32x4|::max(@na32, @nb32);
+
+    // 2. f64x2 normal, signed zeros, infinities, and NaN
+    let pos0_64: f64 = 0.0f64;
+    let neg0_64: f64 = |flt|::from_bits(9223372036854775808u64);
+    let inf_64: f64 = |flt|::from_bits(9218868437227405312u64);
+    let ninf_64: f64 = |flt|::from_bits(18442240474082181120u64);
+    let nan_64: f64 = |flt|::from_bits(9221120237041090560u64);
+
+    let a64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[neg0_64, inf_64]);
+    let b64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[pos0_64, ninf_64]);
+    let mn64: |simd|::Lanes<f64, 2> = |f64x2|::min(@a64, @b64);
+    let mx64: |simd|::Lanes<f64, 2> = |f64x2|::max(@a64, @b64);
+
+    let na64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[nan_64, -5.5f64]);
+    let nb64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[9.25f64, nan_64]);
+    let nmn64: |simd|::Lanes<f64, 2> = |f64x2|::min(@na64, @nb64);
+    let nmx64: |simd|::Lanes<f64, 2> = |f64x2|::max(@na64, @nb64);
+
+    let nn64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[nan_64, pos0_64]);
+    let nn64_b: |simd|::Lanes<f64, 2> = |f64x2|::load(@[nan_64, neg0_64]);
+    let nn_mn64: |simd|::Lanes<f64, 2> = |f64x2|::min(@nn64, @nn64_b);
+    let nn_mx64: |simd|::Lanes<f64, 2> = |f64x2|::max(@nn64, @nn64_b);
+
+    // 3. Wider portable vectors & per-architecture wrappers
+    let w32_a: |simd|::Lanes<f32, 8> = |f32x8|::from_halves(@a32, @na32);
+    let w32_b: |simd|::Lanes<f32, 8> = |f32x8|::from_halves(@b32, @nb32);
+    let w32_mn: |simd|::Lanes<f32, 8> = |f32x8|::min(@w32_a, @w32_b);
+    let w64_a: |simd|::Lanes<f64, 4> = |f64x4|::from_halves(@a64, @na64);
+    let w64_b: |simd|::Lanes<f64, 4> = |f64x4|::from_halves(@b64, @nb64);
+    let w64_mx: |simd|::Lanes<f64, 4> = |f64x4|::max(@w64_a, @w64_b);
+
+    let arm32_a: |arm|::Float32x4 = |arm|::Float32x4 { lanes: a32.values };
+    let arm32_b: |arm|::Float32x4 = |arm|::Float32x4 { lanes: b32.values };
+    let arm32_mn: |arm|::Float32x4 = |arm|::vminnmq_f32(@arm32_a, @arm32_b);
+    let arm32_mx: |arm|::Float32x4 = |arm|::vmaxnmq_f32(@arm32_a, @arm32_b);
+    let arm64_a: |arm|::Float64x2 = |arm|::Float64x2 { lanes: a64.values };
+    let arm64_b: |arm|::Float64x2 = |arm|::Float64x2 { lanes: b64.values };
+    let arm64_mn: |arm|::Float64x2 = |arm|::vminnmq_f64(@arm64_a, @arm64_b);
+    let arm64_mx: |arm|::Float64x2 = |arm|::vmaxnmq_f64(@arm64_a, @arm64_b);
+
+    let x32_a: |x86|::M128 = |x86|::M128 { lanes: a32.values };
+    let x32_b: |x86|::M128 = |x86|::M128 { lanes: b32.values };
+    let x32_mn: |x86|::M128 = |x86|::mm_min_ps(@x32_a, @x32_b);
+    let x32_mx: |x86|::M128 = |x86|::mm_max_ps(@x32_a, @x32_b);
+    let x64_a: |x86|::M128d = |x86|::M128d { lanes: a64.values };
+    let x64_b: |x86|::M128d = |x86|::M128d { lanes: b64.values };
+    let x64_mn: |x86|::M128d = |x86|::mm_min_pd(@x64_a, @x64_b);
+    let x64_mx: |x86|::M128d = |x86|::mm_max_pd(@x64_a, @x64_b);
+
+    let ok32: bool =
+        mn32.values[0] == -3.5f32
+        && |flt|::to_bits(mn32.values[1]) == 2147483648u32
+        && |flt|::to_bits(mn32.values[2]) == 2147483648u32
+        && mn32.values[3] == ninf_32
+        && mx32.values[0] == 2.25f32
+        && |flt|::to_bits(mx32.values[1]) == 0u32
+        && |flt|::to_bits(mx32.values[2]) == 0u32
+        && mx32.values[3] == inf_32
+        && cl32.values[0] == -1.0f32
+        && cl32.values[3] == 1.0f32
+        && nmn32.values[0] == 7.25f32
+        && nmn32.values[1] == 4.5f32
+        && nmn32.values[2] != nmn32.values[2]
+        && nmn32.values[3] == -2.0f32
+        && nmx32.values[0] == 7.25f32
+        && nmx32.values[1] == 4.5f32
+        && nmx32.values[2] != nmx32.values[2]
+        && nmx32.values[3] == 3.0f32;
+
+    let ok64: bool =
+        |flt|::to_bits(mn64.values[0]) == 9223372036854775808u64
+        && mn64.values[1] == ninf_64
+        && |flt|::to_bits(mx64.values[0]) == 0u64
+        && mx64.values[1] == inf_64
+        && nmn64.values[0] == 9.25f64
+        && nmn64.values[1] == -5.5f64
+        && nmx64.values[0] == 9.25f64
+        && nmx64.values[1] == -5.5f64
+        && nn_mn64.values[0] != nn_mn64.values[0]
+        && |flt|::to_bits(nn_mn64.values[1]) == 9223372036854775808u64
+        && nn_mx64.values[0] != nn_mx64.values[0]
+        && |flt|::to_bits(nn_mx64.values[1]) == 0u64;
+
+    let ok_wrappers: bool =
+        w32_mn.values[0] == -3.5f32
+        && w32_mn.values[4] == 7.25f32
+        && w64_mx.values[1] == inf_64
+        && w64_mx.values[3] == -5.5f64
+        && arm32_mn.lanes[0] == -3.5f32
+        && arm32_mx.lanes[0] == 2.25f32
+        && arm64_mn.lanes[1] == ninf_64
+        && arm64_mx.lanes[1] == inf_64
+        && x32_mn.lanes[0] == -3.5f32
+        && x32_mx.lanes[0] == 2.25f32
+        && x64_mn.lanes[1] == ninf_64
+        && x64_mx.lanes[1] == inf_64;
+
+    transition ok32 && ok64 && ok_wrappers {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn if_convert_trampoline_diamond_and_flag_reuse_match_psi_and_native() {
+    let source = r#"
+machine step(off_s: u64, rng1: u64, pos_state: u64, neg_state: u64) -> u64 terminates? {
+    let ge: bool = off_s >= rng1;
+    let next_off: u64 = match ge {
+        true -> off_s -% rng1,
+        false -> off_s
+    };
+    let next_state: u64 = match ge {
+        true -> neg_state,
+        false -> pos_state
+    };
+    next_off +% (next_state <<% 16u64)
+}
+
+public machine main() crashes? Trap {
+    let r0: u64 = step(10u64, 25u64, 3u64, 7u64);
+    let r1: u64 = step(25u64, 25u64, 3u64, 7u64);
+    let r2: u64 = step(40u64, 25u64, 3u64, 7u64);
+    let ok: bool =
+        r0 == (10u64 +% (3u64 <<% 16u64))
+        && r1 == (0u64 +% (7u64 <<% 16u64))
+        && r2 == (15u64 +% (7u64 <<% 16u64));
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

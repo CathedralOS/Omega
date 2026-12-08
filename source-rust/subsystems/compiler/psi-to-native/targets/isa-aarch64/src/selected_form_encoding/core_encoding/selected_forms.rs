@@ -194,6 +194,10 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
                 C::I64LessThan => enc::LT,
                 C::U64GreaterOrEqual => enc::HS,
                 C::I64GreaterOrEqual => enc::GE,
+                C::U64LessOrEqual => enc::LS,
+                C::I64LessOrEqual => enc::LE,
+                C::U64GreaterThan => enc::HI,
+                C::I64GreaterThan => enc::GT,
             };
             (Fam::SelectI64, S::Csel(cond))
         }

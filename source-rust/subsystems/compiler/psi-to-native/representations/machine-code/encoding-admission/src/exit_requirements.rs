@@ -952,6 +952,10 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedCmpEqF64x2
             | SelectedInstructionKind::PackedCmpLtF64x2
             | SelectedInstructionKind::PackedCmpLeF64x2
+            | SelectedInstructionKind::PackedMinF32x4
+            | SelectedInstructionKind::PackedMaxF32x4
+            | SelectedInstructionKind::PackedMinF64x2
+            | SelectedInstructionKind::PackedMaxF64x2
             | SelectedInstructionKind::PackedMulHighI16x8
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
             | SelectedInstructionKind::PackedAddU64x2
@@ -1681,6 +1685,10 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedCmpEqF64x2
                 | SelectedInstructionKind::PackedCmpLtF64x2
                 | SelectedInstructionKind::PackedCmpLeF64x2
+                | SelectedInstructionKind::PackedMinF32x4
+                | SelectedInstructionKind::PackedMaxF32x4
+                | SelectedInstructionKind::PackedMinF64x2
+                | SelectedInstructionKind::PackedMaxF64x2
                 | SelectedInstructionKind::PackedMulHighI16x8
                 | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
                 | SelectedInstructionKind::PackedAddU64x2

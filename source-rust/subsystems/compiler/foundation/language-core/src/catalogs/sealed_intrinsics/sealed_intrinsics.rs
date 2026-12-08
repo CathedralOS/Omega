@@ -315,10 +315,14 @@ pub enum PackedIntegerPrimitive {
     ConvertF32x4ToI32x4Saturating,
     AlignRightBytesU8x16,
     ShuffleU32x4,
+    MinF32x4,
+    MaxF32x4,
+    MinF64x2,
+    MaxF64x2,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 131] = [
+    pub const ALL: [Self; 135] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -450,6 +454,10 @@ impl PackedIntegerPrimitive {
         Self::ConvertF32x4ToI32x4Saturating,
         Self::AlignRightBytesU8x16,
         Self::ShuffleU32x4,
+        Self::MinF32x4,
+        Self::MaxF32x4,
+        Self::MinF64x2,
+        Self::MaxF64x2,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -590,6 +598,10 @@ impl PackedIntegerPrimitive {
             Self::ConvertF32x4ToI32x4Saturating => "vcvttps2dq",
             Self::AlignRightBytesU8x16 => "vpalignr",
             Self::ShuffleU32x4 => "vpshufd",
+            Self::MinF32x4 => "vminps",
+            Self::MaxF32x4 => "vmaxps",
+            Self::MinF64x2 => "vminpd",
+            Self::MaxF64x2 => "vmaxpd",
         }
     }
 
@@ -690,7 +702,11 @@ impl PackedIntegerPrimitive {
             | Self::CmpLeF32x4
             | Self::CmpEqF64x2
             | Self::CmpLtF64x2
-            | Self::CmpLeF64x2 => 2,
+            | Self::CmpLeF64x2
+            | Self::MinF32x4
+            | Self::MaxF32x4
+            | Self::MinF64x2
+            | Self::MaxF64x2 => 2,
             Self::FmaF32x4 | Self::FmaF32x8 | Self::FmaF64x2 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -1946,6 +1962,38 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::ShuffleU32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vminps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MinF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vmaxps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MaxF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vminpd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MinF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vmaxpd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MaxF64x2,
         )),
     ),
     row(

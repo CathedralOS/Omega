@@ -452,6 +452,18 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::CmpLeF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2,
             ),
+            PackedIntegerPrimitive::MinF32x4 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF32x4,
+            ),
+            PackedIntegerPrimitive::MaxF32x4 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x4,
+            ),
+            PackedIntegerPrimitive::MinF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::MinF64x2,
+            ),
+            PackedIntegerPrimitive::MaxF64x2 => crate::body::PackedIntegerOperation::FloatBinary(
+                semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2,
+            ),
             PackedIntegerPrimitive::SqrtF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4,
             ),

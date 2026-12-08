@@ -362,6 +362,14 @@ fn keys() -> SelectedConstraintKeys {
             packed_align_right_bytes_u8x16_reg: Some(instruction(1215)),
             packed_shuffle_u32x4: Some(instruction(1216)),
             packed_shuffle_u32x4_reg: Some(instruction(1217)),
+            packed_min_f32x4: Some(instruction(1219)),
+            packed_max_f32x4: Some(instruction(1220)),
+            packed_min_f64x2: Some(instruction(1221)),
+            packed_max_f64x2: Some(instruction(1222)),
+            packed_min_f32x4_reg: Some(instruction(1223)),
+            packed_max_f32x4_reg: Some(instruction(1224)),
+            packed_min_f64x2_reg: Some(instruction(1225)),
+            packed_max_f64x2_reg: Some(instruction(1226)),
             copy_bytes: Some(instruction(40)),
             zero_bytes: Some(instruction(60)),
             scan_byte_sequence: Some(instruction(41)),
@@ -1053,7 +1061,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 448] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 456] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1456,6 +1464,14 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 448] = [
     (MachineAlternativeFamily::PackedAlignRightBytesU8x16Reg, 559),
     (MachineAlternativeFamily::PackedShuffleU32x4, 560),
     (MachineAlternativeFamily::PackedShuffleU32x4Reg, 561),
+    (MachineAlternativeFamily::PackedMinF32x4, 577),
+    (MachineAlternativeFamily::PackedMaxF32x4, 578),
+    (MachineAlternativeFamily::PackedMinF64x2, 579),
+    (MachineAlternativeFamily::PackedMaxF64x2, 580),
+    (MachineAlternativeFamily::PackedMinF32x4Reg, 581),
+    (MachineAlternativeFamily::PackedMaxF32x4Reg, 582),
+    (MachineAlternativeFamily::PackedMinF64x2Reg, 583),
+    (MachineAlternativeFamily::PackedMaxF64x2Reg, 584),
     (MachineAlternativeFamily::CopyBytes, 59),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),

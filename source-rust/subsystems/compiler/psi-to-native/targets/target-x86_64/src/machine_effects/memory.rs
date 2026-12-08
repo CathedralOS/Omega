@@ -65,6 +65,10 @@ macro_rules! declared_semantics {
             | Semantic::PackedSubF64x2
             | Semantic::PackedMulF64x2
             | Semantic::PackedDivF64x2
+            | Semantic::PackedMinF32x4
+            | Semantic::PackedMaxF32x4
+            | Semantic::PackedMinF64x2
+            | Semantic::PackedMaxF64x2
             | Semantic::PackedCmpEqF32x4
             | Semantic::PackedCmpLtF32x4
             | Semantic::PackedCmpLeF32x4
@@ -229,6 +233,10 @@ pub(super) fn declaration(
         | Semantic::PackedSubF64x2
         | Semantic::PackedMulF64x2
         | Semantic::PackedDivF64x2
+        | Semantic::PackedMinF32x4
+        | Semantic::PackedMaxF32x4
+        | Semantic::PackedMinF64x2
+        | Semantic::PackedMaxF64x2
         | Semantic::PackedCmpEqF32x4
         | Semantic::PackedCmpLtF32x4
         | Semantic::PackedCmpLeF32x4
@@ -288,6 +296,14 @@ pub(super) fn declaration(
             // its three memory operands can also need a longer VEX or address.
             if semantic == Semantic::PackedTblU8x16 {
                 crate::encoder_resolved(42, Some(48))
+            } else if matches!(
+                semantic,
+                Semantic::PackedMinF32x4
+                    | Semantic::PackedMaxF32x4
+                    | Semantic::PackedMinF64x2
+                    | Semantic::PackedMaxF64x2
+            ) {
+                crate::encoder_resolved(54, Some(64))
             } else if semantic == Semantic::PackedAlignRightBytesU8x16 {
                 crate::encoder_resolved(18, Some(24))
             } else if matches!(

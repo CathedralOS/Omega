@@ -768,6 +768,26 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vminps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vmaxps {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vminpd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
+    Vmaxpd {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vcmpps {
         destination_xmm: u8,
         left_xmm: u8,

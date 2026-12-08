@@ -107,6 +107,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF64x2
             | Kind::PackedMulF64x2
             | Kind::PackedDivF64x2
+            | Kind::PackedMinF32x4
+            | Kind::PackedMaxF32x4
+            | Kind::PackedMinF64x2
+            | Kind::PackedMaxF64x2
             | Kind::PackedCmpEqF32x4
             | Kind::PackedCmpLtF32x4
             | Kind::PackedCmpLeF32x4
@@ -227,6 +231,10 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedSubF64x2Reg
             | Kind::PackedMulF64x2Reg
             | Kind::PackedDivF64x2Reg
+            | Kind::PackedMinF32x4Reg
+            | Kind::PackedMaxF32x4Reg
+            | Kind::PackedMinF64x2Reg
+            | Kind::PackedMaxF64x2Reg
             | Kind::PackedCmpEqF32x4Reg
             | Kind::PackedCmpLtF32x4Reg
             | Kind::PackedCmpLeF32x4Reg
@@ -476,6 +484,10 @@ fn encode(
         | Kind::PackedSubF64x2
         | Kind::PackedMulF64x2
         | Kind::PackedDivF64x2
+        | Kind::PackedMinF32x4
+        | Kind::PackedMaxF32x4
+        | Kind::PackedMinF64x2
+        | Kind::PackedMaxF64x2
         | Kind::PackedCmpEqF32x4
         | Kind::PackedCmpLtF32x4
         | Kind::PackedCmpLeF32x4
@@ -545,6 +557,10 @@ fn encode(
                 Kind::PackedSubF64x2 => (Fam::PackedSubF64x2, 0x4ee1_d400_u32),
                 Kind::PackedMulF64x2 => (Fam::PackedMulF64x2, 0x6e61_dc00_u32),
                 Kind::PackedDivF64x2 => (Fam::PackedDivF64x2, 0x6e61_fc00_u32),
+                Kind::PackedMinF32x4 => (Fam::PackedMinF32x4, 0x4ea1_c400_u32),
+                Kind::PackedMaxF32x4 => (Fam::PackedMaxF32x4, 0x4e21_c400_u32),
+                Kind::PackedMinF64x2 => (Fam::PackedMinF64x2, 0x4ee1_c400_u32),
+                Kind::PackedMaxF64x2 => (Fam::PackedMaxF64x2, 0x4e61_c400_u32),
                 Kind::PackedCmpEqF32x4 => (Fam::PackedCmpEqF32x4, 0x4e21_e400_u32),
                 Kind::PackedCmpLtF32x4 => (Fam::PackedCmpLtF32x4, 0x6ea0_e420_u32),
                 Kind::PackedCmpLeF32x4 => (Fam::PackedCmpLeF32x4, 0x6e20_e420_u32),
@@ -1738,6 +1754,10 @@ fn encode(
         | Kind::PackedSubF64x2Reg
         | Kind::PackedMulF64x2Reg
         | Kind::PackedDivF64x2Reg
+        | Kind::PackedMinF32x4Reg
+        | Kind::PackedMaxF32x4Reg
+        | Kind::PackedMinF64x2Reg
+        | Kind::PackedMaxF64x2Reg
         | Kind::PackedCmpEqF32x4Reg
         | Kind::PackedCmpLtF32x4Reg
         | Kind::PackedCmpLeF32x4Reg
@@ -1805,6 +1825,10 @@ fn encode(
                 Kind::PackedSubF64x2Reg => Fam::PackedSubF64x2Reg,
                 Kind::PackedMulF64x2Reg => Fam::PackedMulF64x2Reg,
                 Kind::PackedDivF64x2Reg => Fam::PackedDivF64x2Reg,
+                Kind::PackedMinF32x4Reg => Fam::PackedMinF32x4Reg,
+                Kind::PackedMaxF32x4Reg => Fam::PackedMaxF32x4Reg,
+                Kind::PackedMinF64x2Reg => Fam::PackedMinF64x2Reg,
+                Kind::PackedMaxF64x2Reg => Fam::PackedMaxF64x2Reg,
                 Kind::PackedCmpEqF32x4Reg => Fam::PackedCmpEqF32x4Reg,
                 Kind::PackedCmpLtF32x4Reg => Fam::PackedCmpLtF32x4Reg,
                 Kind::PackedCmpLeF32x4Reg => Fam::PackedCmpLeF32x4Reg,
@@ -1885,6 +1909,10 @@ fn encode(
                 Kind::PackedSubF64x2Reg => neon_rrr(0x4ee0_d400, d, l, r),
                 Kind::PackedMulF64x2Reg => neon_rrr(0x6e60_dc00, d, l, r),
                 Kind::PackedDivF64x2Reg => neon_rrr(0x6e60_fc00, d, l, r),
+                Kind::PackedMinF32x4Reg => neon_rrr(0x4ea0_c400, d, l, r),
+                Kind::PackedMaxF32x4Reg => neon_rrr(0x4e20_c400, d, l, r),
+                Kind::PackedMinF64x2Reg => neon_rrr(0x4ee0_c400, d, l, r),
+                Kind::PackedMaxF64x2Reg => neon_rrr(0x4e60_c400, d, l, r),
                 Kind::PackedCmpEqF32x4Reg => neon_rrr(0x4e20_e400, d, l, r),
                 Kind::PackedCmpLtF32x4Reg => neon_rrr(0x6ea0_e400, d, r, l),
                 Kind::PackedCmpLeF32x4Reg => neon_rrr(0x6e20_e400, d, r, l),
