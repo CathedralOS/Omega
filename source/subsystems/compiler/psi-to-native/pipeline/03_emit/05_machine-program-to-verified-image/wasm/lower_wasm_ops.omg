@@ -1646,3 +1646,93 @@ public machine finalize_wasm_wrappers(
         }
     }
 }
+
+// Lower OP_INT_BIT_OP (0=ctz, 1=clz, 2=bswap, 3=ror_imm) on u32/u64 to WebAssembly bytecode.
+public machine emit_int_bit_op(ctx: WasmValCtx, bop: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    let is_64: bool = ctx.dst_sty == |fir|::TY_U64 || ctx.dst_sty == |fir|::TY_U64_WRAP;
+    let want_wty: u8 = match is_64 { true -> 126u8, _ -> 127u8 };
+    transition |fir|::is_valid_int_bit_op(ctx.dst_sty, bop) && ctx.dst_wty == want_wty && ctx.lhs_wty == want_wty {
+        true -> do_bitop(ctx, is_64, bop, ov, ob),
+        _ -> false
+    }
+    machine do_bitop(ctx: WasmValCtx, is_64: bool, bop: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+        let kind: u64 = bop & 255;
+        let sh: u64 = (bop >> 8) & 63;
+        transition {
+            kind == |fir|::BITOP_CTZ -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
+                    && |codec|::emit_u8(ov, ob, match is_64 { true -> |codec|::OP_I64_CTZ, _ -> |codec|::OP_I32_CTZ })
+                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            },
+            kind == |fir|::BITOP_CLZ -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
+                    && |codec|::emit_u8(ov, ob, match is_64 { true -> |codec|::OP_I64_CLZ, _ -> |codec|::OP_I32_CLZ })
+                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            },
+            kind == |fir|::BITOP_ROR_IMM && is_64 -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
+                    && |codec|::emit_i64_const(ov, ob, sh)
+                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ROTR)
+                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            },
+            kind == |fir|::BITOP_ROR_IMM -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
+                    && |codec|::emit_i32_const(ov, ob, sh as u32)
+                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTR)
+                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            },
+            is_64 -> emit_bswap64(ctx, ov, ob),
+            _ -> emit_bswap32(ctx, ov, ob)
+        }
+    }
+    machine emit_bswap32(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+        // ((x & 0x00FF00FF) rotr 8) | ((x & 0xFF00FF00) rotl 8)
+        let t: u32 = ctx.s_i32_a;
+        emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t)
+            && |codec|::emit_i32_const(ov, ob, 16711935u32)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
+            && |codec|::emit_i32_const(ov, ob, 8u32)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTR)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t)
+            && |codec|::emit_i32_const(ov, ob, 4278255360u32)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
+            && |codec|::emit_i32_const(ov, ob, 8u32)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTL)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR)
+            && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    }
+    machine emit_bswap64(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+        // 3-step logarithmic byte swap: swap adjacent bytes -> swap 16-bit pairs -> rotr 32.
+        let t: u32 = ctx.s_i64_a;
+        let ok1: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t)
+            && |codec|::emit_i64_const(ov, ob, 71777214294589695u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
+            && |codec|::emit_i64_const(ov, ob, 8u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t)
+            && |codec|::emit_i64_const(ov, ob, 8u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
+            && |codec|::emit_i64_const(ov, ob, 71777214294589695u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t);
+        let ok2: bool = ok1
+            && |codec|::emit_i64_const(ov, ob, 281470681808895u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
+            && |codec|::emit_i64_const(ov, ob, 16u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t)
+            && |codec|::emit_i64_const(ov, ob, 16u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
+            && |codec|::emit_i64_const(ov, ob, 281470681808895u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR);
+        ok2
+            && |codec|::emit_i64_const(ov, ob, 32u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ROTR)
+            && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    }
+}
+

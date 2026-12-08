@@ -1378,6 +1378,7 @@ public machine lower_wasm_function(
             136 -> emit_read_line_op(ir, wprog, ws, is_m64, dst, inst, ov, ob), // OP_READ_LINE
             150 -> emit_foreign_call_op(prog, ir, wprog, ws, is_m64, dst, dw, inst, ov, ob), // OP_FOREIGN_CALL
             177 -> emit_byte_obs_op(ir, ws, is_m64, dst, inst.arg0, inst.imm, ov, ob), // OP_BYTE_OBS
+            179 -> |wops|::emit_int_bit_op(pack_val_ctx(prog, ir, ws, is_m64, dst, dty, inst.arg0, 0, 0), inst.imm, ov, ob), // OP_INT_BIT_OP
             _ -> emit_other_inst(prog, ir, ws, is_m64, dst, inst, ov, ob)
         }
     }
