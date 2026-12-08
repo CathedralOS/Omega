@@ -1362,6 +1362,24 @@ impl DescriptorSlotKind {
         }
     }
 
+    pub(crate) fn owned_inventory_template_indexed<'t>(
+        self,
+        types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+        structural_type: StructuralTypeId,
+    ) -> Option<&'t crate::descriptor_lifetimes::locations::SlotInventoryTemplate> {
+        let template = slot_inventory_template_indexed(
+            self,
+            DescriptorStorageScope::Owned,
+            types,
+            structural_type,
+        )?;
+        template
+            .unknown_contents
+            .iter()
+            .all(|(_, kind)| *kind != UnknownContentsKind::SymbolicArray)
+            .then_some(template)
+    }
+
     pub(crate) fn inventory_template_indexed<'t>(
         self,
         types: &'t crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,

@@ -1187,6 +1187,178 @@ fn build_dead_tail_cutoff(
     DeadTailCutoff::new(graph.is_acyclic, stops)
 }
 
+struct ExplicitFixedIndices {
+    small_mask: u64,
+    large: BTreeSet<u64>,
+}
+
+impl ExplicitFixedIndices {
+    fn collect(
+        flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+        contents: &[(DescriptorPosition, DescriptorLocation)],
+    ) -> Self {
+        let mut this = Self {
+            small_mask: 0,
+            large: BTreeSet::new(),
+        };
+        for step in flow.values() {
+            for loc in step.observed_inputs() {
+                this.record_path(&loc.path);
+            }
+            for loc in &step.definitions {
+                this.record_path(&loc.path);
+            }
+            for (src, dst) in step
+                .derivations
+                .iter()
+                .chain(&step.authority_derivations)
+            {
+                this.record_path(&src.path);
+                this.record_path(&dst.path);
+            }
+            for loc in &step.invocation_addresses {
+                this.record_path(&loc.path);
+            }
+            for edge in &step.successors {
+                for loc in &edge.parameters {
+                    this.record_path(&loc.path);
+                }
+                for loc in &edge.definitions {
+                    this.record_path(&loc.path);
+                }
+                for (_, effect) in &edge.effects {
+                    for loc in &effect.definitions {
+                        this.record_path(&loc.path);
+                    }
+                    for (src, dst) in effect
+                        .derivations
+                        .iter()
+                        .chain(&effect.authority_derivations)
+                    {
+                        this.record_path(&src.path);
+                        this.record_path(&dst.path);
+                    }
+                }
+                for binding in &edge.bindings {
+                    this.record_path(&binding.parameter.path);
+                    this.record_path(&binding.source.observation().path);
+                }
+            }
+        }
+        for (_, loc) in contents {
+            this.record_path(&loc.path);
+        }
+        this
+    }
+
+    #[inline]
+    fn record_path(&mut self, path: &[crate::descriptor_lifetimes::DescriptorPathSegment]) {
+        for segment in path {
+            if let crate::descriptor_lifetimes::DescriptorPathSegment::FixedIndex(index) = *segment
+            {
+                if index < 64 {
+                    self.small_mask |= 1u64 << index;
+                } else {
+                    self.large.insert(index);
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn contains(&self, index: u64) -> bool {
+        if index < 64 {
+            (self.small_mask & (1u64 << index)) != 0
+        } else {
+            self.large.contains(&index)
+        }
+    }
+}
+
+struct SlotSymmetryGroup<'t> {
+    rep_path: &'t [crate::descriptor_lifetimes::DescriptorPathSegment],
+    rep_tail: &'t [crate::descriptor_lifetimes::DescriptorPathSegment],
+    extra_tails: Vec<&'t [crate::descriptor_lifetimes::DescriptorPathSegment]>,
+}
+
+fn group_symmetric_slots<'t>(
+    slots: &'t [Vec<crate::descriptor_lifetimes::DescriptorPathSegment>],
+    explicit: &ExplicitFixedIndices,
+) -> Vec<SlotSymmetryGroup<'t>> {
+    use crate::descriptor_lifetimes::DescriptorPathSegment;
+    let mut groups: Vec<SlotSymmetryGroup<'t>> = Vec::with_capacity(slots.len());
+    let mut by_key: BTreeMap<Vec<DescriptorPathSegment>, usize> = BTreeMap::new();
+    for path in slots {
+        let first_non_explicit = path
+            .iter()
+            .position(|seg| matches!(*seg, DescriptorPathSegment::FixedIndex(k) if !explicit.contains(k)));
+        let Some(split_idx) = first_non_explicit else {
+            groups.push(SlotSymmetryGroup {
+                rep_path: path.as_slice(),
+                rep_tail: &[],
+                extra_tails: Vec::new(),
+            });
+            continue;
+        };
+        let key: Vec<DescriptorPathSegment> = path
+            .iter()
+            .map(|seg| match *seg {
+                DescriptorPathSegment::FixedIndex(k) if !explicit.contains(k) => {
+                    DescriptorPathSegment::FixedIndex(u64::MAX)
+                }
+                other => other,
+            })
+            .collect();
+        if let Some(&group_idx) = by_key.get(&key) {
+            groups[group_idx].extra_tails.push(&path[split_idx..]);
+        } else {
+            let group_idx = groups.len();
+            by_key.insert(key, group_idx);
+            groups.push(SlotSymmetryGroup {
+                rep_path: path.as_slice(),
+                rep_tail: &path[split_idx..],
+                extra_tails: Vec::new(),
+            });
+        }
+    }
+    groups
+}
+
+fn substitute_tail(
+    loc: &DescriptorLocation,
+    from_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
+    to_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
+) -> DescriptorLocation {
+    debug_assert!(
+        loc.path.ends_with(from_tail),
+        "symmetric transport must preserve trailing non-explicit FixedIndex suffix"
+    );
+    let prefix_len = loc.path.len() - from_tail.len();
+    let mut path = Vec::with_capacity(prefix_len + to_tail.len());
+    path.extend_from_slice(&loc.path[..prefix_len]);
+    path.extend_from_slice(to_tail);
+    DescriptorLocation {
+        root: loc.root,
+        path,
+    }
+}
+
+fn substitute_map_tail(
+    map: &BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>>,
+    from_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
+    to_tail: &[crate::descriptor_lifetimes::DescriptorPathSegment],
+) -> BTreeMap<DescriptorPosition, BTreeSet<DescriptorLocation>> {
+    map.iter()
+        .map(|(&pos, locs)| {
+            let mapped = locs
+                .iter()
+                .map(|loc| substitute_tail(loc, from_tail, to_tail))
+                .collect();
+            (pos, mapped)
+        })
+        .collect()
+}
+
 fn machine_candidates(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
@@ -1208,9 +1380,18 @@ fn machine_candidates(
     };
     let predecessors = FlowPredecessors::new(flow);
     let cutoff = build_dead_tail_cutoff(module, machine, flow, &predecessors, &contents);
+    let explicit_indices = ExplicitFixedIndices::collect(flow, &contents);
+    let mut grouped_by_type =
+        BTreeMap::<semantic_vocabulary::StructuralTypeId, Vec<SlotSymmetryGroup<'_>>>::new();
     let mut dead = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
     let mut live = BTreeMap::<DescriptorPosition, BTreeSet<DescriptorLocation>>::new();
     let mut lifetimes = Vec::new();
+    struct SymmetryLifetime<'t> {
+        rep: crate::descriptor_lifetimes::DescriptorLifetime,
+        rep_tail: &'t [crate::descriptor_lifetimes::DescriptorPathSegment],
+        extra_tails: Vec<&'t [crate::descriptor_lifetimes::DescriptorPathSegment]>,
+    }
+    let mut symmetry_lifetimes: Vec<SymmetryLifetime<'_>> = Vec::new();
     let mut retained_inputs =
         BTreeMap::<DescriptorPosition, Vec<(DescriptorLocation, usize)>>::new();
     let mut dependencies =
@@ -1220,20 +1401,29 @@ fn machine_candidates(
         .iter()
         .filter(|parameter| parameter.access == StructuralAccess::Owned)
     {
-        let inventory = DescriptorSlotKind::BorrowedStorage
-            .owned_inventory_indexed(type_index, parameter.place, parameter.structural_type)
-            .ok_or_else(|| {
-                Error::local(
-                    machine.id,
-                    None,
-                    "incoming reference disposition has no finite owned slot inventory",
-                )
-            })?;
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            grouped_by_type.entry(parameter.structural_type)
+        {
+            let template = DescriptorSlotKind::BorrowedStorage
+                .owned_inventory_template_indexed(type_index, parameter.structural_type)
+                .ok_or_else(|| {
+                    Error::local(
+                        machine.id,
+                        None,
+                        "incoming reference disposition has no finite owned slot inventory",
+                    )
+                })?;
+            entry.insert(group_symmetric_slots(&template.slots, &explicit_indices));
+        }
         // Only known descriptor leaves can receive an individual release.
         // Unknown contents stay with the whole carrier; its ownership walk
         // still owes every possible claim and contained loan.
-        for slot in inventory.slots {
-            lifetimes.push(descriptor_entry_lifetime_with_contents_indexed(
+        for group in &grouped_by_type[&parameter.structural_type] {
+            let slot = DescriptorLocation {
+                root: parameter.place,
+                path: group.rep_path.to_vec(),
+            };
+            let lifetime = descriptor_entry_lifetime_with_contents_indexed(
                 flow,
                 &predecessors,
                 Some(&cutoff),
@@ -1241,7 +1431,16 @@ fn machine_candidates(
                 &slot,
                 false,
                 needs_contents,
-            ));
+            );
+            if group.extra_tails.is_empty() {
+                lifetimes.push(lifetime);
+            } else {
+                symmetry_lifetimes.push(SymmetryLifetime {
+                    rep: lifetime,
+                    rep_tail: group.rep_tail,
+                    extra_tails: group.extra_tails.clone(),
+                });
+            }
         }
     }
     for block in &machine.blocks {
@@ -1251,19 +1450,28 @@ fn machine_candidates(
                 .iter()
                 .filter(|parameter| parameter.access == StructuralAccess::Owned)
             {
-                let inventory = DescriptorSlotKind::BorrowedStorage
-                    .owned_inventory_indexed(type_index, parameter.place, parameter.structural_type)
-                    .ok_or_else(|| {
-                        Error::local(
-                            machine.id,
-                            None,
-                            "incoming reference disposition has no finite owned slot inventory",
-                        )
-                    })?;
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    grouped_by_type.entry(parameter.structural_type)
+                {
+                    let template = DescriptorSlotKind::BorrowedStorage
+                        .owned_inventory_template_indexed(type_index, parameter.structural_type)
+                        .ok_or_else(|| {
+                            Error::local(
+                                machine.id,
+                                None,
+                                "incoming reference disposition has no finite owned slot inventory",
+                            )
+                        })?;
+                    entry.insert(group_symmetric_slots(&template.slots, &explicit_indices));
+                }
                 // A branch-joined reference arrives via a block parameter even
                 // though no individual arm is must-authorized after the join.
-                for slot in inventory.slots {
-                    lifetimes.push(descriptor_entry_lifetime_with_contents_indexed(
+                for group in &grouped_by_type[&parameter.structural_type] {
+                    let slot = DescriptorLocation {
+                        root: parameter.place,
+                        path: group.rep_path.to_vec(),
+                    };
+                    let lifetime = descriptor_entry_lifetime_with_contents_indexed(
                         flow,
                         &predecessors,
                         Some(&cutoff),
@@ -1271,7 +1479,16 @@ fn machine_candidates(
                         &slot,
                         false,
                         needs_contents,
-                    ));
+                    );
+                    if group.extra_tails.is_empty() {
+                        lifetimes.push(lifetime);
+                    } else {
+                        symmetry_lifetimes.push(SymmetryLifetime {
+                            rep: lifetime,
+                            rep_tail: group.rep_tail,
+                            extra_tails: group.extra_tails.clone(),
+                        });
+                    }
                 }
             }
         }
@@ -1361,8 +1578,8 @@ fn machine_candidates(
             let Some(output) = operation.result.as_structural() else {
                 continue;
             };
-            let inventory = DescriptorSlotKind::BorrowedStorage
-                .owned_inventory_indexed(type_index, output.place, output.structural_type)
+            let template = DescriptorSlotKind::BorrowedStorage
+                .owned_inventory_template_indexed(type_index, output.structural_type)
                 .ok_or_else(|| {
                     Error::local(
                         machine.id,
@@ -1410,41 +1627,75 @@ fn machine_candidates(
             }
             let include_demanded =
                 retained_loan_source(&operation.kind).is_some() || !native_lenders.is_empty();
-            for slot in inventory.slots {
-                let lifetime = descriptor_location_lifetime_with_contents_indexed(
-                    flow,
-                    &predecessors,
-                    Some(&cutoff),
-                    birth,
-                    &slot,
-                    include_demanded,
-                    needs_contents,
-                );
-                for source in retained_loan_source(&operation.kind)
-                    .into_iter()
-                    .chain(&native_lenders)
-                {
-                    let parents = add_dependencies(
-                        type_index,
-                        prepared,
+            if include_demanded {
+                for slot_path in &template.slots {
+                    let slot = DescriptorLocation {
+                        root: output.place,
+                        path: slot_path.clone(),
+                    };
+                    let lifetime = descriptor_location_lifetime_with_contents_indexed(
                         flow,
                         &predecessors,
-                        cutoff.is_acyclic(),
+                        Some(&cutoff),
                         birth,
-                        &lifetime,
-                        source,
-                        &mut dependencies,
-                        &mut live,
-                    )
-                    .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
-                    for parent in parents {
-                        retained_inputs
-                            .entry(birth)
-                            .or_default()
-                            .push((parent, lifetimes.len()));
+                        &slot,
+                        true,
+                        needs_contents,
+                    );
+                    for source in retained_loan_source(&operation.kind)
+                        .into_iter()
+                        .chain(&native_lenders)
+                    {
+                        let parents = add_dependencies(
+                            type_index,
+                            prepared,
+                            flow,
+                            &predecessors,
+                            cutoff.is_acyclic(),
+                            birth,
+                            &lifetime,
+                            source,
+                            &mut dependencies,
+                            &mut live,
+                        )
+                        .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
+                        for parent in parents {
+                            retained_inputs
+                                .entry(birth)
+                                .or_default()
+                                .push((parent, lifetimes.len()));
+                        }
+                    }
+                    lifetimes.push(lifetime);
+                }
+            } else {
+                let groups = grouped_by_type
+                    .entry(output.structural_type)
+                    .or_insert_with(|| group_symmetric_slots(&template.slots, &explicit_indices));
+                for group in groups.iter() {
+                    let slot = DescriptorLocation {
+                        root: output.place,
+                        path: group.rep_path.to_vec(),
+                    };
+                    let lifetime = descriptor_location_lifetime_with_contents_indexed(
+                        flow,
+                        &predecessors,
+                        Some(&cutoff),
+                        birth,
+                        &slot,
+                        false,
+                        needs_contents,
+                    );
+                    if group.extra_tails.is_empty() {
+                        lifetimes.push(lifetime);
+                    } else {
+                        symmetry_lifetimes.push(SymmetryLifetime {
+                            rep: lifetime,
+                            rep_tail: group.rep_tail,
+                            extra_tails: group.extra_tails.clone(),
+                        });
                     }
                 }
-                lifetimes.push(lifetime);
             }
         }
     }
@@ -1470,18 +1721,108 @@ fn machine_candidates(
                 }
             }
         }
+        for parent in &symmetry_lifetimes {
+            for (at, authorities) in &parent.rep.authorized {
+                let Some(inputs) = retained_inputs.get(at) else {
+                    continue;
+                };
+                for (input, child) in inputs {
+                    if authorities.contains(input) {
+                        record_parent_homes(
+                            &lifetimes[*child],
+                            &parent.rep.authorized,
+                            Some(&parent.rep.surviving),
+                            &mut dependencies,
+                            &mut live,
+                        );
+                    }
+                    for &extra_tail in &parent.extra_tails {
+                        if input.path.ends_with(extra_tail) {
+                            let canonical_input =
+                                substitute_tail(input, extra_tail, parent.rep_tail);
+                            if authorities.contains(&canonical_input) {
+                                let mapped_auth = substitute_map_tail(
+                                    &parent.rep.authorized,
+                                    parent.rep_tail,
+                                    extra_tail,
+                                );
+                                let mapped_surv = substitute_map_tail(
+                                    &parent.rep.surviving,
+                                    parent.rep_tail,
+                                    extra_tail,
+                                );
+                                record_parent_homes(
+                                    &lifetimes[*child],
+                                    &mapped_auth,
+                                    Some(&mapped_surv),
+                                    &mut dependencies,
+                                    &mut live,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+    let mut deferred_live_singletons = Vec::new();
     for lifetime in lifetimes {
+        let mut live_entries = Vec::new();
         for (at, locations) in lifetime.authorized {
             if locations.is_empty() {
                 continue;
             }
-            let target = if lifetime.live.contains(&at) {
-                &mut live
+            if lifetime.live.contains(&at) {
+                live_entries.push((at, locations));
             } else {
-                &mut dead
-            };
-            target.entry(at).or_default().extend(locations);
+                dead.entry(at).or_default().extend(locations);
+            }
+        }
+        if !live_entries.is_empty() {
+            deferred_live_singletons.push(live_entries);
+        }
+    }
+    let mut deferred_live_symmetric = Vec::new();
+    for sym in symmetry_lifetimes {
+        let mut live_entries = Vec::new();
+        for (at, locations) in sym.rep.authorized {
+            if locations.is_empty() {
+                continue;
+            }
+            if sym.rep.live.contains(&at) {
+                live_entries.push((at, locations));
+            } else {
+                let target = dead.entry(at).or_default();
+                for loc in &locations {
+                    for &extra_tail in &sym.extra_tails {
+                        target.insert(substitute_tail(loc, sym.rep_tail, extra_tail));
+                    }
+                }
+                target.extend(locations);
+            }
+        }
+        if !live_entries.is_empty() {
+            deferred_live_symmetric.push((live_entries, sym.rep_tail, sym.extra_tails));
+        }
+    }
+    for live_entries in deferred_live_singletons {
+        for (at, locations) in live_entries {
+            if dead.contains_key(&at) || dependencies.contains_key(&at) {
+                live.entry(at).or_default().extend(locations);
+            }
+        }
+    }
+    for (live_entries, rep_tail, extra_tails) in deferred_live_symmetric {
+        for (at, locations) in live_entries {
+            if dead.contains_key(&at) || dependencies.contains_key(&at) {
+                let target = live.entry(at).or_default();
+                for loc in &locations {
+                    for &extra_tail in &extra_tails {
+                        target.insert(substitute_tail(loc, rep_tail, extra_tail));
+                    }
+                }
+                target.extend(locations);
+            }
         }
     }
     // A parent descriptor backs every child, even when the parent has no
@@ -2252,5 +2593,164 @@ mod tests {
                 .detail
                 .contains("cyclic descriptor-storage ancestry")
         );
+    }
+
+    #[test]
+    fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates() {
+        let m_id = MachineId::new(1).unwrap();
+        let scalar_ty = StructuralTypeId::new(1).unwrap();
+        let ref_ty = StructuralTypeId::new(2).unwrap();
+        let array_ty = StructuralTypeId::new(3).unwrap();
+        let scalar_decl = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: scalar_ty,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            )),
+            scalar_restriction: None,
+        };
+        let ref_decl = StructuralTypeDeclaration {
+            id: ref_ty,
+            identity: TerminalIdentityIndex(2),
+            shape: StructuralTypeShape::Reference {
+                referent: scalar_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+            ..scalar_decl.clone()
+        };
+        let array_decl = StructuralTypeDeclaration {
+            id: array_ty,
+            identity: TerminalIdentityIndex(3),
+            shape: StructuralTypeShape::FixedArray {
+                element: ref_ty,
+                length: terminal_psi::ArrayExtent::Literal(32),
+            },
+            ..scalar_decl.clone()
+        };
+
+        let p_arr = PlaceId::new(1).unwrap();
+        let p_copy = PlaceId::new(2).unwrap();
+        let b_entry = BlockId::new(1).unwrap();
+        let op_read_3 = OperationId::new(1).unwrap();
+
+        let mut entry_block = Block::plain(
+            b_entry,
+            Vec::new(),
+            Terminator::ReturnUnit {
+                edge: EdgeId::new(1).unwrap(),
+                cleanup_actions: Vec::new(),
+            },
+        );
+        // Explicitly observe element [3] at ordinal 0; elements [0..3, 4..32]
+        // are symmetric and dead immediately at ordinal 0, while [3] becomes
+        // dead only at ordinal 1 (the terminator).
+        entry_block.operations = vec![Operation::unsuspended(
+            op_read_3,
+            OperationResult::Structural(StructuralOperationResult {
+                place: p_copy,
+                structural_type: ref_ty,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+            OperationKind::EstablishReference {
+                source: StructuralArgument {
+                    place: p_arr,
+                    path: vec![
+                        StructuralPathSegment::FixedIndex(3),
+                        StructuralPathSegment::Referent,
+                    ],
+                    access: StructuralAccess::SharedBorrow,
+                },
+                storage: None,
+            },
+        )];
+
+        let machine = TerminalMachine {
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            id: m_id,
+            attachment: None,
+            ranked_scc: None,
+            structural_places: vec![
+                StructuralPlaceDeclaration {
+                    id: p_arr,
+                    kind: StructuralPlaceKind::Parameter { position: 0 },
+                },
+                StructuralPlaceDeclaration {
+                    id: p_copy,
+                    kind: StructuralPlaceKind::OperationResult {
+                        producer: op_read_3,
+                        structural_type: ref_ty,
+                    },
+                },
+            ],
+            block_entry_claims: Vec::new(),
+            call_formations: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+            entry: b_entry,
+            blocks: vec![entry_block],
+            contract: MachineContract {
+                result: TerminalMachineResult::Unit,
+                parameters: Vec::new(),
+                structural_parameters: vec![StructuralParameterDeclaration {
+                    place: p_arr,
+                    position: 0,
+                    structural_type: array_ty,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::Owned,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                }],
+                parameter_order: vec![BoundaryParameterKind::Structural],
+                ..MachineContract::empty(ContractId::new(1).unwrap())
+            },
+        };
+        let mut module = TerminalModule::for_entry(m_id);
+        module.types.structural_types = vec![scalar_decl, ref_decl, array_decl];
+        module.machines = vec![machine];
+
+        let table = candidates(&module)
+            .ok()
+            .expect("32-element fixed array machine must succeed");
+        let per_pos = table.get(m_id).expect("machine entry");
+        let at_entry = per_pos
+            .get(&(b_entry, 0))
+            .expect("31 unused elements die at entry");
+        assert_eq!(at_entry.len(), 31);
+        let dead_at_entry: BTreeSet<u64> = at_entry
+            .iter()
+            .map(|c| {
+                assert_eq!(c.argument.place, p_arr);
+                match c.argument.path.as_slice() {
+                    [StructuralPathSegment::FixedIndex(k)] => *k,
+                    other => panic!("unexpected path: {other:?}"),
+                }
+            })
+            .collect();
+        let expected_at_entry: BTreeSet<u64> = (0..32).filter(|&k| k != 3).collect();
+        assert_eq!(dead_at_entry, expected_at_entry);
+
+        let at_term = per_pos
+            .get(&(b_entry, 1))
+            .expect("element [3] and its copy die at terminator");
+        assert!(at_term.iter().any(|c| {
+            c.argument.place == p_arr
+                && c.argument.path.as_slice() == [StructuralPathSegment::FixedIndex(3)]
+        }));
     }
 }
