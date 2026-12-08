@@ -242,8 +242,19 @@ impl<'a> ProductStage<'a> {
         declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
-        let publication = source_compiler::publish_product_source(
+        self.publish_with_typing(None, advisories, declaration_usage, timings)
+    }
+
+    pub fn publish_with_typing(
+        self,
+        retained_typing: Option<source_compiler::RetainedProductTyping>,
+        advisories: &mut Vec<Diagnostic>,
+        declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
+        let publication = source_compiler::publish_product_source_with_retained_typing(
             self.source(),
+            retained_typing,
             Some(advisories),
             Some(declaration_usage),
             timings,

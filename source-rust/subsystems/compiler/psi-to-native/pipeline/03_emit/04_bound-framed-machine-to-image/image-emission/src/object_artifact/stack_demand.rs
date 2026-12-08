@@ -101,7 +101,7 @@ fn physical_stack_facts(artifact: &ObjectArtifact) -> PhysicalStackProgram {
     PhysicalStackProgram {
         psi: artifact.psi,
         target: artifact.target,
-        entry: artifact.entry(),
+        entry: artifact.compiled_root_entry(),
         functions: artifact
             .functions
             .iter()

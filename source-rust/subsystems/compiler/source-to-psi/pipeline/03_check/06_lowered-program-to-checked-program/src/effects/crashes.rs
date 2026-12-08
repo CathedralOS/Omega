@@ -614,6 +614,7 @@ fn narrow_undeclared_machine<'module>(
     let mut scratch = original.clone();
     let (_, narrowed) = crate::discharge::with_prepared_machine(
         scope.formed(),
+        None,
         Some(analyses.get_or_init(|| {
             crate::formation::ReplayScope::build_analyses(module, &elaboration.nominal_calls)
         })),

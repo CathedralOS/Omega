@@ -158,11 +158,46 @@ impl<Publisher> sealed::BindingRequestSealed for PublishedApplicationBinding<'_,
             self.settings,
             self.components,
             self.behavior_exclusions,
+            &[],
         )
     }
 }
 
 impl<Publisher> BindingRequest for PublishedApplicationBinding<'_, Publisher> {}
+
+/// Resolves an accepted cohort of free-Unit test entries sharing providers and target settings.
+pub struct PublishedCohortApplicationBinding<'a, Publisher> {
+    pub authorization: psi_authorization::AdmittedTerminalArtifact,
+    pub demand: provider_demand::IssuedProviderDemand<Publisher>,
+    pub settings: NativeApplicationSettings<'a>,
+    pub components: BTreeMap<
+        semantic_vocabulary::PackageKeyIdentity,
+        Arc<component_description::VerifiedComponent>,
+    >,
+    pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    pub cohort_extra_roots: &'a [semantic_vocabulary::MachineId],
+}
+
+impl<Publisher> sealed::BindingRequestSealed for PublishedCohortApplicationBinding<'_, Publisher> {
+    type Output = (
+        target_bound_proposal::RetainedTerminalArtifact,
+        provider_admission::TerminalAuthorityPermissionPolicy,
+    );
+    type Error = TargetPreparationError;
+
+    fn execute(self) -> Result<Self::Output, Self::Error> {
+        published_application::bind_published_application(
+            self.authorization,
+            self.demand,
+            self.settings,
+            self.components,
+            self.behavior_exclusions,
+            self.cohort_extra_roots,
+        )
+    }
+}
+
+impl<Publisher> BindingRequest for PublishedCohortApplicationBinding<'_, Publisher> {}
 
 /// Binds a separately compiled supplier export to its target ABI.
 pub struct ComponentExportBinding<'a, Publisher> {

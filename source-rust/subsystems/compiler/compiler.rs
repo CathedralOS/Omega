@@ -23,7 +23,8 @@ pub use native_compiler::{
 };
 use source_compiler as source_to_psi;
 pub use source_compiler::{
-    DeclarationUsageAdvisories, PublishedPsi, StageSource, check_with_declaration_usage, inspect,
+    DeclarationUsageAdvisories, PublishedPsi, RetainedProductTyping, StageSource,
+    check_with_declaration_usage, check_with_retained_typing_and_declaration_usage, inspect,
 };
 
 /// Source-checked package declarations and target publication, before semantic
@@ -386,6 +387,58 @@ impl CheckedTargetRow {
     }
 }
 
+pub fn compile_runtime_cohort(
+    program: Program<'_>,
+    cohort_entries: &[semantic_vocabulary::MachineId],
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<product_publication::CompletedProduct, Vec<Diagnostic>> {
+    if matches!(program, Program::ContainedPsi { .. }) {
+        return Err(vec![Diagnostic::error(
+            "cohort compilation requires producer trust; a contained program only runs on the interpreter",
+        ).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)]);
+    }
+    let prepared = program
+        .prepare_cohort(cohort_entries, None, None, timings)
+        .map_err(Vec::from)?;
+    let admitted = prepared.admit_runtime(&[], &mut Vec::new())?;
+    Ok(product_publication::CompletedProduct::from_runtime(
+        admitted,
+    ))
+}
+
+pub fn compile_native_cohort(
+    program: Program<'_>,
+    cohort_entries: &[semantic_vocabulary::MachineId],
+    timings: &mut source_compiler::CompileTimings,
+    mut on_image: impl FnMut(
+        usize,
+        product_publication::CompletedProduct,
+    ) -> Result<(), Vec<Diagnostic>>,
+) -> Result<product_publication::RetainedPsiProgram, Vec<Diagnostic>> {
+    if matches!(program, Program::ContainedPsi { .. }) {
+        return Err(vec![Diagnostic::error(
+            "native compilation requires producer trust; a contained program only runs on the interpreter",
+        ).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)]);
+    }
+    let application = program.application().clone();
+    use artifacts::compile_timings::source as stages;
+    let prepared = timings
+        .record_scope(stages::PREPARE_TARGET, |timings| {
+            program.prepare_cohort(cohort_entries, None, None, timings)
+        })
+        .map_err(Vec::from)?;
+    let (terminal, runtime) = timings.record_scope(stages::EMIT_TARGET, |timings| {
+        prepared.emit_cohort_with_timings(cohort_entries, &[], timings, |index, image| {
+            let product =
+                product_publication::CompletedProduct::from_native(image, application.clone());
+            on_image(index, product)
+        })
+    })?;
+    Ok(product_publication::RetainedPsiProgram::from_cohort_parts(
+        terminal, runtime,
+    ))
+}
+
 impl Program<'_> {
     pub fn check_target(
         self,
@@ -435,6 +488,17 @@ impl Program<'_> {
         declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
+        self.prepare_cohort(&[], advisories, declaration_usage, timings)
+    }
+
+    fn prepare_cohort(
+        self,
+        cohort_entries: &[semantic_vocabulary::MachineId],
+        advisories: Option<&mut Vec<Diagnostic>>,
+        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
+        let extra_roots = cohort_entries.get(1..).unwrap_or(&[]);
         match self {
             Self::Psi { program, target } => {
                 native_compiler::prepare_saved_program_with_timings(program, target, timings)
@@ -463,7 +527,7 @@ impl Program<'_> {
                     runtime_consent,
                     suppliers,
                 }
-                .prepare(None, None, timings)
+                .prepare_cohort(cohort_entries, None, None, timings)
             }
             Self::CheckedSource {
                 publication,
@@ -481,12 +545,13 @@ impl Program<'_> {
                 });
                 let (artifact, providers, exclusions) = publication.into_parts();
                 let authorized = authorize_current_compilation(artifact)?;
-                native_compiler::prepare_source_program_with_timings(
+                native_compiler::prepare_source_cohort_program_with_timings(
                     authorized,
                     providers,
                     &exclusions,
                     |package, profile| suppliers.publish(package, profile),
                     target,
+                    extra_roots,
                     timings,
                     |policy| {
                         let assumptions = runtime_consent::component_assumptions(

@@ -38,7 +38,7 @@ pub fn reverify(
         lowered,
         module,
         formed.nominal_calls(),
-        &prepared.graph,
+        &prepared.branch_inputs.graph,
         tables,
         &prepared.types,
         &type_index,
@@ -57,14 +57,19 @@ pub fn reverify(
         };
         crate::goal(&mut goal_ctx, obligation, &row.kind)?
     };
-    let hypotheses =
-        crate::hypotheses(&prepared.graph, tables, machine, obligation, row.created_at)?;
+    let hypotheses = crate::hypotheses(
+        &prepared.branch_inputs.graph,
+        tables,
+        machine,
+        obligation,
+        row.created_at,
+    )?;
     // `decide` numbers premises in the goal's connected component first.
     // Reconstruct that same view from the consumer's available rows. A
     // proof found by the producer's full-context fallback uses its ordinals.
     if let Some(narrowed) = crate::connected(&goal, &hypotheses)
         && let Ok(evidence) = crate::verify(
-            &prepared.context,
+            &prepared.branch_inputs.context,
             machine,
             obligation,
             goal.clone(),
@@ -75,7 +80,7 @@ pub fn reverify(
         return Ok(evidence);
     }
     crate::verify(
-        &prepared.context,
+        &prepared.branch_inputs.context,
         machine,
         obligation,
         goal,

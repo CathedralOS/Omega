@@ -220,7 +220,7 @@ impl PolicySource<'_> {
         let exact_sources = self.sources().exact_toolchain_sources();
         let mut reviewed = None;
         for form in self.accepted().generic_callable_forms(declaration) {
-            let module = &form.module;
+            let module = form.module();
             let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
                 return Err(unavailable("the generic declaration's checked entry"));
             };

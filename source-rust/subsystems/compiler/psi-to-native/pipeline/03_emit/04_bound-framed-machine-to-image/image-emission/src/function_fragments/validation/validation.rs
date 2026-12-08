@@ -171,7 +171,7 @@ fn validate(
     if artifact.requires_graph_storage_replay != requires_graph_storage_replay
         || artifact.psi != text.psi
         || artifact.target != text.target
-        || artifact.entry != text.semantic_entry
+        || artifact.compiled_root_entry() != text.semantic_entry
         || artifact.object.target != text.target
         || artifact.relocations.target != text.target
         || artifact.port_effects != super::port_effects::produce(source)?

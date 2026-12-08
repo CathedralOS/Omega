@@ -263,21 +263,24 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
         writer: &mut Writer,
         values: &Vec<terminal_psi::TerminalMachine>,
     ) -> Result<(), CodecError> {
+        const CHUNK_SIZE: usize = 128;
         if worker_budget::current_workers() > 1 && values.len() >= 2 {
             use rayon::prelude::*;
             writer.len("list", values.len())?;
-            let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = values
-                .par_iter()
-                .map(|machine| {
-                    let mut local = Writer::default();
-                    Machine::write(&mut local, machine)?;
-                    Ok(local.finish_with_integer_types())
-                })
-                .collect::<Result<Vec<_>, CodecError>>()?;
-            let total_bytes: usize = encoded.iter().map(|(bytes, _)| bytes.len()).sum();
-            writer.reserve(total_bytes);
-            for (bytes, types) in encoded {
-                writer.append_encoded(&bytes, types);
+            for chunk in values.chunks(CHUNK_SIZE) {
+                let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = chunk
+                    .par_iter()
+                    .map(|machine| {
+                        let mut local = Writer::default();
+                        Machine::write(&mut local, machine)?;
+                        Ok(local.finish_with_integer_types())
+                    })
+                    .collect::<Result<Vec<_>, CodecError>>()?;
+                let chunk_bytes: usize = encoded.iter().map(|(bytes, _)| bytes.len()).sum();
+                writer.reserve(chunk_bytes);
+                for (bytes, types) in encoded {
+                    writer.append_encoded(&bytes, types);
+                }
             }
             Ok(())
         } else {

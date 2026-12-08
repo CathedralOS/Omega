@@ -75,6 +75,74 @@ pub(super) fn prepare_program_image(
     ))
 }
 
+pub(super) fn prepare_cohort_program_image(
+    artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    realization: AdmittedRealization<'_>,
+    planning: &self::plan_callables::NativeProgramPlanningRequest<'_, '_>,
+    image_request: target::ExecutableImageEmissionRequest,
+    cohort_entries: &[semantic_vocabulary::MachineId],
+    observation: &NativePipelineObservation,
+) -> Result<
+    (
+        native_artifact::CohortImageInput,
+        Vec<(
+            semantic_vocabulary::MachineId,
+            Option<image_emission::EncodedHostedProgramEntry>,
+        )>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let AdmittedRealization {
+        admitted,
+        entry_settlement,
+        runtime_provisions,
+    } = realization;
+    if entry_settlement.as_ref().is_some_and(|entry| {
+        entry.source().target_slot().owner == target::TargetProfile::UefiX64
+            || entry.physical_entry_machine().is_some()
+            || !entry.private_entry_ram().is_empty()
+            || !entry.access_view_establishments().is_empty()
+    }) || matches!(
+        image_request,
+        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(_)
+    ) {
+        return Err(realization_error(
+            "cohort image preparation",
+            "cohort native compilation requires free-Unit hosted entries",
+        ));
+    }
+    let self::plan_callables::PlannedNativeProgram {
+        bodies,
+        providers,
+        boundary_application_coverage,
+        behavior_exclusion_receipt,
+    } = self::plan_callables::plan_program(admitted, planning, observation)?;
+    let image_providers = native_artifact::NativeImageProviders::from_admission(
+        providers,
+        planning.admission.providers.selected_provider_plans,
+    )?
+    .with_behavior_exclusion_receipt(behavior_exclusion_receipt);
+    let emitted = self::object_emission::emit_cohort_realization_object(
+        bodies,
+        runtime_provisions,
+        cohort_entries,
+        observation,
+    )?;
+    Ok((
+        native_artifact::CohortImageInput {
+            components: Vec::new(),
+            terminal: artifact,
+            published: emitted.object,
+            image: image_request,
+            elf_interpreter: planning.proposal.application().elf_interpreter.clone(),
+            providers: image_providers,
+            coverage: boundary_application_coverage,
+            physical_originals: emitted.physical_originals,
+        },
+        emitted.hosted_entries,
+    ))
+}
+
 pub(crate) fn selected_physical_pipeline_failed(
     selections: &optimization_core::OptimizationSelections,
     architecture: target::Architecture,

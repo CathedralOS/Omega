@@ -42,6 +42,26 @@ pub(super) fn examine(
     activity: &mut crate::ProofSearchActivity,
     further: &mut Vec<Refusal>,
 ) -> Result<Examined, Checked<RouteVerdict>> {
+    examine_with_retention(
+        elaborated,
+        carried,
+        laws,
+        identities,
+        crate::discharge::DischargeRetention::RetainAll,
+        activity,
+        further,
+    )
+}
+
+pub(super) fn examine_with_retention(
+    elaborated: Checked<Elaboration>,
+    carried: &[crate::Carried<'_>],
+    laws: &[crate::laws::LawJudgment],
+    identities: Option<&terminal_check_tables::mathematics::IdentityTable>,
+    retention: crate::discharge::DischargeRetention,
+    activity: &mut crate::ProofSearchActivity,
+    further: &mut Vec<Refusal>,
+) -> Result<Examined, Checked<RouteVerdict>> {
     let mut elaboration = match elaborated {
         Ok(elaboration) => elaboration,
         Err(refused) => return Err(fall_back_or_defect(refused)),
@@ -188,6 +208,7 @@ pub(super) fn examine(
                 carried,
                 Some(&verified),
                 &analyses,
+                retention,
                 activity,
             );
             Ok((affine_unestablished, finished))
@@ -321,7 +342,7 @@ pub(super) fn conclude(
     let Examined {
         mut elaboration,
         opaque_storage,
-        discharged,
+        mut discharged,
         affine_unestablished,
     } = examined;
     let mut unsupported = Unsupported::default();
@@ -778,9 +799,15 @@ pub(super) fn conclude(
     let seals = if matches!(subject, JudgmentSubject::SelectedClosure(_))
         && elaboration.generic_binders.is_empty()
     {
-        match discharged.operation_seals(&elaboration) {
-            Ok(seals) => seals,
-            Err(refused) => return fall_back_or_defect(Roster::of(&elaboration).locate(refused)),
+        if !discharged.seals.is_empty() {
+            std::mem::take(&mut discharged.seals)
+        } else {
+            match discharged.operation_seals(&elaboration) {
+                Ok(seals) => seals,
+                Err(refused) => {
+                    return fall_back_or_defect(Roster::of(&elaboration).locate(refused));
+                }
+            }
         }
     } else {
         Vec::new()

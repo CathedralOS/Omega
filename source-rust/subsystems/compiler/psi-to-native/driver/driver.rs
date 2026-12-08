@@ -29,6 +29,49 @@ use target_bound_proposal::{
     ValidatedNativeProgramEntrySettlement,
 };
 
+pub(crate) fn compile_cohort(
+    retained: &RetainedTerminalArtifact,
+    request: NativeCompileRequest<'_>,
+    cohort_entries: &[semantic_vocabulary::MachineId],
+    clock: &observations::NativeTimings,
+    on_image: &mut dyn FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
+) -> Result<
+    (
+        std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+        Option<native_artifact::TerminalRuntimeProvisions>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let psi_ops = clock.is_enabled().then(|| {
+        retained
+            .shared_artifact()
+            .semantic_module()
+            .operation_count()
+    });
+    let prepared = clock.measure_counted(
+        StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
+        || inputs::prepare(retained, request),
+        |result| {
+            let input = psi_ops.unwrap_or(0);
+            match result {
+                Ok(_) => BoundaryCounts::new(input, "psi_ops", input, "psi_ops"),
+                Err(_) => BoundaryCounts::input(input, "psi_ops"),
+            }
+        },
+    )?;
+    match produce_inner(
+        prepared,
+        ExecutionEngine::Native,
+        Some((cohort_entries, on_image)),
+        clock,
+    )? {
+        Produced::Cohort(artifact, runtime) => Ok((artifact, runtime)),
+        Produced::Image(..) | Produced::Runtime(..) => Err(vec![Diagnostic::error(
+            "cohort compilation returned single image or runtime",
+        )]),
+    }
+}
+
 pub(crate) fn compile(
     retained: &RetainedTerminalArtifact,
     request: NativeCompileRequest<'_>,
@@ -51,9 +94,11 @@ pub(crate) fn compile(
             }
         },
     )?;
-    match produce(prepared, ExecutionEngine::Native, clock)? {
+    match produce_inner(prepared, ExecutionEngine::Native, None, clock)? {
         Produced::Image(image, replay) => Ok((image, replay)),
-        Produced::Runtime(..) => unreachable!("image production returned runtime admission"),
+        Produced::Runtime(..) | Produced::Cohort(..) => {
+            unreachable!("image production returned runtime or cohort")
+        }
     }
 }
 
@@ -62,7 +107,7 @@ pub(crate) fn admit_runtime(
     request: NativeCompileRequest<'_>,
 ) -> Result<native_artifact::AdmittedRuntimeProgram, Vec<Diagnostic>> {
     let prepared = inputs::prepare(&retained, request)?;
-    match produce(prepared, ExecutionEngine::Psi, &Default::default())? {
+    match produce_inner(prepared, ExecutionEngine::Psi, None, &Default::default())? {
         Produced::Runtime(plan, components) => native_artifact::AdmittedRuntimeProgram::finish(
             retained, plan, components,
         )
@@ -72,21 +117,31 @@ pub(crate) fn admit_runtime(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::RuntimeProvisionFailed),
             ]
         }),
-        Produced::Image(..) => unreachable!("runtime admission emitted an image"),
+        Produced::Image(..) | Produced::Cohort(..) => {
+            unreachable!("runtime admission emitted an image")
+        }
     }
 }
 
 enum Produced {
     Image(FinishedNativeImage, NativeStageReplay),
+    Cohort(
+        std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+        Option<native_artifact::TerminalRuntimeProvisions>,
+    ),
     Runtime(
         runtime::NativeRuntimePlan<published_object::ForeignAdapterObject>,
         Vec<std::sync::Arc<native_artifact::NativeComponentProduct>>,
     ),
 }
 
-fn produce(
+fn produce_inner(
     prepared: PreparedNativeCompilation<'_>,
     engine: ExecutionEngine,
+    cohort: Option<(
+        &[semantic_vocabulary::MachineId],
+        &mut dyn FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
+    )>,
     clock: &observations::NativeTimings,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let PreparedNativeCompilation {
@@ -250,6 +305,11 @@ fn produce(
         ]
     })?;
     if proposal.target_profile().is_wasm() {
+        if cohort.is_some() {
+            return Err(vec![Diagnostic::error(
+                "native cohort compilation does not support Wasm targets",
+            )]);
+        }
         let native_target = admission.providers.target();
         return produce_wasm(
             artifact,
@@ -270,6 +330,30 @@ fn produce(
         budget: request::native_optimization_budget(),
         retain_native_stage_inputs: request.retain_native_stage_inputs,
     };
+    if let Some((cohort_entries, on_image)) = cohort {
+        let (mut image, hosted_entries) = image::prepare_cohort_program_image(
+            std::sync::Arc::clone(artifact),
+            realization,
+            &planning,
+            request.image_request,
+            cohort_entries,
+            &observation,
+        )?;
+        observation.enter(NativePipelineStage::ImageEmission);
+        image.components = components.products;
+        let emit_start = std::env::var_os("OMEGA_TEST_TIMINGS").map(|_| std::time::Instant::now());
+        let entry_count = hosted_entries.len();
+        let (terminal, runtime) = image.emit_cohort(hosted_entries, on_image)?;
+        if let Some(started) = emit_start {
+            eprintln!(
+                "OMEGA_TEST_TIMINGS cohort_emit_images count={} elapsed={:.3}s",
+                entry_count,
+                started.elapsed().as_secs_f64()
+            );
+        }
+        observation.complete();
+        return Ok(Produced::Cohort(terminal, runtime));
+    }
     let (mut image, stage_replay) = image::prepare_program_image(
         std::sync::Arc::clone(artifact),
         realization,

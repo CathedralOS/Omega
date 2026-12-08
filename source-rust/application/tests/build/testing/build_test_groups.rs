@@ -673,3 +673,80 @@ machine build(builder: @mutable BuildPlan) {{
         "{report}"
     );
 }
+
+#[test]
+fn cohort_process_exit_does_not_taint_returning_sibling_test() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let app_build = format!(
+        r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/process/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "cohort_mixed_exit" }};
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    let adapter: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "exit_adapter" }});
+    _ = |dependency|::add(builder, adapter, @allowed[..]);
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    _ = builder.tests.group::<|app|::Tests::mixed>();
+}}"#
+    );
+    let app_main = r#"use {omega}/language/core/process/process_exit.omg;
+
+trait Tests {
+    machine mixed() reaches |process_exit|::ProcessExit;
+}
+
+machine exits_with_zero() satisfies Tests::mixed reaches |process_exit|::ProcessExit {
+    |process_exit|::ProcessExit::exit_process(0);
+}
+
+machine returns_normally() satisfies Tests::mixed reaches |process_exit|::ProcessExit {}
+
+machine main() {}
+"#;
+    let adapter_build =
+        include_str!("../../fixtures/build/run/registered_process_exit/exit_adapter/build.omg");
+    let adapter_main =
+        include_str!("../../fixtures/build/run/registered_process_exit/exit_adapter/main.omg");
+    let scratch = project::stage(
+        "cohort-mixed-exit",
+        &[
+            ("build.omg", &app_build),
+            ("main.omg", app_main),
+            ("exit_adapter/build.omg", adapter_build),
+            ("exit_adapter/main.omg", adapter_main),
+        ],
+    );
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .env("OMEGA_TEST_TIMINGS", "1")
+        .args(["build", "--compare-tests", "--target", target, "build.omg"])
+        .current_dir(scratch.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("omega runs");
+    assert!(!output.status.success());
+    let report = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        report.contains("cohorts=1 cohort_tests=2"),
+        "expected both tests in one shared cohort:\n{report}"
+    );
+    assert!(
+        report.lines().any(|row| {
+            row.contains("test `exits_with_zero`")
+                && row.contains("exited the process with status 0")
+                && row.contains("exit 0 cannot distinguish")
+        }),
+        "{report}"
+    );
+    assert!(
+        report.lines().any(|row| {
+            row.contains("test `returns_normally` in group `Tests::mixed`")
+                && row.contains("passed on Psi interpreter, native; native/Psi comparison agrees")
+        }),
+        "{report}"
+    );
+}

@@ -164,6 +164,22 @@ impl<Id: NumericId, T> IdTable<Id, T> {
         self.values.iter()
     }
 
+    pub fn into_values(self) -> Vec<T> {
+        self.values
+    }
+
+    pub fn into_rows(self) -> impl DoubleEndedIterator<Item = (Id, T)> + ExactSizeIterator {
+        let first = self.first;
+        self.values
+            .into_iter()
+            .enumerate()
+            .map(move |(offset, value)| {
+                let identity =
+                    Id::new(first + offset as u64).expect("table identities are nonzero");
+                (identity, value)
+            })
+    }
+
     /// Return the identity at one row ordinal without traversing earlier rows.
     pub fn identity_at(&self, position: usize) -> Option<Id> {
         self.values.get(position)?;

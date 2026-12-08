@@ -17,8 +17,8 @@ pub mod wasm;
 pub use driver::inputs::components::ComponentSourcePublication;
 pub use driver::inputs::published_application::{
     SavedProgramTarget, SourceNativeTarget, prepare_contained_saved_program, prepare_saved_program,
-    prepare_saved_program_with_timings, prepare_source_program,
-    prepare_source_program_with_timings, review_source_providers,
+    prepare_saved_program_with_timings, prepare_source_cohort_program_with_timings,
+    prepare_source_program, prepare_source_program_with_timings, review_source_providers,
 };
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;
@@ -137,6 +137,30 @@ impl NativeProgram {
         let (image, originals) = result?;
         let validations = validators.check(profile, &image, &originals)?;
         Ok(NativeEmission { image, validations })
+    }
+
+    pub fn emit_cohort_with_timings(
+        self,
+        cohort_entries: &[semantic_vocabulary::MachineId],
+        entry_memory: &[PrivateEntryRamInitialization],
+        timings: &mut artifacts::compile_timings::CompileTimings,
+        mut on_image: impl FnMut(
+            usize,
+            native_artifact::FinishedNativeImage,
+        ) -> Result<(), Vec<Diagnostic>>,
+    ) -> Result<
+        (
+            std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+            Option<native_artifact::TerminalRuntimeProvisions>,
+        ),
+        Vec<Diagnostic>,
+    > {
+        let clock = driver::observations::NativeTimings::for_request(timings);
+        let result = self.finish(entry_memory, &mut Vec::new(), false, |terminal, request| {
+            driver::compile_cohort(&terminal, request, cohort_entries, &clock, &mut on_image)
+        });
+        clock.report(timings);
+        result
     }
 
     pub fn admit_runtime(

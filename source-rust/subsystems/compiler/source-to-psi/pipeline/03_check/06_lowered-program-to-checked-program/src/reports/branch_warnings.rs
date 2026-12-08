@@ -21,11 +21,13 @@ use crate::{
     prove,
 };
 
-/// Keep this machine's prepared proof inputs until accepted diagnostics need them.
-/// Repeated requests reuse the warning results and release the prepared inputs.
+/// Keep this machine's lightweight branch-warning context/graph until accepted
+/// diagnostics need them, without pinning `MachineStructure` (`rankings`,
+/// `join_plan`, `storage_boundaries`, `types`). Repeated requests reuse the
+/// warning results and release the retained inputs.
 #[derive(Default)]
 pub(crate) struct Deferred {
-    pending: std::sync::Mutex<Option<std::sync::Arc<crate::MachineStructure>>>,
+    pending: std::sync::Mutex<Option<std::sync::Arc<crate::discharge::BranchWarningInputs>>>,
     impossible: std::sync::OnceLock<Vec<ImpossibleArm>>,
 }
 
@@ -39,9 +41,9 @@ impl std::fmt::Debug for Deferred {
 }
 
 impl Deferred {
-    pub(crate) fn new(structure: std::sync::Arc<crate::MachineStructure>) -> Self {
+    pub(crate) fn new(inputs: std::sync::Arc<crate::discharge::BranchWarningInputs>) -> Self {
         Self {
-            pending: std::sync::Mutex::new(Some(structure)),
+            pending: std::sync::Mutex::new(Some(inputs)),
             impossible: std::sync::OnceLock::new(),
         }
     }

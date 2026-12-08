@@ -7,7 +7,8 @@ use super::selected_physical_pipeline_failed;
 use crate::driver::compile_body::{self, BodyEmissionError};
 use diagnostics::Diagnostic;
 use native_artifact::{
-    FragmentObjectPublicationRequest, PublishedFragmentObject, publish_fragment_object,
+    CohortFragmentObject, FragmentObjectPublicationRequest, PublishedFragmentObject,
+    publish_cohort_fragment_object, publish_fragment_object,
 };
 use provider_admission::realization_error;
 use published_object_verification::NativeStageReplay;
@@ -17,6 +18,15 @@ pub(crate) struct EmittedRealizationObject {
     pub stage_replay: NativeStageReplay,
     pub physical_originals: native_artifact::NativePhysicalOriginals,
     pub object: PublishedFragmentObject,
+}
+
+pub(crate) struct EmittedCohortRealizationObject {
+    pub physical_originals: native_artifact::NativePhysicalOriginals,
+    pub object: CohortFragmentObject,
+    pub hosted_entries: Vec<(
+        semantic_vocabulary::MachineId,
+        Option<image_emission::EncodedHostedProgramEntry>,
+    )>,
 }
 
 /// The root and the closed private roster advance together. The next stage
@@ -315,6 +325,108 @@ pub(crate) fn emit_realization_object(
         stage_replay,
         physical_originals,
         object,
+    })
+}
+
+pub(crate) fn emit_cohort_realization_object(
+    roster: super::plan_callables::PlannedProgramBodies<'_>,
+    runtime_provisions: Option<
+        crate::driver::runtime::NativeRuntimePlan<
+            crate::driver::runtime::NativeForeignAdapterRequest,
+        >,
+    >,
+    cohort_entries: &[semantic_vocabulary::MachineId],
+    observation: &crate::driver::observations::NativePipelineObservation,
+) -> Result<EmittedCohortRealizationObject, Vec<Diagnostic>> {
+    let (target, prepared_callbacks) = PreparedCallbackBodies::from_roster(roster)?;
+    let requirements = prepare_installed_callbacks(&target.plan, &prepared_callbacks, None)?;
+    let selections = target.plan.selections().clone();
+    let architecture = target.plan.execution_plan().plan().target.architecture;
+    let root_error = |error| match error {
+        BodyEmissionError::Physical(error) => {
+            selected_physical_pipeline_failed(&selections, architecture, error)
+        }
+        BodyEmissionError::Installation(reason) => {
+            realization_error("installed handler stack", reason)
+        }
+        BodyEmissionError::Object(diagnostics) => diagnostics,
+    };
+    let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
+        .map_err(root_error)?;
+    let private_bodies = prepared_callbacks.finish_physical()?;
+    let mut planned_hosted_entries = Vec::with_capacity(cohort_entries.len());
+    for &entry_id in cohort_entries {
+        let demand = super::body_resources::plan_for_entry(&physical, &private_bodies, entry_id)?;
+        let planned = entry_planning::plan(entry_planning::HostedCohortEntryPlanning {
+            request: entry_planning::HostedProgramEntryRequest {
+                frame: &physical.stage.program().frame,
+                program: &physical.stage.facts().semantic.program,
+                receiver: None,
+                demand,
+            },
+            entry: entry_id,
+        })
+        .map_err(|error| vec![error])?;
+        planned_hosted_entries.push((entry_id, planned));
+    }
+    let handlers =
+        super::callback_thunks::retained_handler_measurements(&physical, &private_bodies)?;
+    let physical = physical.bind(&handlers, None)?;
+    let private_bodies = private_bodies
+        .into_iter()
+        .map(|body| body.bind(&handlers))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut encoded_hosted_entries = Vec::with_capacity(planned_hosted_entries.len());
+    for (entry_id, planned) in planned_hosted_entries {
+        let bound = entry_planning::plan(entry_planning::HostedEntryBinding(planned));
+        let encoded = placement::encoding::encode(bound).map_err(|error| vec![error])?;
+        let published = placement::publish(encoded).map_err(|error| vec![error])?;
+        encoded_hosted_entries.push((entry_id, Some(published)));
+    }
+    let runtime_provisions = runtime_provisions.map(|runtime| {
+        runtime.map_adapters(|request| {
+            crate::driver::runtime::foreign_adapters::plan(request)
+                .map(|planned| entry_planning::plan(entry_planning::ForeignAdapterBinding(planned)))
+        })
+    });
+    let runtime_provisions = runtime_provisions
+        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::encode));
+    let runtime_provisions = runtime_provisions
+        .map(|runtime| runtime.map_adapters(crate::driver::runtime::foreign_adapters::publish));
+    let objects = BodyRoster {
+        root: physical,
+        private: private_bodies,
+    }
+    .try_map(
+        |body| {
+            let encoded =
+                compile_body::encode_physical_body(body, observation).map_err(root_error)?;
+            compile_body::publish_encoded_body(encoded, observation).map_err(root_error)
+        },
+        |body| body.encode()?.publish_object(),
+    )?;
+    let mut private_functions = Vec::with_capacity(objects.private.len());
+    let mut private_originals = Vec::new();
+    for body in objects.private {
+        private_originals.push((body.object.identity, body.physical_original));
+        private_functions.push(body.object);
+    }
+    let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
+        .map_err(|reason| realization_error("private physical originals", reason))?;
+    let object = publish_cohort_fragment_object(
+        objects.root.projection,
+        FragmentObjectPublicationRequest {
+            runtime: runtime_provisions,
+            program_entry: None,
+            physical_entry: None,
+            hosted_entry: None,
+            private_functions: &private_functions,
+        },
+    )?;
+    Ok(EmittedCohortRealizationObject {
+        physical_originals,
+        object,
+        hosted_entries: encoded_hosted_entries,
     })
 }
 

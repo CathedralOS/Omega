@@ -132,49 +132,65 @@ fn write_operation_evidence_seal_parts(
 /// The fingerprints bind recorded parts; they grant no truth or execution
 /// authority. This record does not change the semantic module's bytes.
 pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
-    let encode_and_verify = |seal: &ObligationEvidenceSeal| -> Result<Vec<u8>, CodecError> {
-        let mut local = Writer::default();
-        write_operation_evidence_seal_parts(&mut local, seal)?;
-        let mut bytes = local.finish();
-        let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-        let length = u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
-        digest.raw(&length.to_le_bytes());
-        digest.raw(&bytes);
-        if digest.finish() != seal.fingerprint {
-            return Err(CodecError::MalformedMathematicalCertificate(
-                "operation evidence seal fingerprint mismatch",
-            ));
-        }
-        bytes.extend_from_slice(&seal.fingerprint);
-        Ok(bytes)
-    };
-    let encoded_seals: Vec<Vec<u8>> =
-        if worker_budget::current_workers() > 1 && evidence.seals.len() >= 16 {
-            use rayon::prelude::*;
-            evidence
-                .seals
-                .par_iter()
-                .map(encode_and_verify)
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            evidence
-                .seals
-                .iter()
-                .map(encode_and_verify)
-                .collect::<Result<Vec<_>, _>>()?
-        };
-    let total_payload: usize = encoded_seals.iter().map(Vec::len).sum();
     let mut writer = Writer::default();
-    writer.reserve(total_payload.saturating_add(64));
+    encode_operation_evidence_into(evidence, &mut writer)?;
+    Ok(writer.finish())
+}
+
+fn encode_operation_evidence_into(
+    evidence: &EvidenceSeals,
+    writer: &mut Writer,
+) -> Result<(), CodecError> {
+    const BATCH_SEALS: usize = 4096;
+    const SUB_CHUNK: usize = 64;
+    let encode_and_verify_chunk =
+        |seals: &[ObligationEvidenceSeal]| -> Result<Vec<u8>, CodecError> {
+            let mut out = Vec::new();
+            let mut local = Writer::default();
+            for seal in seals {
+                local.clear();
+                write_operation_evidence_seal_parts(&mut local, seal)?;
+                let bytes = local.as_bytes();
+                let mut digest = crate::digest_encoder::DomainDigestEncoder::new(DOMAIN);
+                let length =
+                    u64::try_from(bytes.len()).map_err(|_| CodecError::NonCanonicalEncoding)?;
+                digest.raw(&length.to_le_bytes());
+                digest.raw(bytes);
+                if digest.finish() != seal.fingerprint {
+                    return Err(CodecError::MalformedMathematicalCertificate(
+                        "operation evidence seal fingerprint mismatch",
+                    ));
+                }
+                out.extend_from_slice(bytes);
+                out.extend_from_slice(&seal.fingerprint);
+            }
+            Ok(out)
+        };
     writer.bytes(OPERATION_EVIDENCE_MAGIC);
     writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
     writer.u16(evidence.module.vocabulary_marker.get());
     writer.bytes(evidence.module.program_fingerprint.as_bytes());
     writer.len("operation evidence seals", evidence.seals.len())?;
-    for chunk in &encoded_seals {
-        writer.bytes(chunk);
+    if worker_budget::current_workers() > 1 && evidence.seals.len() >= 16 {
+        use rayon::prelude::*;
+        for batch in evidence.seals.chunks(BATCH_SEALS) {
+            let chunks: Vec<Vec<u8>> = batch
+                .par_chunks(SUB_CHUNK)
+                .map(encode_and_verify_chunk)
+                .collect::<Result<Vec<_>, _>>()?;
+            let batch_bytes: usize = chunks.iter().map(Vec::len).sum();
+            writer.reserve(batch_bytes);
+            for chunk in chunks {
+                writer.bytes(&chunk);
+            }
+        }
+    } else {
+        for chunk in evidence.seals.chunks(SUB_CHUNK) {
+            let bytes = encode_and_verify_chunk(chunk)?;
+            writer.bytes(&bytes);
+        }
     }
-    Ok(writer.finish())
+    Ok(())
 }
 
 /// Decodes canonical companion data and checks its recorded fingerprints.
@@ -280,6 +296,17 @@ impl EncodedOperationEvidence {
         Ok((Self { evidence }, bytes))
     }
 
+    pub fn encode_into_bytes(
+        evidence: std::sync::Arc<EvidenceSeals>,
+        out: &mut Vec<u8>,
+    ) -> Result<Self, CodecError> {
+        let mut writer = Writer::with_bytes(std::mem::take(out));
+        let result = encode_operation_evidence_into(&evidence, &mut writer);
+        *out = writer.finish();
+        result?;
+        Ok(Self { evidence })
+    }
+
     pub fn evidence(&self) -> &std::sync::Arc<EvidenceSeals> {
         &self.evidence
     }
@@ -302,7 +329,7 @@ impl EncodedOperationEvidence {
         let selected =
             self.evidence
                 .validate_projection_scope(identity, module, selected, || {
-                    self.validator(module).validate_all()
+                    EvidenceSealValidator::validate_all_seals(module, &self.evidence.seals, true)
                 })?;
         Ok(EvidenceSeals::project_validated(&self.evidence, &selected))
     }
@@ -365,7 +392,7 @@ impl EvidenceSeals {
     ) -> Result<Self, EvidenceSealValidationError> {
         let identity = crate::terminal_psi_identity(module)?;
         let selected = self.validate_projection_scope(identity, module, selected, || {
-            EvidenceSealValidator::new(module, &self.seals).validate_all()
+            EvidenceSealValidator::validate_all_seals(module, &self.seals, false)
         })?;
         Ok(Self {
             module: self.module,
@@ -385,7 +412,7 @@ impl EvidenceSeals {
     ) -> Result<std::sync::Arc<Self>, EvidenceSealValidationError> {
         let selected =
             evidence.validate_projection_scope(module_identity, module, selected, || {
-                EvidenceSealValidator::new(module, &evidence.seals).validate_all()
+                EvidenceSealValidator::validate_all_seals(module, &evidence.seals, false)
             })?;
         Ok(Self::project_validated(evidence, &selected))
     }
@@ -881,6 +908,124 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 .get(position + 1)
                 .is_none_or(|next| next.machine.id != machine))
         .then_some(found)
+    }
+
+    /// Validates every seal against `module` without retaining
+    /// `MachineEvidenceGoals` across all machines simultaneously.
+    pub fn validate_all_seals(
+        module: &terminal_psi::TerminalModule,
+        seals: &[ObligationEvidenceSeal],
+        already_intact: bool,
+    ) -> Result<(), EvidenceSealValidationError> {
+        if seals.is_empty() {
+            return Ok(());
+        }
+        let mut order = (0..seals.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|&position| {
+            let seal = &seals[position];
+            (seal.machine, seal.obligation, position)
+        });
+        for pair in order.windows(2) {
+            let first = &seals[pair[0]];
+            let second = &seals[pair[1]];
+            if (first.machine, first.obligation) == (second.machine, second.obligation) {
+                return Err(EvidenceSealValidationError::DuplicateSeal {
+                    machine: first.machine,
+                    obligation: first.obligation,
+                });
+            }
+        }
+        let mut sorted_machines: Vec<&terminal_psi::TerminalMachine> =
+            module.machines.iter().collect();
+        sorted_machines.sort_unstable_by_key(|machine| machine.id);
+        let indexed_types = std::sync::OnceLock::new();
+        let mut groups = Vec::new();
+        let mut start = 0;
+        while start < order.len() {
+            let machine = seals[order[start]].machine;
+            let mut end = start + 1;
+            while end < order.len() && seals[order[end]].machine == machine {
+                end += 1;
+            }
+            groups.push((machine, &order[start..end]));
+            start = end;
+        }
+        let validate_group = |(machine_id, positions): (MachineId, &[usize])| -> Option<(usize, EvidenceSealValidationError)> {
+            let Some(lowered) = unique_by_id(&sorted_machines, machine_id, |m| m.id).copied() else {
+                let first_pos = positions.iter().copied().min().expect("nonempty group");
+                let seal = &seals[first_pos];
+                return Some((
+                    first_pos,
+                    EvidenceSealValidationError::UnownedSeal {
+                        machine: seal.machine,
+                        obligation: seal.obligation,
+                    },
+                ));
+            };
+            let goals = MachineEvidenceGoals::new(lowered, module, &indexed_types);
+            let mut best_error: Option<(usize, EvidenceSealValidationError)> = None;
+            for &position in positions {
+                if best_error
+                    .as_ref()
+                    .is_some_and(|(best_pos, _)| *best_pos <= position)
+                {
+                    continue;
+                }
+                let seal = &seals[position];
+                let Some(goal) = goals.obligation(seal.obligation) else {
+                    best_error = Some((
+                        position,
+                        EvidenceSealValidationError::UnownedSeal {
+                            machine: seal.machine,
+                            obligation: seal.obligation,
+                        },
+                    ));
+                    continue;
+                };
+                let site = goal.site;
+                let intact = if already_intact {
+                    true
+                } else {
+                    match seal.intact() {
+                        Ok(intact) => intact,
+                        Err(err) => {
+                            best_error = Some((position, err.into()));
+                            continue;
+                        }
+                    }
+                };
+                if !goals.names_one_site(site)
+                    || goal.proposition.as_ref() != Some(&seal.goal)
+                    || !intact
+                {
+                    best_error = Some((
+                        position,
+                        EvidenceSealValidationError::SealMismatch {
+                            machine: seal.machine,
+                            site,
+                            obligation: seal.obligation,
+                        },
+                    ));
+                }
+            }
+            best_error
+        };
+        let first_error = if groups.len() > 1 && worker_budget::current_workers() > 1 {
+            use rayon::prelude::*;
+            groups
+                .into_par_iter()
+                .filter_map(validate_group)
+                .min_by_key(|(pos, _)| *pos)
+        } else {
+            groups
+                .into_iter()
+                .filter_map(validate_group)
+                .min_by_key(|(pos, _)| *pos)
+        };
+        if let Some((_, error)) = first_error {
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn validate_all(&self) -> Result<(), EvidenceSealValidationError> {

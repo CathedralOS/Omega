@@ -8,16 +8,45 @@ use semantic_vocabulary::MachineId;
 use std::sync::atomic::{AtomicU64, Ordering};
 use terminal_check_tables::{Checked, Construct, MachineTables, RefusalReason};
 
+#[cfg(test)]
 pub(crate) fn check<T: Send>(
     tables: &mut IdTable<MachineId, MachineTables>,
     activity: &mut crate::ProofSearchActivity,
     check: impl Fn(MachineId, &mut MachineTables, &mut crate::ProofSearchActivity) -> Checked<T> + Sync,
 ) -> Checked<IdTable<MachineId, T>> {
+    check_with_formed(tables, None, activity, |id, tables, _, activity| {
+        check(id, tables, activity)
+    })
+}
+
+pub(crate) fn check_with_formed<T: Send>(
+    tables: &mut IdTable<MachineId, MachineTables>,
+    formed: Option<crate::MachineStructures>,
+    activity: &mut crate::ProofSearchActivity,
+    check: impl Fn(
+        MachineId,
+        &mut MachineTables,
+        Option<Checked<crate::FormedMachine>>,
+        &mut crate::ProofSearchActivity,
+    ) -> Checked<T>
+    + Sync,
+) -> Checked<IdTable<MachineId, T>> {
+    let mut formed_slots: Vec<Option<Checked<crate::FormedMachine>>> = match formed {
+        Some(structures) => structures.into_values().into_iter().map(Some).collect(),
+        None => Vec::new(),
+    };
+    let take_formed = |slots: &mut [Option<Checked<crate::FormedMachine>>], id: MachineId| {
+        usize::try_from(id.get() - 1)
+            .ok()
+            .and_then(|pos| slots.get_mut(pos))
+            .and_then(Option::take)
+    };
     let mut result = IdTable::default();
     if worker_budget::current_workers() == 1 || tables.len() < 2 {
         for (id, tables) in tables.iter_mut() {
             let mut local = activity.independent_scope();
-            let checked = check(id, tables, &mut local);
+            let row = take_formed(&mut formed_slots, id);
+            let checked = check(id, tables, row, &mut local);
             activity.merge(local);
             result.push(checked?);
         }
@@ -29,8 +58,14 @@ pub(crate) fn check<T: Send>(
     // Sort largest machines first (LPT) so dominant bodies start immediately
     // on workers instead of forming a late serial tail, then restore identity
     // order before returning.
-    let mut jobs: Vec<_> = tables.iter_mut().collect();
-    jobs.sort_unstable_by(|(a_id, a_tables), (b_id, b_tables)| {
+    let mut jobs: Vec<_> = tables
+        .iter_mut()
+        .map(|(id, machine_tables)| {
+            let row = take_formed(&mut formed_slots, id);
+            (id, machine_tables, row)
+        })
+        .collect();
+    jobs.sort_unstable_by(|(a_id, a_tables, _), (b_id, b_tables, _)| {
         (
             b_tables.obligations.len(),
             b_tables.knowledge.len(),
@@ -45,12 +80,12 @@ pub(crate) fn check<T: Send>(
     let mut checked: Vec<_> = jobs
         .into_par_iter()
         .with_max_len(1)
-        .map(|(id, tables)| {
+        .map(|(id, tables, row)| {
             let mut activity = activity.independent_scope();
             if id.get() > first_failure.load(Ordering::Relaxed) {
                 return (id, Ok(None), activity);
             }
-            let verdict = check(id, tables, &mut activity);
+            let verdict = check(id, tables, row, &mut activity);
             if verdict.is_err() {
                 first_failure.fetch_min(id.get(), Ordering::Relaxed);
             }

@@ -20,7 +20,8 @@ use native_artifact::{
     publish_macos_application_package,
 };
 pub use output::{
-    CompileOutputKind, CompletedProduct, RetainedNativeProgram, RetainedNativeProgramIdentity,
+    CompileOutputKind, CompletedProduct, LoadedPsiProgram, RetainedNativeProgram,
+    RetainedNativeProgramIdentity, RetainedPsiProgram, SpilledPsiProgram,
 };
 use platform_custody::file_publication::{install_staged_files, stage_exact_bytes};
 use std::path::Path;
@@ -318,5 +319,51 @@ mod tests {
         let receipts = publish_flat_native_files(&output, wasm_bytes, target, [], &[]).unwrap();
         assert!(receipts.is_empty());
         assert_eq!(std::fs::read(&output).unwrap(), wasm_bytes);
+    }
+
+    #[test]
+    fn spilled_psi_program_reloads_exact_identity_and_cleans_up_temp_dir() {
+        let bytes = include_bytes!(
+            "../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let decoded = terminal_codec::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let expected_manifest = decoded.manifest().identity();
+        let expected_semantic = decoded.view().identity();
+        let product =
+            super::CompletedProduct::from_published_psi(std::sync::Arc::new(decoded)).unwrap();
+        let retained = product.into_retained_psi_program().unwrap();
+        let spilled = retained.spill().unwrap();
+        let spilled_path = spilled.psi_path().to_path_buf();
+        assert!(spilled_path.exists());
+
+        let reloaded = spilled.reload().unwrap();
+        assert_eq!(
+            reloaded.psi_artifact().manifest().identity(),
+            expected_manifest
+        );
+        assert_eq!(reloaded.psi_artifact().view().identity(), expected_semantic);
+        assert!(!reloaded.psi_artifact().requires_host_trust());
+        drop(reloaded);
+
+        // Substituting a differently published Psi on disk fails the manifest identity check.
+        let altered = terminal_codec::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let debug = terminal_codec::TerminalDebugMap {
+            semantic: altered.view().identity(),
+            files: Vec::new(),
+            sites: Vec::new(),
+        };
+        let altered = terminal_codec::CanonicalTerminalArtifact::from_closed_parts(
+            altered.view().closed_module().clone(),
+            altered.optimization().clone(),
+            altered.debug_bytes().is_none().then_some(&debug),
+        )
+        .unwrap();
+        assert_ne!(altered.manifest().identity(), expected_manifest);
+        std::fs::write(&spilled_path, altered.to_bytes()).unwrap();
+        let mismatch = spilled.reload().unwrap_err();
+        assert!(mismatch.contains("manifest differs"), "{mismatch}");
+
+        drop(spilled);
+        assert!(!spilled_path.exists());
     }
 }

@@ -164,28 +164,56 @@ impl<'source> FileQualifiers<'source> {
             }
             return;
         }
-        if call.machine_arguments.is_empty() || !call.target_is_static || !call.receiver.is_valid()
-        {
-            return;
-        }
-        let ExpressionNode::Name {
-            members,
-            application: None,
-        } = trees.expressions.expression(call.receiver)
-        else {
-            return;
-        };
-        let [owner] = trees.expressions.identifier_path_members(*members) else {
-            return;
-        };
-        if owner.as_str(trees) != "Build" {
+        if call.machine_arguments.is_empty() || !call.receiver.is_valid() {
             return;
         }
         let Some(operation) = BuildOperation::from_call_target(call.target.as_str(trees)) else {
             return;
         };
         if operation.uses_tests_facet() {
-            return;
+            if !trees
+                .expressions
+                .expression_handles(call.arguments)
+                .is_empty()
+            {
+                return;
+            }
+            let is_tests_facet = match trees.expressions.expression(call.receiver) {
+                ExpressionNode::Member(member) => {
+                    member.case_variant.is_none() && member.member.as_str(trees) == "tests"
+                }
+                ExpressionNode::Name {
+                    members,
+                    application: None,
+                } => {
+                    let parts = trees.expressions.identifier_path_members(*members);
+                    parts.len() >= 2
+                        && parts
+                            .last()
+                            .is_some_and(|part| part.as_str(trees) == "tests")
+                }
+                _ => false,
+            };
+            if !is_tests_facet {
+                return;
+            }
+        } else {
+            if !call.target_is_static {
+                return;
+            }
+            let ExpressionNode::Name {
+                members,
+                application: None,
+            } = trees.expressions.expression(call.receiver)
+            else {
+                return;
+            };
+            let [owner] = trees.expressions.identifier_path_members(*members) else {
+                return;
+            };
+            if owner.as_str(trees) != "Build" {
+                return;
+            }
         }
         if operation == BuildOperation::ServiceDescription {
             if let Some(argument) = call.machine_arguments.first() {

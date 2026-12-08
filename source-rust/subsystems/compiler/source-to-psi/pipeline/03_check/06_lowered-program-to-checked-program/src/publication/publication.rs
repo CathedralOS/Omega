@@ -39,16 +39,20 @@ pub fn judge_publication<Input: CompilationForPublication>(
     // Neither run of the checker receives evidence from the other.
     let candidate = (!selections.is_empty()).then(|| program.clone());
     let mut accepted = accept_compilation(judge_compilation_with_policy(program, policy))?;
-    let mut original_for_diagnostics = None;
+    let mut original_advisories = None;
     if let Some(candidate) = candidate {
         let input = accepted_optimization_identity(&accepted.closure.elaboration.module)?;
-        // Seals for the original closure are not published and advisories only
-        // read deferred branch-warning inputs, so drop all proved certificates
-        // before running optimization and the second checker pass.
-        accepted.closure.discharge.release_accepted_proofs();
-        accepted.closure.seals = Vec::new();
-        original_for_diagnostics = Some(accepted.closure);
-        drop(accepted.additional);
+        // Materialize Pass 1 advisories and immediately drop the entire Pass 1
+        // `AcceptedClosure` (and its `additional` forms/witnesses) before
+        // running optimization and Pass 2, avoiding two live `Elaboration`s.
+        original_advisories = Some(
+            crate::verdict::AcceptedProgram {
+                elaboration: &accepted.closure.elaboration,
+                discharge: &accepted.closure.discharge,
+            }
+            .advisories(),
+        );
+        drop(accepted);
         let optimized = optimization::apply(candidate, &selections)?;
         accepted = accept_compilation(judge_compilation_with_policy(optimized, policy))
             .map_err(optimization_recheck_errors)?;
@@ -68,7 +72,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         seals,
         optimization: executed,
     } = *closure;
-    if original_for_diagnostics.is_some() {
+    if original_advisories.is_some() {
         discharge = crate::Discharge::default();
     } else {
         discharge.release_accepted_proofs();
@@ -94,7 +98,7 @@ pub fn judge_publication<Input: CompilationForPublication>(
         CheckedPublication::from_judgment(CHECKER, source, Arc::clone(&program), forms);
     Ok((
         publication,
-        AcceptedAdvisories::new(program, discharge, original_for_diagnostics, additional),
+        AcceptedAdvisories::new(program, discharge, original_advisories, additional),
     ))
 }
 

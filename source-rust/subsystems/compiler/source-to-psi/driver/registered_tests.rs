@@ -1,6 +1,6 @@
 //! Each registered satisfier receives its own checked ProgramEntry root.
 //! The application and every test start from the same captured source.
-use crate::compile_product::{ProductRoots, ProductSourceInputs};
+use crate::compile_product::{CohortTestBinding, ProductRoots, ProductSourceInputs};
 use crate::driver::published_target;
 use crate::source_state::{
     TypedTrees, machine::resolve_satisfied_declaration, trait_definition::AppliedTraitScope,
@@ -14,12 +14,18 @@ pub use source_declarations::declaration_selection::{
 };
 use source_declarations::source_selections::TestGroupRegistration;
 
+pub struct CohortPsiPublication {
+    pub publication: PublishedTargetProgram,
+    pub entries: Vec<semantic_vocabulary::MachineId>,
+}
+
 pub struct TestRoot {
     pub group: String,
     pub name: String,
     pub inputs: TestInvocationInputs,
     pub expected: TestExpectations,
     pub engines: TestEngineSelection,
+    pub providers: Vec<crate::declaration_selection::ExecutedProductSelection>,
     group_declaration: RetainedDeclaration,
     registration: crate::declaration_selection::BuildSelectionOrigin,
     declaration: RetainedDeclaration,
@@ -27,6 +33,9 @@ pub struct TestRoot {
 }
 
 impl TestRoot {
+    pub fn registration_origin(&self) -> &crate::declaration_selection::BuildSelectionOrigin {
+        &self.registration
+    }
     pub(super) fn registration<'a>(
         &self,
         typed: &TypedTrees,
@@ -50,6 +59,48 @@ impl TestRoot {
             vec![Diagnostic::error(why).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)]
         })?;
         Ok(registration)
+    }
+
+    pub(super) fn bind_cohort(
+        roots: &[&Self],
+        typed: &mut TypedTrees,
+        groups: &[TestGroupRegistration],
+        target: &str,
+    ) -> Result<ProductRoots, Vec<Diagnostic>> {
+        let Some((&first, rest)) = roots.split_first() else {
+            return Err(vec![
+                Diagnostic::error("registered test cohort requires at least one test")
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+            ]);
+        };
+        if rest.is_empty() {
+            return first.bind(typed, groups, target);
+        }
+        let mut slots = Vec::with_capacity(roots.len());
+        let mut applications = Vec::new();
+        for &root in roots {
+            match root.bind(typed, groups, target)? {
+                ProductRoots::Direct(mut bindings) if bindings.len() == 1 => {
+                    slots.push(CohortTestBinding::Direct(
+                        bindings.pop().expect("checked len == 1"),
+                    ));
+                }
+                ProductRoots::Applied { test, application } => {
+                    applications.push(application);
+                    slots.push(CohortTestBinding::Applied { test, application });
+                }
+                _ => {
+                    return Err(vec![
+                        Diagnostic::error("registered test cohort received unexpected root form")
+                            .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                    ]);
+                }
+            }
+        }
+        Ok(ProductRoots::Cohort {
+            slots,
+            applications,
+        })
     }
 
     pub(super) fn bind(
@@ -249,15 +300,24 @@ impl<'a> RegisteredTests<'a> {
         // Each test nominates one entry for the target whose group selected it.
         source.product.calling_targets = std::slice::from_ref(selected);
         let target = *selected;
-        let mut timings = crate::CompileTimings::default();
+        let mut timings = if std::env::var_os("OMEGA_TEST_TIMINGS").is_some() {
+            crate::CompileTimings::enabled()
+        } else {
+            crate::CompileTimings::default()
+        };
         let (source, continuation) = source.resolve(&mut timings)?;
-        let checked = source.judge(
-            continuation.clone(),
-            crate::compile_product::ProductEntry::BuildBindings,
-            &mut Default::default(),
-            &mut timings,
-        )?;
-        let typed = &checked.program;
+        let (typed_trees, test_groups) = source.admit_tests(continuation.clone(), &mut timings)?;
+        if timings.is_enabled() {
+            for phase in timings.phases() {
+                eprintln!(
+                    "OMEGA_TEST_TIMINGS discover_phase target={} phase={:?} ms={:.1}",
+                    target,
+                    phase.phase,
+                    phase.microseconds as f64 / 1000.0
+                );
+            }
+        }
+        let typed = &typed_trees;
         let retain = |symbol| {
             source_symbols::retain_declaration(&typed.symbols, symbol).map_err(|why| {
                 vec![
@@ -269,7 +329,7 @@ impl<'a> RegisteredTests<'a> {
         let mut roots = Vec::new();
         let mut notes = Vec::new();
         let mut refusals = Vec::new();
-        for group in &checked.declarations.test_groups {
+        for group in &test_groups {
             let path = if let Some(closed) = group.closed_requirement {
                 let application =
                     typed
@@ -353,6 +413,7 @@ impl<'a> RegisteredTests<'a> {
                         .find(|row| row.target.canonical_name() == target)
                         .map(|row| row.selection)
                         .unwrap_or_default(),
+                    providers: group.configuration.providers.clone(),
                     group_declaration: retain(group.requirement)?,
                     registration: group.origin.clone(),
                     declaration: retain(machine.symbol)?,
@@ -372,6 +433,10 @@ impl<'a> RegisteredTests<'a> {
         }))
     }
 
+    pub fn typing_checkpoint(&self) -> crate::RetainedProductTyping {
+        crate::RetainedProductTyping(self.continuation.clone())
+    }
+
     pub fn compile(&self, root: &TestRoot) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
         let target = self.target;
         let checked = self.source.judge(
@@ -382,5 +447,62 @@ impl<'a> RegisteredTests<'a> {
         )?;
         let psi = self.source.publish(&checked, &mut Default::default())?;
         published_target(psi, &checked, target, self.source.subject)
+    }
+
+    pub fn compile_cohort(
+        &self,
+        roots: &[&TestRoot],
+    ) -> Result<CohortPsiPublication, Vec<Diagnostic>> {
+        let Some((&primary, _)) = roots.split_first() else {
+            return Err(vec![
+                Diagnostic::error("registered test cohort requires at least one test")
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+            ]);
+        };
+        let target = self.target;
+        let mut timings = if std::env::var_os("OMEGA_TEST_TIMINGS").is_some() {
+            crate::CompileTimings::enabled()
+        } else {
+            crate::CompileTimings::default()
+        };
+        let checked = self.source.judge(
+            self.continuation.clone(),
+            crate::compile_product::ProductEntry::RegisteredTestCohort {
+                primary,
+                cohort: roots,
+                target,
+            },
+            &mut Default::default(),
+            &mut timings,
+        )?;
+        let psi = self.source.publish(&checked, &mut timings)?;
+        if timings.is_enabled() {
+            for phase in timings.phases() {
+                eprintln!(
+                    "OMEGA_TEST_TIMINGS cohort_phase target={} phase={:?} ms={:.1}",
+                    target,
+                    phase.phase,
+                    phase.microseconds as f64 / 1000.0
+                );
+            }
+        }
+        let accepted = checked.terminal_publication.accepted()?;
+        let mut entries = Vec::with_capacity(checked.cohort_entries.len());
+        for &symbol in &checked.cohort_entries {
+            let machine = accepted.machine_of(symbol).ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "published test cohort lost its Terminal machine for a selected test",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
+            })?;
+            entries.push(machine);
+        }
+        let publication = published_target(psi, &checked, target, self.source.subject)?;
+        Ok(CohortPsiPublication {
+            publication,
+            entries,
+        })
     }
 }

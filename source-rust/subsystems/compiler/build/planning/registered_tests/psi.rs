@@ -3,30 +3,222 @@ use super::observation::{
     EngineError, EngineRun, FileObservation, PsiTermination, TestObservation, TestTermination,
 };
 use super::{TEST_FILE_CAPTURE_BYTES, TEST_PSI_WORK_ALLOWANCE, standard_input};
-use product_publication::CompletedProduct;
+use product_publication::{
+    CompletedProduct, LoadedPsiProgram, RetainedPsiProgram, SpilledPsiProgram,
+};
 use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use target::TargetProfile;
 use terminal_runtime::{
     TerminalDomainExitDelegation, TerminalExecutionResult, TerminalExecutionStatus,
-    TerminalFilesystemDelegation, TerminalRuntimeRequest,
+    TerminalFilesystemDelegation, TerminalRuntimeError, TerminalRuntimeRequest,
 };
 
-pub(super) fn execute(
+pub(super) enum PsiArtifactSource {
+    Owned(Result<Option<SpilledPsiProgram>, EngineError>),
+    OwnedLoaded(Result<Option<LoadedPsiProgram>, EngineError>),
+    Shared {
+        spilled: Arc<SpilledPsiProgram>,
+        entry: semantic_vocabulary::MachineId,
+    },
+    SharedLoaded {
+        loaded: Arc<Result<LoadedPsiProgram, String>>,
+        entry: semantic_vocabulary::MachineId,
+    },
+}
+
+pub(super) struct PreparedPsiTest {
+    source: PsiArtifactSource,
+    layouts: Arc<
+        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
+    >,
+}
+
+impl PreparedPsiTest {
+    pub(super) fn shared_spilled(&self) -> Option<&Arc<SpilledPsiProgram>> {
+        match &self.source {
+            PsiArtifactSource::Shared { spilled, .. } => Some(spilled),
+            _ => None,
+        }
+    }
+
+    pub(super) fn shared_loaded(&self) -> Option<&Arc<Result<LoadedPsiProgram, String>>> {
+        match &self.source {
+            PsiArtifactSource::SharedLoaded { loaded, .. } => Some(loaded),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn prepare(report: &CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
+    let program = spill_psi_program(report.retain_psi_program());
+    let layouts = Arc::new(prepare_layouts(report, profile));
+    PreparedPsiTest {
+        source: PsiArtifactSource::Owned(program),
+        layouts,
+    }
+}
+
+pub(super) fn prepare_loaded(report: &CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
+    let program = load_psi_program(report.retain_psi_program());
+    let layouts = Arc::new(prepare_layouts(report, profile));
+    PreparedPsiTest {
+        source: PsiArtifactSource::OwnedLoaded(program),
+        layouts,
+    }
+}
+
+pub(super) fn prepare_owned(report: CompletedProduct, profile: TargetProfile) -> PreparedPsiTest {
+    let layouts = Arc::new(prepare_layouts(&report, profile));
+    let program = spill_psi_program(report.into_retained_psi_program());
+    PreparedPsiTest {
+        source: PsiArtifactSource::Owned(program),
+        layouts,
+    }
+}
+
+pub(super) fn prepare_owned_loaded(
+    report: CompletedProduct,
+    profile: TargetProfile,
+) -> PreparedPsiTest {
+    let layouts = Arc::new(prepare_layouts(&report, profile));
+    let program = load_psi_program(report.into_retained_psi_program());
+    PreparedPsiTest {
+        source: PsiArtifactSource::OwnedLoaded(program),
+        layouts,
+    }
+}
+
+pub(super) fn prepare_layouts(
     report: &CompletedProduct,
+    profile: TargetProfile,
+) -> Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError> {
+    report
+        .retained_native_artifact()
+        .map(|image| terminal_runtime::retained_image::prepare(image, profile.target_name()))
+        .transpose()
+        .map_err(map_runtime_error)
+}
+
+pub(super) fn spill_psi_program(
+    program: Option<RetainedPsiProgram>,
+) -> Result<Option<SpilledPsiProgram>, EngineError> {
+    program
+        .map(RetainedPsiProgram::spill)
+        .transpose()
+        .map_err(EngineError::Failed)
+}
+
+pub(super) fn load_psi_program(
+    program: Option<RetainedPsiProgram>,
+) -> Result<Option<LoadedPsiProgram>, EngineError> {
+    program
+        .map(RetainedPsiProgram::into_loaded)
+        .transpose()
+        .map_err(EngineError::Failed)
+}
+
+pub(super) fn prepare_cohort_entry(
+    spilled: Arc<SpilledPsiProgram>,
+    layouts: Arc<
+        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
+    >,
+    entry: semantic_vocabulary::MachineId,
+) -> PreparedPsiTest {
+    PreparedPsiTest {
+        source: PsiArtifactSource::Shared { spilled, entry },
+        layouts,
+    }
+}
+
+pub(super) fn prepare_cohort_loaded_entry(
+    loaded: Arc<Result<LoadedPsiProgram, String>>,
+    layouts: Arc<
+        Result<Option<terminal_runtime::retained_image::PreparedNativeImageLayouts>, EngineError>,
+    >,
+    entry: semantic_vocabulary::MachineId,
+) -> PreparedPsiTest {
+    PreparedPsiTest {
+        source: PsiArtifactSource::SharedLoaded { loaded, entry },
+        layouts,
+    }
+}
+
+fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
+    if let Some(reason) = error.sponsor_exhaustion() {
+        EngineError::Incomplete(reason.to_owned())
+    } else if matches!(error, TerminalRuntimeError::FileObservation(_)) {
+        EngineError::Incomplete(error.to_string())
+    } else if error.unavailable_before_guest_effects() {
+        EngineError::Unavailable(error.to_string())
+    } else {
+        EngineError::Failed(error.to_string())
+    }
+}
+
+pub(super) fn execute(
+    prepared: Option<PreparedPsiTest>,
+    shared_loaded: Option<&Result<LoadedPsiProgram, String>>,
     profile: TargetProfile,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
 ) -> EngineRun {
-    let Some(artifact) = report
-        .retained_native_program()
-        .map(|program| program.psi_artifact())
-        .or_else(|| report.artifact())
-    else {
+    let Some(prepared) = prepared else {
         return Err(EngineError::Failed(
             "the test report lost its Psi artifact".to_owned(),
         ));
     };
+    let layouts = prepared.layouts.as_ref().as_ref().map_err(Clone::clone)?;
+    let (owned_program, shared_loaded_owner, cohort_entry);
+    let program: &LoadedPsiProgram = match prepared.source {
+        PsiArtifactSource::Owned(program) => {
+            let Some(spilled) = program? else {
+                return Err(EngineError::Failed(
+                    "the test report lost its Psi artifact".to_owned(),
+                ));
+            };
+            owned_program = spilled.reload().map_err(EngineError::Failed)?;
+            cohort_entry = None;
+            &owned_program
+        }
+        PsiArtifactSource::OwnedLoaded(program) => {
+            let Some(loaded) = program? else {
+                return Err(EngineError::Failed(
+                    "the test report lost its Psi artifact".to_owned(),
+                ));
+            };
+            owned_program = loaded;
+            cohort_entry = None;
+            &owned_program
+        }
+        PsiArtifactSource::Shared { spilled, entry } => {
+            cohort_entry = Some(entry);
+            if let Some(preloaded) = shared_loaded {
+                preloaded
+                    .as_ref()
+                    .map_err(|error| EngineError::Failed(error.clone()))?
+            } else {
+                owned_program = spilled.reload().map_err(EngineError::Failed)?;
+                &owned_program
+            }
+        }
+        PsiArtifactSource::SharedLoaded { loaded, entry } => {
+            cohort_entry = Some(entry);
+            if let Some(preloaded) = shared_loaded {
+                preloaded
+                    .as_ref()
+                    .map_err(|error| EngineError::Failed(error.clone()))?
+            } else {
+                shared_loaded_owner = loaded;
+                shared_loaded_owner
+                    .as_ref()
+                    .as_ref()
+                    .map_err(|error| EngineError::Failed(error.clone()))?
+            }
+        }
+    };
+    let artifact = program.psi_artifact();
     let limits = crate::NativeEntryLimits::INSTALLED;
     let target = profile.target_name();
     let x86_flags = match terminal_runtime::capture_host_x86_flags(target) {
@@ -34,52 +226,49 @@ pub(super) fn execute(
         Err(error) => return Err(EngineError::Unavailable(error.to_string())),
     };
     let (filesystem, windows_private_root) = prepare_filesystem(profile, inputs, expected)?;
-    let observation = terminal_runtime::retained_image::execute(
-        TerminalRuntimeRequest {
-            entry: None,
-            native_provider: None,
-            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
-            filesystem,
-            x86_flags,
-            memory_ordering:
-                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(target),
-            artifact,
-            target: Some(target),
-            provisions: report
-                .runtime_provisions()
-                .map(|runtime| runtime.execution()),
-            provider_proposal: None,
-            work_budget: TEST_PSI_WORK_ALLOWANCE,
-            domain_exit: TerminalDomainExitDelegation::IsolatedContainingDomain,
-            output_limits: Some(terminal_runtime::TerminalOutputLimits {
-                stdout_bytes: limits.capture.stdout_bytes,
-                stderr_bytes: limits.capture.stderr_bytes,
-                combined_bytes: usize::try_from(limits.combined_output_bytes).unwrap_or(usize::MAX),
-            }),
-            standard_input: standard_input(inputs, profile).map(|bytes| {
-                Box::new(std::io::Cursor::new(bytes)) as Box<dyn std::io::Read + Send>
-            }),
-            clock: None,
-            program_launch: Default::default(),
-            guest_arguments: Vec::new(),
-            containment: None,
-        },
-        report.retained_native_artifact(),
-    );
-    let observation = observation.map_err(|error| {
-        if let Some(reason) = error.sponsor_exhaustion() {
-            EngineError::Incomplete(reason.to_owned())
-        } else if matches!(
-            error,
-            terminal_runtime::TerminalRuntimeError::FileObservation(_)
-        ) {
-            EngineError::Incomplete(error.to_string())
-        } else if error.unavailable_before_guest_effects() {
-            EngineError::Unavailable(error.to_string())
-        } else {
-            EngineError::Failed(error.to_string())
+    let request = TerminalRuntimeRequest {
+        entry: None,
+        native_provider: None,
+        native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
+        filesystem,
+        x86_flags,
+        memory_ordering: terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
+            target,
+        ),
+        artifact,
+        target: Some(target),
+        provisions: program.runtime_provisions(),
+        provider_proposal: None,
+        work_budget: TEST_PSI_WORK_ALLOWANCE,
+        domain_exit: TerminalDomainExitDelegation::IsolatedContainingDomain,
+        output_limits: Some(terminal_runtime::TerminalOutputLimits {
+            stdout_bytes: limits.capture.stdout_bytes,
+            stderr_bytes: limits.capture.stderr_bytes,
+            combined_bytes: usize::try_from(limits.combined_output_bytes).unwrap_or(usize::MAX),
+        }),
+        standard_input: standard_input(inputs, profile)
+            .map(|bytes| Box::new(std::io::Cursor::new(bytes)) as Box<dyn std::io::Read + Send>),
+        clock: None,
+        program_launch: Default::default(),
+        guest_arguments: Vec::new(),
+        containment: None,
+    };
+    let observation = match cohort_entry {
+        Some(entry_id) => {
+            let entry = terminal_runtime::CohortTestEntry::from_authorized(
+                program.authorized_artifact(),
+                entry_id,
+            )
+            .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
+            terminal_runtime::retained_image::execute_prepared_cohort_entry(
+                request,
+                layouts.as_ref(),
+                entry,
+            )
         }
-    })?;
+        None => terminal_runtime::retained_image::execute_prepared(request, layouts.as_ref()),
+    }
+    .map_err(map_runtime_error)?;
     let termination = match observation.status {
         TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => {
             PsiTermination::Returned

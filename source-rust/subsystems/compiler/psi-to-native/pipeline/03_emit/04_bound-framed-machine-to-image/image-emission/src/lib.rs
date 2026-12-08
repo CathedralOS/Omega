@@ -38,6 +38,7 @@ mod callable_calls;
 mod callback_stack;
 pub use callback_stack::{
     CallbackStackBody, Error as CallbackStackError, derive as derive_callback_stack,
+    derive_cohort as derive_cohort_callback_stack,
 };
 
 pub(crate) use ::wire::codec_bytes;

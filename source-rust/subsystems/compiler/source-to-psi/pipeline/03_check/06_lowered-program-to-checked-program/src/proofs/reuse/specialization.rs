@@ -224,7 +224,7 @@ pub fn reverify_specialization(
         lowered,
         module,
         formed.nominal_calls(),
-        &prepared.graph,
+        &prepared.branch_inputs.graph,
         tables,
         &prepared.types,
         &type_index,
@@ -263,8 +263,8 @@ pub fn reverify_specialization(
         }
         .and_then(|goal| {
             carry.certify(
-                &prepared.context,
-                &prepared.graph,
+                &prepared.branch_inputs.context,
+                &prepared.branch_inputs.graph,
                 obligation,
                 &row.kind,
                 row.created_at,

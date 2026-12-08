@@ -43,7 +43,8 @@ mod runtime_boundary;
 pub mod embedding {
     pub use crate::execution::{
         EstablishedEntry, HostContext, HostedTerminalProgram, bind_numeric_import_slot,
-        establish_host_entry, establish_private_entry_ram, execute_with_image_installation,
+        establish_host_entry, establish_private_entry_ram, execute_installed,
+        execute_with_image_installation,
     };
     pub use crate::linux_arguments::LinuxStaticElfArguments;
     pub use crate::owned_provider::{
@@ -51,8 +52,8 @@ pub mod embedding {
     };
 }
 pub use execution::{
-    DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS, ObservedFiles,
-    RuntimeProgramGrant, RuntimeProgramLaunchTable, TerminalClockEnvironment,
+    CohortTestEntry, DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS, MAX_RUNTIME_PROGRAM_TIMEOUT_MS,
+    ObservedFiles, RuntimeProgramGrant, RuntimeProgramLaunchTable, TerminalClockEnvironment,
     TerminalClockSnapshot, TerminalDomainExitDelegation, TerminalFilesystemDelegation,
     TerminalNativeServiceDelegation, TerminalOutputLimits, TerminalProgramLaunchDelegation,
     TerminalRuntimeContainment, TerminalRuntimeError, TerminalRuntimeObservation,

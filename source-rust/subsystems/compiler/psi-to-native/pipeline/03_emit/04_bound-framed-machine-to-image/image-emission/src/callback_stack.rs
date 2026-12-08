@@ -2,7 +2,8 @@
 //! call edges and object replay supplies its independently retained addresses.
 use function_identity::MachineFunctionIdentity;
 use machine_code::physical_stack::{
-    PhysicalStackProgram, StackDemand, StackDemandError, derive_physical_stack_demand,
+    PhysicalStackProgram, StackDemand, StackDemandError, derive_cohort_physical_stack_demand,
+    derive_physical_stack_demand,
 };
 use semantic_vocabulary::MachineId;
 
@@ -55,8 +56,29 @@ fn measure(
     callback: Option<MachineFunctionIdentity>,
     children: ChildDemands,
 ) -> Result<StackDemand, Error> {
-    let demand =
-        derive_physical_stack_demand(body.program, body.entry, children).map_err(Error::Body)?;
+    measure_inner(body, callback, children, false)
+}
+
+fn measure_cohort(
+    body: &CallbackStackBody<'_>,
+    callback: Option<MachineFunctionIdentity>,
+    children: ChildDemands,
+) -> Result<StackDemand, Error> {
+    measure_inner(body, callback, children, true)
+}
+
+fn measure_inner(
+    body: &CallbackStackBody<'_>,
+    callback: Option<MachineFunctionIdentity>,
+    children: ChildDemands,
+    allow_cohort_entry: bool,
+) -> Result<StackDemand, Error> {
+    let demand = if allow_cohort_entry && callback.is_none() {
+        derive_cohort_physical_stack_demand(body.program, body.entry, children)
+    } else {
+        derive_physical_stack_demand(body.program, body.entry, children)
+    }
+    .map_err(Error::Body)?;
     let Some(callback) = callback else {
         return Ok(demand);
     };
@@ -73,6 +95,15 @@ pub fn derive<'a, T>(
     describe: impl FnMut(&'a T) -> CallbackStackBody<'a>,
 ) -> Result<StackDemand, Error> {
     compose(root, roster, identity, describe, measure)
+}
+
+pub fn derive_cohort<'a, T>(
+    root: CallbackStackBody<'a>,
+    roster: &'a [T],
+    identity: impl Fn(&T) -> MachineFunctionIdentity,
+    describe: impl FnMut(&'a T) -> CallbackStackBody<'a>,
+) -> Result<StackDemand, Error> {
+    compose(root, roster, identity, describe, measure_cohort)
 }
 
 fn compose<'a, T>(

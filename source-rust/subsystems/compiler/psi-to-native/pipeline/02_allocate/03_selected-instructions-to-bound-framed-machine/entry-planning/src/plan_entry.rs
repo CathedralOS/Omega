@@ -152,6 +152,22 @@ impl sealed::PlanningRequestSealed for HostedProgramEntryPlanning<'_> {
 
 impl PlanningRequest for HostedProgramEntryPlanning<'_> {}
 
+/// Plan one cohort test's hosted executable entry sharing the compiled program's frames.
+pub struct HostedCohortEntryPlanning<'a> {
+    pub request: HostedProgramEntryRequest<'a>,
+    pub entry: semantic_vocabulary::MachineId,
+}
+
+impl sealed::PlanningRequestSealed for HostedCohortEntryPlanning<'_> {
+    type Output = Result<PlannedHostedProgramEntry, diagnostics::Diagnostic>;
+
+    fn execute(self) -> Self::Output {
+        hosted_program::plan_hosted_program_entry_for_machine(self.request, Some(self.entry))
+    }
+}
+
+impl PlanningRequest for HostedCohortEntryPlanning<'_> {}
+
 /// Plan the physical UEFI arrival entry, bridge, retained stack, and CPU scopes.
 pub struct PhysicalEntryPlanning<'a>(pub PhysicalEntryPlanningRequest<'a>);
 

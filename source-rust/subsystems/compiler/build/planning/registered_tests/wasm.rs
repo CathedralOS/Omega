@@ -68,6 +68,7 @@ fn discover_wasmtime_with(
 
 pub(super) fn execute(
     report: CompletedProduct,
+    entry: Option<semantic_vocabulary::MachineId>,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
     target: TargetProfile,
@@ -76,10 +77,11 @@ pub(super) fn execute(
     let wasm_artifact = report.retained_wasm_artifact().ok_or_else(|| {
         EngineError::Failed("the scheduled Wasm test lost its retained Wasm artifact".into())
     })?;
-    let can_exit = wasm_artifact
-        .psi_artifact()
-        .semantic_module()
-        .can_end_the_process();
+    let semantic = wasm_artifact.psi_artifact().semantic_module();
+    let can_exit = match entry {
+        Some(entry) => semantic.can_end_the_process_from(entry),
+        None => semantic.can_end_the_process(),
+    };
     let is_memory64 = target.is_64bit_wasm() || wasm_artifact.is_memory64();
     let is_shared_memory = wasm_uses_shared_memory(wasm_artifact.wasm_bytes());
 

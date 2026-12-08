@@ -4,7 +4,7 @@ use terminal_check_tables::program::Elaboration;
 use terminal_check_tables::{Checked, Refusal, RefusalReason};
 
 use super::diagnostics::reject_formations;
-use super::examination::{JudgmentSubject, conclude, examine};
+use super::examination::{JudgmentSubject, conclude, examine_with_retention};
 use super::witnesses::{
     GenericForm, WitnessExamination, carried, examine_generic_forms, examine_witnesses, witnesses,
 };
@@ -26,7 +26,13 @@ pub enum CompilationRefusal {
 pub fn judge_compilation(
     input: terminal_check_tables::compilation::TerminalCompilation,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
-    judge_compilation_with_policy(input, crate::ProofWorkPolicy::default())
+    let policy = crate::ProofWorkPolicy::default();
+    judge_compilation_with_activity_and_policy(
+        input,
+        &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
+        policy,
+        true,
+    )
 }
 
 /// Judges the complete prepared Terminal compilation under the admitted
@@ -39,6 +45,7 @@ pub fn judge_compilation_with_policy(
         input,
         &mut crate::ProofSearchActivity::with_mode(policy.automatic_discharge),
         policy,
+        false,
     )
 }
 
@@ -47,13 +54,19 @@ pub(crate) fn judge_compilation_with_activity(
     input: terminal_check_tables::compilation::TerminalCompilation,
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
-    judge_compilation_with_activity_and_policy(input, activity, crate::ProofWorkPolicy::default())
+    judge_compilation_with_activity_and_policy(
+        input,
+        activity,
+        crate::ProofWorkPolicy::default(),
+        true,
+    )
 }
 
 fn judge_compilation_with_activity_and_policy(
     input: terminal_check_tables::compilation::TerminalCompilation,
     activity: &mut crate::ProofSearchActivity,
     policy: crate::ProofWorkPolicy,
+    retain_all: bool,
 ) -> Vec<Result<RouteVerdict, CompilationRefusal>> {
     use terminal_check_tables::compilation::TerminalCompilation;
     activity.set_mode(policy.automatic_discharge);
@@ -100,7 +113,22 @@ fn judge_compilation_with_activity_and_policy(
                 &examined_witnesses,
             );
             let carried = carried(&closure, &forms, &witnesses, &prepared.specializations);
-            match examine(Ok(closure), &carried, laws, None, activity, &mut further) {
+            let retention = if retain_all {
+                crate::discharge::DischargeRetention::RetainAll
+            } else {
+                crate::discharge::DischargeRetention::ReleaseCertificates {
+                    seal_operations: closure.generic_binders.is_empty(),
+                }
+            };
+            match examine_with_retention(
+                Ok(closure),
+                &carried,
+                laws,
+                None,
+                retention,
+                activity,
+                &mut further,
+            ) {
                 Ok(examined) => conclude(
                     examined,
                     AppliedContracts::Undecided,

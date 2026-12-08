@@ -3,13 +3,121 @@
 // numbers are local to their own semantic artifacts, so we filter to layouts
 // matching this root's `TerminalPsiIdentity` without private function indirection.
 
+use crate::embedding::{HostedTerminalProgram, execute_installed, execute_with_image_installation};
+use crate::{
+    CohortTestEntry, TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest,
+};
 use terminal_interpreter::{
     TerminalNativeCodeLayout, TerminalNativeCodeLayoutEnvironment, TerminalNativeCodeRegion,
 };
-use crate::embedding::{HostedTerminalProgram, execute_with_image_installation};
-use crate::{TerminalRuntimeError, TerminalRuntimeObservation, TerminalRuntimeRequest};
 
 use native_artifact::RetainedNativeArtifact;
+
+/// Pre-inspected native code layout metadata derived from a completed `RetainedNativeArtifact`,
+/// allowing the caller to drop the large object and executable image while keeping verified
+/// code regions for Psi interpretation.
+///
+/// ```compile_fail
+/// fn run_with_host_addresses(request: terminal_runtime::TerminalRuntimeRequest<'_>,
+///                            addresses: Vec<(u64, u64)>) {
+///     terminal_runtime::retained_image::execute_prepared(request, Some(&addresses)).unwrap();
+/// }
+/// ```
+pub struct PreparedNativeImageLayouts {
+    manifest_identity: [u8; 32],
+    target: String,
+    layouts: TerminalNativeCodeLayoutEnvironment,
+}
+
+/// Inspect a completed `RetainedNativeArtifact` for `target` and retain only the checked
+/// code-layout environment needed by Psi interpretation.
+pub fn prepare(
+    image: &RetainedNativeArtifact,
+    target: &str,
+) -> Result<PreparedNativeImageLayouts, TerminalRuntimeError> {
+    let selected_target =
+        require_valid_inspection(target::NativeTarget::from_omega_target_name(Some(target)))?;
+    if image.target() != selected_target {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "native layout inspection names another artifact or target",
+        ));
+    }
+    let layouts = build_layout_environment(image, target)?;
+    Ok(PreparedNativeImageLayouts {
+        manifest_identity: *image.psi_artifact().manifest().identity().as_bytes(),
+        target: target.to_owned(),
+        layouts,
+    })
+}
+
+/// Run the portable program with pre-inspected layout metadata from [`prepare`].
+pub fn execute_prepared(
+    request: TerminalRuntimeRequest<'_>,
+    layouts: Option<&PreparedNativeImageLayouts>,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    execute_prepared_sliced(request, layouts, std::num::NonZeroU64::MAX)
+}
+
+pub fn execute_prepared_cohort_entry(
+    request: TerminalRuntimeRequest<'_>,
+    layouts: Option<&PreparedNativeImageLayouts>,
+    cohort_entry: CohortTestEntry,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let host = HostedTerminalProgram::prepare_cohort_entry(request, cohort_entry)?;
+    execute_prepared_with_host(host, layouts, std::num::NonZeroU64::MAX)
+}
+
+pub fn execute_prepared_sliced(
+    request: TerminalRuntimeRequest<'_>,
+    layouts: Option<&PreparedNativeImageLayouts>,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let Some(prepared) = layouts else {
+        return crate::execute_sliced(request, quantum);
+    };
+    let host = HostedTerminalProgram::prepare(request)?;
+    execute_prepared_with_host(host, Some(prepared), quantum)
+}
+
+fn execute_prepared_with_host(
+    host: HostedTerminalProgram<'_>,
+    layouts: Option<&PreparedNativeImageLayouts>,
+    quantum: std::num::NonZeroU64,
+) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
+    let Some(prepared) = layouts else {
+        let installation = host
+            .program()
+            .admit_runtime_supplies(host.supplies())
+            .map_err(TerminalRuntimeError::Requirements)?;
+        return execute_installed(host, installation, quantum);
+    };
+    let execution_target = host.request().target.or_else(|| {
+        host.request()
+            .provisions
+            .map(|provisions| provisions.target_slot().owner.target_name())
+    });
+    let Some(target) = execution_target else {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "native layout inspection requires the completed image's target",
+        ));
+    };
+    let _ = require_valid_inspection(target::NativeTarget::from_omega_target_name(Some(target)))?;
+    if *host.request().artifact.manifest().identity().as_bytes() != prepared.manifest_identity
+        || target != prepared.target
+    {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "native layout inspection names another artifact or target",
+        ));
+    }
+    let installation = host
+        .program()
+        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+            native_code_layouts: Some(&prepared.layouts),
+            ..host.supplies()
+        })
+        .map_err(TerminalRuntimeError::Requirements)?;
+    execute_with_image_installation(host, &installation, quantum)
+}
 
 /// Run the portable program with metadata from the optional completed product.
 /// Observations of addresses or regions cannot be used as a native product.
@@ -72,6 +180,13 @@ fn inspect(
             "native layout inspection names another artifact or target",
         ));
     }
+    build_layout_environment(image, target)
+}
+
+fn build_layout_environment(
+    image: &RetainedNativeArtifact,
+    target: &str,
+) -> Result<TerminalNativeCodeLayoutEnvironment, TerminalRuntimeError> {
     let descriptions = require_valid_inspection(image.inspect_root_code_layouts())?;
     let layouts = descriptions
         .into_iter()
@@ -86,7 +201,7 @@ fn inspect(
         })
         .collect();
     require_valid_inspection(TerminalNativeCodeLayoutEnvironment::linked_image(
-        artifact.view().identity(),
+        image.psi_artifact().view().identity(),
         target,
         *image.identity().as_bytes(),
         layouts,

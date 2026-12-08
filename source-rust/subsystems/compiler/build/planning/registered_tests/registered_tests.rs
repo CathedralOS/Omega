@@ -11,14 +11,58 @@ use super::super::ProductStage;
 use compiler::{Artifact, CompileRequest, Program};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use product_publication::CompletedProduct;
 use source_compiler::registered_tests::{RegisteredTests, TestExpectations, TestInvocationInputs};
+use std::time::{Duration, Instant};
 use target::TargetProfile;
 
 /// Bound the total retained file bytes independently for each engine.
 const TEST_FILE_CAPTURE_BYTES: usize = 64 << 20;
 
-const TEST_PSI_WORK_ALLOWANCE: u64 = 10_000_000;
+// `verify_quotient_scheme` requires ~12M Psi work units; registered compiler
+// self-tests inherit this finite sponsor allowance.
+const TEST_PSI_WORK_ALLOWANCE: u64 = 100_000_000;
+
+#[derive(Default)]
+pub(super) struct StageTimingStats {
+    discover: Duration,
+    cohort_count: usize,
+    cohort_tests: usize,
+    single_tests: usize,
+    pub(super) cohort_source_to_psi: Duration,
+    pub(super) cohort_native_compile: Duration,
+    pub(super) single_source_to_psi: Duration,
+    pub(super) single_native_compile: Duration,
+    pub(super) psi_reload: Duration,
+    pub(super) exec_wall: Duration,
+    pub(super) psi_exec: Duration,
+    pub(super) native_exec: Duration,
+}
+
+impl StageTimingStats {
+    fn report_if_enabled(&self, target: &str) {
+        if std::env::var_os("OMEGA_TEST_TIMINGS").is_none() {
+            return;
+        }
+        eprintln!(
+            "OMEGA_TEST_TIMINGS target={target} cohorts={} cohort_tests={} single_tests={} \
+             discover={:.3}s cohort_src_psi={:.3}s cohort_native={:.3}s \
+             single_src_psi={:.3}s single_native={:.3}s psi_reload={:.3}s \
+             exec_wall={:.3}s psi_exec={:.3}s native_exec={:.3}s",
+            self.cohort_count,
+            self.cohort_tests,
+            self.single_tests,
+            self.discover.as_secs_f64(),
+            self.cohort_source_to_psi.as_secs_f64(),
+            self.cohort_native_compile.as_secs_f64(),
+            self.single_source_to_psi.as_secs_f64(),
+            self.single_native_compile.as_secs_f64(),
+            self.psi_reload.as_secs_f64(),
+            self.exec_wall.as_secs_f64(),
+            self.psi_exec.as_secs_f64(),
+            self.native_exec.as_secs_f64(),
+        );
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TestExecution {
@@ -33,8 +77,11 @@ pub enum TestExecution {
 /// The invocation plan owns the exact compiled products it announced.
 #[derive(Default)]
 pub struct RegisteredTestPlan {
+    target_name: String,
     tests: Vec<plan::PlannedTest>,
     notes: Vec<String>,
+    stats: StageTimingStats,
+    typing_checkpoint: Option<source_compiler::RetainedProductTyping>,
 }
 
 impl ProductStage<'_> {
@@ -52,23 +99,78 @@ impl ProductStage<'_> {
             .config
             .settings
             .tests_disabled;
-        let mut plan = RegisteredTestPlan::default();
-        if let Some(mut suite) = RegisteredTests::discover(self.source(), target, disabled)? {
+        let mut plan = RegisteredTestPlan {
+            target_name: target.to_owned(),
+            ..Default::default()
+        };
+        let t_discover = Instant::now();
+        let discovered = RegisteredTests::discover(self.source(), target, disabled)?;
+        plan.stats.discover = t_discover.elapsed();
+        if let Some(mut suite) = discovered {
+            plan.typing_checkpoint = Some(suite.typing_checkpoint());
             let assumptions: Vec<_> = assumptions
                 .iter()
                 .filter(|a| a.profile() == profile)
                 .cloned()
                 .collect();
-            for root in std::mem::take(&mut suite.roots) {
-                plan.tests.push(plan::PlannedTest::prepare(
-                    self,
-                    &suite,
-                    root,
-                    profile,
-                    &assumptions,
-                    execution,
-                ));
+            let roots = std::mem::take(&mut suite.roots);
+            let mut cohorts: Vec<(plan::CohortKey, Vec<(usize, _)>)> = Vec::new();
+            let mut singles = Vec::new();
+            if profile.is_wasm() {
+                singles.extend(roots.into_iter().enumerate());
+            } else {
+                for (roster_idx, root) in roots.into_iter().enumerate() {
+                    let key = plan::PlannedTest::cohort_key(&root, profile, execution);
+                    if let Some((_, items)) =
+                        cohorts.iter_mut().find(|(existing, _)| existing == &key)
+                    {
+                        items.push((roster_idx, root));
+                    } else {
+                        cohorts.push((key, vec![(roster_idx, root)]));
+                    }
+                }
             }
+            let mut next_cohort_id = 0usize;
+            let mut keep_in_memory = true;
+            for (_, items) in cohorts {
+                if items.len() >= 2 {
+                    plan.stats.cohort_count += 1;
+                    plan.stats.cohort_tests += items.len();
+                    let cohort_id = next_cohort_id;
+                    next_cohort_id += 1;
+                    let planned = plan::PlannedTest::prepare_cohort(
+                        self,
+                        &suite,
+                        cohort_id,
+                        items,
+                        profile,
+                        &assumptions,
+                        execution,
+                        &mut keep_in_memory,
+                        &mut plan.stats,
+                    );
+                    plan.tests.extend(planned);
+                } else {
+                    singles.extend(items);
+                }
+            }
+            if !singles.is_empty() {
+                plan.stats.single_tests += singles.len();
+                for (roster_idx, root) in singles {
+                    plan.tests.push(plan::PlannedTest::prepare_single(
+                        self,
+                        &suite,
+                        roster_idx,
+                        root,
+                        profile,
+                        &assumptions,
+                        execution,
+                        &mut keep_in_memory,
+                        &mut plan.stats,
+                    ));
+                }
+            }
+            plan.tests.sort_by_key(|test| test.roster_idx);
             plan.notes = suite.notes;
         }
         if execution == TestExecution::Compare && plan.tests.is_empty() {
@@ -82,6 +184,10 @@ impl ProductStage<'_> {
 }
 
 impl RegisteredTestPlan {
+    pub fn take_typing_checkpoint(&mut self) -> Option<source_compiler::RetainedProductTyping> {
+        self.typing_checkpoint.take()
+    }
+
     /// Describe the same admitted products that execution will consume.
     pub fn rows(&self) -> impl Iterator<Item = String> + '_ {
         self.tests
@@ -90,12 +196,103 @@ impl RegisteredTestPlan {
             .chain(self.notes.iter().map(|note| format!("test plan: {note}")))
     }
 
-    pub fn execute(self) -> Result<Vec<String>, Vec<Diagnostic>> {
-        let mut roster: Vec<_> = self
-            .tests
-            .into_iter()
-            .flat_map(plan::PlannedTest::execute)
-            .collect();
+    pub fn execute(mut self) -> Result<Vec<String>, Vec<Diagnostic>> {
+        self.typing_checkpoint = None;
+        let total = self.tests.len();
+        let mut by_roster: Vec<Vec<Diagnostic>> = (0..total).map(|_| Vec::new()).collect();
+        let mut grouped: Vec<(Option<usize>, Vec<plan::PlannedTest>)> = Vec::new();
+        for test in self.tests {
+            if let Some(cohort_id) = test.cohort_id {
+                if let Some((_, bucket)) = grouped.iter_mut().find(|(id, _)| *id == Some(cohort_id))
+                {
+                    bucket.push(test);
+                } else {
+                    grouped.push((Some(cohort_id), vec![test]));
+                }
+            } else {
+                grouped.push((None, vec![test]));
+            }
+        }
+        for (cohort_id, bucket) in grouped {
+            let mut reloaded_shared = None;
+            let preloaded = if cohort_id.is_some() {
+                bucket
+                    .first()
+                    .and_then(plan::PlannedTest::shared_loaded_psi)
+                    .cloned()
+            } else {
+                None
+            };
+            let shared_loaded = if let Some(loaded) = preloaded {
+                Some(loaded)
+            } else if cohort_id.is_some() {
+                reloaded_shared = bucket
+                    .first()
+                    .and_then(plan::PlannedTest::shared_spilled_psi)
+                    .map(|spilled| {
+                        let t_reload = Instant::now();
+                        let loaded = spilled.reload();
+                        self.stats.psi_reload += t_reload.elapsed();
+                        loaded
+                    });
+                None
+            } else {
+                None
+            };
+            let t_exec_wall = Instant::now();
+            let workers = std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(16)
+                .min(bucket.len())
+                .max(1);
+            if workers > 1 {
+                let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
+                let queue = std::sync::Mutex::new(bucket.into_iter());
+                let per_worker = std::thread::scope(|scope| {
+                    let handles: Vec<_> = (0..workers)
+                        .map(|_| {
+                            scope.spawn(|| {
+                                let mut local = Vec::new();
+                                loop {
+                                    let next = {
+                                        let mut guard = queue.lock().expect("cohort test queue");
+                                        guard.next()
+                                    };
+                                    let Some(test) = next else { break };
+                                    let idx = test.roster_idx;
+                                    let (rows, psi_dur, native_dur) = test.execute(shared_ref);
+                                    local.push((idx, rows, psi_dur, native_dur));
+                                }
+                                local
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .flat_map(|handle| handle.join().expect("cohort test worker thread"))
+                        .collect::<Vec<_>>()
+                });
+                for (idx, rows, psi_dur, native_dur) in per_worker {
+                    by_roster[idx] = rows;
+                    self.stats.psi_exec += psi_dur;
+                    self.stats.native_exec += native_dur;
+                }
+            } else {
+                let shared_ref = shared_loaded.as_deref().or(reloaded_shared.as_ref());
+                for test in bucket {
+                    let idx = test.roster_idx;
+                    let (rows, psi_dur, native_dur) = test.execute(shared_ref);
+                    by_roster[idx] = rows;
+                    self.stats.psi_exec += psi_dur;
+                    self.stats.native_exec += native_dur;
+                }
+            }
+            self.stats.exec_wall += t_exec_wall.elapsed();
+            drop(shared_loaded);
+            drop(reloaded_shared);
+        }
+        self.stats.report_if_enabled(&self.target_name);
+        let mut roster: Vec<_> = by_roster.into_iter().flatten().collect();
         roster.extend(self.notes.into_iter().map(Diagnostic::note));
         if roster.iter().any(Diagnostic::is_error) {
             for row in &mut roster {
@@ -110,20 +307,29 @@ impl RegisteredTestPlan {
 }
 
 fn run_test(
-    report: CompletedProduct,
+    product: plan::PreparedProduct,
+    shared_loaded: Option<&Result<product_publication::LoadedPsiProgram, String>>,
     engines: &plan::Engines,
     inputs: &TestInvocationInputs,
     expected: &TestExpectations,
     profile: TargetProfile,
     execution: TestExecution,
-) -> Result<String, String> {
+) -> (Result<String, String>, Duration, Duration) {
+    let t_psi = Instant::now();
     let interpreted = engines
         .psi
-        .run(|| psi::execute(&report, profile, inputs, expected));
-    let native = engines
-        .native
-        .map(|destination| destination.run(|| native::execute(report, inputs, expected, profile)));
-    result::assess(interpreted, native, execution, expected)
+        .run(|| psi::execute(product.psi, shared_loaded, profile, inputs, expected));
+    let psi_dur = t_psi.elapsed();
+    let t_native = Instant::now();
+    let native = engines.native.map(|destination| {
+        destination.run(|| native::execute(product.native, inputs, expected, profile))
+    });
+    let native_dur = t_native.elapsed();
+    (
+        result::assess(interpreted, native, execution, expected),
+        psi_dur,
+        native_dur,
+    )
 }
 
 /// Every hosted target receives a fresh finite input pipe, starting at EOF when

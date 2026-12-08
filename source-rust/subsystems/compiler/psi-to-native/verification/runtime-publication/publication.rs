@@ -148,6 +148,69 @@ impl RuntimeComponent {
         }
         Ok(())
     }
+
+    pub fn to_spilled(&self) -> SpilledRuntimeComponent {
+        SpilledRuntimeComponent {
+            expected_identity: self.artifact.manifest().identity(),
+            expected_semantic: self.artifact.view().identity(),
+            selection: self.selection.clone(),
+            application: self.application.clone(),
+            runtime: self.runtime.clone(),
+            authority: self.authority.clone(),
+            locator: self.locator.clone(),
+            plan: self.plan,
+            stack_bytes: self.stack_bytes,
+            stack_alignment: self.stack_alignment,
+            hosted_foreign_frames: self.hosted_foreign_frames.clone(),
+        }
+    }
+}
+
+/// Exact admitted component metadata retained while its portable Psi artifact is
+/// spilled to temporary storage between compilation and execution.
+#[derive(Debug, Clone)]
+pub struct SpilledRuntimeComponent {
+    expected_identity: terminal_codec::TerminalArtifactIdentity,
+    expected_semantic: terminal_psi::TerminalPsiIdentity,
+    selection: psi_provider_selections::AdmittedComponentProvider,
+    application: BoundaryCallingApplication,
+    runtime: TerminalCallableRuntimeProvisions<RuntimeAdapterIdentity>,
+    authority: provider_admission::AdmittedNativeCallableAuthority,
+    locator: target::NormalizedComponentLocator,
+    plan: provider_stack_contribution::SameStackProviderPlanCommitment,
+    stack_bytes: u64,
+    stack_alignment: u32,
+    hosted_foreign_frames: std::collections::BTreeSet<[u8; 32]>,
+}
+
+impl SpilledRuntimeComponent {
+    pub const fn expected_identity(&self) -> terminal_codec::TerminalArtifactIdentity {
+        self.expected_identity
+    }
+
+    pub fn reload(
+        &self,
+        authorized: &psi_authorization::AuthorizedTerminalArtifact,
+    ) -> Result<RuntimeComponent, &'static str> {
+        let artifact = authorized.shared_artifact();
+        if authorized.identity() != self.expected_identity
+            || artifact.view().identity() != self.expected_semantic
+        {
+            return Err("reloaded component artifact differs from its admitted identity");
+        }
+        Ok(RuntimeComponent {
+            artifact: Arc::clone(artifact),
+            selection: self.selection.clone(),
+            application: self.application.clone(),
+            runtime: self.runtime.clone(),
+            authority: self.authority.clone(),
+            locator: self.locator.clone(),
+            plan: self.plan,
+            stack_bytes: self.stack_bytes,
+            stack_alignment: self.stack_alignment,
+            hosted_foreign_frames: self.hosted_foreign_frames.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -163,6 +226,25 @@ impl RuntimeExecutionProvisions {
         let components = validate_component_roster(&plan, components.iter().map(AsRef::as_ref))
             .map(|()| components);
         Self { plan, components }
+    }
+
+    pub fn with_component_error(
+        plan: NativeRuntimePlan<RuntimeAdapterIdentity>,
+        error: &'static str,
+    ) -> Self {
+        Self {
+            plan,
+            components: Err(error),
+        }
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        NativeRuntimePlan<RuntimeAdapterIdentity>,
+        Result<Vec<Arc<RuntimeComponent>>, &'static str>,
+    ) {
+        (self.plan, self.components)
     }
 
     /// Every reachable published provider, including the ones selected by other providers.
