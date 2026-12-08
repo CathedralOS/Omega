@@ -587,61 +587,10 @@ pub struct StaticSymbolApplication {
     pub arguments: Box<[StaticMachineArgument]>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct EvidenceProjection {
-    pub term: Identifier,
-    pub member: Identifier,
-    /// The local, formal or constant the term names, or invalid when it
-    /// names none. A proof argument reads a constant's or an immutable
-    /// local's stored selection through it.
-    pub term_symbol: symbols::SymbolHandle,
-}
+pub type EvidenceProjection = crate::source_symbols::EvidenceMemberReference<Identifier>;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-pub struct TableNamePath {
-    pub members: HandleSpan<Identifier>,
-    pub member_symbols: HandleSpan<SymbolHandle>,
-    pub head_symbol: SymbolHandle,
-    pub symbol: SymbolHandle,
-    pub static_application: arena::Handle<StaticMachineArgument>,
-    /// The callable whose reserved `result` this name denotes, or invalid
-    /// when it denotes no result. Stage 02 sets it once, where it decides a
-    /// contract name is the reserved result occurrence
-    /// (`wiki/spec/terminal-psi/calls_and_outcomes.md`: "The reserved
-    /// result occurrence belongs to its contract owner, not any local or
-    /// parameter spelled `result`"), so a later reader takes the result
-    /// by this identity instead of comparing the spelling. `symbol` stays
-    /// invalid, as before, so readers of the spelling route are unchanged.
-    pub reserved_result_of: SymbolHandle,
-}
-
-impl TableNamePath {
-    pub const fn new(
-        members: HandleSpan<Identifier>,
-        member_symbols: HandleSpan<SymbolHandle>,
-        head_symbol: SymbolHandle,
-        symbol: SymbolHandle,
-    ) -> Self {
-        Self {
-            members,
-            member_symbols,
-            head_symbol,
-            symbol,
-            static_application: arena::Handle::invalid(),
-            reserved_result_of: SymbolHandle::invalid(),
-        }
-    }
-
-    pub fn resolved_symbol(&self) -> Option<SymbolHandle> {
-        if self.static_application.is_valid() {
-            return None;
-        }
-        self.head_symbol
-            .is_valid()
-            .then_some(self.head_symbol)
-            .or_else(|| self.symbol.is_valid().then_some(self.symbol))
-    }
-}
+pub type TableNamePath =
+    crate::source_symbols::ExpressionNameResolution<Identifier, StaticMachineArgument>;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageConstruction {

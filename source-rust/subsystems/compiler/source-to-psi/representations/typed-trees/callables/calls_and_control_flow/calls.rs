@@ -215,11 +215,7 @@ pub mod signature {
         },
     }
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
-    pub enum CrashCause {
-        Trap,
-        Abort,
-    }
+    pub use semantic_vocabulary::CrashCause;
 }
 pub mod static_applications {
     use crate::source_state::expression::{ExpressionHandle, StaticMachineArgument};

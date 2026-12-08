@@ -93,10 +93,4 @@ pub enum CapabilityContractKind {
     },
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, record_storage::Record, syntax_trees_derive::SyntaxRelocate,
-)]
-pub enum CrashCause {
-    Trap,
-    Abort,
-}
+pub use semantic_vocabulary::CrashCause;

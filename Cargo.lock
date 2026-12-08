@@ -3094,6 +3094,7 @@ dependencies = [
  "numeric-literals",
  "numerics",
  "record-storage",
+ "semantic-vocabulary",
  "source-files",
  "source-text",
  "syntax-trees-derive",

@@ -443,7 +443,7 @@ impl StatementTable {
         self.nodes.transition_targets.len()
     }
 
-    pub(crate) fn prepare_static_argument_rebases(
+    pub(crate) fn prepare_static_argument_remaps(
         &self,
         expressions: &crate::source_resolved::expression::ExpressionTable,
         frontier: usize,
@@ -460,7 +460,7 @@ impl StatementTable {
             let StatementNode::Call(call) = statement else {
                 continue;
             };
-            let arguments = expressions.prepare_static_argument_rebase(
+            let arguments = expressions.prepare_static_argument_remap(
                 &call.machine_arguments,
                 |occurrence| {
                     if index < frontier {
@@ -477,7 +477,7 @@ impl StatementTable {
         Ok(prepared)
     }
 
-    pub(crate) fn apply_static_argument_rebases(
+    pub(crate) fn apply_static_argument_remaps(
         &mut self,
         expressions: &mut crate::source_resolved::expression::ExpressionTable,
         prepared: Vec<(
@@ -486,7 +486,7 @@ impl StatementTable {
         )>,
     ) {
         for (handle, arguments) in prepared {
-            let arguments = expressions.apply_static_argument_rebase(arguments);
+            let arguments = expressions.apply_static_argument_remap(arguments);
             let StatementNode::Call(call) = self.nodes.statements.get_mut(handle) else {
                 unreachable!("prepared folded call remains current")
             };
@@ -1089,14 +1089,7 @@ pub enum TransitionTargetNode {
     Terminal,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
-pub struct TableNamePath {
-    pub unresolved_name: crate::source_symbols::UnresolvedName,
-    pub receiver_symbol: SymbolHandle,
-    pub members: HandleSpan<DiagnosticName>,
-    pub head_symbol: SymbolHandle,
-    pub symbol: SymbolHandle,
-}
+pub type TableNamePath = crate::source_symbols::StatementNameResolution<DiagnosticName>;
 
 #[cfg(test)]
 mod tests {

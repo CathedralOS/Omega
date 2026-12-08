@@ -119,6 +119,162 @@ pub fn is_build_protocol(symbols: &SymbolTable, declaration: SymbolHandle, name:
         })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct EvidenceMemberReference<Name> {
+    pub term: Name,
+    pub member: Name,
+    /// The local, formal or constant the term names, or invalid when it
+    /// names none. A proof argument reads a constant's or an immutable
+    /// local's stored selection through it.
+    pub term_symbol: SymbolHandle,
+}
+
+#[derive(record_storage::Record)]
+pub struct StatementNameResolution<Name: 'static> {
+    pub unresolved_name: UnresolvedName,
+    pub receiver_symbol: SymbolHandle,
+    pub members: arena::HandleSpan<Name>,
+    pub head_symbol: SymbolHandle,
+    pub symbol: SymbolHandle,
+}
+
+impl<Name> std::fmt::Debug for StatementNameResolution<Name> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableNamePath")
+            .field("unresolved_name", &self.unresolved_name)
+            .field("receiver_symbol", &self.receiver_symbol)
+            .field("members", &self.members)
+            .field("head_symbol", &self.head_symbol)
+            .field("symbol", &self.symbol)
+            .finish()
+    }
+}
+
+impl<Name> Clone for StatementNameResolution<Name> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Name> Copy for StatementNameResolution<Name> {}
+
+impl<Name> Default for StatementNameResolution<Name> {
+    fn default() -> Self {
+        Self {
+            unresolved_name: UnresolvedName::default(),
+            receiver_symbol: SymbolHandle::default(),
+            members: arena::HandleSpan::default(),
+            head_symbol: SymbolHandle::default(),
+            symbol: SymbolHandle::default(),
+        }
+    }
+}
+
+impl<Name> PartialEq for StatementNameResolution<Name> {
+    fn eq(&self, other: &Self) -> bool {
+        self.unresolved_name == other.unresolved_name
+            && self.receiver_symbol == other.receiver_symbol
+            && self.members == other.members
+            && self.head_symbol == other.head_symbol
+            && self.symbol == other.symbol
+    }
+}
+
+impl<Name> Eq for StatementNameResolution<Name> {}
+
+#[derive(record_storage::Record)]
+pub struct ExpressionNameResolution<Name: 'static, StaticArg: 'static> {
+    pub members: arena::HandleSpan<Name>,
+    pub member_symbols: arena::HandleSpan<SymbolHandle>,
+    pub head_symbol: SymbolHandle,
+    pub symbol: SymbolHandle,
+    pub static_application: arena::Handle<StaticArg>,
+    /// The callable whose reserved `result` this name denotes, or invalid
+    /// when it denotes no result. Stage 02 sets it once, where it decides a
+    /// contract name is the reserved result occurrence
+    /// (`wiki/spec/terminal-psi/calls_and_outcomes.md`: "The reserved
+    /// result occurrence belongs to its contract owner, not any local or
+    /// parameter spelled `result`"), so a later reader takes the result
+    /// by this identity instead of comparing the spelling. `symbol` stays
+    /// invalid, as before, so readers of the spelling route are unchanged.
+    pub reserved_result_of: SymbolHandle,
+}
+
+impl<Name, StaticArg> std::fmt::Debug for ExpressionNameResolution<Name, StaticArg> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableNamePath")
+            .field("members", &self.members)
+            .field("member_symbols", &self.member_symbols)
+            .field("head_symbol", &self.head_symbol)
+            .field("symbol", &self.symbol)
+            .field("static_application", &self.static_application)
+            .field("reserved_result_of", &self.reserved_result_of)
+            .finish()
+    }
+}
+
+impl<Name, StaticArg> Clone for ExpressionNameResolution<Name, StaticArg> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Name, StaticArg> Copy for ExpressionNameResolution<Name, StaticArg> {}
+
+impl<Name, StaticArg> Default for ExpressionNameResolution<Name, StaticArg> {
+    fn default() -> Self {
+        Self {
+            members: arena::HandleSpan::default(),
+            member_symbols: arena::HandleSpan::default(),
+            head_symbol: SymbolHandle::default(),
+            symbol: SymbolHandle::default(),
+            static_application: arena::Handle::default(),
+            reserved_result_of: SymbolHandle::default(),
+        }
+    }
+}
+
+impl<Name, StaticArg> PartialEq for ExpressionNameResolution<Name, StaticArg> {
+    fn eq(&self, other: &Self) -> bool {
+        self.members == other.members
+            && self.member_symbols == other.member_symbols
+            && self.head_symbol == other.head_symbol
+            && self.symbol == other.symbol
+            && self.static_application == other.static_application
+            && self.reserved_result_of == other.reserved_result_of
+    }
+}
+
+impl<Name, StaticArg> Eq for ExpressionNameResolution<Name, StaticArg> {}
+
+impl<Name, StaticArg> ExpressionNameResolution<Name, StaticArg> {
+    pub const fn new(
+        members: arena::HandleSpan<Name>,
+        member_symbols: arena::HandleSpan<SymbolHandle>,
+        head_symbol: SymbolHandle,
+        symbol: SymbolHandle,
+    ) -> Self {
+        Self {
+            members,
+            member_symbols,
+            head_symbol,
+            symbol,
+            static_application: arena::Handle::invalid(),
+            reserved_result_of: SymbolHandle::invalid(),
+        }
+    }
+
+    pub fn resolved_symbol(&self) -> Option<SymbolHandle> {
+        if self.static_application.is_valid() {
+            return None;
+        }
+        self.head_symbol
+            .is_valid()
+            .then_some(self.head_symbol)
+            .or_else(|| self.symbol.is_valid().then_some(self.symbol))
+    }
+}
+
 #[cfg(test)]
 mod installed_core_custody {
     use super::*;
