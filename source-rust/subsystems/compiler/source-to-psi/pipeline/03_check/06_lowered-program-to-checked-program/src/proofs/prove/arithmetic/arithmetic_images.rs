@@ -392,15 +392,22 @@ impl<'a> Prover<'a> {
                 .or(direct);
         };
         let mut fallback = None;
-        if self.facts.iter().any(|fact| {
-            matches!(
-                fact.proposition(),
-                Proposition::LessOrEqual(..) | Proposition::LessThan(..)
-            )
-        }) {
+        let order_facts: Vec<_> = self
+            .facts
+            .iter()
+            .filter_map(|fact| match fact.proposition() {
+                Proposition::LessOrEqual(left, right) => Some((fact, left, right, false)),
+                Proposition::LessThan(left, right) => Some((fact, left, right, true)),
+                _ => None,
+            })
+            .collect();
+        if !order_facts.is_empty() {
             let mut target_values = Vec::new();
             collect_term_values(target, &mut target_values);
             let mut transport = None;
+            let mut checked_roots: std::collections::HashMap<&ScalarTerm, Option<usize>, _> =
+                std::collections::HashMap::with_hasher(CandidateHash::default());
+            let mut witnesses: Vec<(IntegerAffineWitness, _)> = Vec::new();
             for pass in 0..2 {
                 let exchanged;
                 let active_target = if pass == 0 {
@@ -432,17 +439,11 @@ impl<'a> Prover<'a> {
                     let Some(exchanged) = exchanged.as_ref() else {
                         break;
                     };
+                    checked_roots.clear();
+                    witnesses.clear();
                     exchanged
                 };
-                let mut checked_roots: std::collections::HashMap<&ScalarTerm, Option<usize>, _> =
-                    std::collections::HashMap::with_hasher(CandidateHash::default());
-                let mut witnesses: Vec<(IntegerAffineWitness, _)> = Vec::new();
-                for fact in &self.facts {
-                    let (left, right, strict) = match fact.proposition() {
-                        Proposition::LessOrEqual(left, right) => (left, right, false),
-                        Proposition::LessThan(left, right) => (left, right, true),
-                        _ => continue,
-                    };
+                for &(fact, left, right, strict) in &order_facts {
                     for (root_endpoint, root) in [left, right].into_iter().enumerate() {
                         if !target_values.is_empty()
                             && matches!(root, semantic_vocabulary::scalar_integer_literal!())
@@ -476,6 +477,7 @@ impl<'a> Prover<'a> {
                                     )
                                 })
                             {
+                                checked_roots.insert(root, None);
                                 continue;
                             }
                             let mut witness = IntegerAffineWitness {

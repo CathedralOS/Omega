@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::conversion::Budget;
@@ -116,8 +116,8 @@ impl Declaration {
 #[derive(Clone, Debug, Default)]
 pub struct Signature {
     declarations: Arc<Vec<Declaration>>,
-    constructors: Arc<HashMap<u32, ConstructorInfo>>,
-    recursors: Arc<HashMap<u32, RecursorInfo>>,
+    constructors: Arc<crate::substitution::FastHashMap<u32, ConstructorInfo>>,
+    recursors: Arc<crate::substitution::FastHashMap<u32, RecursorInfo>>,
 }
 
 impl Signature {
@@ -128,8 +128,8 @@ impl Signature {
     pub fn from_declarations(declarations: Vec<Declaration>) -> Self {
         Self {
             declarations: Arc::new(declarations),
-            constructors: Arc::new(HashMap::new()),
-            recursors: Arc::new(HashMap::new()),
+            constructors: Arc::new(crate::substitution::FastHashMap::default()),
+            recursors: Arc::new(crate::substitution::FastHashMap::default()),
         }
     }
 

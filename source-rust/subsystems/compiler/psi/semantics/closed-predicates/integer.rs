@@ -61,35 +61,61 @@ impl ClosedIntegerEvaluator {
         &mut self,
         term: &IntegerMathTerm,
     ) -> Result<(), ClosedIntegerEvaluationError> {
-        let mut pending = vec![(term, 1)];
-        while let Some((term, depth)) = pending.pop() {
+        self.check_math_term_size(term, 1)
+    }
+
+    fn check_math_term_size(
+        &mut self,
+        term: &IntegerMathTerm,
+        depth: usize,
+    ) -> Result<(), ClosedIntegerEvaluationError> {
+        charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
+        if depth > MAXIMUM_TERM_DEPTH {
+            return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+        }
+        match term {
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => Ok(()),
+            IntegerMathTerm::Embed(scalar) => self.check_scalar_term_size(scalar, depth + 1),
+            IntegerMathTerm::Add(left, right)
+            | IntegerMathTerm::Subtract(left, right)
+            | IntegerMathTerm::Multiply(left, right)
+            | IntegerMathTerm::Quotient(left, right)
+            | IntegerMathTerm::Remainder(left, right)
+            | IntegerMathTerm::ShiftLeft {
+                value: left,
+                count: right,
+            } => {
+                self.check_math_term_size(left, depth + 1)?;
+                self.check_math_term_size(right, depth + 1)
+            }
+        }
+    }
+
+    fn check_scalar_term_size(
+        &mut self,
+        root: &semantic_vocabulary::ScalarTerm,
+        root_depth: usize,
+    ) -> Result<(), ClosedIntegerEvaluationError> {
+        charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
+        if root_depth > MAXIMUM_TERM_DEPTH {
+            return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+        }
+        let mut children = Vec::new();
+        root.append_operands(&mut children);
+        if children.is_empty() {
+            return Ok(());
+        }
+        let mut pending: Vec<(&semantic_vocabulary::ScalarTerm, usize)> = children
+            .drain(..)
+            .map(|operand| (operand, root_depth + 1))
+            .collect();
+        while let Some((scalar, depth)) = pending.pop() {
             charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
             if depth > MAXIMUM_TERM_DEPTH {
                 return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
             }
-            match term {
-                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => {}
-                IntegerMathTerm::Embed(scalar) => {
-                    let mut pending = vec![(scalar.as_ref(), depth + 1)];
-                    while let Some((scalar, depth)) = pending.pop() {
-                        charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
-                        if depth > MAXIMUM_TERM_DEPTH {
-                            return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
-                        }
-                        pending.extend(
-                            scalar
-                                .operands()
-                                .into_iter()
-                                .map(|operand| (operand, depth + 1)),
-                        );
-                    }
-                }
-                term => {
-                    for operand in term.operands().into_iter().rev() {
-                        pending.push((operand, depth + 1));
-                    }
-                }
-            }
+            scalar.append_operands(&mut children);
+            pending.extend(children.drain(..).map(|operand| (operand, depth + 1)));
         }
         Ok(())
     }

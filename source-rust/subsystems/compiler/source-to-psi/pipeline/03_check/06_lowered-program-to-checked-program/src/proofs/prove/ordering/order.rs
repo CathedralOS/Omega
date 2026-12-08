@@ -99,12 +99,16 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
     ) -> Option<ProofNode> {
         let (strict, left, right) = order(goal)?;
-        for depth in [1usize, 2usize] {
-            if let Some(proof) = self.exact_arithmetic_order(goal, strict, left, right, depth) {
-                return Some(proof);
-            }
+        let mut truncated = false;
+        if let Some(proof) =
+            self.exact_arithmetic_order(goal, strict, left, right, 1, &mut truncated)
+        {
+            return Some(proof);
         }
-        None
+        if !truncated {
+            return None;
+        }
+        self.exact_arithmetic_order(goal, strict, left, right, 2, &mut truncated)
     }
 
     pub(in crate::proofs::prove) fn exact_arithmetic_order(
@@ -114,11 +118,24 @@ impl<'a> Prover<'a> {
         left: &ScalarTerm,
         right: &ScalarTerm,
         depth: usize,
+        truncated: &mut bool,
     ) -> Option<ProofNode> {
         let mut equalities = Vec::new();
         let mut seen = Vec::new();
-        let left = self.unfold_exact_arithmetic_operand(left, depth, &mut seen, &mut equalities);
-        let right = self.unfold_exact_arithmetic_operand(right, depth, &mut seen, &mut equalities);
+        let left = self.unfold_exact_arithmetic_operand(
+            left,
+            depth,
+            &mut seen,
+            &mut equalities,
+            truncated,
+        );
+        let right = self.unfold_exact_arithmetic_operand(
+            right,
+            depth,
+            &mut seen,
+            &mut equalities,
+            truncated,
+        );
         let unfolded = if strict {
             Proposition::LessThan(left, right)
         } else {
@@ -194,6 +211,7 @@ impl<'a> Prover<'a> {
         depth: usize,
         seen: &mut Vec<usize>,
         equalities: &mut Vec<Arc<ProofNode>>,
+        truncated: &mut bool,
     ) -> ScalarTerm {
         if let ScalarTerm::IntegerExactCast {
             source_type,
@@ -207,9 +225,6 @@ impl<'a> Prover<'a> {
             equalities.extend(cast_equalities);
             return cast_value;
         }
-        if depth == 0 {
-            return operand.clone();
-        }
         let ScalarTerm::Value { id, .. } = operand else {
             return operand.clone();
         };
@@ -218,6 +233,24 @@ impl<'a> Prover<'a> {
         };
         let fact_index = self.equations[*definition];
         let fact = &self.facts[fact_index];
+        if depth == 0 {
+            if matches!(
+                fact.proposition(),
+                Proposition::Equal(value, alias @ ScalarTerm::Value { .. })
+                    if value == operand && alias != operand
+            ) || matches!(
+                fact.proposition(),
+                Proposition::Equal(
+                    value,
+                    ScalarTerm::ExactIntegerAdd { .. }
+                        | ScalarTerm::ExactIntegerSubtract { .. }
+                        | ScalarTerm::ExactIntegerMultiply { .. },
+                ) if value == operand
+            ) {
+                *truncated = true;
+            }
+            return operand.clone();
+        }
         let mut expression = match fact.proposition() {
             Proposition::Equal(value, alias @ ScalarTerm::Value { .. })
                 if value == operand && alias != operand =>
@@ -226,7 +259,8 @@ impl<'a> Prover<'a> {
                     seen.push(fact_index);
                     equalities.push(fact.proof_arc(&self.facts));
                 }
-                return self.unfold_exact_arithmetic_operand(alias, depth, seen, equalities);
+                return self
+                    .unfold_exact_arithmetic_operand(alias, depth, seen, equalities, truncated);
             }
             Proposition::Equal(
                 value,
@@ -240,8 +274,26 @@ impl<'a> Prover<'a> {
             seen.push(fact_index);
             equalities.push(fact.proof_arc(&self.facts));
         }
-        for child in expression.operands_mut() {
-            *child = self.unfold_exact_arithmetic_operand(child, depth - 1, seen, equalities);
+        match &mut expression {
+            ScalarTerm::ExactIntegerAdd { left, right, .. }
+            | ScalarTerm::ExactIntegerSubtract { left, right, .. }
+            | ScalarTerm::ExactIntegerMultiply { left, right, .. } => {
+                **left = self.unfold_exact_arithmetic_operand(
+                    left,
+                    depth - 1,
+                    seen,
+                    equalities,
+                    truncated,
+                );
+                **right = self.unfold_exact_arithmetic_operand(
+                    right,
+                    depth - 1,
+                    seen,
+                    equalities,
+                    truncated,
+                );
+            }
+            _ => {}
         }
         expression
     }
