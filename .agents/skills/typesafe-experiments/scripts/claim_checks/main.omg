@@ -1,0 +1,741 @@
+// Claim-first experiment boundary checker (`omega run`).
+//
+// The producer's claims ARE the answer. Keep query completeness and semantic
+// claim granularity under review; data shape cannot establish either. Supply
+// the existing verifier prompt/API runner separately. Run this script for
+// offline boundary regression checks.
+
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/console.omg as console;
+use {system}/stderr.omg as stderr;
+
+const MAX_TEXT: u64 = 256;
+const MAX_DOCS: u64 = 8;
+const MAX_CITATIONS: u64 = 8;
+const MAX_CLAIMS: u64 = 8;
+const MAX_ANSWERS: u64 = 8;
+const MAX_CASES: u64 = 16;
+const MAX_WARNINGS: u64 = 16;
+
+const WARN_ABSTENTION: u64 = 1;
+const WARN_MISSING_OR_NONLITERAL: u64 = 2;
+
+const VERDICT_UNKNOWN: u64 = 0;
+const VERDICT_SUPPORTED: u64 = 1;
+const VERDICT_UNSUPPORTED: u64 = 2;
+
+data Text [copy] {
+    bytes: [u8; 256];
+    len: u64;
+}
+
+data Document [copy] {
+    path: Text;
+    excerpt: Text;
+}
+
+data Task [copy] {
+    id: Text;
+    question: Text;
+    docs: [Document; 8];
+    doc_count: u64;
+}
+
+data Citation [copy] {
+    path: Text;
+    quote: Text;
+    has_extra_field: bool;
+}
+
+data Claim [copy] {
+    text: Text;
+    citations: [Citation; 8];
+    citation_count: u64;
+    has_extra_field: bool;
+}
+
+data Answer [copy] {
+    id: Text;
+    claims: [Claim; 8];
+    claim_count: u64;
+    has_extra_field: bool;
+}
+
+data Warning [copy] {
+    answer_id: Text;
+    has_claim: bool;
+    claim_index: u64;
+    reason: u64;
+}
+
+data CaseItem [copy] {
+    id: Text;
+    answer_index: u64;
+    claim_index: u64;
+}
+
+data CasesResult {
+    ok: bool;
+    cases: [CaseItem; 16];
+    case_count: u64;
+    warnings: [Warning; 16];
+    warning_count: u64;
+}
+
+data Judgment [copy] {
+    case_id: Text;
+    choice: u64;
+}
+
+data UnsupportedResult {
+    ok: bool;
+    ids: [Text; 16];
+    count: u64;
+}
+
+machine is_ws(c: u8) -> bool reaches none {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+machine make_text(s: @[u8]) -> Text
+reaches none
+terminates? {
+    mutable t: Text;
+    let n: u64 = match s.length <= MAX_TEXT { true -> s.length, _ -> MAX_TEXT };
+    t.len = n;
+    copy(s, @mutable t, n, 0);
+    t
+    machine copy(s: @[u8], t: @mutable Text, n: u64, i: u64)
+    requires n <= s.length && n <= MAX_TEXT && i <= n
+    terminates? {
+        transition i < n {
+            true -> step(s, t, n, i),
+            _ -> {}
+        }
+    }
+    machine step(s: @[u8], t: @mutable Text, n: u64, i: u64)
+    requires n <= s.length && n <= MAX_TEXT && i < n
+    terminates? {
+        t.bytes[i] = s[i];
+        transition { _ -> copy(s, t, n, i + 1) }
+    }
+}
+
+machine text_eq(a: @Text, b: @Text) -> bool
+reaches none
+terminates? {
+    transition a.len == b.len && a.len <= MAX_TEXT {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @Text, b: @Text, i: u64) -> bool
+    requires a.len == b.len && a.len <= MAX_TEXT
+    terminates? {
+        transition i < a.len {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @Text, b: @Text, i: u64) -> bool
+    requires a.len == b.len && a.len <= MAX_TEXT && i < a.len
+    terminates? {
+        transition a.bytes[i] == b.bytes[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+// Collapse runs of whitespace to single spaces and strip leading/trailing space.
+machine collapse_ws(src: @Text) -> Text
+reaches none
+terminates? {
+    mutable out: Text;
+    out.len = 0;
+    let n: u64 = match src.len <= MAX_TEXT { true -> src.len, _ -> MAX_TEXT };
+    walk(src, n, 0, false, @mutable out);
+    out
+
+    machine walk(src: @Text, n: u64, i: u64, pending_sp: bool, out: @mutable Text)
+    requires n <= MAX_TEXT && i <= n
+    terminates? {
+        transition i < n {
+            true -> step(src, n, i, pending_sp, out),
+            _ -> {}
+        }
+    }
+    machine step(src: @Text, n: u64, i: u64, pending_sp: bool, out: @mutable Text)
+    requires n <= MAX_TEXT && i < n
+    terminates? {
+        let c: u8 = src.bytes[i];
+        transition is_ws(c) {
+            true -> walk(src, n, i + 1, out.len > 0, out),
+            _ -> emit(src, n, i, pending_sp, c, out)
+        }
+    }
+    machine emit(src: @Text, n: u64, i: u64, pending_sp: bool, c: u8, out: @mutable Text)
+    requires n <= MAX_TEXT && i < n
+    terminates? {
+        let k: u64 = out.len;
+        match pending_sp && k < MAX_TEXT {
+            true -> {
+                out.bytes[k] = 32;
+                out.len = k + 1;
+            },
+            _ -> {}
+        };
+        let k2: u64 = out.len;
+        match k2 < MAX_TEXT {
+            true -> {
+                out.bytes[k2] = c;
+                out.len = k2 + 1;
+            },
+            _ -> {}
+        };
+        transition { _ -> walk(src, n, i + 1, false, out) }
+    }
+}
+
+machine text_contains(hay: @Text, needle: @Text) -> bool
+reaches none
+terminates? {
+    let hl: u64 = match hay.len <= MAX_TEXT { true -> hay.len, _ -> MAX_TEXT };
+    let nl: u64 = match needle.len <= MAX_TEXT { true -> needle.len, _ -> MAX_TEXT };
+    transition {
+        nl == 0 -> true,
+        nl <= hl -> scan(hay, needle, hl, nl, 0),
+        _ -> false
+    }
+    machine scan(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool
+    requires hl <= MAX_TEXT && nl <= hl
+    terminates? {
+        transition i <= hl - nl {
+            true -> check_at(hay, needle, hl, nl, i),
+            _ -> false
+        }
+    }
+    machine check_at(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool
+    requires hl <= MAX_TEXT && nl <= hl && i <= hl - nl
+    terminates? {
+        let hit: bool = match nl <= MAX_TEXT && i <= MAX_TEXT - nl {
+            true -> eq_at(hay, needle, i, nl, 0),
+            _ -> false
+        };
+        transition hit {
+            true -> true,
+            _ -> next(hay, needle, hl, nl, i)
+        }
+    }
+    machine next(hay: @Text, needle: @Text, hl: u64, nl: u64, i: u64) -> bool
+    requires hl <= MAX_TEXT && nl <= hl && i <= hl - nl
+    terminates? {
+        transition i < hl - nl {
+            true -> scan(hay, needle, hl, nl, i + 1),
+            _ -> false
+        }
+    }
+    machine eq_at(hay: @Text, needle: @Text, base: u64, nl: u64, j: u64) -> bool
+    requires nl <= MAX_TEXT && base <= MAX_TEXT && base <= MAX_TEXT - nl && j <= nl
+    terminates? {
+        transition j < nl {
+            true -> step_eq(hay, needle, base, nl, j),
+            _ -> true
+        }
+    }
+    machine step_eq(hay: @Text, needle: @Text, base: u64, nl: u64, j: u64) -> bool
+    requires nl <= MAX_TEXT && base <= MAX_TEXT && base <= MAX_TEXT - nl && j < nl && j < MAX_TEXT
+    terminates? {
+        transition hay.bytes[base + j] == needle.bytes[j] {
+            true -> eq_at(hay, needle, base, nl, j + 1),
+            _ -> false
+        }
+    }
+}
+
+machine find_task(tasks: @[Task; 8], tcount: u64, id: @Text) -> u64
+reaches none
+terminates? {
+    walk(tasks, tcount, id, 0)
+    machine walk(tasks: @[Task; 8], tcount: u64, id: @Text, i: u64) -> u64
+    terminates? {
+        transition i < tcount && i < MAX_ANSWERS {
+            true -> check(tasks, tcount, id, i),
+            _ -> MAX_ANSWERS
+        }
+    }
+    machine check(tasks: @[Task; 8], tcount: u64, id: @Text, i: u64) -> u64
+    requires i < MAX_ANSWERS
+    terminates? {
+        transition text_eq(@tasks[i].id, id) {
+            true -> i,
+            _ -> walk(tasks, tcount, id, i + 1)
+        }
+    }
+}
+
+machine find_doc(task: @Task, path: @Text) -> u64
+reaches none
+terminates? {
+    walk(task, path, 0)
+    machine walk(task: @Task, path: @Text, i: u64) -> u64
+    terminates? {
+        transition i < task.doc_count && i < MAX_DOCS {
+            true -> check(task, path, i),
+            _ -> MAX_DOCS
+        }
+    }
+    machine check(task: @Task, path: @Text, i: u64) -> u64
+    requires i < MAX_DOCS
+    terminates? {
+        transition text_eq(@task.docs[i].path, path) {
+            true -> i,
+            _ -> walk(task, path, i + 1)
+        }
+    }
+}
+
+machine make_case_id(ans_idx: u64, claim_idx: u64) -> Text
+reaches none
+terminates? {
+    mutable t: Text;
+    t.len = 0;
+    push_str(@mutable t, "answer_");
+    push_digit(@mutable t, ans_idx);
+    push_str(@mutable t, "_claim_");
+    push_digit(@mutable t, claim_idx);
+    t
+
+    machine push_str(t: @mutable Text, s: @[u8])
+    terminates? {
+        walk(t, s, 0)
+        machine walk(t: @mutable Text, s: @[u8], i: u64)
+        requires i <= s.length
+        terminates? {
+            transition i < s.length {
+                true -> step(t, s, i),
+                _ -> {}
+            }
+        }
+        machine step(t: @mutable Text, s: @[u8], i: u64)
+        requires i < s.length
+        terminates? {
+            match t.len < MAX_TEXT {
+                true -> {
+                    let k: u64 = t.len;
+                    t.bytes[k] = s[i];
+                    t.len = k + 1;
+                },
+                _ -> {}
+            };
+            transition { _ -> walk(t, s, i + 1) }
+        }
+    }
+
+    machine push_digit(t: @mutable Text, v: u64) {
+        match t.len < MAX_TEXT {
+            true -> {
+                let k: u64 = t.len;
+                t.bytes[k] = ((v % 10) + 48) as u8;
+                t.len = k + 1;
+            },
+            _ -> {}
+        };
+    }
+}
+
+machine claim_cases(
+    answers: @[Answer; 8],
+    acount: u64,
+    tasks: @[Task; 8],
+    tcount: u64,
+    out: @mutable CasesResult
+)
+reaches none
+terminates? {
+    out.ok = false;
+    out.case_count = 0;
+    out.warning_count = 0;
+    transition acount == tcount && acount <= MAX_ANSWERS && !has_dup_answers(answers, acount) {
+        true -> walk_answers(answers, acount, tasks, tcount, 0, out),
+        _ -> {}
+    }
+
+    machine has_dup_answers(answers: @[Answer; 8], acount: u64) -> bool
+    terminates? {
+        outer(answers, acount, 0)
+        machine outer(answers: @[Answer; 8], acount: u64, i: u64) -> bool
+        terminates? {
+            transition i < acount && i < MAX_ANSWERS {
+                true -> inner(answers, acount, i, i + 1),
+                _ -> false
+            }
+        }
+        machine inner(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool
+        requires i < MAX_ANSWERS
+        terminates? {
+            transition j < acount && j < MAX_ANSWERS {
+                true -> cmp(answers, acount, i, j),
+                _ -> outer(answers, acount, i + 1)
+            }
+        }
+        machine cmp(answers: @[Answer; 8], acount: u64, i: u64, j: u64) -> bool
+        requires i < MAX_ANSWERS && j < MAX_ANSWERS
+        terminates? {
+            transition text_eq(@answers[i].id, @answers[j].id) {
+                true -> true,
+                _ -> inner(answers, acount, i, j + 1)
+            }
+        }
+    }
+
+    machine push_warning(out: @mutable CasesResult, aid: Text, has_claim: bool, cidx: u64, reason: u64) {
+        match out.warning_count < MAX_WARNINGS {
+            true -> {
+                let s: u64 = out.warning_count;
+                out.warnings[s] = Warning { answer_id: aid, has_claim: has_claim, claim_index: cidx, reason: reason };
+                out.warning_count = s + 1;
+            },
+            _ -> {}
+        };
+    }
+
+    machine walk_answers(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, out: @mutable CasesResult)
+    terminates? {
+        transition ai < acount && ai < MAX_ANSWERS {
+            true -> check_answer(answers, acount, tasks, tcount, ai, out),
+            _ -> { out.ok = true; }
+        }
+    }
+
+    machine check_answer(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, out: @mutable CasesResult)
+    requires ai < MAX_ANSWERS
+    terminates? {
+        let tidx: u64 = find_task(tasks, tcount, @answers[ai].id);
+        transition !answers[ai].has_extra_field && tidx < MAX_ANSWERS {
+            true -> process_claims(answers, acount, tasks, tcount, ai, tidx, out),
+            _ -> {}
+        }
+    }
+
+    machine process_claims(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, out: @mutable CasesResult)
+    requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS
+    terminates? {
+        match answers[ai].claim_count == 0 {
+            true -> push_warning(out, answers[ai].id, false, 0, WARN_ABSTENTION),
+            _ -> {}
+        };
+        walk_claims(answers, acount, tasks, tcount, ai, tidx, 0, out)
+    }
+
+    machine walk_claims(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, ci: u64, out: @mutable CasesResult)
+    requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS
+    terminates? {
+        transition ci < answers[ai].claim_count && ci < MAX_CLAIMS {
+            true -> check_claim(answers, acount, tasks, tcount, ai, tidx, ci, out),
+            _ -> walk_answers(answers, acount, tasks, tcount, ai + 1, out)
+        }
+    }
+
+    machine check_claim(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, ci: u64, out: @mutable CasesResult)
+    requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS && ci < MAX_CLAIMS
+    terminates? {
+        let cl: Claim = answers[ai].claims[ci];
+        let trimmed: Text = collapse_ws(@cl.text);
+        transition !cl.has_extra_field && trimmed.len > 0 {
+            true -> verify_citations(answers, acount, tasks, tcount, ai, tidx, ci, cl, out),
+            _ -> {}
+        }
+    }
+
+    machine verify_citations(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, ci: u64, cl: Claim, out: @mutable CasesResult)
+    requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS && ci < MAX_CLAIMS
+    terminates? {
+        let all_struct_ok: bool = check_cit_struct(@cl, 0);
+        transition all_struct_ok {
+            true -> eval_cit_match(answers, acount, tasks, tcount, ai, tidx, ci, cl, out),
+            _ -> {}
+        }
+    }
+
+    machine check_cit_struct(cl: @Claim, k: u64) -> bool
+    terminates? {
+        transition k < cl.citation_count && k < MAX_CITATIONS {
+            true -> step_struct(cl, k),
+            _ -> true
+        }
+    }
+
+    machine step_struct(cl: @Claim, k: u64) -> bool
+    requires k < MAX_CITATIONS
+    terminates? {
+        transition !cl.citations[k].has_extra_field {
+            true -> check_cit_struct(cl, k + 1),
+            _ -> false
+        }
+    }
+
+    machine eval_cit_match(answers: @[Answer; 8], acount: u64, tasks: @[Task; 8], tcount: u64, ai: u64, tidx: u64, ci: u64, cl: Claim, out: @mutable CasesResult)
+    requires ai < MAX_ANSWERS && tidx < MAX_ANSWERS && ci < MAX_CLAIMS
+    terminates? {
+        let valid: bool = cl.citation_count > 0 && check_cit_literal(@tasks[tidx], @cl, 0);
+        match valid {
+            true -> {
+                match out.case_count < MAX_CASES {
+                    true -> {
+                        let s: u64 = out.case_count;
+                        out.cases[s] = CaseItem { id: make_case_id(ai, ci), answer_index: ai, claim_index: ci };
+                        out.case_count = s + 1;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> push_warning(out, answers[ai].id, true, ci, WARN_MISSING_OR_NONLITERAL)
+        };
+        transition { _ -> walk_claims(answers, acount, tasks, tcount, ai, tidx, ci + 1, out) }
+    }
+
+    machine check_cit_literal(task: @Task, cl: @Claim, k: u64) -> bool
+    terminates? {
+        transition k < cl.citation_count && k < MAX_CITATIONS {
+            true -> step_lit(task, cl, k),
+            _ -> true
+        }
+    }
+
+    machine step_lit(task: @Task, cl: @Claim, k: u64) -> bool
+    requires k < MAX_CITATIONS
+    terminates? {
+        let didx: u64 = find_doc(task, @cl.citations[k].path);
+        let q: Text = collapse_ws(@cl.citations[k].quote);
+        let hit: bool = match didx < MAX_DOCS && q.len > 0 {
+            true -> {
+                let ex: Text = collapse_ws(@task.docs[didx].excerpt);
+                text_contains(@ex, @q)
+            },
+            _ -> false
+        };
+        transition hit {
+            true -> check_cit_literal(task, cl, k + 1),
+            _ -> false
+        }
+    }
+}
+
+machine unsupported_claims(
+    cases: @[CaseItem; 16],
+    ccount: u64,
+    judgments: @[Judgment; 16],
+    jcount: u64,
+    out: @mutable UnsupportedResult
+)
+reaches none
+terminates? {
+    out.ok = false;
+    out.count = 0;
+    transition ccount == jcount && ccount <= MAX_CASES && !has_dup_judgments(judgments, jcount) {
+        true -> walk(cases, ccount, judgments, jcount, 0, out),
+        _ -> {}
+    }
+
+    machine has_dup_judgments(judgments: @[Judgment; 16], jcount: u64) -> bool
+    terminates? {
+        outer(judgments, jcount, 0)
+        machine outer(judgments: @[Judgment; 16], jcount: u64, i: u64) -> bool
+        terminates? {
+            transition i < jcount && i < MAX_CASES {
+                true -> inner(judgments, jcount, i, i + 1),
+                _ -> false
+            }
+        }
+        machine inner(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool
+        requires i < MAX_CASES
+        terminates? {
+            transition j < jcount && j < MAX_CASES {
+                true -> cmp(judgments, jcount, i, j),
+                _ -> outer(judgments, jcount, i + 1)
+            }
+        }
+        machine cmp(judgments: @[Judgment; 16], jcount: u64, i: u64, j: u64) -> bool
+        requires i < MAX_CASES && j < MAX_CASES
+        terminates? {
+            transition text_eq(@judgments[i].case_id, @judgments[j].case_id) {
+                true -> true,
+                _ -> inner(judgments, jcount, i, j + 1)
+            }
+        }
+    }
+
+    machine find_judgment(judgments: @[Judgment; 16], jcount: u64, id: @Text) -> u64
+    terminates? {
+        scan(judgments, jcount, id, 0)
+        machine scan(judgments: @[Judgment; 16], jcount: u64, id: @Text, i: u64) -> u64
+        terminates? {
+            transition i < jcount && i < MAX_CASES {
+                true -> chk(judgments, jcount, id, i),
+                _ -> MAX_CASES
+            }
+        }
+        machine chk(judgments: @[Judgment; 16], jcount: u64, id: @Text, i: u64) -> u64
+        requires i < MAX_CASES
+        terminates? {
+            transition text_eq(@judgments[i].case_id, id) {
+                true -> i,
+                _ -> scan(judgments, jcount, id, i + 1)
+            }
+        }
+    }
+
+    machine walk(cases: @[CaseItem; 16], ccount: u64, judgments: @[Judgment; 16], jcount: u64, i: u64, out: @mutable UnsupportedResult)
+    terminates? {
+        transition i < ccount && i < MAX_CASES {
+            true -> step(cases, ccount, judgments, jcount, i, out),
+            _ -> { out.ok = true; }
+        }
+    }
+
+    machine step(cases: @[CaseItem; 16], ccount: u64, judgments: @[Judgment; 16], jcount: u64, i: u64, out: @mutable UnsupportedResult)
+    requires i < MAX_CASES
+    terminates? {
+        let jidx: u64 = find_judgment(judgments, jcount, @cases[i].id);
+        transition jidx < MAX_CASES {
+            true -> apply(cases, ccount, judgments, jcount, i, jidx, out),
+            _ -> {}
+        }
+    }
+
+    machine apply(cases: @[CaseItem; 16], ccount: u64, judgments: @[Judgment; 16], jcount: u64, i: u64, jidx: u64, out: @mutable UnsupportedResult)
+    requires i < MAX_CASES && jidx < MAX_CASES
+    terminates? {
+        let ch: u64 = judgments[jidx].choice;
+        transition ch == VERDICT_SUPPORTED || ch == VERDICT_UNSUPPORTED {
+            true -> {
+                match ch == VERDICT_UNSUPPORTED && out.count < MAX_CASES {
+                    true -> {
+                        let s: u64 = out.count;
+                        out.ids[s] = cases[i].id;
+                        out.count = s + 1;
+                    },
+                    _ -> {}
+                };
+                walk(cases, ccount, judgments, jcount, i + 1, out)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine self_check() -> bool
+reaches none
+terminates? {
+    mutable tasks: [Task; 8];
+    tasks[0].id = make_text("one");
+    tasks[0].question = make_text("Who publishes?");
+    tasks[0].docs[0] = Document { path: make_text("guide.md"), excerpt: make_text("The publisher publishes.") };
+    tasks[0].doc_count = 1;
+
+    mutable answers: [Answer; 8];
+    answers[0].id = make_text("one");
+    answers[0].has_extra_field = false;
+    answers[0].claims[0].text = make_text("The publisher publishes.");
+    answers[0].claims[0].has_extra_field = false;
+    answers[0].claims[0].citations[0] = Citation {
+        path: make_text("guide.md"),
+        quote: make_text("The publisher publishes."),
+        has_extra_field: false
+    };
+    answers[0].claims[0].citation_count = 1;
+    answers[0].claim_count = 1;
+
+    mutable cr: CasesResult;
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    let ok1: bool = cr.ok && cr.case_count == 1 && cr.warning_count == 0;
+    let cid: Text = cr.cases[0].id;
+
+    mutable j1: [Judgment; 16];
+    j1[0] = Judgment { case_id: cid, choice: VERDICT_UNSUPPORTED };
+    mutable ur1: UnsupportedResult;
+    unsupported_claims(@cr.cases, cr.case_count, @j1, 1, @mutable ur1);
+    let ok2: bool = ur1.ok && ur1.count == 1 && text_eq(@ur1.ids[0], @cid);
+
+    j1[0] = Judgment { case_id: cid, choice: VERDICT_SUPPORTED };
+    mutable ur2: UnsupportedResult;
+    unsupported_claims(@cr.cases, cr.case_count, @j1, 1, @mutable ur2);
+    let ok3: bool = ur2.ok && ur2.count == 0;
+
+    mutable two_cases: [CaseItem; 16];
+    two_cases[0] = CaseItem { id: make_text("first"), answer_index: 0, claim_index: 0 };
+    two_cases[1] = CaseItem { id: make_text("second"), answer_index: 0, claim_index: 1 };
+    mutable j2: [Judgment; 16];
+    j2[0] = Judgment { case_id: make_text("first"), choice: VERDICT_SUPPORTED };
+    j2[1] = Judgment { case_id: make_text("second"), choice: VERDICT_UNSUPPORTED };
+    mutable ur3: UnsupportedResult;
+    unsupported_claims(@two_cases, 2, @j2, 2, @mutable ur3);
+    let second_t: Text = make_text("second");
+    let ok4: bool = ur3.ok && ur3.count == 1 && text_eq(@ur3.ids[0], @second_t);
+
+    // Warning cases: empty evidence, wrong path, invented quote.
+    answers[0].claims[0].citation_count = 0;
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    let ok5: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
+
+    answers[0].claims[0].citation_count = 1;
+    answers[0].claims[0].citations[0].path = make_text("wrong.md");
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    let ok6: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
+
+    answers[0].claims[0].citations[0].path = make_text("guide.md");
+    answers[0].claims[0].citations[0].quote = make_text("Invented.");
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    let ok7: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_MISSING_OR_NONLITERAL;
+
+    // Abstention warning.
+    answers[0].claim_count = 0;
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    let ok8: bool = cr.ok && cr.case_count == 0 && cr.warning_count == 1 && cr.warnings[0].reason == WARN_ABSTENTION;
+
+    // Invalid answers: extra field, empty answer list, duplicate answer.
+    answers[0].claim_count = 1;
+    answers[0].claims[0].citations[0].quote = make_text("The publisher publishes.");
+    answers[0].has_extra_field = true;
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    let ok9: bool = !cr.ok;
+
+    answers[0].has_extra_field = false;
+    claim_cases(@answers, 0, @tasks, 1, @mutable cr);
+    let ok10: bool = !cr.ok;
+
+    answers[1] = answers[0];
+    claim_cases(@answers, 2, @tasks, 1, @mutable cr);
+    let ok11: bool = !cr.ok;
+
+    // Invalid verdicts: missing judgment, unknown choice.
+    claim_cases(@answers, 1, @tasks, 1, @mutable cr);
+    mutable ur4: UnsupportedResult;
+    unsupported_claims(@cr.cases, cr.case_count, @j1, 0, @mutable ur4);
+    let ok12: bool = !ur4.ok;
+
+    j1[0] = Judgment { case_id: cid, choice: VERDICT_UNKNOWN };
+    mutable ur5: UnsupportedResult;
+    unsupported_claims(@cr.cases, cr.case_count, @j1, 1, @mutable ur5);
+    let ok13: bool = !ur5.ok;
+
+    ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 && ok12 && ok13
+}
+
+public machine main()
+reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit
+terminates? {
+    let ok: bool = self_check();
+    let code: i32 = match ok {
+        true -> {
+            |console|::Console::write_line("Claim boundary checks passed");
+            0
+        },
+        _ -> {
+            |stderr|::ErrorConsole::write_line("Claim boundary checks FAILED");
+            1
+        }
+    };
+    |proc_exit|::ProcessExit::exit_process(code);
+}

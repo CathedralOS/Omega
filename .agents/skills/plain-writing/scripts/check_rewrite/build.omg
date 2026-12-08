@@ -1,0 +1,44 @@
+// Pure-Omega plain-language rewrite checker (`omega run`).
+// Replaces `.agents/skills/plain-writing/scripts/check_rewrite.py`.
+//
+// Usage:
+//   omega run --psi-work-budget 100000000 \
+//     .agents/skills/plain-writing/scripts/check_rewrite/build.omg -- --self-test
+//   omega run --psi-work-budget 100000000 \
+//     .agents/skills/plain-writing/scripts/check_rewrite/build.omg -- --old <old_file> --new <new_file>
+//   omega run --psi-work-budget 100000000 \
+//     --run-allow ProgramLaunch \
+//     --run-program /tools/git "$(which git)" \
+//     --run-program-read .git \
+//     .agents/skills/plain-writing/scripts/check_rewrite/build.omg -- --base <commit> <files...>
+
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as prog_auth;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "check_rewrite" };
+    let allowed: [BoundaryServiceReference; 10] = [
+        Build::service::<|proc_auth|::ProcessArguments>(builder),
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_auth|::StandardError>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|prog_auth|::ProgramLaunch>(builder),
+        Build::service::<|fs_auth|::FilesystemContentRead>(builder),
+        Build::service::<|fs_auth|::FilesystemContentWrite>(builder),
+        Build::service::<|fs_auth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fs_auth|::FilesystemMetadataQuery>(builder),
+        Build::service::<|fs_auth|::FilesystemNamespaceMutation>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}

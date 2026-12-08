@@ -133,7 +133,7 @@ Three faults make agent writing hard to read. Check every sentence for them:
   finishes."
 
 When rewriting existing text, preserve its meaning and identifiers. The
-[rewrite checker](.agents/skills/plain-writing/scripts/check_rewrite.py) checks identifiers and length.
+[rewrite checker](.agents/skills/plain-writing/scripts/check_rewrite/build.omg) checks identifiers and length.
 
 Check claims against the actual submitted or landed diff and observed behavior;
 inspect unclear code or examples instead of inventing a plausible benefit.

@@ -1,0 +1,708 @@
+// Check the frozen `remnant_required.stdout` transcript by enumerating all
+// labeled cut assignments (`omega run`).
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/console.omg as console;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as stderr;
+
+const FILE_CAP: u64 = 4096;
+
+data FileBuf {
+    bytes: [u8; 4096];
+}
+
+data OutBuf {
+    bytes: [u8; 1024];
+    len: u64;
+}
+
+data ReadRes [copy] {
+    ok: bool;
+    len: u64;
+}
+
+data UintRes [copy] {
+    ok: bool;
+    val: i64;
+    next: u64;
+}
+
+data Input [copy] {
+    ok: bool;
+    fresh: i64;
+    remnant: i64;
+    kerf: i64;
+    orders: [i64; 4];
+}
+
+data StockRow [copy] {
+    stock: i64;
+    cap: i64;
+    count: i64;
+    useful: i64;
+    loss: i64;
+    left: i64;
+}
+
+data Score [copy] {
+    count: i64;
+    useful: i64;
+    neg_fresh: i64;
+    neg_material: i64;
+}
+
+data SearchState {
+    examined: u64;
+    has_best: bool;
+    best_score: Score;
+    best_code: u64;
+    best_assign: [u64; 4];
+    best_stocks: [StockRow; 3];
+    winner_codes: [u64; 256];
+    winner_count: u64;
+}
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+reaches none
+terminates? {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length
+    terminates? {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i < a.length
+    terminates? {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine is_ws(c: u8) -> bool reaches none { c == 32 || c == 9 || c == 10 || c == 13 }
+
+machine parse_next_u(s: @[u8], pos: u64) -> UintRes
+requires pos <= s.length
+ensures result.next <= s.length
+reaches none
+terminates? {
+    let p0: u64 = skip_ws(s, pos);
+    transition p0 < s.length {
+        true -> digits(s, p0, 0, false),
+        _ -> (UintRes { ok: false, val: 0, next: p0 })
+    }
+    machine skip_ws(s: @[u8], i: u64) -> u64
+    requires i <= s.length
+    ensures result <= s.length && result >= i
+    terminates? {
+        transition i < s.length {
+            true -> chk(s, i),
+            _ -> i
+        }
+        machine chk(s: @[u8], i: u64) -> u64
+        requires i < s.length
+        ensures result <= s.length && result >= i
+        terminates? {
+            transition is_ws(s[i]) {
+                true -> skip_ws(s, i + 1),
+                _ -> i
+            }
+        }
+    }
+    machine digits(s: @[u8], i: u64, acc: i64, any: bool) -> UintRes
+    requires i <= s.length && acc >= 0 && acc <= 100000
+    ensures result.next <= s.length
+    terminates? {
+        transition i < s.length {
+            true -> step(s, i, acc, any),
+            _ -> (UintRes { ok: any, val: acc, next: i })
+        }
+    }
+    machine step(s: @[u8], i: u64, acc: i64, any: bool) -> UintRes
+    requires i < s.length && acc >= 0 && acc <= 100000
+    ensures result.next <= s.length
+    terminates? {
+        let c: u8 = s[i];
+        transition c >= 48 && c <= 57 && acc <= 1000 {
+            true -> digits(s, i + 1, acc * 10 + ((c - 48) as i64), true),
+            _ -> (UintRes { ok: any, val: acc, next: i })
+        }
+    }
+}
+
+machine parse_input(src: @[u8]) -> Input
+reaches none
+terminates? {
+    mutable v: [i64; 7];
+    let ok: bool = read_n(src, 0, 0, @mutable v);
+    let orders: [i64; 4] = [v[3], v[4], v[5], v[6]];
+    Input { ok: ok, fresh: v[0], remnant: v[1], kerf: v[2], orders: orders }
+
+    machine read_n(src: @[u8], pos: u64, idx: u64, dst: @mutable [i64; 7]) -> bool
+    requires pos <= src.length && idx <= 7
+    terminates? {
+        transition idx < 7 {
+            true -> step(src, pos, idx, dst),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], pos: u64, idx: u64, dst: @mutable [i64; 7]) -> bool
+    requires pos <= src.length && idx < 7
+    terminates? {
+        let r: UintRes = parse_next_u(src, pos);
+        transition r.ok && r.val >= 0 && r.val <= 1000 {
+            true -> put(src, r.next, idx, r.val, dst),
+            _ -> false
+        }
+    }
+    machine put(src: @[u8], next_pos: u64, idx: u64, val: i64, dst: @mutable [i64; 7]) -> bool
+    requires next_pos <= src.length && idx < 7
+    terminates? {
+        dst[idx] = val;
+        read_n(src, next_pos, idx + 1, dst)
+    }
+}
+
+machine score_gt(a: Score, b: Score) -> bool reaches none {
+    transition a.count != b.count {
+        true -> (a.count > b.count),
+        _ -> gt2(a, b)
+    }
+    machine gt2(a: Score, b: Score) -> bool reaches none {
+        transition a.useful != b.useful {
+            true -> (a.useful > b.useful),
+            _ -> gt3(a, b)
+        }
+    }
+    machine gt3(a: Score, b: Score) -> bool reaches none {
+        transition a.neg_fresh != b.neg_fresh {
+            true -> (a.neg_fresh > b.neg_fresh),
+            _ -> (a.neg_material > b.neg_material)
+        }
+    }
+}
+
+machine score_eq(a: Score, b: Score) -> bool reaches none {
+    (a.count == b.count && a.useful == b.useful && a.neg_fresh == b.neg_fresh && a.neg_material == b.neg_material)
+}
+
+machine eval_stock(stock: u64, cap: i64, kerf: i64, orders: @[i64; 4], assign: @[u64; 4]) -> StockRow
+requires stock < 4
+reaches none {
+    let c0: i64 = match assign[0] == stock { true -> 1, _ -> 0 };
+    let c1: i64 = match assign[1] == stock { true -> 1, _ -> 0 };
+    let c2: i64 = match assign[2] == stock { true -> 1, _ -> 0 };
+    let c3: i64 = match assign[3] == stock { true -> 1, _ -> 0 };
+    let u0: i64 = match assign[0] == stock && orders[0] >= 0 && orders[0] <= 1000 { true -> orders[0], _ -> 0 };
+    let u1: i64 = match assign[1] == stock && orders[1] >= 0 && orders[1] <= 1000 { true -> orders[1], _ -> 0 };
+    let u2: i64 = match assign[2] == stock && orders[2] >= 0 && orders[2] <= 1000 { true -> orders[2], _ -> 0 };
+    let u3: i64 = match assign[3] == stock && orders[3] >= 0 && orders[3] <= 1000 { true -> orders[3], _ -> 0 };
+    let count: i64 = c0 + c1 + c2 + c3;
+    let useful: i64 = u0 + u1 + u2 + u3;
+    let k_ok: i64 = match kerf >= 0 && kerf <= 1000 { true -> kerf, _ -> 0 };
+    let loss: i64 = k_ok * count;
+    let cap_ok: i64 = match cap >= 0 && cap <= 1000 { true -> cap, _ -> 0 };
+    let left: i64 = match count > 0 { true -> (cap_ok - useful - loss), _ -> 0 };
+    StockRow { stock: stock as i64, cap: cap_ok, count: count, useful: useful, loss: loss, left: left }
+}
+
+machine enumerate(inp: @Input, st: @mutable SearchState)
+reaches none
+terminates? {
+    st.examined = 0;
+    st.has_best = false;
+    st.winner_count = 0;
+    walk(inp, 0, st)
+
+    machine walk(inp: @Input, code: u64, st: @mutable SearchState)
+    requires code <= 256
+    terminates? {
+        transition code < 256 {
+            true -> step(inp, code, st),
+            _ -> {}
+        }
+    }
+
+    machine step(inp: @Input, code: u64, st: @mutable SearchState)
+    requires code < 256
+    terminates? {
+        st.examined = match st.examined < 10000 { true -> st.examined + 1, _ -> st.examined };
+        let assign: [u64; 4] = [code & 3, (code >> 2) & 3, (code >> 4) & 3, (code >> 6) & 3];
+        let s0: StockRow = eval_stock(0, inp.fresh, inp.kerf, @inp.orders, @assign);
+        let s1: StockRow = eval_stock(1, inp.fresh, inp.kerf, @inp.orders, @assign);
+        let s2: StockRow = eval_stock(2, inp.remnant, inp.kerf, @inp.orders, @assign);
+        let feas: bool = s0.left >= 0 && s1.left >= 0 && s2.left >= 0;
+        match feas {
+            true -> consider(code, assign, s0, s1, s2, st),
+            _ -> {}
+        };
+        walk(inp, code + 1, st)
+    }
+
+    machine consider(code: u64, assign: [u64; 4], s0: StockRow, s1: StockRow, s2: StockRow, st: @mutable SearchState)
+    requires code < 256
+    reaches none {
+        let c0: i64 = match s0.count >= 0 && s0.count <= 4 { true -> s0.count, _ -> 0 };
+        let c1: i64 = match s1.count >= 0 && s1.count <= 4 { true -> s1.count, _ -> 0 };
+        let c2: i64 = match s2.count >= 0 && s2.count <= 4 { true -> s2.count, _ -> 0 };
+        let u0: i64 = match s0.useful >= 0 && s0.useful <= 4000 { true -> s0.useful, _ -> 0 };
+        let u1: i64 = match s1.useful >= 0 && s1.useful <= 4000 { true -> s1.useful, _ -> 0 };
+        let u2: i64 = match s2.useful >= 0 && s2.useful <= 4000 { true -> s2.useful, _ -> 0 };
+        let f0: i64 = match s0.count > 0 { true -> 1, _ -> 0 };
+        let f1: i64 = match s1.count > 0 { true -> 1, _ -> 0 };
+        let m0: i64 = match s0.count > 0 && s0.cap >= 0 && s0.cap <= 1000 { true -> s0.cap, _ -> 0 };
+        let m1: i64 = match s1.count > 0 && s1.cap >= 0 && s1.cap <= 1000 { true -> s1.cap, _ -> 0 };
+        let m2: i64 = match s2.count > 0 && s2.cap >= 0 && s2.cap <= 1000 { true -> s2.cap, _ -> 0 };
+        let sc: Score = Score {
+            count: c0 + c1 + c2,
+            useful: u0 + u1 + u2,
+            neg_fresh: 0 - (f0 + f1),
+            neg_material: 0 - (m0 + m1 + m2)
+        };
+        transition !st.has_best || score_gt(sc, st.best_score) {
+            true -> new_best(sc, code, assign, s0, s1, s2, st),
+            _ -> maybe_tie(sc, code, st)
+        }
+    }
+
+    machine new_best(sc: Score, code: u64, assign: [u64; 4], s0: StockRow, s1: StockRow, s2: StockRow, st: @mutable SearchState)
+    reaches none {
+        st.has_best = true;
+        st.best_score = sc;
+        st.best_code = code;
+        st.best_assign = assign;
+        st.best_stocks = [s0, s1, s2];
+        st.winner_codes[0] = code;
+        st.winner_count = 1;
+    }
+
+    machine maybe_tie(sc: Score, code: u64, st: @mutable SearchState)
+    reaches none {
+        let wc: u64 = st.winner_count;
+        transition score_eq(sc, st.best_score) && wc < 256 {
+            true -> add_tie(wc, code, st),
+            _ -> {}
+        }
+        machine add_tie(wc: u64, code: u64, st: @mutable SearchState)
+        requires wc < 256
+        reaches none {
+            st.winner_codes[wc] = code;
+            st.winner_count = wc + 1;
+        }
+    }
+}
+
+machine push_byte(dst: @mutable OutBuf, b: u8)
+reaches none {
+    let idx: u64 = dst.len;
+    transition idx < 1024 {
+        true -> put(dst, idx, b),
+        _ -> {}
+    }
+    machine put(dst: @mutable OutBuf, idx: u64, b: u8)
+    requires idx < 1024
+    reaches none {
+        dst.bytes[idx] = b;
+        dst.len = idx + 1;
+    }
+}
+
+machine push_str(dst: @mutable OutBuf, s: @[u8])
+reaches none
+terminates? {
+    walk(dst, s, 0)
+    machine walk(dst: @mutable OutBuf, s: @[u8], i: u64)
+    requires i <= s.length
+    terminates? {
+        transition i < s.length {
+            true -> step(dst, s, i),
+            _ -> {}
+        }
+    }
+    machine step(dst: @mutable OutBuf, s: @[u8], i: u64)
+    requires i < s.length
+    terminates? {
+        push_byte(dst, s[i]);
+        walk(dst, s, i + 1)
+    }
+}
+
+machine push_u64(dst: @mutable OutBuf, v: u64)
+reaches none
+terminates? {
+    transition v == 0 {
+        true -> push_byte(dst, 48),
+        _ -> digits(dst, v)
+    }
+    machine digits(dst: @mutable OutBuf, v: u64)
+    terminates? {
+        mutable rev: [u8; 24];
+        let count: u64 = fill(v, @mutable rev[..], 0);
+        emit(dst, @rev[..], count, 0)
+    }
+    machine fill(v: u64, rev: @mutable [u8], i: u64) -> u64
+    requires rev.length >= 24 && i <= 20
+    ensures result <= 20
+    terminates? {
+        transition v > 0 && i < 20 {
+            true -> step(v, rev, i),
+            _ -> i
+        }
+        machine step(v: u64, rev: @mutable [u8], i: u64) -> u64
+        requires rev.length >= 24 && i < 20
+        ensures result <= 20
+        terminates? {
+            rev[i] = 48 + ((v % 10) as u8);
+            fill(v / 10, rev, i + 1)
+        }
+    }
+    machine emit(dst: @mutable OutBuf, rev: @[u8], count: u64, i: u64)
+    requires rev.length >= 24 && count <= 20 && i <= count
+    terminates? {
+        transition i < count {
+            true -> step(dst, rev, count, i),
+            _ -> {}
+        }
+        machine step(dst: @mutable OutBuf, rev: @[u8], count: u64, i: u64)
+        requires rev.length >= 24 && count <= 20 && i < count
+        terminates? {
+            push_byte(dst, rev[count - 1 - i]);
+            emit(dst, rev, count, i + 1)
+        }
+    }
+}
+
+machine push_pad4_u64_sp(dst: @mutable OutBuf, u: u64)
+reaches none
+terminates? {
+    match u < 1000 { true -> push_byte(dst, 48), _ -> {} };
+    match u < 100 { true -> push_byte(dst, 48), _ -> {} };
+    match u < 10 { true -> push_byte(dst, 48), _ -> {} };
+    push_u64(dst, u);
+    push_byte(dst, 32);
+}
+
+machine push_pad4_sp(dst: @mutable OutBuf, v: i64)
+reaches none
+terminates? {
+    let u: u64 = match v >= 0 { true -> v as u64, _ -> 0 };
+    push_pad4_u64_sp(dst, u)
+}
+
+machine read_file_all(path: @[u8], buf: @mutable [u8; 4096]) -> ReadRes
+blocks?
+terminates?
+reaches |fs_auth|::FilesystemContentRead
+      + |fs_auth|::FilesystemContentWrite
+      + |fs_auth|::FilesystemMetadataMutation
+      + |fs_auth|::FilesystemMetadataQuery
+      + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? do_open(path, buf),
+        _ -> (ReadRes { ok: false, len: 0 })
+    }
+    machine do_open(p: @[u8], buf: @mutable [u8; 4096]) -> ReadRes
+    requires |byte_obs|::no_nul(p)
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(p as + |paths|::Path);
+        transition mr {
+            |fs|::MetadataResult::Ok { meta } -> blocks? check_size(p, meta.length, buf),
+            _ -> (ReadRes { ok: false, len: 0 })
+        }
+    }
+    machine check_size(p: @[u8], flen_i: i64, buf: @mutable [u8; 4096]) -> ReadRes
+    requires |byte_obs|::no_nul(p)
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        transition flen_i >= 0 && (flen_i as u64) <= FILE_CAP {
+            true -> blocks? open_and_read(p, flen_i as u64, buf),
+            _ -> (ReadRes { ok: false, len: 0 })
+        }
+    }
+    machine open_and_read(p: @[u8], flen: u64, buf: @mutable [u8; 4096]) -> ReadRes
+    requires |byte_obs|::no_nul(p) && flen <= FILE_CAP
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        let op: |fs|::OpenResult = blocks? |fs|::Filesystem::open(p as + |paths|::Path);
+        transition op {
+            |fs|::OpenResult::Ok { file } -> blocks? read_loop(file, buf, 0, flen),
+            _ -> (ReadRes { ok: false, len: 0 })
+        }
+    }
+    machine read_loop(file: |fs|::File, buf: @mutable [u8; 4096], got: u64, want: u64) -> ReadRes
+    requires want <= FILE_CAP && got <= want
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead {
+        transition got < want {
+            true -> blocks? read_chunk(file, buf, got, want),
+            _ -> blocks? close_ok(file, got)
+        }
+    }
+    machine read_chunk(file: |fs|::File, buf: @mutable [u8; 4096], got: u64, want: u64) -> ReadRes
+    requires want <= FILE_CAP && got < want
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead {
+        let rem: u64 = want - got;
+        let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buf[got..got + rem], rem);
+        transition rr {
+            |fs|::IoResult::Ok { count } -> match count == 0 {
+                true -> blocks? close_ok(file, got),
+                _ -> match count <= rem {
+                    true -> blocks? read_loop(file, buf, got + count, want),
+                    _ -> blocks? close_fail(file)
+                }
+            },
+            _ -> blocks? close_fail(file)
+        }
+    }
+    machine close_ok(file: |fs|::File, got: u64) -> ReadRes blocks? {
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        ReadRes { ok: true, len: got }
+    }
+    machine close_fail(file: |fs|::File) -> ReadRes blocks? {
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        ReadRes { ok: false, len: 0 }
+    }
+}
+
+public machine main()
+blocks?
+terminates?
+reaches |proc_auth|::StandardOutput
+      + |proc_auth|::StandardError
+      + |proc_exit|::ProcessExit
+      + |fs_auth|::FilesystemContentRead
+      + |fs_auth|::FilesystemContentWrite
+      + |fs_auth|::FilesystemMetadataMutation
+      + |fs_auth|::FilesystemMetadataQuery
+      + |fs_auth|::FilesystemNamespaceMutation {
+    let ok: bool = blocks? run_check();
+    let code: i32 = match ok { true -> 0, _ -> 1 };
+    |proc_exit|::ProcessExit::exit_process(code);
+
+    machine run_check() -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        mutable buf: FileBuf;
+        let r_in: ReadRes = blocks? read_file_all("/samples/programs/scientific/cutting_stock_orders/data/remnant_required.stdin", @mutable buf.bytes);
+        transition r_in.ok && r_in.len <= FILE_CAP {
+            true -> blocks? solve_and_verify(@buf.bytes[0..r_in.len]),
+            _ -> fail("failed to read remnant_required.stdin")
+        }
+    }
+
+    machine solve_and_verify(src: @[u8]) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        let inp: Input = parse_input(src);
+        transition inp.ok {
+            true -> blocks? check_solved(@inp),
+            _ -> fail("invalid remnant_required.stdin")
+        }
+    }
+
+    machine check_solved(inp: @Input) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        mutable st: SearchState;
+        enumerate(inp, @mutable st);
+        let uses_rem: bool = st.best_assign[0] == 2 || st.best_assign[1] == 2 || st.best_assign[2] == 2 || st.best_assign[3] == 2;
+        let s0: StockRow = st.best_stocks[0];
+        let s1: StockRow = st.best_stocks[1];
+        let s2: StockRow = st.best_stocks[2];
+        let material: i64 = match st.best_score.neg_material <= 0 && st.best_score.neg_material >= -10000 {
+            true -> (0 - st.best_score.neg_material),
+            _ -> 0
+        };
+        let fresh_used: i64 = match st.best_score.neg_fresh <= 0 && st.best_score.neg_fresh >= -10 {
+            true -> (0 - st.best_score.neg_fresh),
+            _ -> 0
+        };
+        let l0: i64 = match s0.loss >= 0 && s0.loss <= 4000 { true -> s0.loss, _ -> 0 };
+        let l1: i64 = match s1.loss >= 0 && s1.loss <= 4000 { true -> s1.loss, _ -> 0 };
+        let l2: i64 = match s2.loss >= 0 && s2.loss <= 4000 { true -> s2.loss, _ -> 0 };
+        let loss: i64 = l0 + l1 + l2;
+        let r0: i64 = match s0.left >= 5 && s0.left <= 4000 { true -> s0.left, _ -> 0 };
+        let r1: i64 = match s1.left >= 5 && s1.left <= 4000 { true -> s1.left, _ -> 0 };
+        let r2: i64 = match s2.left >= 5 && s2.left <= 4000 { true -> s2.left, _ -> 0 };
+        let reuse: i64 = r0 + r1 + r2;
+        let sc0: i64 = match s0.left >= 0 && s0.left < 5 { true -> s0.left, _ -> 0 };
+        let sc1: i64 = match s1.left >= 0 && s1.left < 5 { true -> s1.left, _ -> 0 };
+        let sc2: i64 = match s2.left >= 0 && s2.left < 5 { true -> s2.left, _ -> 0 };
+        let scrap: i64 = sc0 + sc1 + sc2;
+        let useful: i64 = match st.best_score.useful >= 0 && st.best_score.useful <= 10000 { true -> st.best_score.useful, _ -> 0 };
+        let inv_ok: bool = st.has_best && st.examined == 256 && st.winner_count > 1 && uses_rem
+            && material == useful + loss + reuse + scrap;
+        transition inv_ok {
+            true -> blocks? compare_transcript(inp, @st, fresh_used, material, useful, loss, reuse, scrap),
+            _ -> fail("cutting_stock invariants failed")
+        }
+    }
+
+    machine compare_transcript(
+        inp: @Input,
+        st: @SearchState,
+        fresh_used: i64,
+        material: i64,
+        useful: i64,
+        loss: i64,
+        reuse: i64,
+        scrap: i64
+    ) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        mutable out: OutBuf;
+        out.len = 0;
+        push_str(@mutable out, "summary ");
+        push_pad4_sp(@mutable out, st.best_score.count);
+        push_pad4_sp(@mutable out, useful);
+        push_pad4_sp(@mutable out, fresh_used);
+        push_pad4_sp(@mutable out, material);
+        push_pad4_u64_sp(@mutable out, st.winner_count);
+        push_pad4_u64_sp(@mutable out, st.best_code);
+        push_byte(@mutable out, 10);
+        emit_order(@mutable out, 0, inp.orders[0], st.best_assign[0]);
+        emit_order(@mutable out, 1, inp.orders[1], st.best_assign[1]);
+        emit_order(@mutable out, 2, inp.orders[2], st.best_assign[2]);
+        emit_order(@mutable out, 3, inp.orders[3], st.best_assign[3]);
+        emit_stock(@mutable out, st.best_stocks[0]);
+        emit_stock(@mutable out, st.best_stocks[1]);
+        emit_stock(@mutable out, st.best_stocks[2]);
+        push_str(@mutable out, "certificate ");
+        push_pad4_sp(@mutable out, material);
+        push_pad4_sp(@mutable out, useful);
+        push_pad4_sp(@mutable out, loss);
+        push_pad4_sp(@mutable out, reuse);
+        push_pad4_sp(@mutable out, scrap);
+        push_byte(@mutable out, 10);
+
+        mutable exp: FileBuf;
+        let r_exp: ReadRes = blocks? read_file_all("/samples/programs/scientific/cutting_stock_orders/data/remnant_required.stdout", @mutable exp.bytes);
+        let olen: u64 = out.len;
+        let matched: bool = r_exp.ok && r_exp.len <= FILE_CAP && olen <= 1024
+            && bytes_eq(@out.bytes[0..olen], @exp.bytes[0..r_exp.len]);
+        transition matched {
+            true -> print_summary(st),
+            _ -> fail("remnant_required.stdout differs from enumerated optimum")
+        }
+    }
+
+    machine emit_order(dst: @mutable OutBuf, idx: i64, len: i64, label: u64)
+    terminates? {
+        push_str(dst, "order ");
+        push_pad4_sp(dst, idx);
+        push_pad4_sp(dst, len);
+        push_pad4_u64_sp(dst, label);
+        push_byte(dst, 10);
+    }
+
+    machine emit_stock(dst: @mutable OutBuf, row: StockRow)
+    terminates? {
+        push_str(dst, "stock ");
+        push_pad4_sp(dst, row.stock);
+        push_pad4_sp(dst, row.cap);
+        push_pad4_sp(dst, row.count);
+        push_pad4_sp(dst, row.useful);
+        push_pad4_sp(dst, row.loss);
+        push_pad4_sp(dst, row.left);
+        push_byte(dst, 10);
+    }
+
+    machine print_summary(st: @SearchState) -> bool
+    reaches |proc_auth|::StandardOutput
+    terminates? {
+        mutable line: OutBuf;
+        line.len = 0;
+        push_u64(@mutable line, st.examined);
+        push_str(@mutable line, " assignments, ");
+        push_u64(@mutable line, st.winner_count);
+        push_str(@mutable line, " optimal codes: ");
+        append_codes(@mutable line, st, 0);
+        let n: u64 = line.len;
+        match n <= 1024 {
+            true -> |console|::Console::write_line(@line.bytes[0..n]),
+            _ -> {}
+        };
+        true
+    }
+
+    machine append_codes(dst: @mutable OutBuf, st: @SearchState, i: u64)
+    terminates? {
+        transition i < st.winner_count && i < 256 {
+            true -> step(dst, st, i),
+            _ -> {}
+        }
+        machine step(dst: @mutable OutBuf, st: @SearchState, i: u64)
+        requires i < 256
+        terminates? {
+            match i > 0 { true -> push_str(dst, ", "), _ -> {} };
+            push_u64(dst, st.winner_codes[i]);
+            append_codes(dst, st, i + 1)
+        }
+    }
+
+    machine fail(msg: @[u8]) -> bool
+    reaches |proc_auth|::StandardError {
+        |stderr|::ErrorConsole::write_line(msg);
+        false
+    }
+}

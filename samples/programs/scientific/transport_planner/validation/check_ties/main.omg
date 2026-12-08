@@ -1,0 +1,721 @@
+// Check the authored `ties.expected.txt` report by enumerating all
+// row-conserving 3x3 shipment tables (`omega run`).
+
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/console.omg as console;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as stderr;
+
+const FILE_CAP: u64 = 4096;
+
+data FileBuf {
+    bytes: [u8; 4096];
+}
+
+data OutBuf {
+    bytes: [u8; 512];
+    len: u64;
+}
+
+data ReadRes [copy] {
+    ok: bool;
+    len: u64;
+}
+
+data ParseIntRes [copy] {
+    ok: bool;
+    val: i64;
+    next: u64;
+}
+
+data Problem [copy] {
+    ok: bool;
+    s0: i64;
+    s1: i64;
+    s2: i64;
+    d0: i64;
+    d1: i64;
+    d2: i64;
+    c: [i64; 9];
+}
+
+data SearchState [copy] {
+    feasible: u64;
+    ties: u64;
+    has_best: bool;
+    min_cost: i64;
+    best: [i64; 9];
+}
+
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+reaches none
+terminates? {
+    transition a.length == b.length {
+        true -> walk(a, b, 0),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length
+    terminates? {
+        transition i < a.length {
+            true -> step(a, b, i),
+            _ -> true
+        }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64) -> bool
+    requires a.length == b.length && i < a.length
+    terminates? {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine is_ws(c: u8) -> bool reaches none { c == 32 || c == 9 || c == 10 || c == 13 }
+
+machine parse_next_i64(s: @[u8], pos: u64) -> ParseIntRes
+requires pos <= s.length
+ensures result.next <= s.length
+reaches none
+terminates? {
+    let p0: u64 = skip_ws(s, pos);
+    transition p0 < s.length {
+        true -> check_sign(s, p0),
+        _ -> (ParseIntRes { ok: false, val: 0, next: p0 })
+    }
+    machine skip_ws(s: @[u8], i: u64) -> u64
+    requires i <= s.length
+    ensures result <= s.length && result >= i
+    terminates? {
+        transition i < s.length {
+            true -> chk(s, i),
+            _ -> i
+        }
+        machine chk(s: @[u8], i: u64) -> u64
+        requires i < s.length
+        ensures result <= s.length && result >= i
+        terminates? {
+            transition is_ws(s[i]) {
+                true -> skip_ws(s, i + 1),
+                _ -> i
+            }
+        }
+    }
+    machine check_sign(s: @[u8], p: u64) -> ParseIntRes
+    requires p < s.length
+    ensures result.next <= s.length
+    terminates? {
+        let c: u8 = s[p];
+        transition c == 45 {
+            true -> digits(s, p + 1, true, 0, false),
+            _ -> check_plus(s, p, c)
+        }
+    }
+    machine check_plus(s: @[u8], p: u64, c: u8) -> ParseIntRes
+    requires p < s.length
+    ensures result.next <= s.length
+    terminates? {
+        transition c == 43 {
+            true -> digits(s, p + 1, false, 0, false),
+            _ -> digits(s, p, false, 0, false)
+        }
+    }
+    machine digits(s: @[u8], i: u64, neg: bool, acc: i64, any: bool) -> ParseIntRes
+    requires i <= s.length && acc >= 0 && acc <= 1000000000
+    ensures result.next <= s.length
+    terminates? {
+        transition i < s.length {
+            true -> step(s, i, neg, acc, any),
+            _ -> finish(i, neg, acc, any)
+        }
+    }
+    machine step(s: @[u8], i: u64, neg: bool, acc: i64, any: bool) -> ParseIntRes
+    requires i < s.length && acc >= 0 && acc <= 1000000000
+    ensures result.next <= s.length
+    terminates? {
+        let c: u8 = s[i];
+        transition c >= 48 && c <= 57 && acc <= 10000000 {
+            true -> digits(s, i + 1, neg, acc * 10 + ((c - 48) as i64), true),
+            _ -> finish(i, neg, acc, any)
+        }
+    }
+    machine finish(i: u64, neg: bool, acc: i64, any: bool) -> ParseIntRes
+    requires acc >= 0 && acc <= 1000000000
+    ensures result.next == i
+    reaches none {
+        let v: i64 = match neg { true -> (0 - acc), _ -> acc };
+        ParseIntRes { ok: any, val: v, next: i }
+    }
+}
+
+machine parse_problem(src: @[u8]) -> Problem
+reaches none
+terminates? {
+    mutable vals: [i64; 15];
+    let ok: bool = read_n(src, 0, 0, @mutable vals);
+    let bounds_ok: bool = ok
+        && vals[0] >= 0 && vals[0] <= 20
+        && vals[1] >= 0 && vals[1] <= 20
+        && vals[2] >= 0 && vals[2] <= 20;
+    let costs: [i64; 9] = [
+        vals[6], vals[7], vals[8],
+        vals[9], vals[10], vals[11],
+        vals[12], vals[13], vals[14]
+    ];
+    Problem {
+        ok: bounds_ok,
+        s0: vals[0],
+        s1: vals[1],
+        s2: vals[2],
+        d0: vals[3],
+        d1: vals[4],
+        d2: vals[5],
+        c: costs
+    }
+
+    machine read_n(src: @[u8], pos: u64, idx: u64, dst: @mutable [i64; 15]) -> bool
+    requires pos <= src.length && idx <= 15
+    terminates? {
+        transition idx < 15 {
+            true -> step(src, pos, idx, dst),
+            _ -> true
+        }
+    }
+    machine step(src: @[u8], pos: u64, idx: u64, dst: @mutable [i64; 15]) -> bool
+    requires pos <= src.length && idx < 15
+    terminates? {
+        let r: ParseIntRes = parse_next_i64(src, pos);
+        transition r.ok && r.val >= -1000000 && r.val <= 1000000 {
+            true -> store_next(src, r.next, idx, r.val, dst),
+            _ -> false
+        }
+    }
+    machine store_next(src: @[u8], next_pos: u64, idx: u64, v: i64, dst: @mutable [i64; 15]) -> bool
+    requires next_pos <= src.length && idx < 15
+    terminates? {
+        dst[idx] = v;
+        read_n(src, next_pos, idx + 1, dst)
+    }
+}
+
+// Enumerate all 3x3 row-conserving tables in Python `itertools.product`
+// lexicographical order so the first table attaining `min_cost` is exact.
+machine enumerate(p: @Problem, st: @mutable SearchState)
+requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20
+reaches none
+terminates? {
+    st.feasible = 0;
+    st.ties = 0;
+    st.has_best = false;
+    st.min_cost = 0;
+    loop_r0a(p, 0, st)
+
+    machine loop_r0a(p: @Problem, a0: i64, st: @mutable SearchState)
+    requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0
+    terminates? {
+        transition a0 <= p.s0 {
+            true -> step_r0a(p, a0, st),
+            _ -> {}
+        }
+        machine step_r0a(p: @Problem, a0: i64, st: @mutable SearchState)
+        requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= p.s0
+        terminates? {
+            loop_r0b(p, a0, 0, st);
+            loop_r0a(p, a0 + 1, st)
+        }
+    }
+
+    machine loop_r0b(p: @Problem, a0: i64, a1: i64, st: @mutable SearchState)
+    requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= p.s0 && a1 >= 0
+    terminates? {
+        transition a1 <= p.s0 - a0 {
+            true -> step_r0b(p, a0, a1, st),
+            _ -> {}
+        }
+        machine step_r0b(p: @Problem, a0: i64, a1: i64, st: @mutable SearchState)
+        requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= p.s0 && a1 >= 0 && a1 <= p.s0 - a0
+        terminates? {
+            let a2: i64 = (p.s0 - a0) - a1;
+            loop_r1a(p, a0, a1, a2, 0, st);
+            loop_r0b(p, a0, a1 + 1, st)
+        }
+    }
+
+    machine loop_r1a(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, st: @mutable SearchState)
+    requires p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0
+    terminates? {
+        transition b0 <= p.s1 {
+            true -> step_r1a(p, a0, a1, a2, b0, st),
+            _ -> {}
+        }
+        machine step_r1a(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, st: @mutable SearchState)
+        requires p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= p.s1
+        terminates? {
+            loop_r1b(p, a0, a1, a2, b0, 0, st);
+            loop_r1a(p, a0, a1, a2, b0 + 1, st)
+        }
+    }
+
+    machine loop_r1b(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, st: @mutable SearchState)
+    requires p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= p.s1 && b1 >= 0
+    terminates? {
+        transition b1 <= p.s1 - b0 {
+            true -> step_r1b(p, a0, a1, a2, b0, b1, st),
+            _ -> {}
+        }
+        machine step_r1b(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, st: @mutable SearchState)
+        requires p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= p.s1 && b1 >= 0 && b1 <= p.s1 - b0
+        terminates? {
+            let b2: i64 = (p.s1 - b0) - b1;
+            loop_r2a(p, a0, a1, a2, b0, b1, b2, 0, st);
+            loop_r1b(p, a0, a1, a2, b0, b1 + 1, st)
+        }
+    }
+
+    machine loop_r2a(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, b2: i64, c0: i64, st: @mutable SearchState)
+    requires p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= 20 && b1 >= 0 && b1 <= 20 && b2 >= 0 && b2 <= 20 && c0 >= 0
+    terminates? {
+        transition c0 <= p.s2 {
+            true -> step_r2a(p, a0, a1, a2, b0, b1, b2, c0, st),
+            _ -> {}
+        }
+        machine step_r2a(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, b2: i64, c0: i64, st: @mutable SearchState)
+        requires p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= 20 && b1 >= 0 && b1 <= 20 && b2 >= 0 && b2 <= 20 && c0 >= 0 && c0 <= p.s2
+        terminates? {
+            loop_r2b(p, a0, a1, a2, b0, b1, b2, c0, 0, st);
+            loop_r2a(p, a0, a1, a2, b0, b1, b2, c0 + 1, st)
+        }
+    }
+
+    machine loop_r2b(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, b2: i64, c0: i64, c1: i64, st: @mutable SearchState)
+    requires p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= 20 && b1 >= 0 && b1 <= 20 && b2 >= 0 && b2 <= 20 && c0 >= 0 && c0 <= p.s2 && c1 >= 0
+    terminates? {
+        transition c1 <= p.s2 - c0 {
+            true -> step_r2b(p, a0, a1, a2, b0, b1, b2, c0, c1, st),
+            _ -> {}
+        }
+        machine step_r2b(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, b2: i64, c0: i64, c1: i64, st: @mutable SearchState)
+        requires p.s2 >= 0 && p.s2 <= 20 && a0 >= 0 && a0 <= 20 && a1 >= 0 && a1 <= 20 && a2 >= 0 && a2 <= 20 && b0 >= 0 && b0 <= 20 && b1 >= 0 && b1 <= 20 && b2 >= 0 && b2 <= 20 && c0 >= 0 && c0 <= p.s2 && c1 >= 0 && c1 <= p.s2 - c0
+        terminates? {
+            let c2: i64 = (p.s2 - c0) - c1;
+            let ok_cols: bool = (a0 + b0 + c0 == p.d0) && (a1 + b1 + c1 == p.d1) && (a2 + b2 + c2 == p.d2);
+            match ok_cols {
+                true -> consider(p, a0, a1, a2, b0, b1, b2, c0, c1, c2, st),
+                _ -> {}
+            };
+            loop_r2b(p, a0, a1, a2, b0, b1, b2, c0, c1 + 1, st)
+        }
+    }
+
+    machine safe_mul(x: i64, y: i64) -> i64
+    reaches none {
+        transition x >= 0 && x <= 20 && y >= -1000000 && y <= 1000000 {
+            true -> (x * y),
+            _ -> 0
+        }
+    }
+
+    machine consider(p: @Problem, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, b2: i64, c0: i64, c1: i64, c2: i64, st: @mutable SearchState)
+    reaches none {
+        st.feasible = match st.feasible < 10000000 { true -> st.feasible + 1, _ -> st.feasible };
+        let t0: i64 = safe_mul(a0, p.c[0]);
+        let t1: i64 = safe_mul(a1, p.c[1]);
+        let t2: i64 = safe_mul(a2, p.c[2]);
+        let t3: i64 = safe_mul(b0, p.c[3]);
+        let t4: i64 = safe_mul(b1, p.c[4]);
+        let t5: i64 = safe_mul(b2, p.c[5]);
+        let t6: i64 = safe_mul(c0, p.c[6]);
+        let t7: i64 = safe_mul(c1, p.c[7]);
+        let t8: i64 = safe_mul(c2, p.c[8]);
+        let cost: i64 = bounded_sum(t0, t1, t2, t3, t4, t5, t6, t7, t8);
+        transition !st.has_best || cost < st.min_cost {
+            true -> set_best(cost, a0, a1, a2, b0, b1, b2, c0, c1, c2, st),
+            _ -> maybe_tie(cost, st)
+        }
+    }
+
+    machine bounded_sum(t0: i64, t1: i64, t2: i64, t3: i64, t4: i64, t5: i64, t6: i64, t7: i64, t8: i64) -> i64
+    reaches none {
+        let ok: bool =
+            t0 >= -20000000 && t0 <= 20000000 &&
+            t1 >= -20000000 && t1 <= 20000000 &&
+            t2 >= -20000000 && t2 <= 20000000 &&
+            t3 >= -20000000 && t3 <= 20000000 &&
+            t4 >= -20000000 && t4 <= 20000000 &&
+            t5 >= -20000000 && t5 <= 20000000 &&
+            t6 >= -20000000 && t6 <= 20000000 &&
+            t7 >= -20000000 && t7 <= 20000000 &&
+            t8 >= -20000000 && t8 <= 20000000;
+        transition ok {
+            true -> (t0 + t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8),
+            _ -> 0
+        }
+    }
+
+    machine set_best(cost: i64, a0: i64, a1: i64, a2: i64, b0: i64, b1: i64, b2: i64, c0: i64, c1: i64, c2: i64, st: @mutable SearchState)
+    reaches none {
+        st.has_best = true;
+        st.min_cost = cost;
+        st.ties = 1;
+        st.best = [a0, a1, a2, b0, b1, b2, c0, c1, c2];
+    }
+
+    machine maybe_tie(cost: i64, st: @mutable SearchState)
+    reaches none {
+        match cost == st.min_cost && st.ties < 10000000 {
+            true -> { st.ties = st.ties + 1; },
+            _ -> {}
+        };
+    }
+}
+
+machine push_byte(dst: @mutable OutBuf, b: u8)
+reaches none {
+    let idx: u64 = dst.len;
+    transition idx < 512 {
+        true -> put(dst, idx, b),
+        _ -> {}
+    }
+    machine put(dst: @mutable OutBuf, idx: u64, b: u8)
+    requires idx < 512
+    reaches none {
+        dst.bytes[idx] = b;
+        dst.len = idx + 1;
+    }
+}
+
+machine push_str(dst: @mutable OutBuf, s: @[u8])
+reaches none
+terminates? {
+    walk(dst, s, 0)
+    machine walk(dst: @mutable OutBuf, s: @[u8], i: u64)
+    requires i <= s.length
+    terminates? {
+        transition i < s.length {
+            true -> step(dst, s, i),
+            _ -> {}
+        }
+    }
+    machine step(dst: @mutable OutBuf, s: @[u8], i: u64)
+    requires i < s.length
+    terminates? {
+        push_byte(dst, s[i]);
+        walk(dst, s, i + 1)
+    }
+}
+
+machine push_u64(dst: @mutable OutBuf, v: u64)
+reaches none
+terminates? {
+    transition v == 0 {
+        true -> push_byte(dst, 48),
+        _ -> digits(dst, v)
+    }
+    machine digits(dst: @mutable OutBuf, v: u64)
+    terminates? {
+        mutable rev: [u8; 24];
+        let count: u64 = fill(v, @mutable rev[..], 0);
+        emit(dst, @rev[..], count, 0)
+    }
+    machine fill(v: u64, rev: @mutable [u8], i: u64) -> u64
+    requires rev.length >= 24 && i <= 20
+    ensures result <= 20
+    terminates? {
+        transition v > 0 && i < 20 {
+            true -> step(v, rev, i),
+            _ -> i
+        }
+        machine step(v: u64, rev: @mutable [u8], i: u64) -> u64
+        requires rev.length >= 24 && i < 20
+        ensures result <= 20
+        terminates? {
+            rev[i] = 48 + ((v % 10) as u8);
+            fill(v / 10, rev, i + 1)
+        }
+    }
+    machine emit(dst: @mutable OutBuf, rev: @[u8], count: u64, i: u64)
+    requires rev.length >= 24 && count <= 20 && i <= count
+    terminates? {
+        transition i < count {
+            true -> step(dst, rev, count, i),
+            _ -> {}
+        }
+        machine step(dst: @mutable OutBuf, rev: @[u8], count: u64, i: u64)
+        requires rev.length >= 24 && count <= 20 && i < count
+        terminates? {
+            push_byte(dst, rev[count - 1 - i]);
+            emit(dst, rev, count, i + 1)
+        }
+    }
+}
+
+machine push_signed_4(dst: @mutable OutBuf, v: i64)
+reaches none
+terminates? {
+    let neg: bool = v < 0;
+    let mag: u64 = match neg && v > -1000000000 {
+        true -> (0 - v) as u64,
+        _ -> match !neg { true -> v as u64, _ -> 0 }
+    };
+    push_byte(dst, match neg { true -> 45, _ -> 43 });
+    match mag < 1000 { true -> push_byte(dst, 48), _ -> {} };
+    match mag < 100 { true -> push_byte(dst, 48), _ -> {} };
+    match mag < 10 { true -> push_byte(dst, 48), _ -> {} };
+    push_u64(dst, mag)
+}
+
+machine format_report(st: @SearchState, dst: @mutable OutBuf)
+reaches none
+terminates? {
+    dst.len = 0;
+    push_str(dst, "OPTIMAL: shipments\n");
+    emit_row(dst, st.best[0], st.best[1], st.best[2]);
+    emit_row(dst, st.best[3], st.best[4], st.best[5]);
+    emit_row(dst, st.best[6], st.best[7], st.best[8]);
+    push_str(dst, "total_cost ");
+    push_signed_4(dst, st.min_cost);
+    push_byte(dst, 10);
+
+    machine emit_row(dst: @mutable OutBuf, x0: i64, x1: i64, x2: i64)
+    terminates? {
+        push_u64(dst, match x0 >= 0 { true -> x0 as u64, _ -> 0 });
+        push_byte(dst, 32);
+        push_u64(dst, match x1 >= 0 { true -> x1 as u64, _ -> 0 });
+        push_byte(dst, 32);
+        push_u64(dst, match x2 >= 0 { true -> x2 as u64, _ -> 0 });
+        push_byte(dst, 10);
+    }
+}
+
+machine read_file_all(path: @[u8], buf: @mutable [u8; 4096]) -> ReadRes
+blocks?
+terminates?
+reaches |fs_auth|::FilesystemContentRead
+      + |fs_auth|::FilesystemContentWrite
+      + |fs_auth|::FilesystemMetadataMutation
+      + |fs_auth|::FilesystemMetadataQuery
+      + |fs_auth|::FilesystemNamespaceMutation {
+    transition |byte_obs|::no_nul(path) {
+        true -> blocks? do_open(path, buf),
+        _ -> (ReadRes { ok: false, len: 0 })
+    }
+    machine do_open(p: @[u8], buf: @mutable [u8; 4096]) -> ReadRes
+    requires |byte_obs|::no_nul(p)
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        let mr: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(p as + |paths|::Path);
+        transition mr {
+            |fs|::MetadataResult::Ok { meta } -> blocks? check_size(p, meta.length, buf),
+            _ -> (ReadRes { ok: false, len: 0 })
+        }
+    }
+    machine check_size(p: @[u8], flen_i: i64, buf: @mutable [u8; 4096]) -> ReadRes
+    requires |byte_obs|::no_nul(p)
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        transition flen_i >= 0 && (flen_i as u64) <= FILE_CAP {
+            true -> blocks? open_and_read(p, flen_i as u64, buf),
+            _ -> (ReadRes { ok: false, len: 0 })
+        }
+    }
+    machine open_and_read(p: @[u8], flen: u64, buf: @mutable [u8; 4096]) -> ReadRes
+    requires |byte_obs|::no_nul(p) && flen <= FILE_CAP
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        let op: |fs|::OpenResult = blocks? |fs|::Filesystem::open(p as + |paths|::Path);
+        transition op {
+            |fs|::OpenResult::Ok { file } -> blocks? read_loop(file, buf, 0, flen),
+            _ -> (ReadRes { ok: false, len: 0 })
+        }
+    }
+    machine read_loop(file: |fs|::File, buf: @mutable [u8; 4096], got: u64, want: u64) -> ReadRes
+    requires want <= FILE_CAP && got <= want
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead {
+        transition got < want {
+            true -> blocks? read_chunk(file, buf, got, want),
+            _ -> blocks? close_ok(file, got)
+        }
+    }
+    machine read_chunk(file: |fs|::File, buf: @mutable [u8; 4096], got: u64, want: u64) -> ReadRes
+    requires want <= FILE_CAP && got < want
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead {
+        let rem: u64 = want - got;
+        let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buf[got..got + rem], rem);
+        transition rr {
+            |fs|::IoResult::Ok { count } -> match count == 0 {
+                true -> blocks? close_ok(file, got),
+                _ -> match count <= rem {
+                    true -> blocks? read_loop(file, buf, got + count, want),
+                    _ -> blocks? close_fail(file)
+                }
+            },
+            _ -> blocks? close_fail(file)
+        }
+    }
+    machine close_ok(file: |fs|::File, got: u64) -> ReadRes blocks? {
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        ReadRes { ok: true, len: got }
+    }
+    machine close_fail(file: |fs|::File) -> ReadRes blocks? {
+        let _cl: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+        ReadRes { ok: false, len: 0 }
+    }
+}
+
+public machine main()
+blocks?
+terminates?
+reaches |proc_auth|::StandardOutput
+      + |proc_auth|::StandardError
+      + |proc_exit|::ProcessExit
+      + |fs_auth|::FilesystemContentRead
+      + |fs_auth|::FilesystemContentWrite
+      + |fs_auth|::FilesystemMetadataMutation
+      + |fs_auth|::FilesystemMetadataQuery
+      + |fs_auth|::FilesystemNamespaceMutation {
+    let ok: bool = blocks? run_check();
+    let code: i32 = match ok { true -> 0, _ -> 1 };
+    |proc_exit|::ProcessExit::exit_process(code);
+
+    machine run_check() -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        mutable buf: FileBuf;
+        let r_in: ReadRes = blocks? read_file_all("/samples/programs/scientific/transport_planner/data/ties.txt", @mutable buf.bytes);
+        transition r_in.ok && r_in.len <= FILE_CAP {
+            true -> blocks? solve_and_verify(@buf.bytes[0..r_in.len]),
+            _ -> fail("failed to read ties.txt")
+        }
+    }
+
+    machine solve_and_verify(src: @[u8]) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        let p: Problem = parse_problem(src);
+        transition p.ok && p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20 {
+            true -> blocks? check_solved(@p),
+            _ -> fail("invalid ties.txt problem")
+        }
+    }
+
+    machine check_solved(p: @Problem) -> bool
+    requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        mutable st: SearchState;
+        enumerate(p, @mutable st);
+        transition st.has_best && st.ties >= 2 {
+            true -> blocks? compare_expected(@st),
+            _ -> fail("fixture must exercise tie selection")
+        }
+    }
+
+    machine compare_expected(st: @SearchState) -> bool
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation {
+        mutable rep: OutBuf;
+        format_report(st, @mutable rep);
+        mutable exp: FileBuf;
+        let r_exp: ReadRes = blocks? read_file_all("/samples/programs/scientific/transport_planner/data/ties.expected.txt", @mutable exp.bytes);
+        let rlen: u64 = rep.len;
+        let matched: bool = r_exp.ok && r_exp.len <= FILE_CAP && rlen <= 512
+            && bytes_eq(@rep.bytes[0..rlen], @exp.bytes[0..r_exp.len]);
+        transition matched {
+            true -> print_summary(st),
+            _ -> fail("authored report differs from enumerated optimum")
+        }
+    }
+
+    machine print_summary(st: @SearchState) -> bool
+    reaches |proc_auth|::StandardOutput
+    terminates? {
+        mutable line: OutBuf;
+        line.len = 0;
+        push_u64(@mutable line, st.feasible);
+        push_str(@mutable line, " feasible tables, ");
+        push_u64(@mutable line, st.ties);
+        push_str(@mutable line, " optimal, selected ((");
+        push_u64(@mutable line, match st.best[0] >= 0 { true -> st.best[0] as u64, _ -> 0 });
+        push_str(@mutable line, ", ");
+        push_u64(@mutable line, match st.best[1] >= 0 { true -> st.best[1] as u64, _ -> 0 });
+        push_str(@mutable line, ", ");
+        push_u64(@mutable line, match st.best[2] >= 0 { true -> st.best[2] as u64, _ -> 0 });
+        push_str(@mutable line, "), (");
+        push_u64(@mutable line, match st.best[3] >= 0 { true -> st.best[3] as u64, _ -> 0 });
+        push_str(@mutable line, ", ");
+        push_u64(@mutable line, match st.best[4] >= 0 { true -> st.best[4] as u64, _ -> 0 });
+        push_str(@mutable line, ", ");
+        push_u64(@mutable line, match st.best[5] >= 0 { true -> st.best[5] as u64, _ -> 0 });
+        push_str(@mutable line, "), (");
+        push_u64(@mutable line, match st.best[6] >= 0 { true -> st.best[6] as u64, _ -> 0 });
+        push_str(@mutable line, ", ");
+        push_u64(@mutable line, match st.best[7] >= 0 { true -> st.best[7] as u64, _ -> 0 });
+        push_str(@mutable line, ", ");
+        push_u64(@mutable line, match st.best[8] >= 0 { true -> st.best[8] as u64, _ -> 0 });
+        push_str(@mutable line, "))");
+        let n: u64 = line.len;
+        match n <= 512 {
+            true -> |console|::Console::write_line(@line.bytes[0..n]),
+            _ -> {}
+        };
+        true
+    }
+
+    machine fail(msg: @[u8]) -> bool
+    reaches |proc_auth|::StandardError {
+        |stderr|::ErrorConsole::write_line(msg);
+        false
+    }
+}
