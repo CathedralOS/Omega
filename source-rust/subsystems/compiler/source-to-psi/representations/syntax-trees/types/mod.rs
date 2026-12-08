@@ -56,9 +56,12 @@ impl TypeReferenceTable {
     pub fn const_expression_nodes(&self) -> Vec<(TypeReferenceHandle, ExpressionHandle)> {
         self.type_references
             .iter()
-            .filter(|(handle, _)| !self.is_alias_header_reference(*handle))
             .filter_map(|(handle, node)| match node {
-                TypeReferenceNode::ConstExpression(expression) => Some((handle, *expression)),
+                TypeReferenceNode::ConstExpression(expression)
+                    if !self.is_alias_header_reference(handle) =>
+                {
+                    Some((handle, *expression))
+                }
                 _ => None,
             })
             .collect()
