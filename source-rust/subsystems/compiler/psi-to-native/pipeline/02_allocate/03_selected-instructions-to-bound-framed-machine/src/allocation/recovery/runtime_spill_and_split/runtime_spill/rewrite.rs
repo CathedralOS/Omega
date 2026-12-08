@@ -121,6 +121,48 @@ pub(crate) fn is_batchable_runtime_spill(
     !reads_written_unit
 }
 
+/// Returns true when `store_slot` already holds `stored` because the
+/// immediately preceding instruction(s) just loaded `stored` (directly or
+/// through a single pure `CopyI64`) from the exact same spill slot.
+fn is_redundant_immediate_spill_store(
+    admitted: &RuntimeSpillDerivation<'_>,
+    store_slot: LocalStorageSlotId,
+    stored: VirtualRegisterId,
+    instructions: &[selected_instructions::SelectedInstruction],
+) -> bool {
+    if admitted.bits_conversion.is_some() || admitted.width != SpillWidth::Word {
+        return false;
+    }
+    let Some(last) = instructions.last() else {
+        return false;
+    };
+    let (candidate_load, expected_def) = if matches!(
+        last.kind,
+        selected_instructions::SelectedInstructionKind::CopyI64
+    ) && last.operands.len() == 2
+        && last.operands[0].access == RegisterOperandAccess::Use
+        && last.operands[1].access == RegisterOperandAccess::Def
+        && last.operands[1].virtual_register == stored
+        && instructions.len() >= 2
+    {
+        (
+            &instructions[instructions.len() - 2],
+            last.operands[0].virtual_register,
+        )
+    } else {
+        (last, stored)
+    };
+    matches!(
+        candidate_load.kind,
+        selected_instructions::SelectedInstructionKind::Load64Frame {
+            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            byte_offset: 0,
+        } if load_slot == store_slot
+    ) && candidate_load.operands.first().is_some_and(|op| {
+        op.access == RegisterOperandAccess::Def && op.virtual_register == expected_def
+    })
+}
+
 /// Apply a batch of independent, batchable runtime spills derived against the
 /// same `SelectedInstructionPlan` in a single pass over each touched block.
 pub(crate) fn apply_runtime_spills_batch(
@@ -296,9 +338,18 @@ pub(crate) fn apply_runtime_spills_batch(
                                 .ok_or(RuntimeSpillError::SourceMismatch)?,
                             _ => definition.register,
                         };
+                        let store_slot = admitted.assignment.store_slot(def_idx);
+                        if is_redundant_immediate_spill_store(
+                            admitted,
+                            store_slot,
+                            stored,
+                            &instructions,
+                        ) {
+                            continue;
+                        }
                         let store = admission::store(
                             admitted,
-                            admitted.assignment.store_slot(def_idx),
+                            store_slot,
                             stored,
                             &mut next_instruction,
                             &mut next_register,
@@ -649,9 +700,19 @@ pub(crate) fn apply_runtime_spill(
                                                 .ok_or(RuntimeSpillError::SourceMismatch)?,
                                             _ => definition.register,
                                         };
+                                        let store_slot =
+                                            admitted.assignment.store_slot(definition_index);
+                                        if is_redundant_immediate_spill_store(
+                                            &admitted,
+                                            store_slot,
+                                            stored,
+                                            instructions,
+                                        ) {
+                                            continue;
+                                        }
                                         let store = admission::store(
                                             &admitted,
-                                            admitted.assignment.store_slot(definition_index),
+                                            store_slot,
                                             stored,
                                             next_instruction,
                                             next_register,

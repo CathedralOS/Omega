@@ -4527,3 +4527,550 @@ fn block_parameter_spill_prefers_loop_back_edge_slot_over_entry_slot() {
         );
     }
 }
+
+#[test]
+fn non_back_edge_immediate_same_slot_spill_store_is_elided_and_different_slot_retained() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use register_model::RegisterInstructionConstraint;
+    use selected_instructions::{
+        SelectedBlockOrigin, SelectedInstructionProvenance, SelectedLocalStorageSlot,
+        SelectedOperand, SelectedSuccessorRole, SelectedValueBinding, SelectedValueTransport,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
+    use target_vocabulary::ValueBinding;
+
+    for target in [NativeTarget::macos_x64(), NativeTarget::macos_arm64()] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let load_frame_key = keys.load64_frame.expect("target has load64_frame");
+        let load_frame_row = environment.constraint(load_frame_key).unwrap();
+        let copy_row = environment.constraint(keys.copy_i64).unwrap();
+        let mat_row = environment.constraint(keys.materialize_i64).unwrap();
+        let cmp_row = environment.constraint(keys.compare_i64_zero).unwrap();
+        let cbr_row = environment.constraint(keys.conditional_branch).unwrap();
+        let jump_row = environment.constraint(keys.jump).unwrap();
+        let ret_row = environment.constraint(keys.return_unit).unwrap();
+        let store64_row = environment.constraint(keys.store64.unwrap()).unwrap();
+        let gpr_class = copy_row.operands[0].class;
+
+        let make_inst = |id: u32,
+                         kind: SelectedInstructionKind,
+                         row: &RegisterInstructionConstraint,
+                         vregs: &[VirtualRegisterId]|
+         -> SelectedInstruction {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: row.key,
+                operands: row
+                    .operands
+                    .iter()
+                    .zip(vregs.iter().copied())
+                    .map(|(spec, vreg)| SelectedOperand {
+                        operand: spec.operand,
+                        virtual_register: vreg,
+                        access: spec.access,
+                        class: spec.class,
+                        fixed_view: spec.fixed_view,
+                        tied_to: spec.tied_to,
+                        early_clobber: spec.early_clobber,
+                    })
+                    .collect(),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let v_init = VirtualRegisterId(0);
+        let v_cond = VirtualRegisterId(1);
+        let v_param = VirtualRegisterId(2);
+        let v_arm1_arg = VirtualRegisterId(3);
+        let v_loaded = VirtualRegisterId(4);
+        let v_arm2_arg = VirtualRegisterId(5);
+        let v_use = VirtualRegisterId(6);
+        let v_init2 = VirtualRegisterId(7);
+        let slot_target = LocalStorageSlotId::Spill { register: v_init };
+        let slot_other = LocalStorageSlotId::Spill { register: v_cond };
+
+        let build = |use_other_slot: bool| -> SelectedProgram {
+            let load_slot = if use_other_slot {
+                slot_other
+            } else {
+                slot_target
+            };
+            let mut next_scratch = 8u32;
+            let v_init2_scratch = (store64_row.operands.len() == 2).then(|| {
+                let id = VirtualRegisterId(next_scratch);
+                next_scratch += 1;
+                id
+            });
+            let v_scratch = (load_frame_row.operands.len() == 2).then(|| {
+                let id = VirtualRegisterId(next_scratch);
+                next_scratch += 1;
+                id
+            });
+            let v_store_scratch = (use_other_slot && store64_row.operands.len() == 2).then(|| {
+                let id = VirtualRegisterId(next_scratch);
+                next_scratch += 1;
+                id
+            });
+            let load_vregs: Vec<VirtualRegisterId> = if let Some(s) = v_scratch {
+                vec![v_loaded, s]
+            } else {
+                vec![v_loaded]
+            };
+            let b0_store_vregs: Vec<VirtualRegisterId> = if let Some(s) = v_init2_scratch {
+                vec![v_init2, s]
+            } else {
+                vec![v_init2]
+            };
+            let b0 = SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    make_inst(
+                        0,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(7),
+                        },
+                        mat_row,
+                        &[v_init],
+                    ),
+                    make_inst(
+                        12,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(9),
+                        },
+                        mat_row,
+                        &[v_init2],
+                    ),
+                    make_inst(
+                        13,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(load_slot),
+                            byte_offset: 0,
+                        },
+                        store64_row,
+                        &b0_store_vregs,
+                    ),
+                    make_inst(
+                        1,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(1),
+                        },
+                        mat_row,
+                        &[v_cond],
+                    ),
+                    make_inst(
+                        2,
+                        SelectedInstructionKind::CompareI64Zero,
+                        cmp_row,
+                        &[v_cond],
+                    ),
+                ],
+                terminator: SelectedTerminator::ConditionalBranchZero {
+                    instruction: make_inst(
+                        3,
+                        SelectedInstructionKind::ConditionalBranchZero,
+                        cbr_row,
+                        &[],
+                    ),
+                    when_zero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        block: SelectedBlockId(1),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: vec![SelectedValueBinding {
+                            semantic: ValueBinding {
+                                argument: ValueId::new(1).unwrap(),
+                                parameter: ValueId::new(3).unwrap(),
+                                scalar_type: unsigned(64),
+                            },
+                            transport: SelectedValueTransport::Unused,
+                        }],
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        role: SelectedSuccessorRole::Semantic,
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        block: SelectedBlockId(2),
+                        source_target: BlockId::new(2).unwrap(),
+                        bindings: vec![SelectedValueBinding {
+                            semantic: ValueBinding {
+                                argument: ValueId::new(2).unwrap(),
+                                parameter: ValueId::new(3).unwrap(),
+                                scalar_type: unsigned(64),
+                            },
+                            transport: SelectedValueTransport::Unused,
+                        }],
+                        structural_bindings: Vec::new(),
+                        structural_case: None,
+                        work: Vec::new(),
+                    },
+                },
+            };
+            let join_succ =
+                |edge_id: u64, arg: VirtualRegisterId, src_val: u64| SelectedSuccessor {
+                    role: SelectedSuccessorRole::EdgeTransferContinuation,
+                    psi_edge: Some(EdgeId::new(edge_id).unwrap()),
+                    block: SelectedBlockId(3),
+                    source_target: BlockId::new(2).unwrap(),
+                    bindings: vec![SelectedValueBinding {
+                        semantic: ValueBinding {
+                            argument: ValueId::new(src_val).unwrap(),
+                            parameter: ValueId::new(3).unwrap(),
+                            scalar_type: unsigned(64),
+                        },
+                        transport: SelectedValueTransport::Registers {
+                            argument: arg,
+                            parameter: v_param,
+                        },
+                    }],
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                };
+            // B1: non-back-edge join arm passing v_init.
+            let b1 = SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::EdgeTransfer {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                },
+                instructions: vec![make_inst(
+                    4,
+                    SelectedInstructionKind::CopyI64,
+                    copy_row,
+                    &[v_init, v_arm1_arg],
+                )],
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(5, SelectedInstructionKind::Jump, jump_row, &[]),
+                    successor: join_succ(1, v_arm1_arg, 1),
+                },
+            };
+            // B2: non-back-edge join arm loading from `load_slot` -> CopyI64 -> v_arm2_arg.
+            let b2 = SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::EdgeTransfer {
+                    edge: EdgeId::new(2).unwrap(),
+                    target: BlockId::new(2).unwrap(),
+                },
+                instructions: vec![
+                    make_inst(
+                        6,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(load_slot),
+                            byte_offset: 0,
+                        },
+                        load_frame_row,
+                        &load_vregs,
+                    ),
+                    make_inst(
+                        7,
+                        SelectedInstructionKind::CopyI64,
+                        copy_row,
+                        &[v_loaded, v_arm2_arg],
+                    ),
+                ],
+                terminator: SelectedTerminator::Jump {
+                    instruction: make_inst(8, SelectedInstructionKind::Jump, jump_row, &[]),
+                    successor: join_succ(2, v_arm2_arg, 2),
+                },
+            };
+            // B3: join block using v_param. When `use_other_slot` is true, overwrite
+            // `slot_other` before reading `v_param` so `slot_other` is not shareable
+            // with `v_param`, forcing `v_param` to use `slot_target`.
+            let mut b3_insts = Vec::new();
+            if use_other_slot {
+                let store_vregs: Vec<VirtualRegisterId> = if let Some(s) = v_store_scratch {
+                    vec![v_init, s]
+                } else {
+                    vec![v_init]
+                };
+                b3_insts.push(make_inst(
+                    11,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(slot_other),
+                        byte_offset: 0,
+                    },
+                    store64_row,
+                    &store_vregs,
+                ));
+            }
+            b3_insts.push(make_inst(
+                9,
+                SelectedInstructionKind::CopyI64,
+                copy_row,
+                &[v_param, v_use],
+            ));
+            let b3 = SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: b3_insts,
+                terminator: SelectedTerminator::Return {
+                    instruction: make_inst(10, SelectedInstructionKind::ReturnUnit, ret_row, &[]),
+                    psi_return_edge: EdgeId::new(3).unwrap(),
+                },
+            };
+
+            let mut virtual_registers = vec![
+                VirtualRegister {
+                    id: v_init,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 0,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_cond,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(1),
+                        source_value: ValueId::new(4).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 1,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_param,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::BlockParameter {
+                        block: SelectedBlockId(3),
+                        parameter_index: 0,
+                        source_value: ValueId::new(3).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::BlockParameter {
+                        block: BlockId::new(2).unwrap(),
+                        position: 0,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_arm1_arg,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(4),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 0,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_loaded,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(6),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 2,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_arm2_arg,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(7),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 2,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_use,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(9),
+                        source_value: ValueId::new(5).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(2).unwrap(),
+                        node: 0,
+                    }),
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: v_init2,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(12),
+                        source_value: ValueId::new(2).unwrap(),
+                    },
+                    definition_site: Some(ValueDefinitionSite::Node {
+                        block: BlockId::new(1).unwrap(),
+                        node: 2,
+                    }),
+                    entry_fixed_view: None,
+                },
+            ];
+            if let Some(s) = v_init2_scratch {
+                virtual_registers.push(VirtualRegister {
+                    id: s,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(13),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            }
+            if let Some(s) = v_scratch {
+                virtual_registers.push(VirtualRegister {
+                    id: s,
+                    scalar_type: unsigned(64),
+                    class: gpr_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(6),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            }
+            let mut local_storage_slots = vec![SelectedLocalStorageSlot {
+                id: slot_target,
+                byte_size: 8,
+                alignment: 8,
+            }];
+            if use_other_slot {
+                if let Some(s) = v_store_scratch {
+                    virtual_registers.push(VirtualRegister {
+                        id: s,
+                        scalar_type: unsigned(64),
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(11),
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                }
+                local_storage_slots.push(SelectedLocalStorageSlot {
+                    id: slot_other,
+                    byte_size: 8,
+                    alignment: 8,
+                });
+            }
+            virtual_registers.sort_by_key(|reg| reg.id);
+            let function = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    structural_block_parameters: Vec::new(),
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots,
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![b0, b1, b2, b3].into(),
+            };
+            SelectedProgram {
+                plan: Arc::new(SelectedInstructionPlan {
+                    contracts: Default::default(),
+                    psi: TerminalPsiIdentity {
+                        vocabulary_marker: VocabularyMarker::CURRENT,
+                        program_fingerprint: SemanticFingerprint::from_bytes([11; 32]),
+                    },
+                    work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+                    target: environment.target(),
+                    entry: MachineId::new(1).unwrap(),
+                    functions: vec![function].into(),
+                }),
+                optimization_unit: OptimizationUnitIdentity::from_bytes([6; 32]),
+                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+            }
+        };
+
+        // Positive twin: non-back-edge join B2 loads from `slot_target` -> CopyI64 -> v_arm2_arg,
+        // and `v_param` coalesces into `slot_target`, so B2 emits zero `Store64(slot_target)`.
+        let same_slot_plan = build(false);
+        let spilled_same = spill_selected_runtime_value(
+            &same_slot_plan,
+            0,
+            v_param,
+            &environment,
+            budget(),
+            &dominance(&same_slot_plan),
+        )
+        .expect("same-slot non-back-edge join spill succeeds");
+        assign(&environment, &spilled_same).expect("allocation succeeds after self-copy elision");
+        let b2_same = &spilled_same.transformed().functions[0].blocks[2];
+        assert!(
+            !b2_same.instructions.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(s),
+                    byte_offset: 0,
+                } if s == slot_target
+            )),
+            "{target:?}: non-back-edge join B2 must elide same-slot Store64(slot_target), got {:?}",
+            b2_same.instructions
+        );
+
+        // Negative twin: when B2 loads from `slot_other` and B3 overwrites `slot_other`
+        // before reading `v_param`, `v_param` uses `slot_target` and B2 retains
+        // `Store64(slot_target)`.
+        let diff_slot_plan = build(true);
+        let spilled_diff = spill_selected_runtime_value(
+            &diff_slot_plan,
+            0,
+            v_param,
+            &environment,
+            budget(),
+            &dominance(&diff_slot_plan),
+        )
+        .expect("different-slot non-back-edge join spill succeeds");
+        assign(&environment, &spilled_diff).expect("allocation succeeds with distinct spill slot");
+        let b2_diff = &spilled_diff.transformed().functions[0].blocks[2];
+        assert!(
+            b2_diff.instructions.iter().any(|inst| matches!(
+                inst.kind,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(s),
+                    byte_offset: 0,
+                } if s == slot_target
+            )),
+            "{target:?}: non-back-edge join B2 must retain Store64(slot_target) when loading from slot_other, got {:?}",
+            b2_diff.instructions
+        );
+    }
+}
