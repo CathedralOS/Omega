@@ -3,6 +3,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/regalloc_plan.omg as ra;
+use representations/verify_plan.omg as vplan;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg as xops;
@@ -1876,8 +1877,9 @@ public machine emit_x64_with_ready_plan(prog: @|pops|::ProgramArena, ir: @|fir|:
 
     machine begin_emit(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, start_fix: u64, abi: u8, plan: @|ra|::RegAllocPlan, out: @mutable |obuf|::OutputBuffer) -> bool
     requires ir.place_count <= |fir|::MAX_PLACES, ir.val_count <= |fir|::MAX_VALS terminates? {
+        let vr: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, plan);
         let vb: u64 = |xops|::val_base(ir);
-        transition vb <= 16777216 {
+        transition vr.ok && vb <= 16777216 {
             true -> alloc_frame(prog, ir, vb, start_fix, abi, plan, out),
             _ -> false
         }

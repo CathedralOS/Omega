@@ -10,6 +10,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use representations/target_program.omg as tp;
 use representations/regalloc_plan.omg as ra;
+use representations/verify_plan.omg as vplan;
 
 machine fail_body(code: u8, hdr: |tp|::TargetProgramHeader) -> |tp|::MachineBodySummary terminates? {
     |tp|::MachineBodySummary {
@@ -47,6 +48,19 @@ public machine allocate_machine_body(
     requires ir.place_count < 128, ir.val_count < 1024 terminates? {
         let self_sret: bool = |ra|::plan_needs_sret(prog, ir, hdr.regalloc_arch);
         |ra|::plan_regalloc(prog, ir, hdr.regalloc_arch, self_sret, plan);
+        let vr: |vplan|::PlanVerifyResult = |vplan|::verify_regalloc_plan(prog, ir, plan);
+        transition vr.ok {
+            true -> finish_body(hdr, ir, plan),
+            _ -> fail_body(|tp|::NATIVE_ERR_FRAME_LIMIT, hdr)
+        }
+    }
+
+    machine finish_body(
+        hdr: |tp|::TargetProgramHeader,
+        ir: @|fir|::FlatIR,
+        plan: @|ra|::RegAllocPlan
+    ) -> |tp|::MachineBodySummary
+    requires ir.place_count < 128, ir.val_count < 1024 terminates? {
         let cs_base: u64 = (ir.place_count + ir.val_count) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
         let aligned: u64 = |fir|::align_up(raw_frame, 16);

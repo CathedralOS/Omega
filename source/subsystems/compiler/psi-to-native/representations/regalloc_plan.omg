@@ -34,6 +34,7 @@ Part of MARK III Tier 4 Milestone M21 (`wiki/drafts/designs/mark3/26_m21_regallo
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
+use representations/ir_introspect.omg as intr;
 
 public const REG_NONE: u8 = 255;
 
@@ -439,101 +440,9 @@ public machine fp_callee_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
     }
 }
 
-// Check if an opcode defines a Val in `ins.dst`.
+// Check if an opcode defines a Val in `ins.dst` (delegates to exhaustive `ir_introspect`).
 machine op_defines_val(op: u8) -> bool terminates? {
-    transition op {
-        1  -> true,  // OP_CONST_INT
-        2  -> true,  // OP_READ
-        4  -> true,  // OP_ADD_TRAP
-        5  -> true,  // OP_SUB_TRAP
-        7  -> true,  // OP_CMP_LT
-        8  -> true,  // OP_CMP_LE
-        9  -> true,  // OP_CMP_EQ
-        10 -> true,  // OP_CMP_NEQ
-        13 -> true,  // OP_CALL (if dst > 0)
-        14 -> true,  // OP_FIELD_READ
-        16 -> true,  // OP_INDEX_READ
-        18 -> true,  // OP_BORROW
-        19 -> true,  // OP_MUL_TRAP
-        20 -> true,  // OP_DIV_TRAP
-        21 -> true,  // OP_MOD_TRAP
-        22 -> true,  // OP_BIT_AND
-        23 -> true,  // OP_BIT_OR
-        24 -> true,  // OP_CAST
-        25 -> true,  // OP_SELECT
-        26 -> true,  // OP_SHL
-        27 -> true,  // OP_SHR
-        28 -> true,  // OP_LOG_AND
-        29 -> true,  // OP_LOG_OR
-        30 -> true,  // OP_LOG_NOT
-        31 -> true,  // OP_DEREF_FIELD_READ
-        33 -> true,  // OP_ADD_WRAP
-        34 -> true,  // OP_SUB_WRAP
-        35 -> true,  // OP_SLICE_LEN
-        36 -> true,  // OP_SLICE_READ
-        37 -> true,  // OP_MAKE_SLICE
-        38 -> true,  // OP_IO_CALL
-        39 -> true,  // OP_NEG_TRAP
-        40 -> true,  // OP_BIT_NOT
-        41 -> true,  // OP_BIT_XOR
-        43 -> true,  // OP_MAKE_SUBSLICE
-        45 -> true,  // OP_GET_TAG
-        46 -> true,  // OP_CASE_PAYLOAD
-        51 -> true,  // OP_MOVE
-        52 -> true,  // OP_BORROW_FIELD
-        53 -> true,  // OP_REBORROW
-        54 -> true,  // OP_DEREF_READ
-        56 -> true,  // OP_DEREF_MOVE_FIELD
-        59 -> true,  // OP_ADMIT_DOMAIN
-        60 -> true,  // OP_STRIP_DOMAIN
-        71 -> true,  // OP_ATOMIC_LOAD
-        73 -> true,  // OP_ATOMIC_SWAP
-        74 -> true,  // OP_ATOMIC_CAS
-        75 -> true,  // OP_ATOMIC_RMW
-        77 -> true,  // OP_NATIVE_BORROW_AT
-        78 -> true,  // OP_NATIVE_UPGRADE_MUT
-        79 -> true,  // OP_EXTENT_SPLIT
-        80 -> true,  // OP_EXTENT_MERGE
-        81 -> true,  // OP_RECAST
-        82 -> true,  // OP_BYTE_VIEW_EST
-        83 -> true,  // OP_WIRE_LOAD
-        85 -> true,  // OP_BITS_EXTRACT
-        87 -> true,  // OP_ALIGN_OF_LOC
-        88 -> true,  // OP_CONST_FLOAT
-        89 -> true,  // OP_FADD
-        90 -> true,  // OP_FSUB
-        91 -> true,  // OP_FMUL
-        92 -> true,  // OP_FDIV
-        93 -> true,  // OP_FNEG
-        94 -> true,  // OP_FFMA
-        95 -> true,  // OP_FCMP
-        96 -> true,  // OP_FCVT
-        97 -> true,  // OP_FCLASS
-        98 -> true,  // OP_SIMD_SPLAT
-        99 -> true,  // OP_SIMD_LOAD
-        101 -> true, // OP_SIMD_BINOP
-        102 -> true, // OP_SIMD_UNOP
-        103 -> true, // OP_SIMD_SHUFFLE
-        104 -> true, // OP_SIMD_LANE
-        105 -> true, // OP_SIMD_PACKED
-        110 -> true, // OP_SELECT_MACHINE
-        111 -> true, // OP_CALL_INDIRECT
-        113 -> true, // OP_OPEN_SOME
-        114 -> true, // OP_REFLECT_QUERY
-        115 -> true, // OP_STORAGE_ADDR
-        116 -> true, // OP_MACHINE_ADDR
-        117 -> true, // OP_CODE_LAYOUT
-        120 -> true, // OP_FIXED_ARR_LEN
-        121 -> true, // OP_PARK
-        123 -> true, // OP_TASK_CONTROL
-        124 -> true, // OP_ACT_OP
-        128 -> true, // OP_RUN_EXTRACT
-        132 -> true, // OP_DMA_LOAN
-        136 -> true, // OP_READ_LINE
-        177 -> true, // OP_BYTE_OBS
-        179 -> true, // OP_INT_BIT_OP
-        _ -> false
-    }
+    |intr|::op_defines_val(op)
 }
 
 // Check if an opcode is fully register-aware in the emitter for `arch`.
@@ -1187,168 +1096,52 @@ public machine plan_regalloc(
         plan.call_count = 16;
         true
     }
+    // Record all Val and Place uses from exhaustive `ir_introspect::extract_operands`
+    // (zero ad-hoc wildcard fallbacks).
     machine rec_uses(ir: @|fir|::FlatIR, idx: u64, ins: |fir|::Inst, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
-        let op: u8 = ins.op;
-        transition op {
-            2  -> use_read(ins.arg0, idx, plan),                                          // OP_READ
-            3  -> use_store(ins.dst, ins.arg0, idx, reg_ok, plan),                        // OP_STORE
-            51 -> use_move(ins, idx, plan),                                               // OP_MOVE
-            6  -> use_v1(ins.arg0, idx, reg_ok, plan),                                    // OP_RETURN
-            11 -> use_v1(ins.arg0, idx, reg_ok, plan),                                    // OP_BRANCH
-            12 -> true,                                                                   // OP_JUMP
-            13 -> use_call_args(ir, ins.arg1, ins.imm, idx, reg_ok, plan),                // OP_CALL
-            25 -> use_v3(ins.arg0, ins.arg1, ins.imm, idx, reg_ok, plan),                 // OP_SELECT
-            94 -> use_v3(ins.arg0, ins.arg1, ins.imm, idx, reg_ok, plan),                 // OP_FFMA
-            14 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_FIELD_READ
-            15 -> use_place_addr_v1(ins.dst, ins.arg0, idx, plan),                        // OP_FIELD_WRITE
-            16 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_INDEX_READ
-            17 -> use_place_addr_v2(ins.dst, ins.arg0, ins.arg1, idx, plan),              // OP_INDEX_WRITE
-            18 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_BORROW
-            31 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_DEREF_FIELD_READ
-            32 -> use_place_addr_v1(ins.dst, ins.arg0, idx, plan),                        // OP_DEREF_FIELD_WRITE
-            35 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_SLICE_LEN
-            36 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_SLICE_READ
-            37 -> use_two_places(ins.arg0, ins.arg1, idx, plan),                          // OP_MAKE_SLICE
-            38 -> use_v3(ins.arg0, ins.arg1, ins.imm >> 8, idx, false, plan),             // OP_IO_CALL (arg2 in imm>>8)
-            42 -> use_place_addr_v2(ins.dst, ins.arg0, ins.arg1, idx, plan),              // OP_SLICE_WRITE
-            43 -> use_subslice(ins, idx, plan),                                           // OP_MAKE_SUBSLICE
-            44 -> use_make_case(ir, ins, idx, plan),                                      // OP_MAKE_CASE
-            45 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_GET_TAG
-            46 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_CASE_PAYLOAD
-            52 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_BORROW_FIELD
-            53 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_REBORROW
-            54 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_DEREF_READ
-            55 -> use_place_addr_v1(ins.dst, ins.arg0, idx, plan),                        // OP_DEREF_WRITE
-            56 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_DEREF_MOVE_FIELD
-            58 -> use_v1(ins.arg0, idx, reg_ok, plan),                                    // OP_PROCESS_EXIT
-            71 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_ATOMIC_LOAD
-            72 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_ATOMIC_STORE
-            73 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_ATOMIC_SWAP
-            74 -> use_atomic_cas(ir, ins, idx, plan),                                     // OP_ATOMIC_CAS
-            75 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_ATOMIC_RMW
-            78 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_NATIVE_UPGRADE_MUT
-            79 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_EXTENT_SPLIT
-            80 -> use_two_places(ins.arg0, ins.arg1, idx, plan),                          // OP_EXTENT_MERGE
-            82 -> use_two_places(ins.arg0, ins.arg1, idx, plan),                          // OP_BYTE_VIEW_EST
-            83 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_WIRE_LOAD
-            84 -> use_place_addr_v2(ins.dst, ins.arg0, ins.arg1, idx, plan),              // OP_WIRE_STORE
-            86 -> use_place_addr_v1(ins.dst, ins.arg0, idx, plan),                        // OP_BITS_INSERT
-            87 -> use_place_addr(ins.arg0, idx, plan),                                    // OP_ALIGN_OF_LOC
-            99 -> use_place_addr_v1(ins.arg0, ins.arg1, idx, plan),                       // OP_SIMD_LOAD
-            100 -> use_place_addr_v2(ins.dst, ins.arg0, ins.arg1, idx, plan),             // OP_SIMD_STORE
-            105 -> use_simd_packed(ins, idx, reg_ok, plan),                               // OP_SIMD_PACKED
-            106 -> use_place_addr_v2(ins.dst, ins.arg0, ins.arg1, idx, plan),             // OP_SIMD_PACKED_MEM
-            111 -> use_call_ind(ir, ins, idx, plan),                                      // OP_CALL_INDIRECT
-            115 -> use_place_addr(ins.arg0, idx, plan),                                   // OP_STORAGE_ADDR
-            120 -> use_place_addr(ins.arg0, idx, plan),                                   // OP_FIXED_ARR_LEN
-            177 -> use_v1(ins.arg0, idx, false, plan),                                    // OP_BYTE_OBS
-            179 -> use_v1(ins.arg0, idx, reg_ok, plan),                                   // OP_INT_BIT_OP
-            _ -> use_v2_gen(op, ins.arg0, ins.arg1, idx, reg_ok, plan)
+        let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+        let pin_v: bool = !reg_ok || ops.pin_uses;
+        let _p: bool = apply_places(ops, 0, idx, plan);
+        let _v: bool = apply_vals(ops, 0, idx, pin_v, plan);
+        let _c: bool = match ops.call_args_count > 0 {
+            true -> use_call_args(ir, ops.call_args_first as u64, ops.call_args_count as u64, idx, !pin_v, plan),
+            _ -> true
+        };
+        true
+    }
+    machine apply_places(ops: |intr|::InstOperands, k: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
+        transition k < (ops.place_count as u64) && k < 2 {
+            true -> step_ap(ops, k, idx, plan),
+            _ -> true
         }
     }
-    machine use_read(pid: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
+    machine step_ap(ops: |intr|::InstOperands, k: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool
+    requires k < 2 terminates? {
+        let pid: u64 = ops.places[k] as u64;
+        let bit: u8 = match k == 0 { true -> 1u8, _ -> 2u8 };
+        match (ops.place_addr_mask & bit) != 0 {
+            true -> mark_place_addr(plan, pid),
+            _ -> {}
+        };
+        match (ops.place_write_mask & bit) != 0 {
+            true -> mark_place_written(plan, pid),
+            _ -> {}
+        };
         touch_place(plan, pid, idx);
-        true
+        apply_places(ops, k + 1, idx, plan)
     }
-    machine use_store(pid: u64, vid: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_written(plan, pid);
-        touch_place(plan, pid, idx);
+    machine apply_vals(ops: |intr|::InstOperands, k: u64, idx: u64, pin_v: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
+        transition k < (ops.val_count as u64) && k < 4 {
+            true -> step_av(ops, k, idx, pin_v, plan),
+            _ -> true
+        }
+    }
+    machine step_av(ops: |intr|::InstOperands, k: u64, idx: u64, pin_v: bool, plan: @mutable RegAllocPlan) -> bool
+    requires k < 4 terminates? {
+        let vid: u64 = ops.vals[k] as u64;
         touch_val(plan, vid, idx);
-        let _p: bool = match !reg_ok { true -> do_pin(plan, vid), _ -> true };
-        true
-    }
-    machine use_move(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, ins.arg0);
-        touch_place(plan, ins.arg0, idx);
-        true
-    }
-    machine use_simd_packed(ins: |fir|::Inst, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
-        touch_val(plan, ins.arg0, idx);
-        touch_val(plan, ins.arg1, idx);
-        let pk: u64 = ins.imm & 255;
-        let v2: u64 = match |fir|::simd_pk_shape(pk) == 4 { true -> (ins.imm >> 8), _ -> 0 };
-        touch_val(plan, v2, idx);
-        let _p0: bool = match !reg_ok { true -> do_pin(plan, ins.arg0), _ -> true };
-        let _p1: bool = match !reg_ok { true -> do_pin(plan, ins.arg1), _ -> true };
-        let _p2: bool = match !reg_ok && v2 > 0 { true -> do_pin(plan, v2), _ -> true };
-        true
-    }
-    machine use_v1(v0: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
-        touch_val(plan, v0, idx);
-        let _p: bool = match !reg_ok { true -> do_pin(plan, v0), _ -> true };
-        true
-    }
-    machine use_v3(v0: u64, v1: u64, v2: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
-        touch_val(plan, v0, idx);
-        touch_val(plan, v1, idx);
-        touch_val(plan, v2, idx);
-        let _p: bool = match !reg_ok { true -> (do_pin(plan, v0) && do_pin(plan, v1) && do_pin(plan, v2)), _ -> true };
-        true
-    }
-    machine use_v2_gen(op: u8, v0: u64, v1: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
-        // Skip ops whose arg0/arg1 are NOT ValIds (consts, fences, metadata, asm, etc.)
-        let has_v0: bool = op == 4 || op == 5 || (op >= 7 && op <= 10) || (op >= 19 && op <= 24)
-            || (op >= 26 && op <= 30) || op == 33 || op == 34 || op == 38 || op == 39 || op == 40
-            || op == 41 || op == 59 || op == 60 || op == 77 || op == 81 || op == 85
-            || (op >= 89 && op <= 93) || (op >= 95 && op <= 98) || (op >= 101 && op <= 104);
-        let has_v1: bool = op == 4 || op == 5 || (op >= 7 && op <= 10) || (op >= 19 && op <= 23)
-            || (op >= 26 && op <= 29) || op == 33 || op == 34 || op == 38 || op == 41
-            || (op >= 89 && op <= 92) || op == 95 || op == 101 || op == 103 || op == 104;
-        let _u0: bool = match has_v0 { true -> use_v1(v0, idx, reg_ok, plan), _ -> true };
-        let _u1: bool = match has_v1 { true -> use_v1(v1, idx, reg_ok, plan), _ -> true };
-        true
-    }
-    machine use_place_addr(pid: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, pid);
-        touch_place(plan, pid, idx);
-        true
-    }
-    machine use_place_addr_v1(pid: u64, v0: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, pid);
-        touch_place(plan, pid, idx);
-        touch_val(plan, v0, idx);
-        pin_val_stack(plan, v0);
-        true
-    }
-    machine use_place_addr_v2(pid: u64, v0: u64, v1: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, pid);
-        touch_place(plan, pid, idx);
-        touch_val(plan, v0, idx);
-        touch_val(plan, v1, idx);
-        pin_val_stack(plan, v0);
-        pin_val_stack(plan, v1);
-        true
-    }
-    machine use_two_places(p0: u64, p1: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, p0);
-        mark_place_addr(plan, p1);
-        touch_place(plan, p0, idx);
-        touch_place(plan, p1, idx);
-        true
-    }
-    machine use_subslice(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, ins.arg0);
-        mark_place_addr(plan, ins.arg1);
-        let lo_v: u64 = (ins.imm >> 16) & 65535;
-        let hi_v: u64 = ins.imm & 65535;
-        touch_val(plan, lo_v, idx);
-        touch_val(plan, hi_v, idx);
-        pin_val_stack(plan, lo_v);
-        pin_val_stack(plan, hi_v);
-        true
-    }
-    machine use_make_case(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, ins.dst);
-        use_call_args(ir, ins.arg0, ins.arg1, idx, false, plan)
-    }
-    machine use_atomic_cas(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        mark_place_addr(plan, ins.arg0);
-        use_call_args(ir, ins.arg1, 2, idx, false, plan)
-    }
-    machine use_call_ind(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
-        touch_val(plan, ins.arg0, idx);
-        pin_val_stack(plan, ins.arg0);
-        use_call_args(ir, ins.arg1, ins.imm & 255, idx, false, plan)
+        let _p: bool = match pin_v { true -> do_pin(plan, vid), _ -> true };
+        apply_vals(ops, k + 1, idx, pin_v, plan)
     }
     machine use_call_args(ir: @|fir|::FlatIR, first_a: u64, argc: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         walk_ca(ir, first_a, argc, 0, idx, reg_ok, plan);
