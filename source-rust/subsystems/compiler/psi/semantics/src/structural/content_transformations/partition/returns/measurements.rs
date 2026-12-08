@@ -22,6 +22,7 @@ impl Measurements {
         &mut self,
         flow: &mut Flow,
         module: &TerminalModule,
+        types: crate::descriptor_lifetimes::locations::IndexedOrSlice<'_>,
         record: &Record,
         projection: &ContentProjectionExpression,
         remaining: &mut usize,
@@ -35,13 +36,13 @@ impl Measurements {
                     .ok_or("content partition exceeds its receiving work budget")?;
                 for (start, end) in members {
                     values.push((
-                        flow.coordinate(module, record, start, 0)?,
-                        flow.coordinate(module, record, end, 0)?,
+                        flow.coordinate(module, types, record, start, 0)?,
+                        flow.coordinate(module, types, record, end, 0)?,
                     ));
                 }
             }
             (Self::Quantities(values), ContentProjectionExpression::CountedQuantity(magnitude)) => {
-                values.push(flow.coordinate(module, record, magnitude, 0)?)
+                values.push(flow.coordinate(module, types, record, magnitude, 0)?)
             }
             _ => return Err("partition changes content algebra across the return"),
         }
@@ -118,20 +119,30 @@ mod tests {
             fields: Fields::Stored(PlaceId::new(1).unwrap(), Vec::new()),
         };
         let mut flow = Flow::default();
+        let types = crate::descriptor_lifetimes::locations::IndexedOrSlice::Slice(
+            &module.types.structural_types,
+        );
         let mut remaining = 5;
         let mut none = Measurements::new(ContentAlgebraKind::IntervalSet);
-        none.observe(&mut flow, &module, &record, &empty, &mut remaining)
+        none.observe(&mut flow, &module, types, &record, &empty, &mut remaining)
             .unwrap();
         assert_eq!(remaining, 5);
         assert!(none.conserve(&none, &flow.bounds).is_ok());
 
         let mut original = Measurements::new(ContentAlgebraKind::IntervalSet);
         original
-            .observe(&mut flow, &module, &record, &projection, &mut remaining)
+            .observe(
+                &mut flow,
+                &module,
+                types,
+                &record,
+                &projection,
+                &mut remaining,
+            )
             .unwrap();
         let mut returned = Measurements::new(ContentAlgebraKind::IntervalSet);
         returned
-            .observe(&mut flow, &module, &record, &missing, &mut remaining)
+            .observe(&mut flow, &module, types, &record, &missing, &mut remaining)
             .unwrap();
         assert_eq!(remaining, 2);
         assert!(original.conserve(&original, &flow.bounds).is_ok());
@@ -145,8 +156,15 @@ mod tests {
         ));
 
         let mut bad = Measurements::new(ContentAlgebraKind::IntervalSet);
-        bad.observe(&mut flow, &module, &record, &overlapping, &mut remaining)
-            .unwrap();
+        bad.observe(
+            &mut flow,
+            &module,
+            types,
+            &record,
+            &overlapping,
+            &mut remaining,
+        )
+        .unwrap();
         assert_eq!(remaining, 0);
         assert!(matches!(
             bad.conserve(&bad, &flow.bounds),
@@ -155,7 +173,7 @@ mod tests {
 
         assert!(
             returned
-                .observe(&mut flow, &module, &record, &missing, &mut remaining)
+                .observe(&mut flow, &module, types, &record, &missing, &mut remaining)
                 .is_err()
         );
     }

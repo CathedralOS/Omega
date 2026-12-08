@@ -145,7 +145,7 @@ fn advance_owned_frontier(
                     let root = super::super::place_type(machine, input.subject.root)
                         .ok_or("nominal retirement transformation lacks its current carrier")?;
                     let path = super::super::structural_path(
-                        module.types.structural_types.iter(),
+                        traversal.types(module),
                         &module.identities,
                         root,
                         &input.subject.segments,
@@ -291,21 +291,15 @@ fn apply_nominal_disposals(
             TerminalAffineCleanupAction::InvokeOwned(cleanup) => {
                 let root = super::super::place_type(machine, cleanup.subject.place)
                     .ok_or("owned cleanup current root has no structural type")?;
-                if crate::runtime_structural_path_tip(
-                    module.types.structural_types.iter(),
-                    root,
-                    &cleanup.subject.path,
-                )
-                .map(|selected| selected.id)
+                let types = traversal.types(module);
+                if crate::runtime_structural_path_tip(types, root, &cleanup.subject.path)
+                    .map(|selected| selected.id)
                     != Some(cleanup.structural_type)
                 {
                     return Err("owned cleanup changes its current typed subject");
                 }
-                let callee = crate::nominal_cleanup::owned_target(
-                    module.types.structural_types.iter(),
-                    module.machines.iter(),
-                    cleanup,
-                )?;
+                let callee =
+                    crate::nominal_cleanup::owned_target(types, module.machines.iter(), cleanup)?;
                 let selected = frontier
                     .iter()
                     .filter(|claim| {

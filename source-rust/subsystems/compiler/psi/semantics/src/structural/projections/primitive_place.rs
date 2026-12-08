@@ -1232,7 +1232,7 @@ pub fn visit_runtime_index_goals<'a>(
 }
 
 pub(crate) fn projection_tip_with_policy<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     may_step: impl FnMut(Option<StructuralTypeId>, &StructuralPathSegment) -> bool,
