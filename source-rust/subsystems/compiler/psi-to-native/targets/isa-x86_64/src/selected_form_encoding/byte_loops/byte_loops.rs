@@ -1,6 +1,7 @@
 use super::emit::{
-    append_inc, append_indexed_byte_load, append_jcc_rel32, append_jmp_rel32, append_self_clear,
-    append_self_test, assemble_labeled_stream, modrm, rex, rex64, rr64,
+    append_inc, append_indexed_byte_load, append_indexed_displacement, append_jcc_rel32,
+    append_jmp_rel32, append_self_clear, append_self_test, assemble_labeled_stream, modrm, rex,
+    rex64, rr64,
 };
 use super::request_validation::{byte_loop_registers, guard_canonical, resolve_registers};
 use super::{

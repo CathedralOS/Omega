@@ -32,14 +32,14 @@ fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement(
             Family::Load8,
             "rsi",
             0,
-            &[0x48, 0x0f, 0xb6, 0x06][..],
+            &[0x0f, 0xb6, 0x06][..],
         ),
         (
             Kind::Load16 { byte_offset: 0 },
             Family::Load16,
             "rbp",
             0,
-            &[0x48, 0x0f, 0xb7, 0x45, 0],
+            &[0x0f, 0xb7, 0x45, 0],
         ),
         (
             Kind::Load32 { byte_offset: 0 },
@@ -70,7 +70,7 @@ fn ordinary_memory_forms_preserve_width_and_use_the_shortest_fixed_displacement(
             Family::Store,
             "rsi",
             0,
-            &[0x40, 0x88, 0x06],
+            &[0x88, 0x06],
         ),
         (
             Kind::Store {
@@ -230,7 +230,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::MaterializeI64,
             1,
             &["rax"],
-            &[0x48, 0x31, 0xc0],
+            &[0x31, 0xc0],
         ),
         (
             Kind::MaterializeI64 {
@@ -258,14 +258,28 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::MaterializeBooleanEqual,
             0,
             &["rax"],
-            &[0x40, 0x0f, 0x94, 0xc0, 0x40, 0x0f, 0xb6, 0xc0],
+            &[0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0],
+        ),
+        (
+            Kind::MaterializeBooleanEqual,
+            Family::MaterializeBooleanEqual,
+            0,
+            &["rsi"],
+            &[0x40, 0x0f, 0x94, 0xc6, 0x40, 0x0f, 0xb6, 0xf6],
         ),
         (
             Kind::ZeroExtendU8,
             Family::ZeroExtendU8,
             0,
             &["rax", "rcx"],
-            &[0x40, 0x0f, 0xb6, 0xc8],
+            &[0x0f, 0xb6, 0xc8],
+        ),
+        (
+            Kind::ZeroExtendU8,
+            Family::ZeroExtendU8,
+            0,
+            &["rsi", "rcx"],
+            &[0x40, 0x0f, 0xb6, 0xce],
         ),
         (
             Kind::ZeroExtendU16,
@@ -279,7 +293,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::ZeroExtendU32,
             0,
             &["rax", "rcx"],
-            &[0x40, 0x89, 0xc1],
+            &[0x89, 0xc1],
         ),
         (
             extend_thirteen(Unsigned),
@@ -380,7 +394,7 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             Family::WrappingSubtractI64,
             0,
             &["rax", "rax", "rax"],
-            &[0x48, 0x31, 0xc0],
+            &[0x31, 0xc0],
         ),
         (
             Kind::WrappingSubtractI64,
@@ -483,8 +497,8 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             0,
             &["rdi", "rcx", "rax"],
             &[
-                0x48, 0x31, 0xc0, 0x48, 0x85, 0xc9, 0x74, 0x11, 0x40, 0xc6, 0x84, 0x07, 0, 0, 0, 0,
-                0, 0x48, 0xff, 0xc0, 0x48, 0x39, 0xc8, 0x72, 0xef,
+                0x31, 0xc0, 0x48, 0x85, 0xc9, 0x74, 12, 0xc6, 0x04, 0x07, 0, 0x48, 0xff, 0xc0,
+                0x48, 0x39, 0xc8, 0x72, 0xf4,
             ],
         ),
         (
@@ -1735,19 +1749,17 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         );
     }
 
-    // Load8Indexed: ordinary base uses 5-byte mod=00; rbp/r13 uses 6-byte mod=01 disp8=0.
+    // Load8Indexed: ordinary low-register base uses 4-byte mod=00 without REX;
+    // rbp/r13 uses 6-byte mod=01 disp8=0 without REX.W.
     let load8_key = Key {
         family: Family::Load8Indexed,
         variant: 0,
     };
     for (ops_names, expected) in [
-        (
-            &["rcx", "rax", "rax"][..],
-            &[0x48, 0x0f, 0xb6, 0x04, 0x01][..],
-        ),
+        (&["rcx", "rax", "rax"][..], &[0x0f, 0xb6, 0x04, 0x01][..]),
         (
             &["r13", "rcx", "r15"],
-            &[0x4d, 0x0f, 0xb6, 0x7c, 0x0d, 0x00],
+            &[0x45, 0x0f, 0xb6, 0x7c, 0x0d, 0x00],
         ),
     ] {
         let ops = views(p, ops_names);
@@ -1767,18 +1779,86 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
             enc
         );
     }
-    // Overlong 9-byte disp32=0 encoding for Load8Indexed must be rejected.
+    // Overlong disp32=0 and redundant REX.W encodings for Load8Indexed must be rejected.
+    for rejected in [
+        &[0x48, 0x0f, 0xb6, 0x84, 0x01, 0, 0, 0, 0][..],
+        &[0x48, 0x0f, 0xb6, 0x04, 0x01][..],
+    ] {
+        assert!(
+            validate_x86_64_selected_memory_form(
+                p,
+                Kind::Load8Indexed,
+                load8_key,
+                &views(p, &["rcx", "rax", "rax"]),
+                0,
+                rejected,
+            )
+            .is_err()
+        );
+    }
+
+    // Store byte keeps REX=0x40 when storing sil/dil/bpl, elides it for al/cl/dl/bl.
+    let store_key = Key {
+        family: Family::Store,
+        variant: 0,
+    };
+    let store1 = Kind::Store {
+        byte_offset: 0,
+        byte_size: 1,
+    };
+    let sil_store =
+        encode_x86_64_selected_memory_form(p, store1, store_key, &views(p, &["rax", "rsi"]), 0)
+            .unwrap();
+    assert_eq!(sil_store.bytes(), &[0x40, 0x88, 0x30]);
+    let al_store =
+        encode_x86_64_selected_memory_form(p, store1, store_key, &views(p, &["rsi", "rax"]), 0)
+            .unwrap();
+    assert_eq!(al_store.bytes(), &[0x88, 0x06]);
     assert!(
         validate_x86_64_selected_memory_form(
             p,
-            Kind::Load8Indexed,
-            load8_key,
-            &views(p, &["rcx", "rax", "rax"]),
+            store1,
+            store_key,
+            &views(p, &["rsi", "rax"]),
             0,
-            &[0x48, 0x0f, 0xb6, 0x84, 0x01, 0, 0, 0, 0],
+            &[0x40, 0x88, 0x06],
         )
         .is_err()
     );
+
+    // Compact CopyBytes and ZeroBytes stay within declared size bounds across
+    // ordinary and rbp/r13/sil register combinations and round-trip validate.
+    let copy_key = Key {
+        family: Family::CopyBytes,
+        variant: 0,
+    };
+    for names in [
+        ["rdi", "rsi", "rdx", "rcx", "rax"],
+        ["rbp", "r13", "r8", "r9", "rsi"],
+    ] {
+        let ops = views(p, &names);
+        let enc = encode_x86_64_selected_form(p, Kind::CopyBytes, copy_key, &ops).unwrap();
+        assert!((24..=30).contains(&enc.bytes().len()));
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, Kind::CopyBytes, copy_key, &ops, enc.bytes())
+                .unwrap(),
+            enc
+        );
+    }
+    let zero_key = Key {
+        family: Family::ZeroBytes,
+        variant: 0,
+    };
+    for names in [["rdi", "rsi", "rcx"], ["r13", "r8", "r9"]] {
+        let ops = views(p, &names);
+        let enc = encode_x86_64_selected_form(p, Kind::ZeroBytes, zero_key, &ops).unwrap();
+        assert!((19..=22).contains(&enc.bytes().len()));
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(p, Kind::ZeroBytes, zero_key, &ops, enc.bytes())
+                .unwrap(),
+            enc
+        );
+    }
 }
 
 #[test]

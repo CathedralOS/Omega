@@ -115,7 +115,10 @@ fn ordinary_request(
     if width == 2 && !narrow_load {
         bytes.push(0x66);
     }
-    bytes.push(rex(width == 8 || narrow_load, reg, 0, base));
+    let rex_byte = rex(width == 8, reg, 0, base);
+    if rex_byte != 0x40 || (width == 1 && !narrow_load && reg >= 4) {
+        bytes.push(rex_byte);
+    }
     if narrow_load {
         bytes.push(0x0f);
     }

@@ -211,12 +211,24 @@ fn declaration(
         | Semantic::ExactAddI64 => {
             vec![always(size(semantic))?]
         }
-        Semantic::ExactSubtractI64 | Semantic::WrappingSubtractI64 => {
-            binary_alias_ladder(semantic, [3, 3, 6, 6])?
-        }
-        Semantic::ExactMultiplyI64 | Semantic::WrappingMultiplyI64 => {
-            binary_alias_ladder(semantic, [4, 4, 4, 7])?
-        }
+        Semantic::ExactSubtractI64 | Semantic::WrappingSubtractI64 => binary_alias_ladder(
+            semantic,
+            [
+                crate::encoder_resolved(2, Some(3)),
+                Size::ExactBytes(3),
+                Size::ExactBytes(6),
+                Size::ExactBytes(6),
+            ],
+        )?,
+        Semantic::ExactMultiplyI64 | Semantic::WrappingMultiplyI64 => binary_alias_ladder(
+            semantic,
+            [
+                Size::ExactBytes(4),
+                Size::ExactBytes(4),
+                Size::ExactBytes(4),
+                Size::ExactBytes(7),
+            ],
+        )?,
         Semantic::ConditionalBranchU64LessThan
         | Semantic::ConditionalBranchI64LessThan
         | Semantic::ConditionalBranchU64GreaterOrEqual
@@ -240,7 +252,7 @@ fn declaration(
                     optimization:
                         optimization_selections::Optimization::X86SelectXorZeroI64Materialization,
                 },
-                Size::ExactBytes(3),
+                crate::encoder_resolved(2, Some(3)),
             )?,
         ],
         _ => vec![always(size(semantic))?],
@@ -292,7 +304,7 @@ fn declaration(
 
 fn binary_alias_ladder(
     semantic: Semantic,
-    sizes: [u16; 4],
+    sizes: [Size; 4],
 ) -> Result<Vec<MachineAlternative>, X86_64MachineEffectCatalogValidationError> {
     Ok(vec![
         alternative(
@@ -303,7 +315,7 @@ fn binary_alias_ladder(
                 left: 0,
                 right: 1,
             },
-            Size::ExactBytes(sizes[0]),
+            sizes[0],
         )?,
         alternative(
             semantic,
@@ -313,7 +325,7 @@ fn binary_alias_ladder(
                 aliased_operand: 0,
                 distinct_operand: 1,
             },
-            Size::ExactBytes(sizes[1]),
+            sizes[1],
         )?,
         alternative(
             semantic,
@@ -323,7 +335,7 @@ fn binary_alias_ladder(
                 aliased_operand: 1,
                 distinct_operand: 0,
             },
-            Size::ExactBytes(sizes[2]),
+            sizes[2],
         )?,
         alternative(
             semantic,
@@ -333,7 +345,7 @@ fn binary_alias_ladder(
                 left: 0,
                 right: 1,
             },
-            Size::ExactBytes(sizes[3]),
+            sizes[3],
         )?,
     ])
 }
@@ -845,7 +857,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::MaterializeBooleanU64LessThan
         | Semantic::MaterializeBooleanI64LessThan
         | Semantic::MaterializeBooleanU64LessOrEqual
-        | Semantic::MaterializeBooleanI64LessOrEqual => Size::ExactBytes(8),
+        | Semantic::MaterializeBooleanI64LessOrEqual => crate::encoder_resolved(6, Some(8)),
         Semantic::Jump => Size::ExactBytes(5),
         Semantic::CompareI64Zero | Semantic::CompareI64 => Size::ExactBytes(3),
         // A copy between the same register encodes to nothing.
@@ -990,12 +1002,11 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedFmaF32x8Reg => crate::encoder_resolved(5, Some(10)),
         Semantic::PackedHsumF32x8ToF32Reg => crate::encoder_resolved(18, Some(21)),
         Semantic::PackedShuffleI16x8Reg => crate::encoder_resolved(4, Some(10)),
-        Semantic::ZeroExtendU8
-        | Semantic::ZeroExtendU16
-        | Semantic::SignExtendI8
-        | Semantic::SignExtendI16 => Size::ExactBytes(4),
+        Semantic::ZeroExtendU8 | Semantic::ZeroExtendU16 => crate::encoder_resolved(3, Some(4)),
+        Semantic::SignExtendI8 | Semantic::SignExtendI16 => Size::ExactBytes(4),
         Semantic::ExtendIntegerWord => Size::ExactBytes(11),
-        Semantic::ZeroExtendU32 | Semantic::SignExtendI32 => Size::ExactBytes(3),
+        Semantic::ZeroExtendU32 => crate::encoder_resolved(2, Some(3)),
+        Semantic::SignExtendI32 => Size::ExactBytes(3),
         Semantic::MaterializeI64 => Size::EncoderResolved {
             minimum_bytes: 5,
             maximum_bytes: Some(10),

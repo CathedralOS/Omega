@@ -700,7 +700,7 @@ pub(super) fn declaration(
                 destination_pointer_operand: 1,
                 count_operand: 2,
             },
-            Size::ExactBytes(36),
+            crate::encoder_resolved(24, Some(30)),
         ),
         Semantic::ZeroBytes => (
             MachineMemoryEffect::ZeroBytesV1,
@@ -711,7 +711,7 @@ pub(super) fn declaration(
                 destination_pointer_operand: 0,
                 count_operand: 1,
             },
-            Size::ExactBytes(25),
+            crate::encoder_resolved(19, Some(22)),
         ),
         Semantic::LoadEncodedScalar => (
             MachineMemoryEffect::ReadEncodedScalarV1,
@@ -798,7 +798,7 @@ pub(super) fn declaration(
             vec![0, 1],
             vec![],
             MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
-            crate::encoder_resolved(3, Some(9)),
+            crate::encoder_resolved(2, Some(9)),
         ),
         Semantic::AddressOffset => (
             MachineMemoryEffect::NoneV1,
@@ -810,7 +810,11 @@ pub(super) fn declaration(
         ),
         Semantic::Load16Indexed | Semantic::Load32Indexed | Semantic::Load64Indexed => {
             let element_bytes = semantic.indexed_load_bytes().expect("indexed load width");
-            let minimum_bytes = 4 + u16::from(element_bytes == 2);
+            let (minimum_bytes, maximum_bytes) = match element_bytes {
+                2 => (4, 6),
+                4 => (3, 5),
+                _ => (4, 5),
+            };
             (
                 MachineMemoryEffect::ReadPointerV1,
                 MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -821,7 +825,7 @@ pub(super) fn declaration(
                     index_operand: 1,
                     element_bytes,
                 },
-                crate::encoder_resolved(minimum_bytes, Some(minimum_bytes + 1)),
+                crate::encoder_resolved(minimum_bytes, Some(maximum_bytes)),
             )
         }
         Semantic::Load8Indexed => (
@@ -834,7 +838,7 @@ pub(super) fn declaration(
                 index_operand: 1,
                 byte_count: 1,
             },
-            crate::encoder_resolved(5, Some(6)),
+            crate::encoder_resolved(4, Some(6)),
         ),
         Semantic::LoadIndexed8
         | Semantic::LoadIndexed16
@@ -923,7 +927,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: if semantic == Semantic::Load8 { 1 } else { 2 },
             },
-            crate::encoder_resolved(4, Some(9)),
+            crate::encoder_resolved(3, Some(9)),
         ),
         Semantic::Load32 | Semantic::Load64 => (
             MachineMemoryEffect::ReadPointerV1,
@@ -934,7 +938,7 @@ pub(super) fn declaration(
                 pointer_operand: 0,
                 byte_count: if semantic == Semantic::Load32 { 4 } else { 8 },
             },
-            crate::encoder_resolved(3, Some(8)),
+            crate::encoder_resolved(2, Some(8)),
         ),
         Semantic::Store64 => (
             MachineMemoryEffect::WriteFrameStorageV1,

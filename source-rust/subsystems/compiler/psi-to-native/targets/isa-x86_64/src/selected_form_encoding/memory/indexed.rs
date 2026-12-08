@@ -2,7 +2,6 @@ use super::*;
 
 #[derive(Clone, Copy)]
 struct IndexedRequest {
-    legacy: bool,
     is_store: bool,
     width: u16,
     scale: u8,
@@ -20,12 +19,11 @@ fn request(
 ) -> Result<IndexedRequest, Error> {
     guard_canonical(physical)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    let (legacy, family, is_store, width, scale, expected_disp, use_scaled_mem_effect) = match kind
-    {
-        Kind::Load8Indexed => (true, Family::Load8Indexed, false, 1u16, 1u8, 0i32, false),
-        Kind::Load16Indexed => (true, Family::Load16Indexed, false, 2, 2, 0, true),
-        Kind::Load32Indexed => (true, Family::Load32Indexed, false, 4, 4, 0, true),
-        Kind::Load64Indexed => (true, Family::Load64Indexed, false, 8, 8, 0, true),
+    let (family, is_store, width, scale, expected_disp, use_scaled_mem_effect) = match kind {
+        Kind::Load8Indexed => (Family::Load8Indexed, false, 1u16, 1u8, 0i32, false),
+        Kind::Load16Indexed => (Family::Load16Indexed, false, 2, 2, 0, true),
+        Kind::Load32Indexed => (Family::Load32Indexed, false, 4, 4, 0, true),
+        Kind::Load64Indexed => (Family::Load64Indexed, false, 8, 8, 0, true),
         Kind::LoadIndexed {
             byte_offset,
             byte_size,
@@ -38,7 +36,6 @@ fn request(
                 _ => Family::LoadIndexed64,
             };
             (
-                false,
                 family,
                 false,
                 u16::from(byte_size),
@@ -52,7 +49,6 @@ fn request(
             byte_size,
             scale,
         } if matches!(byte_size, 1 | 2 | 4 | 8) && matches!(scale, 1 | 2 | 4 | 8) => (
-            false,
             Family::StoreIndexed,
             true,
             u16::from(byte_size),
@@ -72,7 +68,6 @@ fn request(
         return Err(Error::EncodedFormMismatch);
     }
     Ok(IndexedRequest {
-        legacy,
         is_store,
         width,
         scale,
@@ -95,12 +90,8 @@ fn encode_bytes(req: IndexedRequest) -> Vec<u8> {
         }
         bytes.push(if req.width == 1 { 0x88 } else { 0x89 });
     } else {
-        let rex_b = if req.legacy && req.width != 4 {
-            rex(true, reg, index, base)
-        } else {
-            rex(req.width == 8, reg, index, base)
-        };
-        if rex_b != 0x40 || req.legacy {
+        let rex_b = rex(req.width == 8, reg, index, base);
+        if rex_b != 0x40 {
             bytes.push(rex_b);
         }
         match req.width {

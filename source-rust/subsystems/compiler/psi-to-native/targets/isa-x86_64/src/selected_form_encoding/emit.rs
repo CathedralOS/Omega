@@ -39,7 +39,11 @@ pub(crate) fn rr64(bytes: &mut Vec<u8>, opcode: u8, reg: u8, rm: u8) {
 }
 
 pub(crate) fn append_self_clear(bytes: &mut Vec<u8>, reg: u8) {
-    rr64(bytes, 0x31, reg, reg);
+    let rex_byte = rex(false, reg, 0, reg);
+    if rex_byte != 0x40 {
+        bytes.push(rex_byte);
+    }
+    bytes.extend([0x31, modrm(3, reg, reg)]);
 }
 
 pub(crate) fn append_inc(bytes: &mut Vec<u8>, reg: u8) {
@@ -50,6 +54,29 @@ pub(crate) fn append_self_test(bytes: &mut Vec<u8>, reg: u8) {
     rr64(bytes, 0x85, reg, reg);
 }
 
+pub(crate) fn append_indexed_displacement(
+    bytes: &mut Vec<u8>,
+    reg: u8,
+    base: u8,
+    index: u8,
+    offset: u32,
+) {
+    let mode = if offset == 0 && base & 7 != 5 {
+        0
+    } else if offset <= 127 {
+        1
+    } else {
+        2
+    };
+    bytes.push(modrm(mode, reg, 4));
+    bytes.push(((index & 7) << 3) | (base & 7));
+    match mode {
+        0 => {}
+        1 => bytes.push(offset as u8),
+        _ => bytes.extend(offset.to_le_bytes()),
+    }
+}
+
 pub(crate) fn append_indexed_byte_load(
     bytes: &mut Vec<u8>,
     value: u8,
@@ -57,27 +84,23 @@ pub(crate) fn append_indexed_byte_load(
     index: u8,
     offset: u32,
 ) {
-    bytes.extend([
-        rex64(value, index, base),
-        0x0f,
-        0xb6,
-        modrm(2, value, 4),
-        ((index & 7) << 3) | (base & 7),
-    ]);
-    bytes.extend(offset.to_le_bytes());
+    let rex_byte = rex(false, value, index, base);
+    if rex_byte != 0x40 {
+        bytes.push(rex_byte);
+    }
+    bytes.extend([0x0f, 0xb6]);
+    append_indexed_displacement(bytes, value, base, index, offset);
 }
 
 pub(crate) fn append_boolean(bytes: &mut Vec<u8>, dst: u8, condition: u8) {
-    bytes.extend([
-        0x40 | (dst >> 3),
-        0x0f,
-        0x90 | condition,
-        0xc0 | (dst & 7),
-        0x40 | ((dst >> 3) << 2) | (dst >> 3),
-        0x0f,
-        0xb6,
-        0xc0 | ((dst & 7) << 3) | (dst & 7),
-    ]);
+    if dst >= 4 {
+        bytes.push(0x40 | (dst >> 3));
+    }
+    bytes.extend([0x0f, 0x90 | condition, 0xc0 | (dst & 7)]);
+    if dst >= 4 {
+        bytes.push(0x40 | ((dst >> 3) << 2) | (dst >> 3));
+    }
+    bytes.extend([0x0f, 0xb6, 0xc0 | ((dst & 7) << 3) | (dst & 7)]);
 }
 
 pub(crate) fn append_jcc_rel32<L>(

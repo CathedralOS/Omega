@@ -438,11 +438,11 @@ fn integer_normalization_catalog_binds_identity_size_and_effects() {
             assert_eq!(alternative.key.family, semantic.into());
             assert_eq!(
                 alternative.size,
-                Size::ExactBytes(if semantic == Semantic::SignExtendI32 {
-                    3
-                } else {
-                    4
-                })
+                match semantic {
+                    Semantic::ZeroExtendU16 => crate::encoder_resolved(3, Some(4)),
+                    Semantic::SignExtendI32 => Size::ExactBytes(3),
+                    _ => Size::ExactBytes(4),
+                }
             );
             eq!(alternative.encoded => MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]));
             for corruption in 0..3 {
