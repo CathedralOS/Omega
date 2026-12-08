@@ -31,7 +31,9 @@ use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/che
 use {compiler_foundation}/check_state.omg as cst;
 use {omega_interpreter}/psi_wire.omg as psi;
 use cli/project_loader.omg as loader;
+use cli/project_loader_pool.omg as pl_pool;
 use cli/standalone.omg as cli;
+use cli/standalone_core.omg as sa_cor;
 
 // Lower, check, and append every DECL_MACHINE in `prog` (in ascending DeclId order) to `pm`.
 machine compile_all_diag(
@@ -437,9 +439,9 @@ machine g4_generated_file_imports(
 
 // --- Group 5: Loader stdlib on-demand, `machine use(...)`, `build.omg` bind/product/deps/providers ---
 
-machine write_pool_src(pool: @mutable |loader|::ProjectPool, s: @[u8]) -> bool terminates? {
+machine write_pool_src(pool: @mutable |pl_pool|::ProjectPool, s: @[u8]) -> bool terminates? {
     walk(pool, s, 0)
-    machine walk(pool: @mutable |loader|::ProjectPool, s: @[u8], i: u64) -> bool terminates? {
+    machine walk(pool: @mutable |pl_pool|::ProjectPool, s: @[u8], i: u64) -> bool terminates? {
         transition i < s.length && i < 65536 {
             true -> { pool.buf[i] = s[i]; walk(pool, s, i + 1) },
             _ -> { i == s.length }
@@ -448,8 +450,8 @@ machine write_pool_src(pool: @mutable |loader|::ProjectPool, s: @[u8]) -> bool t
 }
 
 machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminates? {
-    mutable pool: |loader|::ProjectPool;
-    mutable uses: |loader|::ParsedUseList;
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable uses: |pl_pool|::ParsedUseList;
     |loader|::project_pool_init(@mutable pool);
 
     // 1. `machine use(...)` is NOT treated as an import; real `use {omega}/...` IS extracted
@@ -509,10 +511,10 @@ machine g5_uses_and_omega_rel(ts: @mutable |lex|::TokenStream) -> bool terminate
 }
 
 machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
-    mutable pool: |loader|::ProjectPool;
-    mutable buses: |loader|::BuildUseMap;
-    mutable info: |loader|::BuildParseInfo;
-    mutable deps: |cli|::BuildDepList;
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable buses: |pl_pool|::BuildUseMap;
+    mutable info: |pl_pool|::BuildParseInfo;
+    mutable deps: |sa_cor|::BuildDepList;
     |loader|::project_pool_init(@mutable pool);
 
     // 1. Multi-token bind receiver, 6-target (windows_arm64/macos_x86_64), {dep}/api.omg in build.omg, select_provider, let-bound Package name
@@ -554,10 +556,10 @@ machine g5_build_parsing(ts: @mutable |lex|::TokenStream) -> bool terminates? {
 }
 
 machine g5_build_parsing_b(ts: @mutable |lex|::TokenStream) -> bool terminates? {
-    mutable pool: |loader|::ProjectPool;
-    mutable buses: |loader|::BuildUseMap;
-    mutable info: |loader|::BuildParseInfo;
-    mutable deps: |cli|::BuildDepList;
+    mutable pool: |pl_pool|::ProjectPool;
+    mutable buses: |pl_pool|::BuildUseMap;
+    mutable info: |pl_pool|::BuildParseInfo;
+    mutable deps: |sa_cor|::BuildDepList;
     |loader|::project_pool_init(@mutable pool);
 
     // 4. Bare `input("other")` does NOT overwrite alias (`P4-isolated`); `|dependency|::input(d, ...)` / `d.input(...)` DOES; scoped `let` with `[u8; N]` ignores prior helper machine (`P8b`)
