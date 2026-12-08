@@ -1701,6 +1701,30 @@ fn packed_consumer_admits_aarch64_vector(
                 PackedIntegerBinaryOperation::SaturatingSubU16x8 => {
                     (SelectedInstructionKind::PackedSaturatingSubU16x8, 16, 16)
                 }
+                PackedIntegerBinaryOperation::MinI8x16 => {
+                    (SelectedInstructionKind::PackedMinI8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MaxI8x16 => {
+                    (SelectedInstructionKind::PackedMaxI8x16, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MinU16x8 => {
+                    (SelectedInstructionKind::PackedMinU16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MaxU16x8 => {
+                    (SelectedInstructionKind::PackedMaxU16x8, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MinI32x4 => {
+                    (SelectedInstructionKind::PackedMinI32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MaxI32x4 => {
+                    (SelectedInstructionKind::PackedMaxI32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MinU32x4 => {
+                    (SelectedInstructionKind::PackedMinU32x4, 16, 16)
+                }
+                PackedIntegerBinaryOperation::MaxU32x4 => {
+                    (SelectedInstructionKind::PackedMaxU32x4, 16, 16)
+                }
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(left, lb)
