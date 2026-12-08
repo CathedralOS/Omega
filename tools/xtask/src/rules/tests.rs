@@ -72,7 +72,7 @@ fn interior_state_scan_reports_an_unreadable_configured_root() {
 fn missing_source_roots_cannot_produce_an_empty_count_baseline() {
     let repo = ScratchRepository::new();
     let ids = Default::default();
-    for index in [0, 2, 3, 4, 5] {
+    for index in [0, 2, 3, 4, 5, 6, 7] {
         let error = compute_ratchet_counts(&repo.root, index, &ids).unwrap_err();
         assert!(
             error.contains("source-rust") && error.contains("cannot read directory"),
@@ -175,6 +175,77 @@ struct Ledger;
 // fn commented_overlap() {}
 ";
     assert_eq!(count_place_transport(text), 4);
+}
+
+#[test]
+fn workspace_crate_count_ratchet_allows_shrinking_and_refuses_growth() {
+    let repo = ScratchRepository::new();
+    for rel in [
+        "source-rust/crate-a/Cargo.toml",
+        "source-rust/crate-b/Cargo.toml",
+        "source-rust/target/ignored/Cargo.toml",
+    ] {
+        let path = repo.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "[package]\nname = \"x\"\n").unwrap();
+    }
+    let counts = compute_ratchet_counts(&repo.root, 6, &Default::default()).unwrap();
+    assert_eq!(counts.get("source-rust"), Some(&2));
+
+    let spec = &RATCHET_SPECS[6];
+    let equal = read_baseline("2 source-rust\n");
+    assert!(ratchet_violations(spec, &counts, &equal).is_empty());
+
+    let higher_cap = read_baseline("3 source-rust\n");
+    assert!(ratchet_violations(spec, &counts, &higher_cap).is_empty());
+
+    let lower_cap = read_baseline("1 source-rust\n");
+    let violations = ratchet_violations(spec, &counts, &lower_cap);
+    assert_eq!(violations.len(), 1);
+    assert!(violations[0].contains("2 workspace crates, baseline 1"));
+}
+
+#[test]
+fn large_files_ratchet_enforces_caps_and_threshold() {
+    let repo = ScratchRepository::new();
+    let lines = |n: usize| "x\n".repeat(n);
+    for (rel, n) in [
+        ("source-rust/crate-a/src/big.rs", 3_005),
+        ("source-rust/crate-a/src/at_limit.rs", 3_000),
+        ("source-rust/crate-a/tests/huge.rs", 3_500),
+        ("source/app/big.omg", 3_010),
+        ("source/app/huge_test.omg", 3_500),
+    ] {
+        let path = repo.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, lines(n)).unwrap();
+    }
+    let counts = compute_ratchet_counts(&repo.root, 7, &Default::default()).unwrap();
+    assert_eq!(counts.len(), 2);
+    assert_eq!(counts.get("source-rust/crate-a/src/big.rs"), Some(&3_005));
+    assert_eq!(counts.get("source/app/big.omg"), Some(&3_010));
+
+    let spec = &RATCHET_SPECS[7];
+    let matching = read_baseline("3005 source-rust/crate-a/src/big.rs\n3010 source/app/big.omg\n");
+    assert!(ratchet_violations(spec, &counts, &matching).is_empty());
+
+    // Shrinking below cap or removing an entry from counts is allowed.
+    let looser = read_baseline(
+        "3050 source-rust/crate-a/src/big.rs\n3050 source/app/big.omg\n3200 source/app/split.omg\n",
+    );
+    assert!(ratchet_violations(spec, &counts, &looser).is_empty());
+
+    // Growing past an existing cap fails.
+    let exceeded = read_baseline("3004 source-rust/crate-a/src/big.rs\n3010 source/app/big.omg\n");
+    let violations = ratchet_violations(spec, &counts, &exceeded);
+    assert_eq!(violations.len(), 1);
+    assert!(violations[0].contains("3005 lines, baseline 3004"));
+
+    // A new file crossing 3,000 lines fails against the 3,000-line limit.
+    let new_file = read_baseline("3010 source/app/big.omg\n");
+    let violations = ratchet_violations(spec, &counts, &new_file);
+    assert_eq!(violations.len(), 1);
+    assert!(violations[0].contains("3005 lines, baseline 3000"));
 }
 
 #[test]
