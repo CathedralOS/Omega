@@ -60,16 +60,37 @@ def service_later_data_units(target_decl, stale_decl):
     )[0]
 
 
+sum_bound_ok = (
+    "const LIMIT:u32=64;"
+    "machine add(a:u32,b:u32)->u32 requires a<LIMIT,b<LIMIT,a+b<LIMIT{a+b}"
+    "machine main()->u8{let x:u32=20;let y:u32=22;"
+    "transition x<LIMIT && y<LIMIT && x+y<LIMIT {true->match add(x,y)==42 {true->42,_->1},_->0}}"
+)
+
+bitmask_bound_ok = (
+    "const CAP:u32=1024;"
+    "machine slot(idx:u32)->u8 requires idx<CAP{42}"
+    "machine main()->u8{let v:u32=9999;let idx:u32=v & 1023;slot(idx)}"
+)
+
 if __name__ == "__main__":
     run_cases(__doc__, [("cross-file", (caller + constants(0), provider + constants(250)), 42),
                         ("linked-payload", payload_units(), 42),
                         ("later-file", mixed_units(), 42),
+                        ("named-const-sum-bound", sum_bound_ok, 42),
+                        ("bitmask-bound", bitmask_bound_ok, 42),
                         ("staged-service-later-data-lifetimes",
                          service_later_data_units(
                              "public data Target requires false {}",
                              "data Stale<'a> { bytes: @'a [u8]; }",
                          ), 42)],
               [("cross-file-cycle", (caller, provider.replace("|main|::Seed", "|main|::Answer")), 1),
+               ("named-const-sum-bound-unguarded",
+                sum_bound_ok.replace("x<LIMIT && y<LIMIT && x+y<LIMIT", "x<LIMIT && y<LIMIT"), 2),
+               ("named-const-sum-bound-wrong-type",
+                sum_bound_ok.replace("const LIMIT:u32=64;", "const LIMIT:u64=64;"), 2),
+               ("bitmask-bound-too-wide",
+                bitmask_bound_ok.replace("v & 1023", "v & 1024"), 2),
                ("staged-service-later-data-missing-lifetime",
                 service_later_data_units(
                     "public data Target<'a> { bytes: @'a [u8]; }",

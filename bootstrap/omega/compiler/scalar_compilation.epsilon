@@ -8698,8 +8698,36 @@ machine OmegaScalarCompiler::prove_bound(
         transition row.operator {
             OmegaBinaryOperatorKind::Modulo -> mod_bound(self.immutable_value_source(row.right))
             OmegaBinaryOperatorKind::Divide -> div_bound(row, self.immutable_value_source(row.right))
+            OmegaBinaryOperatorKind::BitwiseAnd -> and_bound(row)
             _ -> return 0
         }
+    }
+    machine and_bound(row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[49152 + expression]) > 0) && (minimum <= 0) {
+            true -> and_right(row, self.immutable_value_source(row.right))
+            _ -> return 0
+        }
+    }
+    machine and_right(row: OmegaBinaryExpressionSyntax, mask: i32) {
+        transition self.value_kinds[mask] {
+            OmegaCheckedValueKind::Literal -> and_right_literal(row, self.value_payloads[mask])
+            _ -> and_left(self.immutable_value_source(row.left))
+        }
+    }
+    machine and_right_literal(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition (value >= 0) && ((maximum < 0) || (value <= maximum)) {
+            true -> return 1
+            _ -> and_left(self.immutable_value_source(row.left))
+        }
+    }
+    machine and_left(mask: i32) {
+        transition self.value_kinds[mask] {
+            OmegaCheckedValueKind::Literal -> and_left_literal(self.value_payloads[mask])
+            _ -> return 0
+        }
+    }
+    machine and_left_literal(value: i32) {
+        return (value >= 0) && ((maximum < 0) || (value <= maximum));
     }
     machine mod_bound(divisor: i32) {
         transition self.value_kinds[divisor] {
