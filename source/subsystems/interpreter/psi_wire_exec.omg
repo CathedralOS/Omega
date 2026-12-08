@@ -389,7 +389,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
             },
             _ -> |pw_cod|::set_val_ptr(st, f, dst, p_ptr)
         };
-        let ph: u64 = slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
+        let ph: u64 = |pw_cod|::slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
         let phi: u64 = match ph < |pw_cod|::PSI_MAX_SLOTS { true -> st.places_hi[ph], _ -> 0 };
         |pw_cod|::set_vec_hi(st, f, dst, phi);
         true
@@ -436,7 +436,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
                 |pw_cod|::set_place_ptr(st, f, dst, v_ptr)
             }
         };
-        let ph: u64 = slot(st.frame_places[f], dst, |pw_cod|::PSI_MAX_SLOTS);
+        let ph: u64 = |pw_cod|::slot(st.frame_places[f], dst, |pw_cod|::PSI_MAX_SLOTS);
         match ph < |pw_cod|::PSI_MAX_SLOTS { true -> { st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, src_v); }, _ -> {} };
         true
     }
@@ -1294,7 +1294,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
     machine do_simd_load(st: @mutable |pw_cod|::PsiExecState, f: u64, dst: u64, pid: u64) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
         let lo: u64 = |pw_evl|::get_place(st, f, pid);
-        let ph: u64 = slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
+        let ph: u64 = |pw_cod|::slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
         let hi: u64 = match ph < |pw_cod|::PSI_MAX_SLOTS { true -> st.places_hi[ph], _ -> 0 };
         |pw_cod|::set_val(st, f, dst, lo);
         |pw_cod|::set_vec_hi(st, f, dst, hi);
@@ -1303,7 +1303,7 @@ requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS terminates? 
     machine do_simd_store(st: @mutable |pw_cod|::PsiExecState, f: u64, pid: u64, vec_v: u64, lo: u64) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES terminates? {
         |pw_evl|::set_place(st, f, pid, lo);
-        let ph: u64 = slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
+        let ph: u64 = |pw_cod|::slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
         match ph < |pw_cod|::PSI_MAX_SLOTS { true -> { st.places_hi[ph] = |pw_cod|::get_vec_hi(st, f, vec_v); }, _ -> {} };
         true
     }
