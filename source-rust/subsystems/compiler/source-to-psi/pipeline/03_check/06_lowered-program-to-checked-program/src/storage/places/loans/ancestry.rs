@@ -43,10 +43,14 @@ impl<'a> super::super::Storage<'a> {
                     let mut parents = choice.loans().collect::<Vec<_>>();
                     parents.sort_unstable();
                     parents.dedup();
+                    let mut incoming = choice.incoming_descriptors().cloned().collect::<Vec<_>>();
+                    incoming.sort();
+                    incoming.dedup();
                     self.check_selected_parents(
+                        references,
                         loan,
                         &parents,
-                        choice.includes_incoming(),
+                        &incoming,
                         formed,
                         active_loans.by_obligation(),
                     )?;
@@ -206,34 +210,25 @@ impl<'a> super::super::Storage<'a> {
 
     pub(super) fn check_selected_parents(
         &self,
+        references: &mut super::super::DescriptorAnalysis<'a>,
         child: &Formed,
         parents: &[ObligationId],
-        includes_incoming: bool,
+        incoming: &[DescriptorLocation],
         formed: &[Formed],
         by_obligation: &[Option<usize>],
     ) -> Checked<()> {
         let concerns = Construct::Obligation(child.obligation);
+        let access_permits = |parent_access: ReferenceAccess| match parent_access {
+            ReferenceAccess::Shared => {
+                child.access == ReferenceAccess::Shared || child.upgrades_shared
+            }
+            ReferenceAccess::Mutable => true,
+            ReferenceAccess::WriteOnly => child.access == ReferenceAccess::WriteOnly,
+        };
         let mut parent_loans = Vec::with_capacity(parents.len());
         for &identity in parents {
             let parent = self.loan_parent(identity, formed, by_obligation, concerns)?;
-            // A caller/local join is proved for a recurring view whose initial
-            // lender is this input. Walk multi-hop reborrows back to their
-            // root lenders; any non-incoming root contradicts the view origin.
-            if includes_incoming
-                && !self.descends_from_incoming_only(parent, formed, by_obligation, concerns)?
-            {
-                return Err(
-                    self.foreign(concerns, "a returning view has a distinct initial lender")
-                );
-            }
-            let compatible = match parent.access {
-                ReferenceAccess::Shared => {
-                    child.access == ReferenceAccess::Shared || child.upgrades_shared
-                }
-                ReferenceAccess::Mutable => true,
-                ReferenceAccess::WriteOnly => child.access == ReferenceAccess::WriteOnly,
-            };
-            if !compatible {
+            if !access_permits(parent.access) {
                 return Err(crate::refusal(
                     RefusalReason::Conflict,
                     self.machine,
@@ -243,13 +238,32 @@ impl<'a> super::super::Storage<'a> {
             }
             parent_loans.push(parent);
         }
-        let preserves = if parent_loans.is_empty() {
+        let mut incoming_regions = Vec::with_capacity(incoming.len());
+        for descriptor in incoming {
+            let (parent_access, region) =
+                self.incoming_selected_parent(references, descriptor, concerns)?;
+            if !access_permits(parent_access) {
+                return Err(crate::refusal(
+                    RefusalReason::Conflict,
+                    self.machine,
+                    concerns,
+                    "reborrow exceeds the access of an incoming loan",
+                ));
+            }
+            incoming_regions.push(region);
+        }
+        let parent_regions: Vec<&LoanRegion> = parent_loans
+            .iter()
+            .map(|parent| &parent.lineage)
+            .chain(incoming_regions.iter())
+            .collect();
+        let preserves = if parent_regions.is_empty() {
             false
         } else {
             match &child.lineage {
                 LoanRegion::Storage(child_storage) => {
-                    let mut owners = Vec::with_capacity(parent_loans.len());
-                    let all_storage = parent_loans.iter().all(|parent| match &parent.lineage {
+                    let mut owners = Vec::with_capacity(parent_regions.len());
+                    let all_storage = parent_regions.iter().all(|region| match region {
                         LoanRegion::Storage(owner) | LoanRegion::ProviderAndStorage(_, owner) => {
                             owners.push(owner);
                             true
@@ -259,26 +273,26 @@ impl<'a> super::super::Storage<'a> {
                     all_storage && child_storage.projections_from(owners.into_iter())
                 }
                 LoanRegion::ImmutableImageBytes(child_bytes) => {
-                    parent_loans
+                    parent_regions
                         .iter()
-                        .all(|parent| matches!(parent.lineage, LoanRegion::ImmutableImageBytes(_)))
+                        .all(|region| matches!(region, LoanRegion::ImmutableImageBytes(_)))
                         && child_bytes.iter().all(|origin| {
-                            parent_loans.iter().any(|parent| {
+                            parent_regions.iter().any(|region| {
                                 matches!(
-                                    &parent.lineage,
+                                    region,
                                     LoanRegion::ImmutableImageBytes(bytes)
                                         if bytes.binary_search(origin).is_ok()
                                 )
                             })
                         })
                 }
-                LoanRegion::Provider(child_access) => parent_loans.iter().all(|parent| {
-                    LoanRegion::Provider(*child_access).respects_parent(&parent.lineage)
-                }),
+                LoanRegion::Provider(child_access) => parent_regions
+                    .iter()
+                    .all(|region| LoanRegion::Provider(*child_access).respects_parent(region)),
                 LoanRegion::ProviderAndStorage(child_access, child_storage) => {
                     let mut owners = Vec::new();
                     let mut has_provider = false;
-                    let all_covered = parent_loans.iter().all(|parent| match &parent.lineage {
+                    let all_covered = parent_regions.iter().all(|region| match region {
                         LoanRegion::Storage(owner) => {
                             owners.push(owner);
                             true
@@ -312,30 +326,67 @@ impl<'a> super::super::Storage<'a> {
         ))
     }
 
-    fn descends_from_incoming_only(
+    fn incoming_selected_parent(
         &self,
-        start: &Formed,
-        formed: &[Formed],
-        by_obligation: &[Option<usize>],
+        references: &mut super::super::DescriptorAnalysis<'a>,
+        descriptor: &DescriptorLocation,
         concerns: Construct,
-    ) -> Checked<bool> {
-        let mut visited = std::collections::BTreeSet::new();
-        let mut pending = vec![start];
-        while let Some(current) = pending.pop() {
-            if !visited.insert(current.obligation) {
-                continue;
+    ) -> Checked<(ReferenceAccess, LoanRegion)> {
+        use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
+        use terminal_semantics::descriptor_results::DescriptorContentsQuery;
+
+        let raw = super::super::Lineage {
+            root: descriptor.root,
+            segments: descriptor.path.clone(),
+        };
+        let entry = (self.lowered.entry, 0);
+        let byte_carrier_access = |carrier: ByteSequenceCarrier| match carrier {
+            ByteSequenceCarrier::BorrowedView { access }
+            | ByteSequenceCarrier::BoundedView { access, .. } => {
+                reference_access(access.unwrap_or(StructuralAccess::SharedBorrow))
             }
-            let mut has_parent = false;
-            for &parent_id in current.immediate_parents() {
-                has_parent = true;
-                let parent = self.loan_parent(parent_id, formed, by_obligation, concerns)?;
-                pending.push(parent);
-            }
-            if !has_parent && current.lender != Lender::Incoming {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+            ByteSequenceCarrier::BoundedOwned { .. } => None,
+        };
+        let (access, is_reference) = match self.shape(&raw, concerns)? {
+            super::super::Shape::Typed(ty) => match self.declaration(ty, concerns)?.shape {
+                StructuralTypeShape::Reference { access, .. } => (reference_access(access), true),
+                StructuralTypeShape::ElementView { access, .. } => (
+                    reference_access(access.unwrap_or(StructuralAccess::SharedBorrow)),
+                    false,
+                ),
+                StructuralTypeShape::ByteSequence(carrier) => (byte_carrier_access(carrier), false),
+                StructuralTypeShape::BorrowingOpaque { .. } => (
+                    self.incoming(descriptor.root).and_then(reference_access),
+                    false,
+                ),
+                _ => (None, false),
+            },
+            super::super::Shape::View => (Some(ReferenceAccess::Shared), false),
+            super::super::Shape::ArrayWindow { .. }
+            | super::super::Shape::Scalar(_)
+            | super::super::Shape::Atomic(_)
+            | super::super::Shape::Payload(_) => (None, false),
+        };
+        let access = access.ok_or_else(|| {
+            self.foreign(
+                concerns,
+                "selected incoming parent is not a borrowed descriptor",
+            )
+        })?;
+        let region = if is_reference {
+            let mut segments = descriptor.path.clone();
+            segments.push(terminal_check_tables::bindings::Segment::Referent);
+            let referent = super::super::Lineage {
+                root: descriptor.root,
+                segments,
+            };
+            self.storage_loan_region(references, &referent, entry, concerns)?
+        } else {
+            let query = DescriptorContentsQuery::from_location(descriptor);
+            self.capture_payload_query(references, &raw, None, &query, entry, concerns)?
+                .region
+        };
+        Ok((access, region))
     }
 
     /// Every possible parent that overlaps the competing loan must descend
