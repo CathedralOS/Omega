@@ -209,14 +209,10 @@ public machine emit_index_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
             true -> |xops|::emit_rbp_rex_byte(out, 76, 141, 157, base),                  // lea r11, [rbp - base]
             _ -> |xops|::emit_rbp_rex_byte(out, 76, 139, 157, base)                      // mov r11, [rbp - base]
         };
-        let ok_foff: bool = match f_off > 0 {
-            true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 129) && |xops|::push_u8(out, 195) && |xops|::push_u32_le(out, f_off as u32)), // add r11, f_off
-            _ -> true
-        };
+        let ok_foff: bool = |xops|::emit_add_r11_imm(out, f_off as u32);
         let ok_addr: bool = ok_base && ok_foff && stride > 0 && stride <= 16777216
             && |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::val_off(vb, idx_v))              // mov rcx, [idx]
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 105) && |xops|::push_u8(out, 201) && |xops|::push_u32_le(out, stride as u32) // imul rcx, rcx, stride
-            && |xops|::push_u8(out, 73) && |xops|::push_u8(out, 1) && |xops|::push_u8(out, 203);         // add r11, rcx
+            && |xops|::emit_scale_add_r11_rcx(out, stride);                                      // r11 += rcx * stride
         transition ok_addr {
             true -> match is_agg {
                 true -> |xops|::emit_rbp_rex_byte(out, 76, 137, 157, |xops|::val_off(vb, dst_v)), // mov [dst], r11
@@ -292,14 +288,10 @@ public machine emit_index_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
             true -> |xops|::emit_rbp_rex_byte(out, 76, 141, 157, base),                  // lea r11, [rbp - base]
             _ -> |xops|::emit_rbp_rex_byte(out, 76, 139, 157, base)                      // mov r11, [rbp - base]
         };
-        let ok_foff: bool = match f_off > 0 {
-            true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 129) && |xops|::push_u8(out, 195) && |xops|::push_u32_le(out, f_off as u32)), // add r11, f_off
-            _ -> true
-        };
+        let ok_foff: bool = |xops|::emit_add_r11_imm(out, f_off as u32);
         let ok_addr: bool = ok_base && ok_foff && stride > 0 && stride <= 16777216
             && |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::val_off(vb, idx_v))              // mov rcx, [idx]
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 105) && |xops|::push_u8(out, 201) && |xops|::push_u32_le(out, stride as u32) // imul rcx, rcx, stride
-            && |xops|::push_u8(out, 73) && |xops|::push_u8(out, 1) && |xops|::push_u8(out, 203);         // add r11, rcx
+            && |xops|::emit_scale_add_r11_rcx(out, stride);                                      // r11 += rcx * stride
         transition ok_addr {
             true -> match is_agg {
                 true -> match is_zero_const {
@@ -1071,14 +1063,10 @@ public machine emit_slice_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let stride: u64 = match raw_stride > 0 { true -> raw_stride, _ -> |xops|::type_byte_size(prog, ety) };
         let ok_base: bool = |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::place_off(ir, slice_p)) // mov rcx, [slice_p]
             && |xops|::push_u8(out, 76) && |xops|::push_u8(out, 139) && |xops|::push_u8(out, 25);            // 4C 8B 19: mov r11, [rcx]
-        let ok_foff: bool = match f_off > 0 {
-            true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 129) && |xops|::push_u8(out, 195) && |xops|::push_u32_le(out, f_off as u32)), // add r11, f_off
-            _ -> true
-        };
+        let ok_foff: bool = |xops|::emit_add_r11_imm(out, f_off as u32);
         let ok_addr: bool = ok_base && ok_foff && stride > 0 && stride <= 16777216
             && |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::val_off(vb, idx_v))                  // mov rcx, [idx]
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 105) && |xops|::push_u8(out, 201) && |xops|::push_u32_le(out, stride as u32) // imul rcx, rcx, stride
-            && |xops|::push_u8(out, 73) && |xops|::push_u8(out, 1) && |xops|::push_u8(out, 203);             // add r11, rcx
+            && |xops|::emit_scale_add_r11_rcx(out, stride);                                          // r11 += rcx * stride
         transition ok_addr {
             true -> match is_agg {
                 true -> |xops|::emit_rbp_rex_byte(out, 76, 137, 157, |xops|::val_off(vb, dst_v)),    // mov [dst], r11
@@ -1151,14 +1139,10 @@ public machine emit_slice_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR,
         let stride: u64 = match raw_stride > 0 { true -> raw_stride, _ -> |xops|::type_byte_size(prog, ety) };
         let ok_base: bool = |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::place_off(ir, slice_p)) // mov rcx, [slice_p]
             && |xops|::push_u8(out, 76) && |xops|::push_u8(out, 139) && |xops|::push_u8(out, 25);            // 4C 8B 19: mov r11, [rcx]
-        let ok_foff: bool = match f_off > 0 {
-            true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 129) && |xops|::push_u8(out, 195) && |xops|::push_u32_le(out, f_off as u32)), // add r11, f_off
-            _ -> true
-        };
+        let ok_foff: bool = |xops|::emit_add_r11_imm(out, f_off as u32);
         let ok_addr: bool = ok_base && ok_foff && stride > 0 && stride <= 16777216
             && |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::val_off(vb, idx_v))                  // mov rcx, [idx]
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 105) && |xops|::push_u8(out, 201) && |xops|::push_u32_le(out, stride as u32) // imul rcx, rcx, stride
-            && |xops|::push_u8(out, 73) && |xops|::push_u8(out, 1) && |xops|::push_u8(out, 203);             // add r11, rcx
+            && |xops|::emit_scale_add_r11_rcx(out, stride);                                          // r11 += rcx * stride
         transition ok_addr {
             true -> match is_agg {
                 true -> match is_zero_const {

@@ -417,31 +417,39 @@ public machine emit_sib_load_typed(out: @mutable |obuf|::OutputBuffer, modrm: u8
         _ -> false
     }
     machine do_sl(out: @mutable |obuf|::OutputBuffer, modrm: u8, sib: u8, has_disp: bool, off: u32, sz: u64, sig: bool) -> bool
-    requires !has_disp || off <= 33554432 terminates? {
+    requires !has_disp || (off > 0 && off <= 33554432) terminates? {
+        let use_d8: bool = has_disp && off <= 128 && (modrm & 192) == 128;
+        let mrm: u8 = match use_d8 { true -> (modrm & 63) | 64, _ -> modrm };
         let ok_op: bool = match sz == 1 && !sig {
-            true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, modrm) && push_u8(out, sib)),
+            true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, mrm) && push_u8(out, sib)),
             _ -> match sz == 1 && sig {
-                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, modrm) && push_u8(out, sib)),
+                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, mrm) && push_u8(out, sib)),
                 _ -> match sz == 2 && !sig {
-                    true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, modrm) && push_u8(out, sib)),
+                    true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, mrm) && push_u8(out, sib)),
                     _ -> match sz == 2 && sig {
-                        true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, modrm) && push_u8(out, sib)),
+                        true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, mrm) && push_u8(out, sib)),
                         _ -> match sz == 4 && !sig {
-                            true -> (push_u8(out, 139) && push_u8(out, modrm) && push_u8(out, sib)),
+                            true -> (push_u8(out, 139) && push_u8(out, mrm) && push_u8(out, sib)),
                             _ -> match sz == 4 && sig {
-                                true -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, modrm) && push_u8(out, sib)),
-                                _ -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, modrm) && push_u8(out, sib))
+                                true -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, mrm) && push_u8(out, sib)),
+                                _ -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, mrm) && push_u8(out, sib))
                             }
                         }
                     }
                 }
             }
         };
-        ok_op && match has_disp { true -> push_u32_le(out, neg_disp32(off)), _ -> true }
+        ok_op && match has_disp {
+            true -> match use_d8 {
+                true -> push_u8(out, (neg_disp32(off) & 255) as u8),
+                _ -> push_u32_le(out, neg_disp32(off))
+            },
+            _ -> true
+        }
     }
 }
 
-// Width-aware store of `al`/`ax`/`eax`/`rax` to positive SIB `[base + rcx*stride (+ disp32)]`.
+// Width-aware store of `al`/`ax`/`eax`/`rax` to positive SIB `[base + rcx*stride (+ disp8/disp32)]`.
 public machine emit_sib_store_typed(out: @mutable |obuf|::OutputBuffer, modrm: u8, sib: u8, has_disp: bool, byte_off: u64, ty: u16) -> bool terminates? {
     let sz: u64 = |fir|::scalar_byte_size(ty);
     transition !has_disp || (byte_off > 0 && byte_off <= 33554432) {
@@ -449,18 +457,86 @@ public machine emit_sib_store_typed(out: @mutable |obuf|::OutputBuffer, modrm: u
         _ -> false
     }
     machine do_ss(out: @mutable |obuf|::OutputBuffer, modrm: u8, sib: u8, has_disp: bool, off: u32, sz: u64) -> bool
-    requires !has_disp || off <= 33554432 terminates? {
+    requires !has_disp || (off > 0 && off <= 33554432) terminates? {
+        let use_d8: bool = has_disp && off <= 128 && (modrm & 192) == 128;
+        let mrm: u8 = match use_d8 { true -> (modrm & 63) | 64, _ -> modrm };
         let ok_op: bool = match sz == 1 {
-            true -> (push_u8(out, 136) && push_u8(out, modrm) && push_u8(out, sib)),
+            true -> (push_u8(out, 136) && push_u8(out, mrm) && push_u8(out, sib)),
             _ -> match sz == 2 {
-                true -> (push_u8(out, 102) && push_u8(out, 137) && push_u8(out, modrm) && push_u8(out, sib)),
+                true -> (push_u8(out, 102) && push_u8(out, 137) && push_u8(out, mrm) && push_u8(out, sib)),
                 _ -> match sz == 4 {
-                    true -> (push_u8(out, 137) && push_u8(out, modrm) && push_u8(out, sib)),
-                    _ -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, modrm) && push_u8(out, sib))
+                    true -> (push_u8(out, 137) && push_u8(out, mrm) && push_u8(out, sib)),
+                    _ -> (push_u8(out, 72) && push_u8(out, 137) && push_u8(out, mrm) && push_u8(out, sib))
                 }
             }
         };
-        ok_op && match has_disp { true -> push_u32_le(out, neg_disp32(off)), _ -> true }
+        ok_op && match has_disp {
+            true -> match use_d8 {
+                true -> push_u8(out, (neg_disp32(off) & 255) as u8),
+                _ -> push_u32_le(out, neg_disp32(off))
+            },
+            _ -> true
+        }
+    }
+}
+
+// Compact ModRM + positive displacement for direct base registers (e.g. [rax+off] with rm=0 or [rcx+off] with rm=1).
+public machine emit_modrm_pos_off(out: @mutable |obuf|::OutputBuffer, base_modrm0: u8, off: u32) -> bool terminates? {
+    transition {
+        off == 0 -> push_u8(out, base_modrm0 & 63),
+        off <= 127 -> (push_u8(out, (base_modrm0 & 63) | 64) && push_u8(out, off as u8)),
+        _ -> (push_u8(out, (base_modrm0 & 63) | 128) && push_u32_le(out, off))
+    }
+}
+
+// Compact `add rax, imm` (0B for 0, 4B imm8 for 1..=127, 6B imm32 above).
+public machine emit_add_rax_imm(out: @mutable |obuf|::OutputBuffer, imm: u32) -> bool terminates? {
+    transition {
+        imm == 0 -> true,
+        imm <= 127 -> (push_u8(out, 72) && push_u8(out, 131) && push_u8(out, 192) && push_u8(out, imm as u8)),
+        _ -> (push_u8(out, 72) && push_u8(out, 5) && push_u32_le(out, imm))
+    }
+}
+
+// Compact `add r11, imm` (0B for 0, 4B imm8 for 1..=127, 7B imm32 above).
+public machine emit_add_r11_imm(out: @mutable |obuf|::OutputBuffer, imm: u32) -> bool terminates? {
+    transition {
+        imm == 0 -> true,
+        imm <= 127 -> (push_u8(out, 73) && push_u8(out, 131) && push_u8(out, 195) && push_u8(out, imm as u8)),
+        _ -> (push_u8(out, 73) && push_u8(out, 129) && push_u8(out, 195) && push_u32_le(out, imm))
+    }
+}
+
+// Scaled index addition `r11 += rcx * stride` (clobbers rcx for stride > 8).
+// Uses single-insn `add r11, rcx` (1), `lea r11, [r11+rcx*scale]` (2/4/8), `shl+add` (pow2 >= 16),
+// or `imul imm8/imm32 + add`.
+public machine emit_scale_add_r11_rcx(out: @mutable |obuf|::OutputBuffer, stride: u64) -> bool terminates? {
+    transition {
+        stride == 1 -> (push_u8(out, 73) && push_u8(out, 1) && push_u8(out, 203)),                          // add r11, rcx
+        stride == 2 -> (push_u8(out, 77) && push_u8(out, 141) && push_u8(out, 28) && push_u8(out, 75)),     // lea r11, [r11 + rcx*2]
+        stride == 4 -> (push_u8(out, 77) && push_u8(out, 141) && push_u8(out, 28) && push_u8(out, 139)),    // lea r11, [r11 + rcx*4]
+        stride == 8 -> (push_u8(out, 77) && push_u8(out, 141) && push_u8(out, 28) && push_u8(out, 203)),    // lea r11, [r11 + rcx*8]
+        stride >= 16 && stride <= 16777216 -> do_large(out, stride),
+        stride > 0 && stride < 16 -> (push_u8(out, 72) && push_u8(out, 107) && push_u8(out, 201) && push_u8(out, stride as u8)
+            && push_u8(out, 73) && push_u8(out, 1) && push_u8(out, 203)),                                   // imul rcx, rcx, imm8; add r11, rcx
+        _ -> false
+    }
+    machine do_large(out: @mutable |obuf|::OutputBuffer, stride: u64) -> bool
+    requires stride >= 16, stride <= 16777216 terminates? {
+        transition {
+            (stride & (stride - 1)) == 0 -> (push_u8(out, 72) && push_u8(out, 193) && push_u8(out, 225) && push_u8(out, pow2_sh(stride, 0))
+                && push_u8(out, 73) && push_u8(out, 1) && push_u8(out, 203)),                               // shl rcx, sh; add r11, rcx
+            stride <= 127 -> (push_u8(out, 72) && push_u8(out, 107) && push_u8(out, 201) && push_u8(out, stride as u8)
+                && push_u8(out, 73) && push_u8(out, 1) && push_u8(out, 203)),                               // imul rcx, rcx, imm8; add r11, rcx
+            _ -> (push_u8(out, 72) && push_u8(out, 105) && push_u8(out, 201) && push_u32_le(out, stride as u32)
+                && push_u8(out, 73) && push_u8(out, 1) && push_u8(out, 203))                                // imul rcx, rcx, imm32; add r11, rcx
+        }
+    }
+    machine pow2_sh(v: u64, acc: u8) -> u8 terminates? {
+        transition v > 1 && acc < 63 {
+            true -> pow2_sh(v >> 1, acc + 1),
+            _ -> acc
+        }
     }
 }
 
@@ -852,23 +928,20 @@ public machine emit_deref_field_read(ir: @|fir|::FlatIR, out: @mutable |obuf|::O
         let sig: bool = |fir|::is_signed_type(ty);
         let ok_ld: bool = emit_rbp_byte(out, 139, place_off(ir, borrow_p));
         let ok_f: bool = match |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE {
-            true -> match f_off > 0 {
-                true -> (push_u8(out, 72) && push_u8(out, 5) && push_u32_le(out, f_off)),
-                _ -> true
-            },
+            true -> emit_add_rax_imm(out, f_off),
             _ -> match sz == 1 && !sig {
-                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 182) && emit_modrm_pos_off(out, 0, f_off)),
                 _ -> match sz == 1 && sig {
-                    true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                    true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 190) && emit_modrm_pos_off(out, 0, f_off)),
                     _ -> match sz == 2 && !sig {
-                        true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                        true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 183) && emit_modrm_pos_off(out, 0, f_off)),
                         _ -> match sz == 2 && sig {
-                            true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                            true -> (push_u8(out, 72) && push_u8(out, 15) && push_u8(out, 191) && emit_modrm_pos_off(out, 0, f_off)),
                             _ -> match sz == 4 && !sig {
-                                true -> (push_u8(out, 139) && push_u8(out, 128) && push_u32_le(out, f_off)),
+                                true -> (push_u8(out, 139) && emit_modrm_pos_off(out, 0, f_off)),
                                 _ -> match sz == 4 && sig {
-                                    true -> (push_u8(out, 72) && push_u8(out, 99) && push_u8(out, 128) && push_u32_le(out, f_off)),
-                                    _ -> (push_u8(out, 72) && push_u8(out, 139) && push_u8(out, 128) && push_u32_le(out, f_off))
+                                    true -> (push_u8(out, 72) && push_u8(out, 99) && emit_modrm_pos_off(out, 0, f_off)),
+                                    _ -> (push_u8(out, 72) && push_u8(out, 139) && emit_modrm_pos_off(out, 0, f_off))
                                 }
                             }
                         }

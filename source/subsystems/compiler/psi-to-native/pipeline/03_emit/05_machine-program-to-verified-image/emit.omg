@@ -49,7 +49,7 @@ machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         transition is_pk_v {
             true -> (
                 |xops|::emit_rbp_byte(out, 139, |xops|::place_off(ir, borrow_p)) // mov rax, [borrow_p]
-                && match f_off > 0 { true -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 5) && |xops|::push_u32_le(out, f_off)), _ -> true }
+                && |xops|::emit_add_rax_imm(out, f_off)
                 && |xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::val_off(vb, src_v)) // movdqu xmm0, [src_v]
                 && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 127) && |xops|::push_u8(out, 0) // movdqu [rax], xmm0
             ),
@@ -59,10 +59,7 @@ machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
                     _ -> (|xops|::emit_rbp_rex_byte(out, 76, 139, 149, |xops|::val_off(vb, src_v))                    // mov r10, [src_v]
                         && |xops|::emit_rbp_rex_byte(out, 76, 139, 157, |xops|::place_off(ir, borrow_p)))             // mov r11, [borrow_p]
                 };
-                let ok_add: bool = match f_off > 0 {
-                    true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 129) && |xops|::push_u8(out, 195) && |xops|::push_u32_le(out, f_off)), // 49 81 C3 imm32: add r11, f_off
-                    _ -> true
-                };
+                let ok_add: bool = |xops|::emit_add_r11_imm(out, f_off);
                 let ok_cp: bool = fsz > 0 && match is_zero_const {
                     true -> |xops|::emit_mem_zero(out, fsz),
                     _ -> |xops|::emit_mem_copy(out, fsz)
@@ -77,12 +74,12 @@ machine emit_deref_field_write(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let ok_p: bool = |xops|::emit_rbp_reg_byte(out, 139, 141, |xops|::place_off(ir, borrow_p)) // mov rcx, [borrow_p]
             && |xpln|::x64_load_val_gpr(ir, plan, out, vb, src_v, 0);                      // mov rax, src_v (reg/imm/stack)
         let ok_st: bool = match sz == 1 {
-            true -> (|xops|::push_u8(out, 136) && |xops|::push_u8(out, 129) && |xops|::push_u32_le(out, f_off)),
+            true -> (|xops|::push_u8(out, 136) && |xops|::emit_modrm_pos_off(out, 1, f_off)),
             _ -> match sz == 2 {
-                true -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, 129) && |xops|::push_u32_le(out, f_off)),
+                true -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 137) && |xops|::emit_modrm_pos_off(out, 1, f_off)),
                 _ -> match sz == 4 {
-                    true -> (|xops|::push_u8(out, 137) && |xops|::push_u8(out, 129) && |xops|::push_u32_le(out, f_off)),
-                    _ -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, 129) && |xops|::push_u32_le(out, f_off))
+                    true -> (|xops|::push_u8(out, 137) && |xops|::emit_modrm_pos_off(out, 1, f_off)),
+                    _ -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 137) && |xops|::emit_modrm_pos_off(out, 1, f_off))
                 }
             }
         };
