@@ -169,8 +169,9 @@ pub(super) fn finalize_expression_groups(
     }
     let type_predicates = SortedExpressionHandles::from_handles(type_predicate_nodes);
     let type_operands = SortedExpressionHandles::from_handles(operand_nodes);
-    let mut groups: Vec<CandidateGroup> = Vec::new();
-    let mut group_index: HashMap<_, usize> = HashMap::default();
+    let mut groups: Vec<CandidateGroup> = Vec::with_capacity(authored_expressions.len());
+    let mut group_index: HashMap<_, usize> =
+        HashMap::with_capacity_and_hasher(authored_expressions.len(), Default::default());
     let mut candidate_scratch = Vec::new();
     for (expression, exposure) in authored_expressions {
         let compiler_partition = body_expressions(program).compiler_selection_partition(expression);

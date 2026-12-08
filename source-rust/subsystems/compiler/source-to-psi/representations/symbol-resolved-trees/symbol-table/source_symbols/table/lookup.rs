@@ -10,13 +10,15 @@ impl SymbolTable {
             return Some(SymbolChildHandles {
                 contiguous: None,
                 supplemental: self.supplemental_children.children(parent),
-                namespace: self.module_children(parent).into_iter(),
+                namespace: self.module_child_roster().members(parent).iter(),
+                table: self.sources.is_some().then_some(self),
             });
         }
         Some(SymbolChildHandles {
             contiguous: Some(self.symbols.child_handles(parent)?),
             supplemental: self.supplemental_children.children(parent),
-            namespace: Vec::new().into_iter(),
+            namespace: [].iter(),
+            table: None,
         })
     }
 
@@ -126,6 +128,14 @@ impl SymbolTable {
         if !parent.is_valid() {
             return None;
         }
+        if parent == self.root {
+            let mut candidates = self.root_children_named(name);
+            let first = candidates.next()?;
+            if self.get(parent).kind == SymbolKind::Module && candidates.next().is_some() {
+                return None;
+            }
+            return Some(first);
+        }
 
         let mut candidates = self
             .child_handles(parent)?
@@ -145,6 +155,16 @@ impl SymbolTable {
     ) -> Option<SymbolHandle> {
         if !parent.is_valid() {
             return None;
+        }
+        if parent == self.root {
+            let mut candidates = self
+                .root_children_named(name)
+                .filter(|symbol| self.get(*symbol).kind == kind);
+            let first = candidates.next()?;
+            if self.get(parent).kind == SymbolKind::Module && candidates.next().is_some() {
+                return None;
+            }
+            return Some(first);
         }
 
         let mut candidates = self.child_handles(parent)?.filter(|symbol| {

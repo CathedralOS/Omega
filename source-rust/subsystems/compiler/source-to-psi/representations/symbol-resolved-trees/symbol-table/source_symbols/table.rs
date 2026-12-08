@@ -515,7 +515,8 @@ impl SymbolTableAppender for SymbolTableBuilder {
 pub struct SymbolChildHandles<'table> {
     contiguous: Option<SpanHandles<Symbol>>,
     supplemental: SupplementalChildHandles<'table>,
-    namespace: std::vec::IntoIter<SymbolHandle>,
+    namespace: std::slice::Iter<'table, SymbolHandle>,
+    table: Option<&'table SymbolTable>,
 }
 
 impl Iterator for SymbolChildHandles<'_> {
@@ -523,20 +524,38 @@ impl Iterator for SymbolChildHandles<'_> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        self.contiguous
-            .as_mut()
-            .and_then(Iterator::next)
-            .or_else(|| self.namespace.next())
-            .or_else(|| self.supplemental.next())
+        if let Some(symbol) = self.contiguous.as_mut().and_then(Iterator::next) {
+            return Some(symbol);
+        }
+        for &symbol in self.namespace.by_ref() {
+            if self
+                .table
+                .is_none_or(|table| table.symbol_source_is_selected(symbol))
+            {
+                return Some(symbol);
+            }
+        }
+        self.supplemental.next()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let base =
-            self.contiguous.as_ref().map_or(0, ExactSizeIterator::len) + self.namespace.len();
+        let contiguous = self.contiguous.as_ref().map_or(0, ExactSizeIterator::len);
+        let namespace_upper = self.namespace.len();
+        let namespace_lower = if self.table.is_none() {
+            namespace_upper
+        } else {
+            0
+        };
         let (extra_low, extra_high) = self.supplemental.size_hint();
         (
-            base.saturating_add(extra_low),
-            extra_high.and_then(|high| base.checked_add(high)),
+            contiguous
+                .saturating_add(namespace_lower)
+                .saturating_add(extra_low),
+            extra_high.and_then(|high| {
+                contiguous
+                    .checked_add(namespace_upper)
+                    .and_then(|base| base.checked_add(high))
+            }),
         )
     }
 
@@ -553,12 +572,23 @@ impl Iterator for SymbolChildHandles<'_> {
             n -= length;
             let _ = contiguous.nth(length);
         }
-        let length = self.namespace.len();
-        if n < length {
-            return self.namespace.nth(n);
+        if let Some(table) = self.table {
+            for &symbol in self.namespace.by_ref() {
+                if table.symbol_source_is_selected(symbol) {
+                    if n == 0 {
+                        return Some(symbol);
+                    }
+                    n -= 1;
+                }
+            }
+        } else {
+            let length = self.namespace.len();
+            if n < length {
+                return self.namespace.nth(n).copied();
+            }
+            n -= length;
+            let _ = self.namespace.nth(length);
         }
-        n -= length;
-        let _ = self.namespace.nth(length);
         self.supplemental.nth(n)
     }
 }
