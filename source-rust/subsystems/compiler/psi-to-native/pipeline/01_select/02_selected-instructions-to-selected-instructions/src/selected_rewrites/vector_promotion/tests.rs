@@ -11751,3 +11751,361 @@ fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() 
         "local slot Load64s must be eliminated once forwarded to vector extracts: {kinds:?}"
     );
 }
+
+#[test]
+fn dce_eliminates_dead_pure_alu_and_frame_address_chains_with_obligations() {
+    use std::collections::{HashMap, HashSet};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let add_imm_row = env.constraint(keys.add_i64_immediate).unwrap();
+    let sub_row = env.constraint(keys.subtract_i64).unwrap();
+    let fa_key = keys.frame_address.unwrap();
+    let fa_row = env.constraint(fa_key).unwrap();
+    let copy_row = env.constraint(keys.copy_i64).unwrap();
+    let ret_key = keys.return_unit;
+    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let base = VirtualRegisterId(0);
+    let end_a = VirtualRegisterId(1);
+    let end_b = VirtualRegisterId(2);
+    let dead_len = VirtualRegisterId(3);
+    let dead_fa = VirtualRegisterId(4);
+    let dead_copy = VirtualRegisterId(5);
+
+    let ob1 = semantic_vocabulary::ObligationId::new(1).unwrap();
+    let ob2 = semantic_vocabulary::ObligationId::new(2).unwrap();
+    let ob3 = semantic_vocabulary::ObligationId::new(3).unwrap();
+    let ob_fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"test");
+    let op_id = semantic_vocabulary::OperationId::new(1).unwrap();
+    let work_settlement = operation_evidence::provenance::WorkSettlement {
+        site: operation_evidence::provenance::PsiProvenance::Operation(op_id),
+        units: 1,
+    };
+
+    let mk_prov = |ob: semantic_vocabulary::ObligationId| {
+        SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![op_id],
+                obligations: vec![ob],
+                work: vec![work_settlement],
+                ..Default::default()
+            },
+        )
+    };
+
+    let insts = vec![
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::ExactAddI64Immediate {
+                immediate: IntegerValue::Unsigned(48),
+                obligation: ob1,
+                accepted_fact: ob_fact,
+            },
+            constraint: keys.add_i64_immediate,
+            operands: vec![
+                op_from(add_imm_row, 0, base),
+                op_from(add_imm_row, 1, end_a),
+            ],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: mk_prov(ob1),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::ExactAddI64Immediate {
+                immediate: IntegerValue::Unsigned(96),
+                obligation: ob2,
+                accepted_fact: ob_fact,
+            },
+            constraint: keys.add_i64_immediate,
+            operands: vec![
+                op_from(add_imm_row, 0, base),
+                op_from(add_imm_row, 1, end_b),
+            ],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: mk_prov(ob2),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::ExactSubtractI64 {
+                obligation: ob3,
+                accepted_fact: ob_fact,
+            },
+            constraint: keys.subtract_i64,
+            operands: vec![
+                op_from(sub_row, 0, end_b),
+                op_from(sub_row, 1, end_a),
+                op_from(sub_row, 2, dead_len),
+            ],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: mk_prov(ob3),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(LocalStorageSlotId::Inlined {
+                    call_site: 0,
+                    slot_index: 0,
+                }),
+                byte_offset: 16,
+            },
+            constraint: fa_key,
+            operands: vec![op_from(fa_row, 0, dead_fa)],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: mk_prov(ob1),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(4),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: keys.copy_i64,
+            operands: vec![
+                op_from(copy_row, 0, dead_fa),
+                op_from(copy_row, 1, dead_copy),
+            ],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: mk_prov(ob2),
+        },
+    ];
+
+    let vregs: Vec<VirtualRegister> = (0..=5_u32)
+        .map(|i| VirtualRegister {
+            id: VirtualRegisterId(i),
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: if i == 0 {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(i - 1),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(5), ret_key);
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashMap::new(),
+        &HashSet::new(),
+        &HashSet::new(),
+    );
+
+    assert!(
+        func.blocks[0].instructions.is_empty(),
+        "dead sub-slice ExactAdd/ExactSub and FrameAddress/CopyI64 chains must be iteratively eliminated, left: {:?}",
+        func.blocks[0]
+            .instructions
+            .iter()
+            .map(|i| &i.kind)
+            .collect::<Vec<_>>()
+    );
+    let term_prov =
+        &selected_instructions::terminator_instruction(&func.blocks[0].terminator).provenance;
+    assert_eq!(
+        term_prov.obligations.as_slice(),
+        &[ob1, ob2, ob3],
+        "eliminated instructions' obligations must be preserved on the block terminator"
+    );
+    assert!(
+        !term_prov.work.is_empty(),
+        "eliminated instructions' work provenance must be preserved on the block terminator"
+    );
+}
+
+#[test]
+fn fuse_neon_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
+    use std::collections::HashSet;
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let packed_keys = super::PackedRegKeys::from_keys(&keys, &env).unwrap();
+    let vec_class = env
+        .constraint(packed_keys.shift_right_reg)
+        .unwrap()
+        .operands[0]
+        .class;
+    let sshr_row = env.constraint(packed_keys.shift_right_reg).unwrap();
+    let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg.unwrap();
+    let narrow_pair_row = env.constraint(narrow_pair_key).unwrap();
+    let narrow_u8x8_key = packed_keys.narrow_u8x8_reg;
+    let narrow_u8x8_row = env.constraint(narrow_u8x8_key).unwrap();
+    let ret_key = keys.return_unit;
+    let u128_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+
+    // v0, v1, v2 are entry inputs; v3 = sshr(v0, 5), v4 = sshr(v1, 5),
+    // v5 = narrow_pair(v3, v4) -> fuses to sqshrun.8b + sqshrun2.16b.
+    // v6 = sshr(v2, 5), v7 = narrow_u8x8(v6) -> fuses to sqshrun.8b.
+    // Negative cases in the same block:
+    // - v8 = sshr(v0, 9), v9 = narrow_u8x8(v8) -> count > 8, must NOT fuse.
+    // - v10 = sshr(v0, 5), v11 = sshr(v1, 6), v12 = narrow_pair(v10, v11) -> mismatched count, must NOT fuse.
+    // - v13 = sshr(v2, 5) used by both v14 = narrow_u8x8(v13) and v15 = narrow_u8x8(v13) -> multi-use, must NOT fuse.
+    let vregs: Vec<VirtualRegister> = (0..=15_u32)
+        .map(|i| VirtualRegister {
+            id: VirtualRegisterId(i),
+            class: vec_class,
+            scalar_type: u128_type,
+            origin: if i <= 2 {
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(u64::from(i) + 1).unwrap(),
+                    parameter_index: i as usize,
+                }
+            } else {
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(i - 3),
+                    operand: 0,
+                }
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+
+    let mk_sshr = |id: u32, src: u32, dst: u32, count: u8| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count },
+        constraint: packed_keys.shift_right_reg,
+        operands: vec![
+            op_from(sshr_row, 0, VirtualRegisterId(src)),
+            op_from(sshr_row, 1, VirtualRegisterId(dst)),
+        ],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let mk_narrow_pair = |id: u32, lo: u32, hi: u32, dst: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
+        constraint: narrow_pair_key,
+        operands: vec![
+            op_from(narrow_pair_row, 0, VirtualRegisterId(lo)),
+            op_from(narrow_pair_row, 1, VirtualRegisterId(hi)),
+            op_from(narrow_pair_row, 2, VirtualRegisterId(dst)),
+        ],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: narrow_pair_row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let mk_narrow_u8x8 = |id: u32, src: u32, dst: u32| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind: SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg,
+        constraint: narrow_u8x8_key,
+        operands: vec![
+            op_from(narrow_u8x8_row, 0, VirtualRegisterId(src)),
+            op_from(narrow_u8x8_row, 1, VirtualRegisterId(dst)),
+        ],
+        implicit_uses: vec![],
+        implicit_defs: vec![],
+        clobbers: vec![],
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let insts = vec![
+        mk_sshr(0, 0, 3, 5),
+        mk_sshr(1, 1, 4, 5),
+        mk_narrow_pair(2, 3, 4, 5),
+        mk_sshr(3, 2, 6, 5),
+        mk_narrow_u8x8(4, 6, 7),
+        // Negative 1: count = 9 (> 8)
+        mk_sshr(5, 0, 8, 9),
+        mk_narrow_u8x8(6, 8, 9),
+        // Negative 2: mismatched counts 5 vs 6
+        mk_sshr(7, 0, 10, 5),
+        mk_sshr(8, 1, 11, 6),
+        mk_narrow_pair(9, 10, 11, 12),
+        // Negative 3: multi-use sshr result v13
+        mk_sshr(10, 2, 13, 5),
+        mk_narrow_u8x8(11, 13, 14),
+        mk_narrow_u8x8(12, 13, 15),
+    ];
+
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(13), ret_key);
+
+    let changed = super::cleanup::fuse_neon_reg_ops(&mut func, &env, &packed_keys, &HashSet::new());
+    assert!(
+        changed,
+        "fuse_neon_reg_ops should fuse pair and unary sqshrun"
+    );
+
+    let kinds: Vec<&SelectedInstructionKind> = func.blocks[0]
+        .instructions
+        .iter()
+        .map(|i| &i.kind)
+        .collect();
+    assert_eq!(
+        kinds[2],
+        &SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+            count: 5
+        }
+    );
+    assert_eq!(
+        func.blocks[0].instructions[2].operands[0].virtual_register,
+        VirtualRegisterId(0)
+    );
+    assert_eq!(
+        func.blocks[0].instructions[2].operands[1].virtual_register,
+        VirtualRegisterId(1)
+    );
+    assert_eq!(
+        func.blocks[0].instructions[2].operands[2].virtual_register,
+        VirtualRegisterId(5)
+    );
+
+    assert_eq!(
+        kinds[4],
+        &SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+            count: 5
+        }
+    );
+    assert_eq!(
+        func.blocks[0].instructions[4].operands[0].virtual_register,
+        VirtualRegisterId(2)
+    );
+    assert_eq!(
+        func.blocks[0].instructions[4].operands[1].virtual_register,
+        VirtualRegisterId(7)
+    );
+
+    // Negative cases must remain unfused.
+    assert_eq!(
+        kinds[6],
+        &SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+    );
+    assert_eq!(
+        kinds[9],
+        &SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+    );
+    assert_eq!(
+        kinds[11],
+        &SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+    );
+    assert_eq!(
+        kinds[12],
+        &SelectedInstructionKind::PackedNarrowI16x8ToU8x8SaturatingReg
+    );
+}

@@ -522,6 +522,12 @@ pub enum SelectedInstructionKind {
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
         count: u8,
     },
+    PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+        count: u8,
+    },
+    PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
+        count: u8,
+    },
     PackedCopy128Reg,
     VZeroUpper,
     PackedLoad256 {
@@ -1099,6 +1105,12 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
             | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+                ..
+            }
+            | $crate::SelectedInstructionKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg {
+                ..
+            }
+            | $crate::SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
                 ..
             }
             | $crate::SelectedInstructionKind::PackedCopy128Reg

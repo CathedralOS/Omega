@@ -1973,16 +1973,15 @@ fn promote_function(
 
     let post_multi_def = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &post_multi_def);
-    if cleanup::fold_boolean_branches(function, environment, &post_multi_def) {
-        dce_and_copy_prop(
-            function,
-            &slot_sizes,
-            &all_non_escaping,
-            &all_edge_reads,
-            &post_multi_def,
-            &folded_ext_load_ids,
-        );
-    }
+    cleanup::fold_boolean_branches(function, environment, &post_multi_def);
+    dce_and_copy_prop(
+        function,
+        &slot_sizes,
+        &all_non_escaping,
+        &all_edge_reads,
+        &post_multi_def,
+        &folded_ext_load_ids,
+    );
 
     // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
     if !folded_ext_load_groups.is_empty() {

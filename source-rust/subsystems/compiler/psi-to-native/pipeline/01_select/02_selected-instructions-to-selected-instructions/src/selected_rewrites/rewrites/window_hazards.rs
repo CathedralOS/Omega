@@ -202,6 +202,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedWidenDupU8x4ToI16x8Reg
         | PackedMulAddI32x4Reg
         | PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+        | PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+        | PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | PackedCopy128Reg
         | VZeroUpper
         | PackedLoad256 { .. }

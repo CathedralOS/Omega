@@ -361,6 +361,8 @@ machine_semantic_kinds! {
     { fixed PackedCmpGtI64x2Reg },
     { fixed PackedMulAddI32x4Reg },
     { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
+    { fixed PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg },
+    { fixed PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg },
     { fixed PackedCopy128Reg },
     { fixed VZeroUpper },
     { fixed PackedLoad256 },
@@ -877,6 +879,8 @@ pub enum MachineAlternativeFamily {
     PackedWidenHighI16x8ToI32x4Reg,
     PackedMulAddI32x4Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+    PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+    PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,
     PackedCopy128Reg,
     VZeroUpper,
     PackedLoad256,
@@ -1342,6 +1346,12 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
             MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
                 Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+            }
+            MachineSemanticKind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg => {
+                Self::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
+            }
+            MachineSemanticKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg => {
+                Self::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
             }
             MachineSemanticKind::PackedCopy128Reg => Self::PackedCopy128Reg,
             MachineSemanticKind::VZeroUpper => Self::VZeroUpper,

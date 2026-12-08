@@ -263,6 +263,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpGtI64x2Reg
             | Kind::PackedMulAddI32x4Reg
             | Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
+            | Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { .. }
+            | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Kind::PackedCopy128Reg
             | Kind::PackedConcatU8x8Reg
             | Kind::PackedShuffleGeneralI16x8Reg { .. }
@@ -2007,6 +2009,44 @@ fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count } => {
+            check_alt(
+                physical,
+                alternative,
+                Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg,
+            )?;
+            if count == 0 || count > 8 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let &[left_id, right_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let l = resolve_vec(physical, left_id)?;
+            let r = resolve_vec(physical, right_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            let imm = u32::from(16 - count) << 16;
+            let lo = 0x2f00_8400 | imm | (u32::from(l) << 5) | u32::from(d);
+            let words: Vec<u32> = if d != r {
+                let hi = 0x6f00_8400 | imm | (u32::from(r) << 5) | u32::from(d);
+                vec![lo, hi]
+            } else {
+                let hi = 0x6f00_8400 | imm | (31u32 << 5) | u32::from(d);
+                vec![
+                    neon_rrr(0x4ea0_1c00, 31, r, r), // mov.16b v31, vr
+                    lo,                              // sqshrun.8b vd, vl, #count
+                    hi,                              // sqshrun2.16b vd, v31, #count
+                ]
+            };
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                vec![2],
+                &["q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedMulHighI16x8 | Kind::PackedMulHighU16x8 | Kind::PackedMulAddWordsToI32x4 => {
             let (fam, lo_op, hi_op, combine_op) = match kind {
                 Kind::PackedMulHighI16x8 => (
@@ -2399,6 +2439,7 @@ fn encode(
         | Kind::PackedWidenLowI16x8ToI32x4Reg
         | Kind::PackedWidenHighI16x8ToI32x4Reg
         | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
+        | Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
         | Kind::PackedNarrowI32x4ToI16x4SaturatingReg => {
             let family = match kind {
                 Kind::PackedAbsI16x8Reg => Fam::PackedAbsI16x8Reg,
@@ -2437,6 +2478,9 @@ fn encode(
                 Kind::PackedWidenHighI16x8ToI32x4Reg => Fam::PackedWidenHighI16x8ToI32x4Reg,
                 Kind::PackedNarrowI16x8ToU8x8SaturatingReg => {
                     Fam::PackedNarrowI16x8ToU8x8SaturatingReg
+                }
+                Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. } => {
+                    Fam::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg
                 }
                 _ => Fam::PackedNarrowI32x4ToI16x4SaturatingReg,
             };
@@ -2582,6 +2626,13 @@ fn encode(
                 }
                 Kind::PackedWidenHighI16x8ToI32x4Reg => neon_rr(0x4f10_a400, d, s),
                 Kind::PackedNarrowI16x8ToU8x8SaturatingReg => neon_rr(0x2e21_2800, d, s),
+                Kind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { count } => {
+                    if count == 0 || count > 8 {
+                        return Err(Error::EncodedFormMismatch);
+                    }
+                    // sqshrun v(d).8b, v(s).8h, #count
+                    0x2f00_8400 | (u32::from(16 - count) << 16) | (u32::from(s) << 5) | u32::from(d)
+                }
                 Kind::PackedNarrowI32x4ToI16x4SaturatingReg => neon_rr(0x0e61_4800, d, s),
                 _ => unreachable!(),
             };
