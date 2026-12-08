@@ -589,6 +589,7 @@ impl SymbolTable {
         of every root child per lookup. Source selection applies here
         because activation does not rebuild that index.
     */
+    #[cfg(test)]
     pub(super) fn module_children(&self, module: SymbolHandle) -> Vec<SymbolHandle> {
         self.module_child_roster()
             .members(module)

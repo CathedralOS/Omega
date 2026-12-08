@@ -192,6 +192,8 @@ pub(crate) fn resolve_deferred_with_entry_files(
                 type_references,
                 constraints,
             );
+            lowerer.pending_machine_bodies.reserve(root_items);
+            lowerer.pending_authored_expressions.reserve(expressions);
         }
         lowerer.structural_type_equations_pending = false;
         if completes_equations {
