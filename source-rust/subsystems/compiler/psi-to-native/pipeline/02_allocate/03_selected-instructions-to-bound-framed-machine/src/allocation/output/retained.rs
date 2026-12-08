@@ -83,6 +83,13 @@ impl RetainedAllocation {
         body: std::sync::Arc<physical_program::NativeBodyFacts>,
     ) -> Result<Self, AllocationAdmissionError> {
         let current = staged.project();
+        crate::allocation::verify_post_allocation_invariants(
+            current.selected_plan(),
+            current.ranges().plan(),
+            current.homes().plan(),
+            current.register_environment(),
+        )
+        .map_err(AllocationAdmissionError::InvariantViolation)?;
         let publication = Arc::new(register_homes::AllocationPublicationFacts::retain(
             Arc::clone(current.post_allocation_manifest().record()),
             current.selections().clone(),

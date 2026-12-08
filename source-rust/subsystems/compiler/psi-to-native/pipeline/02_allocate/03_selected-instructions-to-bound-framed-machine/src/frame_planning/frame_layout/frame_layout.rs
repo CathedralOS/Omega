@@ -412,6 +412,14 @@ fn function_layout(
         return Err(TargetFrameLayoutError::FrameExceedsAddressableExtent { frame_size_bytes });
     }
 
+    let slot_intervals: Vec<(selected_instructions::LocalStorageSlotId, u64, u64)> =
+        local_storage_slots
+            .iter()
+            .map(|slot| (slot.id, slot.frame_offset_bytes, u64::from(slot.size_bytes)))
+            .collect();
+    crate::allocation::verify_frame_layout_disjointness(machine, frame_size_bytes, &slot_intervals)
+        .map_err(|_| TargetFrameLayoutError::NonCanonicalLayout)?;
+
     let committed_bytes = frame_size_bytes - red_zone_resident_bytes;
     let stack_probe = probe_plan(environment.target(), committed_bytes)?;
     let restores = unwind_restores(return_address, &callee_save_slots);

@@ -643,168 +643,93 @@ impl BlockEntry {
             let mut non_load_register_bits = BitSetBuilder::default();
             let mut loads_register_bits = BitSetBuilder::default();
             for (index, instruction) in self.block.instructions.iter().enumerate() {
-                match instruction.kind {
-                    crate::SelectedInstructionKind::Store64 {
+                match instruction.kind.slot_ref() {
+                    Some(crate::InstructionSlotRef::Frame(crate::FrameSlotAccess {
                         slot: crate::FrameStorageSlotId::Local(target),
                         byte_offset,
-                    } => {
-                        if byte_offset != 0 {
-                            slot_summary.invalidate(target);
-                        } else {
-                            slot_summary.events.push(BlockSlotEvent::Store {
-                                slot: target,
-                                index,
-                            });
+                        access,
+                    })) => match access {
+                        crate::FrameSlotAccessKind::Store { byte_width: 8 } => {
+                            if byte_offset != 0 {
+                                slot_summary.invalidate(target);
+                            } else {
+                                slot_summary.events.push(BlockSlotEvent::Store {
+                                    slot: target,
+                                    index,
+                                });
+                            }
+                            for operand in &instruction.operands {
+                                non_load_register_bits.set_register(operand.virtual_register);
+                            }
                         }
-                        for operand in &instruction.operands {
-                            non_load_register_bits.set_register(operand.virtual_register);
+                        crate::FrameSlotAccessKind::Address => {
+                            if byte_offset != 0 {
+                                slot_summary.invalidate(target);
+                                for operand in &instruction.operands {
+                                    non_load_register_bits.set_register(operand.virtual_register);
+                                }
+                            } else {
+                                for operand in &instruction.operands {
+                                    if operand.access != Use {
+                                        slot_summary.events.push(BlockSlotEvent::FrameAddress {
+                                            slot: target,
+                                            register: operand.virtual_register,
+                                        });
+                                    } else {
+                                        non_load_register_bits
+                                            .set_register(operand.virtual_register);
+                                    }
+                                }
+                            }
                         }
-                    }
-                    crate::SelectedInstructionKind::FrameAddress {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        byte_offset,
-                    } => {
-                        if byte_offset != 0 {
+                        crate::FrameSlotAccessKind::Load { byte_width: 8 } => {
+                            if byte_offset != 0 {
+                                slot_summary.invalidate(target);
+                            } else {
+                                slot_summary.events.push(BlockSlotEvent::Load {
+                                    slot: target,
+                                    index,
+                                });
+                            }
+                            for operand in &instruction.operands {
+                                non_load_register_bits.set_register(operand.virtual_register);
+                            }
+                        }
+                        crate::FrameSlotAccessKind::Load { .. }
+                        | crate::FrameSlotAccessKind::Store { .. } => {
                             slot_summary.invalidate(target);
                             for operand in &instruction.operands {
                                 non_load_register_bits.set_register(operand.virtual_register);
                             }
-                        } else {
-                            for operand in &instruction.operands {
-                                if operand.access != Use {
-                                    slot_summary.events.push(BlockSlotEvent::FrameAddress {
-                                        slot: target,
-                                        register: operand.virtual_register,
-                                    });
-                                } else {
-                                    non_load_register_bits.set_register(operand.virtual_register);
-                                }
-                            }
                         }
-                    }
-                    crate::SelectedInstructionKind::Load64Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        byte_offset,
-                    } => {
-                        if byte_offset != 0 {
-                            slot_summary.invalidate(target);
-                        } else {
-                            slot_summary.events.push(BlockSlotEvent::Load {
-                                slot: target,
-                                index,
-                            });
-                        }
-                        for operand in &instruction.operands {
-                            non_load_register_bits.set_register(operand.virtual_register);
-                        }
-                    }
-                    crate::SelectedInstructionKind::Load8Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::Load16Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::Load32Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::Store8Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::Store16Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::Store32Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::PackedLoad128Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::PackedStore128Frame {
-                        slot: crate::FrameStorageSlotId::Local(target),
-                        ..
-                    }
-                    | crate::SelectedInstructionKind::HostedReadByte { slot: target }
-                    | crate::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
+                    },
+                    Some(crate::InstructionSlotRef::DedicatedLocal { slot: target, .. }) => {
                         slot_summary.invalidate(target);
                         for operand in &instruction.operands {
                             non_load_register_bits.set_register(operand.virtual_register);
                         }
                     }
-                    Load64 { byte_offset: 0 } => {
-                        for operand in &instruction.operands {
-                            if operand.access == Use {
-                                slot_summary.loads.push((operand.virtual_register, index));
-                                loads_register_bits.set_register(operand.virtual_register);
-                            } else {
+                    Some(crate::InstructionSlotRef::Frame(_)) | None => {
+                        if matches!(instruction.kind, Load64 { byte_offset: 0 }) {
+                            for operand in &instruction.operands {
+                                if operand.access == Use {
+                                    slot_summary.loads.push((operand.virtual_register, index));
+                                    loads_register_bits.set_register(operand.virtual_register);
+                                } else {
+                                    non_load_register_bits.set_register(operand.virtual_register);
+                                }
+                            }
+                        } else {
+                            for operand in &instruction.operands {
                                 non_load_register_bits.set_register(operand.virtual_register);
                             }
-                        }
-                    }
-                    _ => {
-                        for operand in &instruction.operands {
-                            non_load_register_bits.set_register(operand.virtual_register);
                         }
                     }
                 }
             }
             let terminator = crate::terminator_instruction(&self.block.terminator);
-            match terminator.kind {
-                crate::SelectedInstructionKind::Store64 {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Load8Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Load16Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Load32Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Load64Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Store8Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Store16Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::Store32Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::PackedLoad128Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::PackedStore128Frame {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::FrameAddress {
-                    slot: crate::FrameStorageSlotId::Local(target),
-                    ..
-                }
-                | crate::SelectedInstructionKind::HostedReadByte { slot: target }
-                | crate::SelectedInstructionKind::HostedWriteByteI32 { slot: target } => {
-                    slot_summary.invalidate(target);
-                }
-                _ => {}
+            if let Some(target) = terminator.kind.local_slot() {
+                slot_summary.invalidate(target);
             }
             for operand in &terminator.operands {
                 if matches!(terminator.kind, Load64 { byte_offset: 0 }) && operand.access == Use {

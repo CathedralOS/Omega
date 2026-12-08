@@ -1,0 +1,996 @@
+/*
+  Always-on O(N) post-allocation, spill-slot, and frame-layout invariant verifier.
+
+  Runs unconditionally in `psi-to-native` so miscompiles (overlapping physical
+  registers, overlapping or clobbered spill slots, unmapped frame storage slots,
+  dangling virtual-register origins, or overlapping frame-layout byte ranges)
+  fail immediately as compiler errors instead of emitting silent corruption.
+*/
+
+use std::collections::HashSet;
+
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_homes::{FunctionRegisterHomes, RegisterHomePlan};
+use register_model::{RegisterUnitId, RegisterViewId};
+use selected_instructions::{
+    FrameStorageSlotId, FunctionLiveRanges, LiveRangePlan, LocalStorageSlotId, SelectedFunction,
+    SelectedFunctionInvariantError, SelectedInstructionId, SelectedInstructionPlan,
+    VirtualRegisterId, terminator_instruction, terminator_successors,
+    verify_selected_plan_invariants,
+};
+use semantic_vocabulary::MachineId;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PostAllocationInvariantError {
+    Selected(SelectedFunctionInvariantError),
+    FunctionCountMismatch {
+        selected: usize,
+        ranges: usize,
+        homes: usize,
+    },
+    FunctionMachineMismatch {
+        selected: MachineId,
+        ranges: MachineId,
+        homes: MachineId,
+    },
+    MissingRegisterHome {
+        machine: MachineId,
+        register: VirtualRegisterId,
+    },
+    DuplicateRegisterHome {
+        machine: MachineId,
+        register: VirtualRegisterId,
+    },
+    UnknownRegisterView {
+        machine: MachineId,
+        register: VirtualRegisterId,
+        view: RegisterViewId,
+    },
+    OverlappingPhysicalRegister {
+        machine: MachineId,
+        first: VirtualRegisterId,
+        second: VirtualRegisterId,
+        first_view: RegisterViewId,
+        second_view: RegisterViewId,
+        shared_unit: Option<RegisterUnitId>,
+    },
+    OverlappingSpillSlot {
+        machine: MachineId,
+        first: VirtualRegisterId,
+        second: VirtualRegisterId,
+        slot: LocalStorageSlotId,
+    },
+    ClobberedSpillReload {
+        machine: MachineId,
+        slot: LocalStorageSlotId,
+        reload_instruction: SelectedInstructionId,
+        clobbering_store: SelectedInstructionId,
+    },
+    OverlappingFrameLayoutSlots {
+        machine: MachineId,
+        first: LocalStorageSlotId,
+        second: LocalStorageSlotId,
+    },
+    FrameLayoutSlotOutOfBounds {
+        machine: MachineId,
+        slot: LocalStorageSlotId,
+        end_byte: u64,
+        frame_size: u64,
+    },
+}
+
+failed_display!(
+    PostAllocationInvariantError,
+    "post-allocation invariant violated"
+);
+
+/// Verifies all post-allocation invariants across a compiled program in O(N) time:
+/// 1. Selected-function structural invariants (every `FrameStorageSlotId` /
+///    `LocalStorageSlotId` exists, every `VirtualRegisterOrigin` is live, and
+///    every vreg use is backed by a valid definition).
+/// 2. Every live virtual register has a unique physical register home.
+/// 3. No two interfering virtual registers share any physical register unit.
+pub fn verify_post_allocation_invariants(
+    selected: &SelectedInstructionPlan,
+    ranges: &LiveRangePlan,
+    homes: &RegisterHomePlan,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), PostAllocationInvariantError> {
+    verify_selected_plan_invariants(selected).map_err(PostAllocationInvariantError::Selected)?;
+
+    if selected.functions.len() != ranges.functions.len()
+        || selected.functions.len() != homes.functions.len()
+    {
+        return Err(PostAllocationInvariantError::FunctionCountMismatch {
+            selected: selected.functions.len(),
+            ranges: ranges.functions.len(),
+            homes: homes.functions.len(),
+        });
+    }
+
+    for ((function, function_ranges), function_homes) in selected
+        .functions
+        .iter()
+        .zip(ranges.functions.iter())
+        .zip(homes.functions.iter())
+    {
+        if function.machine != function_ranges.machine || function.machine != function_homes.machine
+        {
+            return Err(PostAllocationInvariantError::FunctionMachineMismatch {
+                selected: function.machine,
+                ranges: function_ranges.machine,
+                homes: function_homes.machine,
+            });
+        }
+        verify_function_register_homes(function, function_ranges, function_homes, environment)?;
+    }
+
+    Ok(())
+}
+
+/// Verifies physical register home completeness and non-overlap for one function
+/// in O(|V| + |E|) linear time.
+pub fn verify_function_register_homes(
+    function: &SelectedFunction,
+    ranges: &FunctionLiveRanges,
+    homes: &FunctionRegisterHomes,
+    environment: &ValidatedTargetRegisterEnvironment,
+) -> Result<(), PostAllocationInvariantError> {
+    let machine = function.machine;
+    let model = environment.physical().model();
+    let max_vreg = function
+        .virtual_registers
+        .iter()
+        .map(|v| v.id.0 as usize)
+        .chain(
+            homes
+                .assignments
+                .iter()
+                .map(|h| h.virtual_register.0 as usize),
+        )
+        .max()
+        .map_or(0, |m| m + 1);
+
+    let mut assigned: Vec<Option<RegisterViewId>> = vec![None; max_vreg];
+    for home in &homes.assignments {
+        let idx = home.virtual_register.0 as usize;
+        if model.view(home.view).is_none() {
+            return Err(PostAllocationInvariantError::UnknownRegisterView {
+                machine,
+                register: home.virtual_register,
+                view: home.view,
+            });
+        }
+        if assigned[idx].replace(home.view).is_some() {
+            return Err(PostAllocationInvariantError::DuplicateRegisterHome {
+                machine,
+                register: home.virtual_register,
+            });
+        }
+    }
+
+    for range in &ranges.virtual_registers {
+        let is_live = !range.occurrences.is_empty() || !range.fragments.is_empty();
+        if is_live
+            && assigned
+                .get(range.virtual_register.0 as usize)
+                .copied()
+                .flatten()
+                .is_none()
+        {
+            return Err(PostAllocationInvariantError::MissingRegisterHome {
+                machine,
+                register: range.virtual_register,
+            });
+        }
+    }
+
+    for edge in ranges.interference.iter() {
+        let Some(first_view) = assigned.get(edge.lower.0 as usize).copied().flatten() else {
+            continue;
+        };
+        let Some(second_view) = assigned.get(edge.higher.0 as usize).copied().flatten() else {
+            continue;
+        };
+        if first_view == second_view {
+            let shared_unit = model
+                .view(first_view)
+                .and_then(|v| v.units.first().copied());
+            return Err(PostAllocationInvariantError::OverlappingPhysicalRegister {
+                machine,
+                first: edge.lower,
+                second: edge.higher,
+                first_view,
+                second_view,
+                shared_unit,
+            });
+        }
+        let first_model = model.view(first_view).expect("validated above");
+        let second_model = model.view(second_view).expect("validated above");
+        if first_model.footprints_overlap(second_model) {
+            let shared_unit = first_model
+                .units
+                .iter()
+                .chain(&first_model.write_units)
+                .copied()
+                .find(|unit| {
+                    second_model.units.contains(unit) || second_model.write_units.contains(unit)
+                });
+            return Err(PostAllocationInvariantError::OverlappingPhysicalRegister {
+                machine,
+                first: edge.lower,
+                second: edge.higher,
+                first_view,
+                second_view,
+                shared_unit,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Verifies in O(|V| + |E|) linear time that no two interfering virtual registers
+/// are assigned the same stack spill slot.
+pub fn verify_spill_slot_disjointness(
+    ranges: &FunctionLiveRanges,
+    spill_slots: &[(VirtualRegisterId, LocalStorageSlotId)],
+) -> Result<(), PostAllocationInvariantError> {
+    let max_vreg = spill_slots
+        .iter()
+        .map(|(v, _)| v.0 as usize)
+        .max()
+        .map_or(0, |m| m + 1);
+    let mut slot_of: Vec<Option<LocalStorageSlotId>> = vec![None; max_vreg];
+    for &(vreg, slot) in spill_slots {
+        slot_of[vreg.0 as usize] = Some(slot);
+    }
+
+    for edge in ranges.interference.iter() {
+        let Some(first_slot) = slot_of.get(edge.lower.0 as usize).copied().flatten() else {
+            continue;
+        };
+        let Some(second_slot) = slot_of.get(edge.higher.0 as usize).copied().flatten() else {
+            continue;
+        };
+        if first_slot == second_slot {
+            return Err(PostAllocationInvariantError::OverlappingSpillSlot {
+                machine: ranges.machine,
+                first: edge.lower,
+                second: edge.higher,
+                slot: first_slot,
+            });
+        }
+    }
+
+    Ok(())
+}
+
+/// Verifies in O(|B| + |I|) linear time that no unrelated store to `slot` can
+/// reach any reload in `victim_reloads` without first passing through one of the
+/// victim's own write/elided-def boundaries in `victim_boundaries`.
+///
+/// Directly catches the `#10455` bug class where a reused spill slot is
+/// overwritten between a victim's spill store and a later reload.
+pub fn verify_spill_reload_not_clobbered(
+    function: &SelectedFunction,
+    slot: LocalStorageSlotId,
+    victim_boundaries: &[SelectedInstructionId],
+    victim_reloads: &[(usize, SelectedInstructionId)],
+) -> Result<(), PostAllocationInvariantError> {
+    if victim_reloads.is_empty() {
+        return Ok(());
+    }
+    let machine = function.machine;
+    let target_frame = FrameStorageSlotId::Local(slot);
+    let boundaries: HashSet<SelectedInstructionId> = victim_boundaries.iter().copied().collect();
+
+    let mut predecessors: Option<Vec<Vec<usize>>> = None;
+    let block_count = function.blocks.len();
+
+    // Reuse a single visited stamp array across reloads so total work across
+    // all reloads of the same slot stays linear.
+    let mut visited_block = vec![false; block_count];
+    let mut worklist: Vec<usize> = Vec::new();
+
+    for &(block_idx, reload_id) in victim_reloads {
+        let block = &function.blocks[block_idx];
+        let term = terminator_instruction(&block.terminator);
+
+        // Locate the reload instruction in `block` (body or terminator) and scan
+        // strictly preceding instructions in reverse order.
+        let mut found_reload = term.id == reload_id;
+        let mut safe_in_block = false;
+        let start_body_idx = if found_reload {
+            block.instructions.len()
+        } else if let Some(pos) = block
+            .instructions
+            .iter()
+            .position(|inst| inst.id == reload_id)
+        {
+            found_reload = true;
+            pos
+        } else {
+            continue;
+        };
+
+        if found_reload {
+            for inst in block.instructions[..start_body_idx].iter().rev() {
+                if boundaries.contains(&inst.id) {
+                    safe_in_block = true;
+                    break;
+                }
+                if inst.kind.writes_frame_slot() == Some(target_frame) {
+                    return Err(PostAllocationInvariantError::ClobberedSpillReload {
+                        machine,
+                        slot,
+                        reload_instruction: reload_id,
+                        clobbering_store: inst.id,
+                    });
+                }
+            }
+        }
+
+        if safe_in_block {
+            continue;
+        }
+
+        // Reached the top of `block_idx` without hitting a victim boundary;
+        // walk CFG predecessors (visiting each block at most once).
+        let preds = predecessors.get_or_insert_with(|| {
+            let mut p = vec![Vec::new(); block_count];
+            for (src_idx, src_block) in function.blocks.iter().enumerate() {
+                for succ in terminator_successors(&src_block.terminator) {
+                    if let Some(dst_idx) = function.block_index(succ.block) {
+                        p[dst_idx].push(src_idx);
+                    }
+                }
+            }
+            p
+        });
+
+        for &pred in &preds[block_idx] {
+            if !visited_block[pred] {
+                visited_block[pred] = true;
+                worklist.push(pred);
+            }
+        }
+
+        while let Some(pred_idx) = worklist.pop() {
+            let pred_block = &function.blocks[pred_idx];
+            let pred_term = terminator_instruction(&pred_block.terminator);
+            let mut hit_boundary = false;
+            for inst in std::iter::once(pred_term).chain(pred_block.instructions.iter().rev()) {
+                if boundaries.contains(&inst.id) {
+                    hit_boundary = true;
+                    break;
+                }
+                if inst.kind.writes_frame_slot() == Some(target_frame) {
+                    return Err(PostAllocationInvariantError::ClobberedSpillReload {
+                        machine,
+                        slot,
+                        reload_instruction: reload_id,
+                        clobbering_store: inst.id,
+                    });
+                }
+            }
+            if !hit_boundary {
+                for &next_pred in &preds[pred_idx] {
+                    if !visited_block[next_pred] {
+                        visited_block[next_pred] = true;
+                        worklist.push(next_pred);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Verifies in O(S log S) time that all local/spill frame slots fit within
+/// `frame_size` and no two slots overlap in stack bytes `[offset, offset + size)`.
+pub fn verify_frame_layout_disjointness(
+    machine: MachineId,
+    frame_size: u64,
+    slots: &[(LocalStorageSlotId, u64, u64)],
+) -> Result<(), PostAllocationInvariantError> {
+    let mut intervals: Vec<(u64, u64, LocalStorageSlotId)> = Vec::with_capacity(slots.len());
+    for &(slot, offset, size) in slots {
+        let end = offset.saturating_add(size);
+        if end > frame_size {
+            return Err(PostAllocationInvariantError::FrameLayoutSlotOutOfBounds {
+                machine,
+                slot,
+                end_byte: end,
+                frame_size,
+            });
+        }
+        if size > 0 {
+            intervals.push((offset, end, slot));
+        }
+    }
+    intervals.sort_unstable_by_key(|&(start, end, _)| (start, end));
+    for pair in intervals.windows(2) {
+        let (_, prev_end, prev_slot) = pair[0];
+        let (curr_start, _, curr_slot) = pair[1];
+        if curr_start < prev_end {
+            return Err(PostAllocationInvariantError::OverlappingFrameLayoutSlots {
+                machine,
+                first: prev_slot,
+                second: curr_slot,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use optimization_core::OptimizationUnitIdentity;
+    use register_homes::{
+        AllocatorAvailabilityIdentity, FunctionRegisterHomes, RegisterHomePlan, VirtualRegisterHome,
+    };
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        LiveRangePlan, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlockOrigin,
+        SelectedBlocks, SelectedFunction, SelectedFunctionContracts, SelectedInstruction,
+        SelectedInstructionId, SelectedInstructionKind, SelectedInstructionPlan,
+        SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedOperand,
+        SelectedTerminator, VirtualInterference, VirtualInterferences, VirtualLiveRange,
+        VirtualOccurrence, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, MachineId, ScalarType, ValueId, WorkScheduleIdentity,
+    };
+    use target::NativeTarget;
+    use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
+
+    use super::*;
+
+    fn test_machine() -> MachineId {
+        MachineId::new(1).expect("nonzero machine")
+    }
+
+    fn test_constraint() -> RegisterConstraintKey {
+        RegisterConstraintKey::instruction(1)
+    }
+
+    fn test_environment() -> register_environment::ValidatedTargetRegisterEnvironment {
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .expect("macos_arm64 register environment")
+    }
+
+    fn make_two_vreg_function(
+        class: RegisterClassId,
+        slot: LocalStorageSlotId,
+        declare_slot: bool,
+    ) -> SelectedFunction {
+        let machine = test_machine();
+        let v0 = VirtualRegister {
+            id: VirtualRegisterId(0),
+            scalar_type: ScalarType::Boolean,
+            class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(0),
+                source_value: ValueId::new(1).expect("nonzero value"),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let v1 = VirtualRegister {
+            id: VirtualRegisterId(1),
+            scalar_type: ScalarType::Boolean,
+            class,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(1),
+                source_value: ValueId::new(2).expect("nonzero value"),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let inst0 = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::Load64Frame {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            constraint: test_constraint(),
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Def,
+                class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let inst1 = SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::CopyI64,
+            constraint: test_constraint(),
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(1),
+                access: RegisterOperandAccess::Def,
+                class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let inst2 = SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::WrappingAddI64,
+            constraint: test_constraint(),
+            operands: vec![
+                SelectedOperand {
+                    operand: 0,
+                    virtual_register: VirtualRegisterId(0),
+                    access: RegisterOperandAccess::Use,
+                    class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                SelectedOperand {
+                    operand: 1,
+                    virtual_register: VirtualRegisterId(1),
+                    access: RegisterOperandAccess::Use,
+                    class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                SelectedOperand {
+                    operand: 2,
+                    virtual_register: VirtualRegisterId(0),
+                    access: RegisterOperandAccess::Def,
+                    class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let ret = SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::ReturnScalar,
+            constraint: test_constraint(),
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Use,
+                class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: if declare_slot {
+                    vec![SelectedLocalStorageSlot {
+                        id: slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    }]
+                } else {
+                    Vec::new()
+                },
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![v0, v1],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).expect("nonzero block")),
+                instructions: vec![inst0, inst1, inst2],
+                terminator: SelectedTerminator::Return {
+                    instruction: ret,
+                    psi_return_edge: EdgeId::new(1).expect("nonzero edge"),
+                },
+            }]),
+        }
+    }
+
+    fn make_plan_and_ranges(
+        function: SelectedFunction,
+        class: RegisterClassId,
+        interfering: bool,
+    ) -> (Arc<SelectedInstructionPlan>, LiveRangePlan) {
+        let machine = function.machine;
+        let psi = TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([2; 32]),
+        };
+        let work_schedule = WorkScheduleIdentity::new(1).expect("nonzero schedule");
+        let selected = Arc::new(SelectedInstructionPlan {
+            contracts: Default::default(),
+            psi,
+            work_schedule,
+            target: NativeTarget::macos_arm64(),
+            entry: machine,
+            functions: selected_instructions::SelectedFunctions::from(vec![function]),
+        });
+        let mut interference = VirtualInterferences::new();
+        if interfering {
+            interference.push(VirtualInterference {
+                lower: VirtualRegisterId(0),
+                higher: VirtualRegisterId(1),
+            });
+        }
+        let make_vr = |id: VirtualRegisterId, inst: SelectedInstructionId| VirtualLiveRange {
+            virtual_register: id,
+            class,
+            occurrences: vec![VirtualOccurrence {
+                position: selected_instructions::LivenessPosition(inst.0),
+                point: selected_instructions::LiveRangePoint(inst.0 * 2),
+                instruction: inst,
+                operand: 0,
+                access: RegisterOperandAccess::Def,
+            }],
+            fixed_constraints: Vec::new(),
+            fragments: Vec::new(),
+            edge_connectors: Vec::new(),
+        };
+        let ranges = LiveRangePlan {
+            selected: Arc::clone(&selected),
+            optimization_unit: OptimizationUnitIdentity::from_bytes([4; 32]),
+            work_schedule,
+            target: NativeTarget::macos_arm64(),
+            functions: vec![Arc::new(FunctionLiveRanges {
+                machine,
+                block_domains: Vec::new(),
+                virtual_registers: vec![
+                    make_vr(VirtualRegisterId(0), SelectedInstructionId(0)),
+                    make_vr(VirtualRegisterId(1), SelectedInstructionId(1)),
+                ],
+                tied_pairs: Vec::new(),
+                edge_transfers: Vec::new(),
+                copy_affinities: Vec::new(),
+                consecutive_tuples: Vec::new(),
+                early_clobbers: Vec::new(),
+                architectural_units: Vec::new(),
+                interference,
+            })],
+        };
+        (selected, ranges)
+    }
+
+    #[test]
+    fn catches_overlapping_physical_register_assignment() {
+        let env = test_environment();
+        let x0 = env.physical().model().view_named("x0").expect("x0");
+        let w0 = env.physical().model().view_named("w0").expect("w0");
+        let x1 = env.physical().model().view_named("x1").expect("x1");
+        let slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        };
+        let function = make_two_vreg_function(x0.class, slot, true);
+        let (selected, ranges) = make_plan_and_ranges(function, x0.class, true);
+
+        // Distinct physical registers pass.
+        let valid_homes = RegisterHomePlan {
+            selected: Arc::clone(&selected),
+            register_environment: env.identity(),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+            functions: vec![FunctionRegisterHomes {
+                machine: test_machine(),
+                assignments: vec![
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(0),
+                        class: x0.class,
+                        view: x0.id,
+                    },
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(1),
+                        class: x1.class,
+                        view: x1.id,
+                    },
+                ],
+            }],
+        };
+        assert_eq!(
+            verify_post_allocation_invariants(&selected, &ranges, &valid_homes, &env),
+            Ok(())
+        );
+
+        // Identical physical register fails.
+        let same_reg_homes = RegisterHomePlan {
+            selected: Arc::clone(&selected),
+            register_environment: env.identity(),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+            functions: vec![FunctionRegisterHomes {
+                machine: test_machine(),
+                assignments: vec![
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(0),
+                        class: x0.class,
+                        view: x0.id,
+                    },
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(1),
+                        class: x0.class,
+                        view: x0.id,
+                    },
+                ],
+            }],
+        };
+        assert!(matches!(
+            verify_post_allocation_invariants(&selected, &ranges, &same_reg_homes, &env),
+            Err(PostAllocationInvariantError::OverlappingPhysicalRegister {
+                first: VirtualRegisterId(0),
+                second: VirtualRegisterId(1),
+                ..
+            })
+        ));
+
+        // Aliasing physical sub-register (x0 vs w0) also fails.
+        let alias_reg_homes = RegisterHomePlan {
+            selected: Arc::clone(&selected),
+            register_environment: env.identity(),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+            functions: vec![FunctionRegisterHomes {
+                machine: test_machine(),
+                assignments: vec![
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(0),
+                        class: x0.class,
+                        view: x0.id,
+                    },
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(1),
+                        class: w0.class,
+                        view: w0.id,
+                    },
+                ],
+            }],
+        };
+        assert!(matches!(
+            verify_post_allocation_invariants(&selected, &ranges, &alias_reg_homes, &env),
+            Err(PostAllocationInvariantError::OverlappingPhysicalRegister {
+                first: VirtualRegisterId(0),
+                second: VirtualRegisterId(1),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn catches_unmapped_frame_storage_slot_after_allocation() {
+        let env = test_environment();
+        let x0 = env.physical().model().view_named("x0").expect("x0");
+        let x1 = env.physical().model().view_named("x1").expect("x1");
+        let slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(77),
+        };
+        // `declare_slot = false` leaves the Load64Frame slot unmapped.
+        let function = make_two_vreg_function(x0.class, slot, false);
+        let (selected, ranges) = make_plan_and_ranges(function, x0.class, false);
+        let homes = RegisterHomePlan {
+            selected: Arc::clone(&selected),
+            register_environment: env.identity(),
+            allocator_availability: AllocatorAvailabilityIdentity::from_bytes([6; 32]),
+            functions: vec![FunctionRegisterHomes {
+                machine: test_machine(),
+                assignments: vec![
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(0),
+                        class: x0.class,
+                        view: x0.id,
+                    },
+                    VirtualRegisterHome {
+                        virtual_register: VirtualRegisterId(1),
+                        class: x1.class,
+                        view: x1.id,
+                    },
+                ],
+            }],
+        };
+        assert_eq!(
+            verify_post_allocation_invariants(&selected, &ranges, &homes, &env),
+            Err(PostAllocationInvariantError::Selected(
+                SelectedFunctionInvariantError::UnmappedLocalSlot {
+                    machine: test_machine(),
+                    instruction: SelectedInstructionId(0),
+                    slot,
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn catches_overlapping_spill_slot_assignment_and_clobbered_reload() {
+        let env = test_environment();
+        let x0 = env.physical().model().view_named("x0").expect("x0");
+        let spill_slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        };
+        let other_spill = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(1),
+        };
+        let function = make_two_vreg_function(x0.class, spill_slot, true);
+        let (_selected, ranges) = make_plan_and_ranges(function, x0.class, true);
+
+        // Disjoint spill slots pass; shared spill slot on interfering vregs fails.
+        assert_eq!(
+            verify_spill_slot_disjointness(
+                &ranges.functions[0],
+                &[
+                    (VirtualRegisterId(0), spill_slot),
+                    (VirtualRegisterId(1), other_spill),
+                ],
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            verify_spill_slot_disjointness(
+                &ranges.functions[0],
+                &[
+                    (VirtualRegisterId(0), spill_slot),
+                    (VirtualRegisterId(1), spill_slot),
+                ],
+            ),
+            Err(PostAllocationInvariantError::OverlappingSpillSlot {
+                machine: test_machine(),
+                first: VirtualRegisterId(0),
+                second: VirtualRegisterId(1),
+                slot: spill_slot,
+            })
+        );
+
+        // #10455 scenario: victim stores to `spill_slot` at inst 0, another value
+        // overwrites `spill_slot` at inst 1, then victim reloads at inst 2.
+        let machine = test_machine();
+        let mk_inst = |id: u32, kind: SelectedInstructionKind| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: test_constraint(),
+            operands: Vec::new(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let clobbered_fn = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine,
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: vec![SelectedLocalStorageSlot {
+                    id: spill_slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).expect("nonzero block")),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(spill_slot),
+                            byte_offset: 0,
+                        },
+                    ),
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(spill_slot),
+                            byte_offset: 0,
+                        },
+                    ),
+                    mk_inst(
+                        2,
+                        SelectedInstructionKind::Load64Frame {
+                            slot: FrameStorageSlotId::Local(spill_slot),
+                            byte_offset: 0,
+                        },
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(3, SelectedInstructionKind::ReturnUnit),
+                    psi_return_edge: EdgeId::new(1).expect("nonzero edge"),
+                },
+            }]),
+        };
+
+        assert_eq!(
+            verify_spill_reload_not_clobbered(
+                &clobbered_fn,
+                spill_slot,
+                &[SelectedInstructionId(0)],
+                &[(0, SelectedInstructionId(2))],
+            ),
+            Err(PostAllocationInvariantError::ClobberedSpillReload {
+                machine,
+                slot: spill_slot,
+                reload_instruction: SelectedInstructionId(2),
+                clobbering_store: SelectedInstructionId(1),
+            })
+        );
+
+        // If inst 1 is instead the victim's own store (or no intervening store),
+        // verification passes.
+        assert_eq!(
+            verify_spill_reload_not_clobbered(
+                &clobbered_fn,
+                spill_slot,
+                &[SelectedInstructionId(0), SelectedInstructionId(1)],
+                &[(0, SelectedInstructionId(2))],
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn catches_overlapping_frame_layout_slots() {
+        let machine = test_machine();
+        let s0 = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(0),
+        };
+        let s1 = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(1),
+        };
+        assert_eq!(
+            verify_frame_layout_disjointness(machine, 16, &[(s0, 0, 8), (s1, 8, 8)]),
+            Ok(())
+        );
+        assert_eq!(
+            verify_frame_layout_disjointness(machine, 16, &[(s0, 0, 8), (s1, 4, 8)]),
+            Err(PostAllocationInvariantError::OverlappingFrameLayoutSlots {
+                machine,
+                first: s0,
+                second: s1,
+            })
+        );
+        assert_eq!(
+            verify_frame_layout_disjointness(machine, 12, &[(s0, 0, 8), (s1, 8, 8)]),
+            Err(PostAllocationInvariantError::FrameLayoutSlotOutOfBounds {
+                machine,
+                slot: s1,
+                end_byte: 16,
+                frame_size: 12,
+            })
+        );
+    }
+}

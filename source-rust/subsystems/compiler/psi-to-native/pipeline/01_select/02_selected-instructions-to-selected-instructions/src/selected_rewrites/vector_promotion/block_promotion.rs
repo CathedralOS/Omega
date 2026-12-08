@@ -7,14 +7,12 @@ use super::*;
 fn inst_preserves_ext_loads(kind: &SelectedInstructionKind) -> bool {
     register_op_purity(kind).is_some()
         || pointer_access(kind).is_some_and(|(writes, ..)| !writes)
+        || kind
+            .direct_frame_access()
+            .is_some_and(|(_, writes, ..)| !writes)
         || matches!(
             kind,
-            SelectedInstructionKind::Load8Frame { .. }
-                | SelectedInstructionKind::Load16Frame { .. }
-                | SelectedInstructionKind::Load32Frame { .. }
-                | SelectedInstructionKind::Load64Frame { .. }
-                | SelectedInstructionKind::PackedLoad128Frame { .. }
-                | SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
+            SelectedInstructionKind::PackedLoad32ZeroExtendIndexed
                 | SelectedInstructionKind::CompareI64Zero
                 | SelectedInstructionKind::CompareI64
                 | SelectedInstructionKind::CompareI64Immediate { .. }
@@ -823,36 +821,25 @@ impl<'a> BlockCtx<'a> {
                     }
                     out.push(inst.clone());
                 }
-                SelectedInstructionKind::Store8Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::Store16Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::Store32Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::Store64 {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                } if self.local_slots.contains(slot) => {
-                    let width: u32 = match inst.kind {
-                        SelectedInstructionKind::Store8Frame { .. } => 1,
-                        SelectedInstructionKind::Store16Frame { .. } => 2,
-                        SelectedInstructionKind::Store32Frame { .. } => 4,
-                        SelectedInstructionKind::Store64 { .. } => 8,
-                        _ => unreachable!(),
+                _ if matches!(
+                    inst.kind.direct_frame_access(),
+                    Some((FrameStorageSlotId::Local(slot), true, _, width))
+                        if width <= 8 && self.local_slots.contains(&slot)
+                ) =>
+                {
+                    let Some((FrameStorageSlotId::Local(slot), true, byte_offset, width)) =
+                        inst.kind.direct_frame_access()
+                    else {
+                        unreachable!()
                     };
+                    let width = width as u32;
                     let val = inst.operands[0].virtual_register;
-                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, width, true)?;
+                    self.flush_pending_overlap(&mut out, slot, byte_offset, width, true)?;
                     let bytes = self.gpr_bytes_or_symbolic(val);
-                    let target = self.slot_bytes.get_mut(slot).unwrap();
-                    target[(*byte_offset as usize)..(*byte_offset as usize + width as usize)]
+                    let target = self.slot_bytes.get_mut(&slot).unwrap();
+                    target[(byte_offset as usize)..(byte_offset as usize + width as usize)]
                         .copy_from_slice(&bytes[..(width as usize)]);
-                    self.maybe_complete_local_vec_chunk(*slot, *byte_offset, width);
+                    self.maybe_complete_local_vec_chunk(slot, byte_offset, width);
                     out.push(inst.clone());
                 }
                 SelectedInstructionKind::PackedStore128Frame {
@@ -874,35 +861,17 @@ impl<'a> BlockCtx<'a> {
                     }
                     out.push(inst.clone());
                 }
-                SelectedInstructionKind::Load8Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::Load16Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::Load32Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::Load64Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                }
-                | SelectedInstructionKind::PackedLoad128Frame {
-                    slot: FrameStorageSlotId::Local(slot),
-                    byte_offset,
-                } if self.local_slots.contains(slot) => {
-                    let width: u32 = match inst.kind {
-                        SelectedInstructionKind::Load8Frame { .. } => 1,
-                        SelectedInstructionKind::Load16Frame { .. } => 2,
-                        SelectedInstructionKind::Load32Frame { .. } => 4,
-                        SelectedInstructionKind::Load64Frame { .. } => 8,
-                        SelectedInstructionKind::PackedLoad128Frame { .. } => 16,
-                        _ => unreachable!(),
+                _ if matches!(
+                    inst.kind.direct_frame_access(),
+                    Some((FrameStorageSlotId::Local(slot), false, ..)) if self.local_slots.contains(&slot)
+                ) =>
+                {
+                    let Some((FrameStorageSlotId::Local(slot), false, byte_offset, width)) =
+                        inst.kind.direct_frame_access()
+                    else {
+                        unreachable!()
                     };
-                    self.flush_pending_overlap(&mut out, *slot, *byte_offset, width, false)?;
+                    self.flush_pending_overlap(&mut out, slot, byte_offset, width as u32, false)?;
                     out.push(inst.clone());
                 }
                 SelectedInstructionKind::Store {

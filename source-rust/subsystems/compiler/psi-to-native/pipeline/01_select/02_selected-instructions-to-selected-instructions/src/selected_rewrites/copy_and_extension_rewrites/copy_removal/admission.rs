@@ -54,22 +54,14 @@ fn instruction_slot_mentions(
     instruction: &SelectedInstruction,
     register: VirtualRegisterId,
 ) -> bool {
-    match instruction.kind {
-        SelectedInstructionKind::Store64 { slot, .. }
-        | SelectedInstructionKind::Store8Frame { slot, .. }
-        | SelectedInstructionKind::Store16Frame { slot, .. }
-        | SelectedInstructionKind::Store32Frame { slot, .. }
-        | SelectedInstructionKind::PackedStore128Frame { slot, .. }
-        | SelectedInstructionKind::Load8Frame { slot, .. }
-        | SelectedInstructionKind::Load16Frame { slot, .. }
-        | SelectedInstructionKind::Load32Frame { slot, .. }
-        | SelectedInstructionKind::Load64Frame { slot, .. }
-        | SelectedInstructionKind::PackedLoad128Frame { slot, .. }
-        | SelectedInstructionKind::FrameAddress { slot, .. } => frame_slot_mentions(slot, register),
-        selected_instructions::hosted_slot_quad_pattern!(slot, ..) => {
+    match instruction.kind.slot_ref() {
+        Some(selected_instructions::InstructionSlotRef::Frame(access)) => {
+            frame_slot_mentions(access.slot, register)
+        }
+        Some(selected_instructions::InstructionSlotRef::DedicatedLocal { slot, .. }) => {
             local_slot_mentions(slot, register)
         }
-        _ => false,
+        None => false,
     }
 }
 
@@ -389,25 +381,10 @@ fn lower_selected_instruction(
     for operand in &mut instruction.operands {
         operand.virtual_register = lower_register(operand.virtual_register, removed_register)?;
     }
-    match &mut instruction.kind {
-        SelectedInstructionKind::Store64 { slot, .. }
-        | SelectedInstructionKind::Store8Frame { slot, .. }
-        | SelectedInstructionKind::Store16Frame { slot, .. }
-        | SelectedInstructionKind::Store32Frame { slot, .. }
-        | SelectedInstructionKind::PackedStore128Frame { slot, .. }
-        | SelectedInstructionKind::Load8Frame { slot, .. }
-        | SelectedInstructionKind::Load16Frame { slot, .. }
-        | SelectedInstructionKind::Load32Frame { slot, .. }
-        | SelectedInstructionKind::Load64Frame { slot, .. }
-        | SelectedInstructionKind::PackedLoad128Frame { slot, .. }
-        | SelectedInstructionKind::FrameAddress { slot, .. } => {
-            lower_frame_slot(slot, removed_register)
-        }
-        selected_instructions::hosted_slot_quad_pattern!(slot, ..) => {
-            lower_local_slot(slot, removed_register)
-        }
-        _ => Ok(()),
-    }
+    instruction.kind.try_visit_slots_mut(
+        |slot, _, _| lower_frame_slot(slot, removed_register),
+        |slot, _| lower_local_slot(slot, removed_register),
+    )
 }
 
 fn lower_successor(

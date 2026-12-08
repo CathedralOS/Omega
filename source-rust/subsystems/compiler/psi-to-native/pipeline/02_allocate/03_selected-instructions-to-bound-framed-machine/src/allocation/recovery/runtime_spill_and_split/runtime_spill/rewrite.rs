@@ -450,6 +450,15 @@ pub(crate) fn apply_runtime_spill(
     register: VirtualRegisterId,
     admitted: RuntimeSpillDerivation<'_>,
 ) -> Result<selected_instructions::SelectedInstructionPlan, RuntimeSpillError> {
+    let private_slot = admitted.assignment.private;
+    let mut reused_boundaries: std::collections::BTreeMap<
+        LocalStorageSlotId,
+        Vec<selected_instructions::SelectedInstructionId>,
+    > = std::collections::BTreeMap::new();
+    let mut reused_reloads: std::collections::BTreeMap<
+        LocalStorageSlotId,
+        Vec<(usize, selected_instructions::SelectedInstructionId)>,
+    > = std::collections::BTreeMap::new();
     transformed
         .functions
         .function_parts_mut(
@@ -494,6 +503,7 @@ pub(crate) fn apply_runtime_spill(
                     let mut use_reloads = std::collections::BTreeMap::new();
                     let (block_id, old_instructions, mut terminator) =
                         blocks.take_block_contents(block_index);
+                    let terminator_id = super::control(&terminator).0.id;
                     let old_len = old_instructions.len();
                     let has_settlements = boundary_settlements
                         .iter()
@@ -515,14 +525,21 @@ pub(crate) fn apply_runtime_spill(
                                     )
                             })
                     {
+                        let store_slot = admitted.assignment.store_slot(definition_index);
                         let store = admission::store(
                             &admitted,
-                            admitted.assignment.store_slot(definition_index),
+                            store_slot,
                             definition.register,
                             &mut next_instruction,
                             &mut next_register,
                         )?;
                         let (registers, sequence) = store.into_streams();
+                        if store_slot != private_slot {
+                            let entry = reused_boundaries.entry(store_slot).or_default();
+                            for emitted in &sequence {
+                                entry.push(emitted.id);
+                            }
+                        }
                         virtual_registers.extend(registers);
                         instructions.extend(sequence);
                     }
@@ -610,6 +627,43 @@ pub(crate) fn apply_runtime_spill(
                                 if block_removed.contains(&original_id)
                                     || block_elided.contains(&original_id)
                                 {
+                                    if block_elided.contains(&original_id) && has_after_defs {
+                                        for (definition_index, _definition) in admitted
+                                            .definitions
+                                            .iter()
+                                            .enumerate()
+                                            .filter(|(_, definition)| {
+                                                definition.block_index == block_index
+                                                    && matches!(
+                                                        definition.position,
+                                                        super::StoragePosition::AfterInstruction(
+                                                            id
+                                                        ) | super::StoragePosition::AfterUseDef {
+                                                            instruction: id,
+                                                            ..
+                                                        } if id == original_id
+                                                    )
+                                            })
+                                        {
+                                            let store_slot =
+                                                admitted.assignment.store_slot(definition_index);
+                                            if store_slot != private_slot
+                                                && admitted
+                                                    .assignment
+                                                    .elided_stores
+                                                    .contains(&definition_index)
+                                            {
+                                                let boundary_id = instructions
+                                                    .last()
+                                                    .map(|inst| inst.id)
+                                                    .unwrap_or(terminator_id);
+                                                reused_boundaries
+                                                    .entry(store_slot)
+                                                    .or_default()
+                                                    .push(boundary_id);
+                                            }
+                                        }
+                                    }
                                     if has_span_closes
                                         && open_reload.is_some()
                                         && block_span_closes
@@ -639,11 +693,13 @@ pub(crate) fn apply_runtime_spill(
                                     let dedicated = has_dedicated_ties
                                         && block_dedicated_ties
                                             .contains(&(instruction_index, operand.operand));
+                                    let load_slot = admitted
+                                        .assignment
+                                        .load_slot(block_index, instruction_index);
+                                    let before_len = instructions.len();
                                     let reloaded = reload_for_use(
                                         &admitted,
-                                        admitted
-                                            .assignment
-                                            .load_slot(block_index, instruction_index),
+                                        load_slot,
                                         register,
                                         shared && operand.fixed_view.is_none() && !dedicated,
                                         open_reload,
@@ -652,6 +708,13 @@ pub(crate) fn apply_runtime_spill(
                                         next_instruction,
                                         next_register,
                                     )?;
+                                    if load_slot != private_slot && instructions.len() > before_len
+                                    {
+                                        reused_reloads
+                                            .entry(load_slot)
+                                            .or_default()
+                                            .push((block_index, instructions[before_len].id));
+                                    }
                                     use_reloads.entry(original_id).or_insert(reloaded);
                                     operand.virtual_register = reloaded;
                                 }
@@ -684,6 +747,8 @@ pub(crate) fn apply_runtime_spill(
                                                     }
                                             })
                                     {
+                                        let store_slot =
+                                            admitted.assignment.store_slot(definition_index);
                                         if allow_same_slot_elision
                                             && !has_settlements
                                             && admitted
@@ -691,6 +756,16 @@ pub(crate) fn apply_runtime_spill(
                                                 .elided_stores
                                                 .contains(&definition_index)
                                         {
+                                            if store_slot != private_slot {
+                                                let boundary_id = instructions
+                                                    .last()
+                                                    .map(|inst| inst.id)
+                                                    .unwrap_or(terminator_id);
+                                                reused_boundaries
+                                                    .entry(store_slot)
+                                                    .or_default()
+                                                    .push(boundary_id);
+                                            }
                                             continue;
                                         }
                                         let stored = match definition.position {
@@ -703,14 +778,22 @@ pub(crate) fn apply_runtime_spill(
                                                 .ok_or(RuntimeSpillError::SourceMismatch)?,
                                             _ => definition.register,
                                         };
-                                        let store_slot =
-                                            admitted.assignment.store_slot(definition_index);
                                         if is_redundant_immediate_spill_store(
                                             &admitted,
                                             store_slot,
                                             stored,
                                             instructions,
                                         ) {
+                                            if store_slot != private_slot {
+                                                let boundary_id = instructions
+                                                    .last()
+                                                    .map(|inst| inst.id)
+                                                    .unwrap_or(terminator_id);
+                                                reused_boundaries
+                                                    .entry(store_slot)
+                                                    .or_default()
+                                                    .push(boundary_id);
+                                            }
                                             continue;
                                         }
                                         let store = admission::store(
@@ -721,6 +804,13 @@ pub(crate) fn apply_runtime_spill(
                                             next_register,
                                         )?;
                                         let (registers, sequence) = store.into_streams();
+                                        if store_slot != private_slot {
+                                            let entry =
+                                                reused_boundaries.entry(store_slot).or_default();
+                                            for emitted in &sequence {
+                                                entry.push(emitted.id);
+                                            }
+                                        }
                                         virtual_registers.extend(registers);
                                         instructions.extend(sequence);
                                     }
@@ -789,9 +879,11 @@ pub(crate) fn apply_runtime_spill(
                     }
                     let mut unshared = None;
                     let mut end_of_block_reload = |register: VirtualRegisterId| {
-                        reload_for_use(
+                        let load_slot = admitted.assignment.end_of_block_slot(block_index);
+                        let before_len = instructions.len();
+                        let reloaded = reload_for_use(
                             &admitted,
-                            admitted.assignment.end_of_block_slot(block_index),
+                            load_slot,
                             register,
                             false,
                             &mut unshared,
@@ -799,7 +891,14 @@ pub(crate) fn apply_runtime_spill(
                             &mut instructions,
                             &mut next_instruction,
                             &mut next_register,
-                        )
+                        )?;
+                        if load_slot != private_slot && instructions.len() > before_len {
+                            reused_reloads
+                                .entry(load_slot)
+                                .or_default()
+                                .push((block_index, instructions[before_len].id));
+                        }
+                        Ok(reloaded)
                     };
                     for operand in &mut super::control_mut(&mut terminator).operands {
                         if operand.virtual_register != register
@@ -962,5 +1061,18 @@ pub(crate) fn apply_runtime_spill(
                 Ok(())
             },
         )?;
+    for (slot, reloads) in &reused_reloads {
+        let boundaries = reused_boundaries
+            .get(slot)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        crate::allocation::verify_spill_reload_not_clobbered(
+            &transformed.functions[function_index],
+            *slot,
+            boundaries,
+            reloads,
+        )
+        .map_err(|_| RuntimeSpillError::ClobberedSpillReload)?;
+    }
     Ok(transformed)
 }

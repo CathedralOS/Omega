@@ -145,6 +145,7 @@ pub enum AllocationEvidence {
 pub enum AllocationAdmissionError {
     MachineEffects(selected_instruction_analyses::MachineEffectStageError),
     Preservation(crate::allocation::AllocatedCalleeSavedRequirementError),
+    InvariantViolation(crate::allocation::PostAllocationInvariantError),
 }
 
 failed_display!(AllocationAdmissionError, "allocation admission failed");

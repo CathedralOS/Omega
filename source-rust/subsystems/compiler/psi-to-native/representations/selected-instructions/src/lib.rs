@@ -54,7 +54,7 @@ pub mod operations;
 pub mod program;
 pub mod test_support;
 
-pub use analysis::{compaction, constraints, live_ranges, liveness};
+pub use analysis::{compaction, constraints, invariants, live_ranges, liveness};
 pub use operations::{calls, instructions, values};
 pub use program::{control_flow, identity, provenance, structural_case};
 
@@ -93,13 +93,18 @@ pub use effects::{
 };
 pub use identity::{SelectedBlockId, SelectedInstructionId, VirtualRegisterId};
 pub use instructions::{
-    AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, IeeeFloatArithmeticForm,
-    IeeeFloatArithmeticOperation, IeeeFloatBinaryOperation, IeeeFloatFormat,
-    IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection, IeeeFloatToIntegerDomain,
-    IntegerWordExtension, PackedByteWidth, PackedShuffleFastPattern, SelectI64Condition,
-    SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,
-    SelectedInstructionKind, ShiftDirection, ShiftedAluOp, float_bit_transfer_properties,
-    ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
+    AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, FrameSlotAccess,
+    FrameSlotAccessKind, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation,
+    IeeeFloatBinaryOperation, IeeeFloatFormat, IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection,
+    IeeeFloatToIntegerDomain, InstructionSlotRef, IntegerWordExtension, PackedByteWidth,
+    PackedShuffleFastPattern, SelectI64Condition, SelectedCallTarget,
+    SelectedImageAddressReference, SelectedInstruction, SelectedInstructionKind, ShiftDirection,
+    ShiftedAluOp, float_bit_transfer_properties, ieee_float_arithmetic_is_trapping,
+    instruction_position, is_float_bit_transfer,
+};
+pub use invariants::{
+    SelectedFunctionInvariantError, verify_selected_function_invariants,
+    verify_selected_plan_invariants,
 };
 pub use live_ranges::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,

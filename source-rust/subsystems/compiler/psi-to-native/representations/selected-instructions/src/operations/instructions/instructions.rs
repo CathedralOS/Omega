@@ -9,6 +9,9 @@
   `SelectedInstructionProvenance`.
 */
 
+mod slot_introspection;
+pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSlotRef};
+
 use crate::SaturatingCarrier;
 use crate::{MachineAlternativeFamily, MachineAlternativeKey};
 use crate::{SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand};
@@ -88,6 +91,22 @@ impl SelectedInstruction {
         self.operands
             .iter()
             .find(|candidate| candidate.operand == operand)
+    }
+
+    /// Virtual registers read by this instruction (`Use` and `UseDef` operands).
+    pub fn vreg_uses(&self) -> impl Iterator<Item = crate::VirtualRegisterId> + '_ {
+        self.operands
+            .iter()
+            .filter(|operand| operand.access.reads())
+            .map(|operand| operand.virtual_register)
+    }
+
+    /// Virtual registers written by this instruction (`Def` and `UseDef` operands).
+    pub fn vreg_defs(&self) -> impl Iterator<Item = crate::VirtualRegisterId> + '_ {
+        self.operands
+            .iter()
+            .filter(|operand| operand.access.writes())
+            .map(|operand| operand.virtual_register)
     }
 }
 

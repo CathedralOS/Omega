@@ -65,6 +65,55 @@ pub enum VirtualRegisterOrigin {
 }
 
 impl VirtualRegisterOrigin {
+    /// Returns the instruction that defines or anchors this virtual register, if any.
+    pub const fn origin_instruction(&self) -> Option<SelectedInstructionId> {
+        match *self {
+            Self::InstructionScratch { instruction, .. }
+            | Self::StructuralObservation { instruction, .. }
+            | Self::ScalarAbiAddress { instruction, .. }
+            | Self::SpillAddress { instruction, .. }
+            | Self::AbiTransport { instruction, .. }
+            | Self::InstructionResult { instruction, .. } => Some(instruction),
+            Self::ActivationOwner
+            | Self::StructuralParameter { .. }
+            | Self::EntryParameter { .. }
+            | Self::BlockParameter { .. } => None,
+        }
+    }
+
+    /// Returns the block that owns this virtual register when it is a block parameter.
+    pub const fn origin_block(&self) -> Option<SelectedBlockId> {
+        match *self {
+            Self::BlockParameter { block, .. } => Some(block),
+            Self::ActivationOwner
+            | Self::InstructionScratch { .. }
+            | Self::StructuralObservation { .. }
+            | Self::ScalarAbiAddress { .. }
+            | Self::SpillAddress { .. }
+            | Self::StructuralParameter { .. }
+            | Self::AbiTransport { .. }
+            | Self::EntryParameter { .. }
+            | Self::InstructionResult { .. } => None,
+        }
+    }
+
+    /// Whether this virtual register is live-in at function entry (no defining
+    /// instruction or predecessor edge binding is required).
+    pub const fn is_entry_defined(&self) -> bool {
+        match *self {
+            Self::ActivationOwner
+            | Self::StructuralParameter { .. }
+            | Self::EntryParameter { .. } => true,
+            Self::InstructionScratch { .. }
+            | Self::StructuralObservation { .. }
+            | Self::ScalarAbiAddress { .. }
+            | Self::SpillAddress { .. }
+            | Self::AbiTransport { .. }
+            | Self::BlockParameter { .. }
+            | Self::InstructionResult { .. } => false,
+        }
+    }
+
     pub fn encode_identity(&self, bytes: &mut Vec<u8>) {
         match self {
             VirtualRegisterOrigin::ActivationOwner => bytes.push(10),

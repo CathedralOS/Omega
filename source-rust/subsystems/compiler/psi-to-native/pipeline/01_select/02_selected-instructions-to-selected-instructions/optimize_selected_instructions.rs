@@ -121,6 +121,8 @@ pub fn optimize_selected_instructions(
         };
         (None, program, record)
     };
+    selected_instructions::verify_selected_plan_invariants(&program.plan)
+        .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     let input = SelectedOptimizationInput {
         program,
         custody,
@@ -174,6 +176,8 @@ pub fn optimize_selected_instructions(
             .rewritten()
             .restage(run.source_legality_stage(), run.record())?,
     };
+    selected_instructions::verify_selected_plan_invariants(current.selected().selected_plan())
+        .map_err(SelectedInstructionOptimizationError::InvariantViolation)?;
     Ok(SelectedInstructionOptimizationOutput::new(
         body,
         publish_legality(current),

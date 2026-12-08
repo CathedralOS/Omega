@@ -2,5 +2,6 @@
 
 pub mod compaction;
 pub mod constraints;
+pub mod invariants;
 pub mod live_ranges;
 pub mod liveness;
