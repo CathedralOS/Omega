@@ -11,6 +11,8 @@
 */
 
 use crate::selected_rewrites::structural_rewrites::{StructuralRewriteError, instruction_from_row};
+mod provenance;
+use provenance::split_call_site_provenance;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{
     RegisterClassId, RegisterInstructionConstraint, RegisterOperandAccess, RegisterViewId,
@@ -587,6 +589,7 @@ struct InlinedPlan {
     edge_transfers: Vec<EdgeTransferSpec>,
     extra_inlined_slots: Vec<(LocalStorageSlotId, SelectedLocalStorageSlot)>,
     call_work_provenance: Option<SelectedInstructionProvenance>,
+    tail_exit_work: Vec<operation_evidence::provenance::WorkSettlement>,
 }
 
 fn total_instructions(function: &SelectedFunction) -> usize {
@@ -930,27 +933,9 @@ fn check_inline_eligibility(
         return None;
     }
 
-    // Carry call-site work metadata only when edges are empty and all sites belong to `call_op`.
-    let call_work_provenance =
-        if call_inst.provenance.work.is_empty() && call_inst.provenance.obligations.is_empty() {
-            None
-        } else {
-            if !call_inst.provenance.edges.is_empty() {
-                return None;
-            }
-            let candidate = SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    operations: vec![call_op],
-                    obligations: call_inst.provenance.obligations.clone(),
-                    work: call_inst.provenance.work.clone(),
-                    ..Default::default()
-                },
-            );
-            if !candidate.work_settles_only_claimed_sites() {
-                return None;
-            }
-            Some(candidate)
-        };
+    let split_prov = split_call_site_provenance(call_inst, call_op, tail_return_edge)?;
+    let call_work_provenance = split_prov.entry;
+    let tail_exit_work = split_prov.tail_exit_work;
 
     // Index call operands by `fixed_view`.
     let mut call_use_by_view: HashMap<RegisterViewId, &SelectedOperand> = HashMap::new();
@@ -1347,6 +1332,7 @@ fn check_inline_eligibility(
         edge_transfers,
         extra_inlined_slots,
         call_work_provenance,
+        tail_exit_work,
     })
 }
 
@@ -1560,11 +1546,13 @@ fn apply_inline(
             },
         )
     };
+    let tail_exit_work = plan.tail_exit_work;
     let tail_exit_provenance = |psi_return_edge: semantic_vocabulary::EdgeId| {
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![call_op],
                 edges: vec![psi_return_edge],
+                work: tail_exit_work.clone(),
                 ..Default::default()
             },
         )

@@ -433,12 +433,7 @@ fn references_resolve(function: &SelectedFunction) -> Result<(), &'static str> {
 }
 
 fn call_target(instruction: &SelectedInstruction) -> Option<SelectedCallTarget> {
-    match instruction.kind {
-        SelectedInstructionKind::CallUnit { target }
-        | SelectedInstructionKind::CallScalar { target }
-        | SelectedInstructionKind::CallAggregate { target } => Some(target),
-        _ => None,
-    }
+    instruction.kind.call_target()
 }
 
 fn call_targets(function: &SelectedFunction) -> impl Iterator<Item = SelectedCallTarget> + '_ {
