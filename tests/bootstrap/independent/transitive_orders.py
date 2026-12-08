@@ -42,7 +42,27 @@ requires fp<=256, needed<=32, fp>=needed terminates? {
     return encode([("kernel", 1)], [], units, 0, b"main", paths=["copy.omg", "term.omg"])[0]
 
 
+def immutable_record_field_call_cases():
+    header = b"data Pair [copy] { head: u32; argc: u32; }\nmachine make() -> Pair { Pair { head: 1, argc: 46 } }\nmachine sub_u(a: u32, b: u32) -> u32 requires a >= b { a - b }\n"
+    pos = header + b"machine main() -> u8 { let p: Pair = make(); let np: u32 = 4; let d: u32 = match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }"
+    neg_mut = header + b"machine main() -> u8 { mutable p: Pair = make(); let np: u32 = 4; let d: u32 = match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 }; match d == 42 { true -> 42, _ -> 1 } }"
+    neg_borrow = header + b"machine helper(p: @mutable Pair, np: u32) -> u32 { match p.argc >= np { true -> sub_u(p.argc, np), _ -> 0 } }\nmachine main() -> u8 { mutable p: Pair = make(); let d: u32 = helper(@mutable p, 4); match d == 42 { true -> 42, _ -> 1 } }"
+    pos_pkt = encode([("app", 1)], [], [(0, pos)], 0, b"main", paths=["main.omg"])[0]
+    neg_mut_pkt, _, _, neg_mut_rows = encode([("app", 1)], [], [(0, neg_mut)], 0, b"main", paths=["main.omg"])
+    neg_bor_pkt, _, _, neg_bor_rows = encode([("app", 1)], [], [(0, neg_borrow)], 0, b"main", paths=["main.omg"])
+    return (
+        ("immutable-record-field-call-guard", pos_pkt, 42),
+        [
+            ("mutable-record-field-call-guard", neg_mut_pkt, (2, neg_mut_rows[0][1] + neg_mut.index(b"sub_u(p.argc"))),
+            ("borrowed-record-field-call-guard", neg_bor_pkt, (2, neg_bor_rows[0][1] + neg_borrow.index(b"sub_u(p.argc"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
+    pos_case, neg_cases = immutable_record_field_call_cases()
+    programs.append(pos_case)
+    refusals.extend(neg_cases)
     run_cases(__doc__, programs, refusals)

@@ -350,9 +350,7 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
         OmegaCheckedValueKind::Literal -> return 1
         OmegaCheckedValueKind::WideLiteral -> return 1
         OmegaCheckedValueKind::NegativeI32Literal -> return 1
-        OmegaCheckedValueKind::Place -> return (self.place_fields[expression] < 0) &&
-            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
-            (self.immutable_integer_cell(state, self.place_roots[expression], self.place_types[expression]) == 1)
+        OmegaCheckedValueKind::Place -> return self.immutable_integer_place(state, expression)
         _ -> return 0
     }
 }
