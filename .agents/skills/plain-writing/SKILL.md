@@ -69,8 +69,14 @@ report it. Dated records (measurements, experiment logs, the
 Run the check against the commit you started from:
 
 ```bash
-python3 .agents/skills/plain-writing/scripts/check_rewrite.py --base <commit> <files...>
+omega run --psi-work-budget 100000000 \
+  --run-allow ProgramLaunch \
+  --run-program /tools/git "$(which git)" \
+  --run-program-read .git \
+  .agents/skills/plain-writing/scripts/check_rewrite/build.omg -- --base <commit> <files...>
 ```
+
+For single-file comparisons without `.git` staging, pass `--old <old_file> --new <new_file>`. Run `--self-test` to verify the checker itself.
 
 It reports, for each file:
 - single-line code spans, link targets, bold task IDs and quoted strings that

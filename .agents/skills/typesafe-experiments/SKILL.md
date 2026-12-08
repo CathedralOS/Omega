@@ -131,14 +131,14 @@ the answer; do not add an unchecked prose summary. Keep each claim's subject,
 conditions and negation. Check separately that the answer covers the whole
 question; checking emitted facts cannot find missing ones.
 
-Use [claim_checks.py](scripts/claim_checks.py) for the checks that run without a
+Use [claim_checks](scripts/claim_checks/build.omg) for the checks that run without a
 model. Its
-`claim_cases(answers, tasks)` returns semantic cases and local warnings for
+`claim_cases` returns semantic cases and local warnings for
 missing/nonliteral citations or abstentions; pass the cases through the existing
 TypeSafe runner and unchanged support question. `unsupported_claims` validates
 verdict coverage and retains every unsupported claim. Keep BOTH the local and the model's
-warnings; never average a defect away, and never treat no warnings as proof. Run the file
-with Python 3 for its offline checks. It requires no SDK or credential.
+warnings; never average a defect away, and never treat no warnings as proof. Run it with
+`omega run .agents/skills/typesafe-experiments/scripts/claim_checks/build.omg` for its offline checks. It requires no SDK or credential.
 
 The prompt asks for one fact per claim; the JSON shape does not enforce it.
 Keep this a nonblocking experiment, not a publication gate. In an A/B test,
