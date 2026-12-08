@@ -208,7 +208,9 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
             service: *service,
             register_operation: event.operation(),
             port_value: match event {
-                terminal_psi::RegisterAccessEvent::PortWrite { port, .. } => Some(*port),
+                terminal_psi::RegisterAccessEvent::PortWrite { port, .. }
+                | terminal_psi::RegisterAccessEvent::PortWrite16 { port, .. }
+                | terminal_psi::RegisterAccessEvent::PortWrite32 { port, .. } => Some(*port),
                 _ => None,
             },
             operation: *psi_operation,

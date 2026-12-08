@@ -35,7 +35,10 @@ fn value_position_asm_intrinsics_are_exactly_port_in_pushfq_rdmsr() {
         [
             BuiltinFunction::AsmPortIn,
             BuiltinFunction::AsmSnapshotFlags,
-            BuiltinFunction::AsmReadMsr
+            BuiltinFunction::AsmReadMsr,
+            BuiltinFunction::AsmPortIn16,
+            BuiltinFunction::AsmPortIn32,
+            BuiltinFunction::AsmReadTsc,
         ]
     );
     assert_eq!(
@@ -43,7 +46,14 @@ fn value_position_asm_intrinsics_are_exactly_port_in_pushfq_rdmsr() {
             .iter()
             .map(|function| function.name())
             .collect::<Vec<_>>(),
-        ["asm#port_in", "asm#pushfq", "asm#rdmsr"]
+        [
+            "asm#port_in",
+            "asm#pushfq",
+            "asm#rdmsr",
+            "asm#port_in16",
+            "asm#port_in32",
+            "asm#rdtsc",
+        ]
     );
     assert!(
         value_position
@@ -61,7 +71,7 @@ fn asm_intrinsics_are_unnameable_and_contract_bearing() {
         .collect();
     assert_eq!(
         roster.len(),
-        57,
+        63,
         "the unnameable instruction roster is closed"
     );
     assert!(roster.contains(&BuiltinFunction::AsmStoreGdtr));
@@ -71,6 +81,11 @@ fn asm_intrinsics_are_unnameable_and_contract_bearing() {
     assert!(roster.contains(&BuiltinFunction::AsmFxSave64));
     assert!(roster.contains(&BuiltinFunction::AsmFxRstor64));
     assert!(roster.contains(&BuiltinFunction::AsmSwapGs));
+    assert!(roster.contains(&BuiltinFunction::AsmPortIn16));
+    assert!(roster.contains(&BuiltinFunction::AsmPortOut16));
+    assert!(roster.contains(&BuiltinFunction::AsmPortIn32));
+    assert!(roster.contains(&BuiltinFunction::AsmPortOut32));
+    assert!(roster.contains(&BuiltinFunction::AsmReadTsc));
     for function in roster {
         assert!(
             function.name().contains('#'),

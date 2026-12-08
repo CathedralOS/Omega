@@ -419,6 +419,7 @@ fn encoded_effects(
         | Semantic::ModelSpecificWrite
         | Semantic::ProcessorHalt
         | Semantic::SwapGsBase
+        | Semantic::TimeStampCounterRead
         | Semantic::SoftwareInterrupt
         | Semantic::InterruptControl
         | Semantic::ControlRegisterRead
@@ -745,6 +746,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PortRegisterWrite
         | Semantic::ModelSpecificRead
         | Semantic::ModelSpecificWrite
+        | Semantic::TimeStampCounterRead
         | Semantic::SystemRegisterRead
         | Semantic::SystemRegisterWrite
         | Semantic::ControlRegisterRead

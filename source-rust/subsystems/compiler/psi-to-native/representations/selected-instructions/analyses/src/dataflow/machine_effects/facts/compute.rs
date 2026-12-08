@@ -381,10 +381,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             selected_instructions::RegisterOperation::SystemWrite(_) => {
                 MachineSemanticKind::SystemRegisterWrite
             }
-            selected_instructions::RegisterOperation::PortRead => {
+            selected_instructions::RegisterOperation::PortRead
+            | selected_instructions::RegisterOperation::PortRead16
+            | selected_instructions::RegisterOperation::PortRead32 => {
                 MachineSemanticKind::PortRegisterRead
             }
-            selected_instructions::RegisterOperation::PortWrite => {
+            selected_instructions::RegisterOperation::PortWrite
+            | selected_instructions::RegisterOperation::PortWrite16
+            | selected_instructions::RegisterOperation::PortWrite32 => {
                 MachineSemanticKind::PortRegisterWrite
             }
             selected_instructions::RegisterOperation::ModelSpecificRead => {
@@ -393,6 +397,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             selected_instructions::RegisterOperation::ModelSpecificWrite
             | selected_instructions::RegisterOperation::ModelSpecificEntryWrite => {
                 MachineSemanticKind::ModelSpecificWrite
+            }
+            selected_instructions::RegisterOperation::TimeStampCounterRead => {
+                MachineSemanticKind::TimeStampCounterRead
             }
             selected_instructions::RegisterOperation::ProcessorHalt => {
                 MachineSemanticKind::ProcessorHalt

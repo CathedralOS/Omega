@@ -1034,6 +1034,8 @@ fn compute_must_execute_completion_effect(
                     terminal_psi::OperationKind::PortWrite { .. }
                         | terminal_psi::OperationKind::RegisterAccess {
                             event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
+                                | terminal_psi::RegisterAccessEvent::PortWrite16 { .. }
+                                | terminal_psi::RegisterAccessEvent::PortWrite32 { .. }
                                 | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
                             ..
                         }

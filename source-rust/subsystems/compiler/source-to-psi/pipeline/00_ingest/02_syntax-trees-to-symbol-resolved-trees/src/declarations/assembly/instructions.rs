@@ -684,30 +684,57 @@ pub(super) fn prepare_instruction(
                 contract,
             ))
         }
-        AsmInstructionShape::PortOut => {
+        AsmInstructionShape::PortOut
+        | AsmInstructionShape::PortOut16
+        | AsmInstructionShape::PortOut32 => {
             let port = next_operand()?;
 
             let value = next_operand()?;
             let arguments = syntax_trees
                 .expressions
                 .insert_expression_handles(vec![port, value]);
+            let intrinsic = match contract.shape {
+                AsmInstructionShape::PortOut => "asm#port_out",
+                AsmInstructionShape::PortOut16 => "asm#port_out16",
+                AsmInstructionShape::PortOut32 => "asm#port_out32",
+                _ => unreachable!(),
+            };
             Ok(PreparedInstruction::new(
-                asm_intrinsic_call(syntax_trees, mnemonic, "asm#port_out", arguments),
+                asm_intrinsic_call(syntax_trees, mnemonic, intrinsic, arguments),
                 contract,
             ))
         }
-        AsmInstructionShape::PortIn => {
+        AsmInstructionShape::PortIn
+        | AsmInstructionShape::PortIn16
+        | AsmInstructionShape::PortIn32 => {
             let destination = next_operand()?;
 
             let port = next_operand()?;
             let arguments = syntax_trees
                 .expressions
                 .insert_expression_handles(vec![port]);
+            let intrinsic = match contract.shape {
+                AsmInstructionShape::PortIn => "asm#port_in",
+                AsmInstructionShape::PortIn16 => "asm#port_in16",
+                AsmInstructionShape::PortIn32 => "asm#port_in32",
+                _ => unreachable!(),
+            };
             let statement = asm_intrinsic_result_assignment(
                 syntax_trees,
                 mnemonic,
-                "asm#port_in",
+                intrinsic,
                 arguments,
+                destination,
+            );
+            Ok(PreparedInstruction::new(statement, contract))
+        }
+        AsmInstructionShape::TimeStampCounterRead => {
+            let destination = next_operand()?;
+            let statement = asm_intrinsic_result_assignment(
+                syntax_trees,
+                mnemonic,
+                "asm#rdtsc",
+                HandleSpan::empty(),
                 destination,
             );
             Ok(PreparedInstruction::new(statement, contract))

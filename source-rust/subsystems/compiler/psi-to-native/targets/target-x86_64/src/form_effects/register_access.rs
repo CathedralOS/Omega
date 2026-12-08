@@ -53,10 +53,15 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         Operation::SegmentReload(SegmentReload::Code) => Semantic::CodeSegmentReload,
         Operation::SegmentReload(SegmentReload::Data) => Semantic::DataSegmentReload,
         Operation::SegmentRead(_) => Semantic::SegmentSelectorRead,
-        Operation::PortRead => Semantic::PortRegisterRead,
-        Operation::PortWrite => Semantic::PortRegisterWrite,
+        Operation::PortRead | Operation::PortRead16 | Operation::PortRead32 => {
+            Semantic::PortRegisterRead
+        }
+        Operation::PortWrite | Operation::PortWrite16 | Operation::PortWrite32 => {
+            Semantic::PortRegisterWrite
+        }
         Operation::ModelSpecificRead => Semantic::ModelSpecificRead,
         Operation::ModelSpecificWrite => Semantic::ModelSpecificWrite,
+        Operation::TimeStampCounterRead => Semantic::TimeStampCounterRead,
         Operation::MemoryFence(kind) if kind.target() == RegisterTargetApplicability::X86_64 => {
             Semantic::MemoryFence
         }
@@ -107,6 +112,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::PortRegisterWrite => Operation::PortWrite,
         Semantic::ModelSpecificRead => Operation::ModelSpecificRead,
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
+        Semantic::TimeStampCounterRead => Operation::TimeStampCounterRead,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
         Semantic::SwapGsBase => Operation::SwapGsBase,
@@ -146,13 +152,18 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
         Operation::SegmentReload(SegmentReload::Data) => {
             &["rcx", "rdx", "r8", "r9", "r10", "r11", "condition_flags"]
         }
-        Operation::PortRead => &["rax", "rdx", "r10"],
+        Operation::PortRead | Operation::PortRead16 | Operation::PortRead32 => {
+            &["rax", "rdx", "r10"]
+        }
         Operation::SystemRead(SystemRegister::Rflags)
         | Operation::SystemWrite(SystemRegister::Rflags) => &["r10", "r15"],
-        Operation::PortWrite => &["rax", "rdx", "r10", "r11"],
+        Operation::PortWrite | Operation::PortWrite16 | Operation::PortWrite32 => {
+            &["rax", "rdx", "r10", "r11"]
+        }
         Operation::ModelSpecificRead | Operation::ModelSpecificWrite => {
             &["rax", "rcx", "rdx", "r10", "r11"]
         }
+        Operation::TimeStampCounterRead => &["rax", "rdx"],
         _ => &[],
     }
 }

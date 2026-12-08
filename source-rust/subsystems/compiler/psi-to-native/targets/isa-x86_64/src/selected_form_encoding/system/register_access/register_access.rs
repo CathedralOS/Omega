@@ -330,8 +330,31 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             bytes.extend([0x41, 0x57, 0x9d]);
             Ok(bytes)
         }
+        Operation::TimeStampCounterRead => {
+            let &[dst] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if dst > 15 || dst == 4 {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut bytes = Vec::new();
+            bytes.extend([0x0f, 0x31]);
+            bswap(&mut bytes, 2, false);
+            bswap(&mut bytes, 2, true);
+            bytes.extend([
+                0x48 | ((dst >> 3) << 2),
+                0x8d,
+                0x04 | ((dst & 7) << 3),
+                0x10,
+            ]);
+            Ok(bytes)
+        }
         Operation::PortRead
         | Operation::PortWrite
+        | Operation::PortRead16
+        | Operation::PortWrite16
+        | Operation::PortRead32
+        | Operation::PortWrite32
         | Operation::ModelSpecificRead
         | Operation::ModelSpecificWrite => {
             let &[first, second] = regs else {
@@ -371,6 +394,32 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                     mov_reg(&mut bytes, 10, 2, false);
                     mov_reg(&mut bytes, 11, 0, false);
                     bytes.push(0xee);
+                }
+                Operation::PortRead16 => {
+                    mov_reg(&mut bytes, 10, 2, false);
+                    bytes.extend([
+                        0x66,
+                        0xed,
+                        0x48 | ((second >> 3) << 2),
+                        0x0f,
+                        0xb7,
+                        0xc0 | ((second & 7) << 3),
+                    ]);
+                }
+                Operation::PortWrite16 => {
+                    mov_reg(&mut bytes, 10, 2, false);
+                    mov_reg(&mut bytes, 11, 0, false);
+                    bytes.extend([0x66, 0xef]);
+                }
+                Operation::PortRead32 => {
+                    mov_reg(&mut bytes, 10, 2, false);
+                    bytes.push(0xed);
+                    mov_reg(&mut bytes, 0, second, false);
+                }
+                Operation::PortWrite32 => {
+                    mov_reg(&mut bytes, 10, 2, false);
+                    mov_reg(&mut bytes, 11, 0, false);
+                    bytes.push(0xef);
                 }
                 Operation::ModelSpecificRead => {
                     mov_reg(&mut bytes, 10, 1, false);

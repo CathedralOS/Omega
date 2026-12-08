@@ -335,6 +335,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::ModelSpecificWrite
         | MachineSemanticKind::ProcessorHalt
         | MachineSemanticKind::SwapGsBase
+        | MachineSemanticKind::TimeStampCounterRead
         | MachineSemanticKind::SoftwareInterrupt
         | MachineSemanticKind::InterruptControl
         | MachineSemanticKind::AtomicAccess(_)

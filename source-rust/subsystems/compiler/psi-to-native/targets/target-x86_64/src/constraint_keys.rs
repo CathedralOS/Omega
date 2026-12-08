@@ -66,6 +66,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             model_specific_write: Some(crate::X86_64_MODEL_SPECIFIC_WRITE),
             processor_halt: Some(crate::X86_64_PROCESSOR_HALT),
             swap_gs_base: Some(crate::X86_64_SWAP_GS_BASE),
+            time_stamp_counter_read: Some(crate::X86_64_TIME_STAMP_COUNTER_READ),
             software_interrupt: Some(crate::X86_64_SOFTWARE_INTERRUPT),
             interrupt_control: Some(crate::X86_64_INTERRUPT_CONTROL),
             memory_fence: Some(crate::X86_64_MEMORY_FENCE),

@@ -273,9 +273,12 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         | BuiltinFunction::AsmWriteTpidrEl1 => {
             disposition([TerminalAuthorityClass::MachineControl])
         }
-        BuiltinFunction::AsmPortOut | BuiltinFunction::AsmPortIn => {
-            disposition([TerminalAuthorityClass::PortIo])
-        }
+        BuiltinFunction::AsmPortOut
+        | BuiltinFunction::AsmPortIn
+        | BuiltinFunction::AsmPortOut16
+        | BuiltinFunction::AsmPortIn16
+        | BuiltinFunction::AsmPortOut32
+        | BuiltinFunction::AsmPortIn32 => disposition([TerminalAuthorityClass::PortIo]),
         BuiltinFunction::FloatMaximum
         | BuiltinFunction::FloatMinimum
         | BuiltinFunction::FloatSquareRoot
@@ -295,6 +298,7 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         | BuiltinFunction::AsmSendEvent
         | BuiltinFunction::AsmSendEventLocal
         | BuiltinFunction::AsmSnapshotFlags
+        | BuiltinFunction::AsmReadTsc
         | BuiltinFunction::AsmFxSave64
         | BuiltinFunction::AsmFxRstor64
         | BuiltinFunction::FloatIsNan

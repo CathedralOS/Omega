@@ -704,6 +704,7 @@ macro_rules! effect_tag_arms {
             $enum::PrivilegeInterruptReturnFullContext => 424,
             $enum::PrivilegeSystemReturnFullContext => 425,
             $enum::SoftwareInterrupt => 426,
+            $enum::TimeStampCounterRead => 507,
             $enum::TaskRegisterActivate => 261,
             $enum::TaskRegisterRead => 262,
             $enum::InstalledInterruptCpuCheck => 266,

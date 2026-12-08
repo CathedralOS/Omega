@@ -338,7 +338,12 @@ impl<'a> AuthorityGraph<'a> {
                                 continue;
                             };
                             if let Some(port_value) = port_value
-                                && register_operation == terminal_psi::RegisterOperation::PortWrite
+                                && matches!(
+                                    register_operation,
+                                    terminal_psi::RegisterOperation::PortWrite
+                                        | terminal_psi::RegisterOperation::PortWrite16
+                                        | terminal_psi::RegisterOperation::PortWrite32
+                                )
                                 && let Some((_, semantic_vocabulary::IntegerValue::Unsigned(raw))) =
                                     scalars
                                         .get_or_insert_with(|| {

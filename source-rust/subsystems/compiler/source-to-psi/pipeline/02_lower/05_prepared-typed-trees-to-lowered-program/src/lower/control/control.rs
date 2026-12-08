@@ -487,6 +487,18 @@ impl Lowering<'_> {
                                     value: *value,
                                 }
                             }
+                            (AsmRegisterOperation::PortWrite16, [port, value]) => {
+                                terminal_psi::RegisterAccessEvent::PortWrite16 {
+                                    port: *port,
+                                    value: *value,
+                                }
+                            }
+                            (AsmRegisterOperation::PortWrite32, [port, value]) => {
+                                terminal_psi::RegisterAccessEvent::PortWrite32 {
+                                    port: *port,
+                                    value: *value,
+                                }
+                            }
                             (AsmRegisterOperation::ModelSpecificWrite, [index, value]) => {
                                 terminal_psi::RegisterAccessEvent::ModelSpecificWrite {
                                     index: *index,
