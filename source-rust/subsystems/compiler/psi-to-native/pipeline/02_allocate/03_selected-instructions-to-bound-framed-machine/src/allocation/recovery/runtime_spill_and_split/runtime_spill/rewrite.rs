@@ -157,6 +157,9 @@ fn is_redundant_immediate_spill_store(
         selected_instructions::SelectedInstructionKind::Load64Frame {
             slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
             byte_offset: 0,
+        } | selected_instructions::SelectedInstructionKind::PackedLoad128Frame {
+            slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
+            byte_offset: 0,
         } if load_slot == store_slot
     ) && candidate_load.operands.first().is_some_and(|op| {
         op.access == RegisterOperandAccess::Def && op.virtual_register == expected_def

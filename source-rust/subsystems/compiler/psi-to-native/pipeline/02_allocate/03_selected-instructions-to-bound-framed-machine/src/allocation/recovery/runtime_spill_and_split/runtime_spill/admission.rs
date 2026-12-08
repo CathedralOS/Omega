@@ -42,6 +42,7 @@ pub(crate) fn fresh(next: &mut u32) -> Result<u32, RuntimeSpillError> {
 
 pub(crate) struct Reload {
     pub address_register: Option<VirtualRegister>,
+    pub address_scratch: Option<VirtualRegister>,
     pub carrier_register: Option<VirtualRegister>,
     pub reload_register: VirtualRegister,
     pub address: Option<SelectedInstruction>,
@@ -56,6 +57,7 @@ impl Reload {
                 self.address_register,
                 self.carrier_register,
                 Some(self.reload_register),
+                self.address_scratch,
             ]
             .into_iter()
             .flatten()
@@ -76,7 +78,7 @@ pub(crate) fn reload(
     next_register: &mut u32,
 ) -> Result<Reload, RuntimeSpillError> {
     let conversion = admitted.bits_conversion;
-    let direct_frame_load = admitted.width == SpillWidth::Word && admitted.load.operands.len() == 1;
+    let direct_frame_load = admitted.direct_frame_load;
     let address_instruction = if direct_frame_load {
         None
     } else {
@@ -99,6 +101,28 @@ pub(crate) fn reload(
         None
     };
     let reload_register = VirtualRegisterId(fresh(next_register)?);
+    let address_scratch = if direct_frame_load && admitted.width == SpillWidth::Packed128 {
+        admitted
+            .load
+            .operands
+            .get(1)
+            .map(|operand| {
+                Ok::<_, RuntimeSpillError>(VirtualRegister {
+                    id: VirtualRegisterId(fresh(next_register)?),
+                    scalar_type: admitted.address_scalar_type,
+                    class: operand.class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: load_instruction,
+                        operand: operand.operand,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                })
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let loaded = carrier_id.unwrap_or(reload_register);
     let restating = convert_instruction.unwrap_or(load_instruction);
     let loaded_operand = if direct_frame_load {
@@ -111,13 +135,27 @@ pub(crate) fn reload(
     });
     let (load_kind, load_vregs): (SelectedInstructionKind, Vec<VirtualRegisterId>) =
         if direct_frame_load {
-            (
-                SelectedInstructionKind::Load64Frame {
-                    slot: frame(slot),
-                    byte_offset: 0,
-                },
-                vec![loaded],
-            )
+            match admitted.width {
+                SpillWidth::Word => (
+                    SelectedInstructionKind::Load64Frame {
+                        slot: frame(slot),
+                        byte_offset: 0,
+                    },
+                    vec![loaded],
+                ),
+                SpillWidth::Packed128 => (
+                    SelectedInstructionKind::PackedLoad128Frame {
+                        slot: frame(slot),
+                        byte_offset: 0,
+                    },
+                    std::iter::once(loaded)
+                        .chain(address_scratch.as_ref().map(|register| register.id))
+                        .collect(),
+                ),
+                SpillWidth::Packed256 => {
+                    unreachable!("Packed256 does not use direct_frame_load")
+                }
+            }
         } else {
             let addr_reg = address_register.expect("non-direct reload allocates address register");
             (
@@ -146,6 +184,7 @@ pub(crate) fn reload(
             definition_site: None,
             entry_fixed_view: None,
         }),
+        address_scratch,
         carrier_register: carrier_id.map(|id| VirtualRegister {
             id,
             scalar_type: admitted.address_scalar_type,
@@ -225,6 +264,46 @@ pub(crate) fn store(
     next_register: &mut u32,
 ) -> Result<Store, RuntimeSpillError> {
     if admitted.width.is_packed() {
+        if admitted.direct_frame_store {
+            let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
+            let address_scratch = admitted
+                .store
+                .operands
+                .get(1)
+                .map(|operand| {
+                    Ok::<_, RuntimeSpillError>(VirtualRegister {
+                        id: VirtualRegisterId(fresh(next_register)?),
+                        scalar_type: admitted.address_scalar_type,
+                        class: operand.class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: store_instruction,
+                            operand: operand.operand,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    })
+                })
+                .transpose()?;
+            let store_registers = std::iter::once(stored)
+                .chain(address_scratch.as_ref().map(|register| register.id))
+                .collect::<Vec<_>>();
+            return Ok(Store {
+                carrier_register: None,
+                address_scratch,
+                address_register: None,
+                convert: None,
+                address: None,
+                store: crate::allocation::rewrites::instruction(
+                    store_instruction,
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot: frame(slot),
+                        byte_offset: 0,
+                    },
+                    admitted.store,
+                    &store_registers,
+                ),
+            });
+        }
         let address_instruction = SelectedInstructionId(fresh(next_instruction)?);
         let store_instruction = SelectedInstructionId(fresh(next_instruction)?);
         let address_register = VirtualRegisterId(fresh(next_register)?);

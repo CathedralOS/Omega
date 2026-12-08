@@ -303,50 +303,49 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
         .unwrap();
     assert_eq!((home.byte_size, home.alignment), (16, 16));
 
-    // The store and the reload each move all 16 bytes through a pointer to the
-    // spill slot; no 8-byte move touches the vector.
+    // The store and the reload each move all 16 bytes directly against the
+    // spill slot via PackedStore128Frame/PackedLoad128Frame without emitting a
+    // FrameAddress for the spill slot; no 8-byte move touches the vector.
     let instructions = &function.blocks[0].instructions;
-    let address_of = |register: VirtualRegisterId| {
-        instructions
-            .iter()
-            .find(|row| {
-                row.operands.first().map(|operand| operand.virtual_register) == Some(register)
-                    && matches!(row.kind, SelectedInstructionKind::FrameAddress { .. })
-            })
-            .map(|row| row.kind)
-    };
-    let spill_address = Some(SelectedInstructionKind::FrameAddress {
-        slot: slot_of(spill_slot),
-        byte_offset: 0,
-    });
+    assert!(!instructions.iter().any(|row| {
+        row.kind
+            == SelectedInstructionKind::FrameAddress {
+                slot: slot_of(spill_slot),
+                byte_offset: 0,
+            }
+    }));
     let store = instructions
         .iter()
         .find(|row| {
-            row.kind == SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
-                && row.operands[1].virtual_register == victim
+            row.kind
+                == SelectedInstructionKind::PackedStore128Frame {
+                    slot: slot_of(spill_slot),
+                    byte_offset: 0,
+                }
+                && row.operands[0].virtual_register == victim
         })
         .unwrap();
-    assert_eq!(
-        address_of(store.operands[0].virtual_register),
-        spill_address
-    );
+    assert_eq!(store.operands.len(), 2);
     let reload = instructions
         .iter()
-        .find(|row| row.kind == SelectedInstructionKind::PackedLoad128 { byte_offset: 0 })
+        .find(|row| {
+            row.kind
+                == SelectedInstructionKind::PackedLoad128Frame {
+                    slot: slot_of(spill_slot),
+                    byte_offset: 0,
+                }
+        })
         .unwrap();
-    assert_eq!(
-        address_of(reload.operands[0].virtual_register),
-        spill_address
-    );
+    assert_eq!(reload.operands.len(), 2);
     let reloaded = function
-        .virtual_register(reload.operands[1].virtual_register)
+        .virtual_register(reload.operands[0].virtual_register)
         .unwrap();
     assert_eq!(reloaded.scalar_type, unsigned(128));
     assert_eq!(
         reloaded.origin,
         VirtualRegisterOrigin::InstructionScratch {
             instruction: reload.id,
-            operand: 1,
+            operand: 0,
         }
     );
     let last_store = instructions.last().unwrap();
@@ -360,6 +359,88 @@ fn seventeen_live_packed_vectors_spill_whole_through_a_sixteen_byte_slot() {
         SelectedInstructionKind::Load64 { .. } | SelectedInstructionKind::Store64 { .. }
     )));
 
+    assign(&environment, &spilled).unwrap();
+}
+
+#[test]
+fn aarch64_packed128_runtime_spill_emits_direct_frame_load_and_store() {
+    let environment = register_environment::baseline_target_register_environment(
+        target::NativeTarget::macos_arm64(),
+    )
+    .unwrap();
+    let keys = environment.selected_keys();
+    let zero = keys.packed_materialize_zero.unwrap();
+    let frame_address = keys.frame_address.unwrap();
+    let store = keys.packed_store_128.unwrap();
+    let vector_class = environment.constraint(zero).unwrap().operands[0].class;
+    let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let array = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    body.push(SelectedInstructionKind::PackedMaterializeZero, zero, &[0]);
+    body.push(
+        SelectedInstructionKind::FrameAddress {
+            slot: slot_of(array),
+            byte_offset: 0,
+        },
+        frame_address,
+        &[1],
+    );
+    body.push(
+        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+        store,
+        &[1, 0],
+    );
+    let registers = vec![
+        scratch(0, vector_class, unsigned(128)),
+        scratch(1, pointer_class, unsigned(64)),
+    ];
+    let slots = vec![SelectedLocalStorageSlot {
+        id: array,
+        byte_size: 16,
+        alignment: 16,
+    }];
+    let selected = program(&environment, slots, registers, body, Vec::new());
+    let victim = VirtualRegisterId(0);
+    let spilled = spill_selected_runtime_value(
+        &selected,
+        0,
+        victim,
+        &environment,
+        budget(),
+        &dominance(&selected),
+    )
+    .unwrap();
+    let function = &spilled.selected_plan().functions[0];
+    let spill_slot = LocalStorageSlotId::Spill { register: victim };
+    let instructions = &function.blocks[0].instructions;
+    assert!(!instructions.iter().any(|row| {
+        row.kind
+            == SelectedInstructionKind::FrameAddress {
+                slot: slot_of(spill_slot),
+                byte_offset: 0,
+            }
+    }));
+    assert!(instructions.iter().any(|row| {
+        row.kind
+            == SelectedInstructionKind::PackedStore128Frame {
+                slot: slot_of(spill_slot),
+                byte_offset: 0,
+            }
+            && row.operands[0].virtual_register == victim
+    }));
+    assert!(instructions.iter().any(|row| {
+        row.kind
+            == SelectedInstructionKind::PackedLoad128Frame {
+                slot: slot_of(spill_slot),
+                byte_offset: 0,
+            }
+    }));
     assign(&environment, &spilled).unwrap();
 }
 
@@ -529,10 +610,28 @@ fn a_target_without_sixteen_byte_packed_moves_refuses_to_spill_a_vector() {
     let mut keys_without_packed = x64_env.selected_keys();
     keys_without_packed.packed_load_128 = None;
     keys_without_packed.packed_store_128 = None;
+    keys_without_packed.packed_load_128_frame = None;
+    keys_without_packed.packed_store_128_frame = None;
     let without_packed = x64_env.with_selected_keys_for_test(keys_without_packed);
     assert_eq!(
         spill_with(without_packed).err(),
         Some(RuntimeSpillError::UnsupportedValue)
+    );
+    // When only indirect 128-bit packed moves are declared (no direct frame forms),
+    // spilling falls back to FrameAddress + PackedLoad128/PackedStore128.
+    let mut keys_indirect_only = x64_env.selected_keys();
+    keys_indirect_only.packed_load_128_frame = None;
+    keys_indirect_only.packed_store_128_frame = None;
+    let indirect_only = x64_env.with_selected_keys_for_test(keys_indirect_only);
+    let indirect_spilled = spill_with(indirect_only).unwrap();
+    let indirect_insts = &indirect_spilled.selected_plan().functions[0].blocks[0].instructions;
+    assert!(
+        indirect_insts
+            .iter()
+            .any(|row| row.kind == SelectedInstructionKind::PackedStore128 { byte_offset: 0 })
+            && indirect_insts
+                .iter()
+                .any(|row| row.kind == SelectedInstructionKind::PackedLoad128 { byte_offset: 0 })
     );
 }
 
@@ -1983,11 +2082,13 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         matches!(slot.id, LocalStorageSlotId::Spill { register } if register == VirtualRegisterId(0))
     }));
     assert!(
-        recovered_fn.blocks[0]
-            .instructions
-            .iter()
-            .any(|inst| inst.kind == SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }),
-        "expected PackedLoad128 reload after clobbering CallUnit"
+        recovered_fn.blocks[0].instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedLoad128Frame { byte_offset: 0, .. }
+            )
+        }),
+        "expected PackedLoad128Frame reload after clobbering CallUnit"
     );
 
     // Negative twin: unspillable non-integer, non-128-bit InstructionScratch fails closed without looping.
