@@ -30,6 +30,7 @@ wired with `cli.omg`, `omega_interpreter` (`psi_wire.omg`, `psi_memory.omg`,
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
@@ -1039,7 +1040,7 @@ public machine cli_source_parse(
     src: @[u8],
     has_file: bool,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena
+    prog: @mutable |pops|::ProgramArena
 ) -> u8 terminates? {
     transition !has_file {
         true -> EXIT_INCOMPLETE,

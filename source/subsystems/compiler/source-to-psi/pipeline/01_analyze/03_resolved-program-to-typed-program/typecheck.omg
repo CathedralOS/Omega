@@ -6,6 +6,8 @@ and `BodySymbols` without duplicating AST nodes.
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/ingest.omg as ing;
@@ -61,15 +63,15 @@ machine resolve_prim_type_span(src: @[u8], start: u64, len: u64) -> u32 terminat
     }
 }
 
-machine resolve_decl_expr_type(src: @[u8], prog: @|arena|::ProgramArena, sym: |pir|::SymbolId) -> u32 terminates? {
+machine resolve_decl_expr_type(src: @[u8], prog: @|pops|::ProgramArena, sym: |pir|::SymbolId) -> u32 terminates? {
     let did: u64 = sym.raw as u64;
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> read_decl(src, prog, did),
         _ -> 0
     }
-    machine read_decl(src: @[u8], prog: @|arena|::ProgramArena, did: u64) -> u32
+    machine read_decl(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u32
     requires did < |arena|::MAX_DECLS terminates? {
-        let d: |arena|::Decl = prog.decls[did];
+        let d: |ptab|::Decl = prog.decls[did];
         transition {
             d.kind == |arena|::DECL_MACHINE -> resolve_prim_type_span(src, d.ret_type_start, d.ret_type_len),
             d.kind == |arena|::DECL_CONST   -> |fir|::TY_U64 as u32,
@@ -126,7 +128,7 @@ machine check_binop_ty(tys: @|pir|::BodyTypes, node: |pir|::AstExprNode) -> u32 
 // Refuses fail-closed if any upstream representation is marked `!ok`.
 public machine typecheck_body(
     src: @[u8],
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ast: @|pir|::BodyAst,
     syms: @|pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes
@@ -148,7 +150,7 @@ public machine typecheck_body(
 
     machine walk(
         src: @[u8],
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         tys: @mutable |pir|::BodyTypes,
@@ -170,7 +172,7 @@ public machine typecheck_body(
 
     machine step(
         src: @[u8],
-        prog: @|arena|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         tys: @mutable |pir|::BodyTypes,

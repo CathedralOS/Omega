@@ -35,6 +35,8 @@ Exercised by Layer 3 tests in `source/mark3/pass2_lower/lower_test.omg`.
 */
 
 use program.omg as arena;
+use program_ops.omg as pops;
+use program_tables.omg as ptab;
 
 // --- Scaled FlatIR capacities (slot 0 = ZII sentinel) ---
 
@@ -194,7 +196,7 @@ public machine is_math_num_type(ty: u16) -> bool terminates? {
     ty == TY_INT || ty == TY_NAT || ty == TY_RAT
 }
 
-public machine is_erased_type(prog: @|arena|::ProgramArena, ty: u16) -> bool terminates? {
+public machine is_erased_type(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
     transition {
         ty >= TY_PROP && ty <= TY_SQUASH -> true,
         ty > 0 && (ty as u64) < |arena|::MAX_TYPES -> ((prog.types[ty].flags & |arena|::TYF_ERASED) != 0),
@@ -273,7 +275,7 @@ public machine is_float_type(ty: u16) -> bool terminates? {
     ty == TY_F32 || ty == TY_F64
 }
 
-public machine is_float_type_p(prog: @|arena|::ProgramArena, ty: u16) -> bool terminates? {
+public machine is_float_type_p(prog: @|pops|::ProgramArena, ty: u16) -> bool terminates? {
     is_float_type(strip_domains(prog, ty))
 }
 
@@ -342,17 +344,17 @@ public machine simd_lane_count_of(ty: u16) -> u64 terminates? {
     }
 }
 
-public machine simd_elem_ty(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+public machine simd_elem_ty(prog: @|pops|::ProgramArena, ty: u16) -> u16 terminates? {
     let _p: u64 = prog.type_count;
     simd_elem_ty_of(ty)
 }
 
-public machine simd_lane_count(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+public machine simd_lane_count(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     let _p: u64 = prog.type_count;
     simd_lane_count_of(ty)
 }
 
-public machine simd_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+public machine simd_byte_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     let _p: u64 = prog.type_count;
     let ety: u16 = simd_elem_ty_of(ty);
     let n: u64 = simd_lane_count_of(ty);
@@ -368,7 +370,7 @@ public machine is_simd_scalar_elem(ty: u16) -> bool terminates? {
 }
 
 // Validate and intern `Simd<elem_ty, lanes>` into `prog.types[]` and return self-describing `TY_SIMD_BASE + ((elem_code << 3) | lane_code)`.
-public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64) -> u16 terminates? {
+public machine intern_simd_type(prog: @mutable |pops|::ProgramArena, elem_ty: u16, lanes: u64) -> u16 terminates? {
     let ec: u16 = simd_elem_code(elem_ty);
     let lc: u16 = match lanes { 2 -> 1, 4 -> 2, 8 -> 3, 16 -> 4, _ -> 0 };
     let elem_sz: u64 = scalar_byte_size(elem_ty);
@@ -376,11 +378,11 @@ public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u
         true -> do_int(prog, elem_ty, lanes, elem_sz, ec, lc),
         _ -> TY_NONE
     }
-    machine do_int(prog: @mutable |arena|::ProgramArena, elem_ty: u16, lanes: u64, elem_sz: u64, ec: u16, lc: u16) -> u16
+    machine do_int(prog: @mutable |pops|::ProgramArena, elem_ty: u16, lanes: u64, elem_sz: u64, ec: u16, lc: u16) -> u16
     requires elem_sz >= 1, elem_sz <= 8, lanes >= 2, lanes <= 16, lanes * elem_sz <= 16, ec >= 1, ec <= 10, lc >= 1, lc <= 4 terminates? {
         let total_sz: u64 = lanes * elem_sz;
         let bits: u64 = total_sz * 8;
-        let tid: u16 = |arena|::intern_type(prog, |arena|::TypeEntry {
+        let tid: u16 = |arena|::intern_type(prog, |ptab|::TypeEntry {
             kind: |arena|::TYK_SIMD,
             flags: 0,
             layout_flags: |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
@@ -400,48 +402,48 @@ public machine intern_simd_type(prog: @mutable |arena|::ProgramArena, elem_ty: u
     }
 }
 
-public machine strip_domains(prog: @|arena|::ProgramArena, ty: u16) -> u16 terminates? {
+public machine strip_domains(prog: @|pops|::ProgramArena, ty: u16) -> u16 terminates? {
     transition {
         ty == TY_U32_WRAP -> TY_U32,
         ty == TY_U64_WRAP -> TY_U64,
         ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_base(prog, (ty - TY_QUAL_BASE) as u64),
         _ -> ty
     }
-    machine read_base(prog: @|arena|::ProgramArena, slot: u64) -> u16
+    machine read_base(prog: @|pops|::ProgramArena, slot: u64) -> u16
     requires slot < 128 terminates? {
         prog.qual_types[slot].base_ty
     }
 }
 
-public machine type_domain_mask(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+public machine type_domain_mask(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     transition {
         ty == TY_U32_WRAP || ty == TY_U64_WRAP -> |arena|::DOM_MASK_WRAPPING,
         ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_mask(prog, (ty - TY_QUAL_BASE) as u64),
         _ -> 0
     }
-    machine read_mask(prog: @|arena|::ProgramArena, slot: u64) -> u64
+    machine read_mask(prog: @|pops|::ProgramArena, slot: u64) -> u64
     requires slot < 128 terminates? {
         prog.qual_types[slot].domain_mask
     }
 }
 
-public machine type_cleanup_decl(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+public machine type_cleanup_decl(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     transition {
         ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_q_cl(prog, (ty - TY_QUAL_BASE) as u64),
         is_data_type(ty) -> read_d_cl(prog, data_decl_id(ty)),
         _ -> 0
     }
-    machine read_q_cl(prog: @|arena|::ProgramArena, slot: u64) -> u64
+    machine read_q_cl(prog: @|pops|::ProgramArena, slot: u64) -> u64
     requires slot < 128 terminates? {
         prog.qual_types[slot].cleanup_decl
     }
-    machine read_d_cl(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+    machine read_d_cl(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> read_d(prog, did),
             _ -> 0
         }
     }
-    machine read_d(prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine read_d(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].const_val
     }
@@ -459,7 +461,7 @@ public machine policy_mode_from_mask(mask: u64) -> u64 terminates? {
 
 // Find the unique `dropped by` cleanup DeclId across a type's default domain and all bits in `mask`.
 // Returns 0 if none, `decl_id` if unique, or CLEANUP_CONFLICT if two distinct non-zero cleanup decls exist.
-public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64) -> u64 terminates? {
+public machine resolve_mask_cleanup(prog: @|pops|::ProgramArena, base_ty: u16, mask: u64) -> u64 terminates? {
     let base_cl: u64 = match is_data_type(base_ty) {
         true -> type_cleanup_decl(prog, base_ty),
         _ -> 0
@@ -468,13 +470,13 @@ public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, 
         true -> base_cl,
         _ -> walk(prog, mask, 4, base_cl)
     }
-    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64 terminates? {
+    machine walk(prog: @|pops|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, mask, bit, cur),
             _ -> cur
         }
     }
-    machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64
+    machine step(prog: @|pops|::ProgramArena, mask: u64, bit: u64, cur: u64) -> u64
     requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         let dcl: u64 = match (mask & bmask) != 0 { true -> prog.domains[bit].cleanup_decl, _ -> 0 };
@@ -486,18 +488,18 @@ public machine resolve_mask_cleanup(prog: @|arena|::ProgramArena, base_ty: u16, 
     }
 }
 
-public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) -> bool terminates? {
+public machine mask_has_cleanup_domain(prog: @|pops|::ProgramArena, mask: u64) -> bool terminates? {
     transition (mask & (~7u64)) == 0 {
         true -> false,
         _ -> walk(prog, mask, 4)
     }
-    machine walk(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool terminates? {
+    machine walk(prog: @|pops|::ProgramArena, mask: u64, bit: u64) -> bool terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, mask, bit),
             _ -> false
         }
     }
-    machine step(prog: @|arena|::ProgramArena, mask: u64, bit: u64) -> bool
+    machine step(prog: @|pops|::ProgramArena, mask: u64, bit: u64) -> bool
     requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         transition (mask & bmask) != 0 && prog.domains[bit].cleanup_decl != 0 {
@@ -508,18 +510,18 @@ public machine mask_has_cleanup_domain(prog: @|arena|::ProgramArena, mask: u64) 
 }
 
 // True if any surviving domain bit in `survive_mask` has an ancestor in `rem_mask`.
-public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64) -> bool terminates? {
+public machine has_orphaned_child(prog: @|pops|::ProgramArena, survive_mask: u64, rem_mask: u64) -> bool terminates? {
     transition (survive_mask & (~7u64)) == 0 || rem_mask == 0 {
         true -> false,
         _ -> walk(prog, survive_mask, rem_mask, 4)
     }
-    machine walk(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool terminates? {
+    machine walk(prog: @|pops|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(prog, survive_mask, rem_mask, bit),
             _ -> false
         }
     }
-    machine step(prog: @|arena|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool
+    machine step(prog: @|pops|::ProgramArena, survive_mask: u64, rem_mask: u64, bit: u64) -> bool
     requires bit >= 4, bit < 64 terminates? {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         let anc: u64 = prog.domains[bit].ancestor_mask;
@@ -532,59 +534,59 @@ public machine has_orphaned_child(prog: @|arena|::ProgramArena, survive_mask: u6
 
 // Intern a normalized domain-qualified TypeId (base_ty must be unqualified).
 // Preserves TY_U32_WRAP / TY_U64_WRAP for backward compatibility.
-public machine intern_qual_type(prog: @mutable |arena|::ProgramArena, base_ty: u16, domain_mask: u64, cleanup_decl: u64) -> u16 terminates? {
+public machine intern_qual_type(prog: @mutable |pops|::ProgramArena, base_ty: u16, domain_mask: u64, cleanup_decl: u64) -> u16 terminates? {
     transition {
         domain_mask == 0 -> base_ty,
         base_ty == TY_U32 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
         base_ty == TY_U64 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U64_WRAP,
         _ -> walk(prog, base_ty, domain_mask, cleanup_decl, 1)
     }
-    machine walk(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16 terminates? {
+    machine walk(prog: @mutable |pops|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16 terminates? {
         transition i <= prog.qual_type_count && i < 128 {
             true -> step(prog, base_ty, mask, cl, i),
             _ -> append(prog, base_ty, mask, cl)
         }
     }
-    machine step(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16
+    machine step(prog: @mutable |pops|::ProgramArena, base_ty: u16, mask: u64, cl: u64, i: u64) -> u16
     requires i < 128 terminates? {
-        let q: |arena|::QualTypeEntry = prog.qual_types[i];
+        let q: |ptab|::QualTypeEntry = prog.qual_types[i];
         transition q.base_ty == base_ty && q.domain_mask == mask {
             true -> (TY_QUAL_BASE + (i as u16)),
             _ -> walk(prog, base_ty, mask, cl, i + 1)
         }
     }
-    machine append(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16 terminates? {
+    machine append(prog: @mutable |pops|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16 terminates? {
         transition prog.qual_type_count < 127 {
             true -> write_q(prog, base_ty, mask, cl),
             _ -> TY_NONE
         }
     }
-    machine write_q(prog: @mutable |arena|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16
+    machine write_q(prog: @mutable |pops|::ProgramArena, base_ty: u16, mask: u64, cl: u64) -> u16
     requires prog.qual_type_count < 127 terminates? {
         let next: u64 = prog.qual_type_count + 1;
-        prog.qual_types[next] = |arena|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl };
+        prog.qual_types[next] = |ptab|::QualTypeEntry { base_ty: base_ty, domain_mask: mask, cleanup_decl: cl };
         prog.qual_type_count = next;
         TY_QUAL_BASE + (next as u16)
     }
 }
 
 // Read-only lookup for an interned domain-qualified TypeId.
-public machine lookup_qual_type(prog: @|arena|::ProgramArena, base_ty: u16, domain_mask: u64) -> u16 terminates? {
+public machine lookup_qual_type(prog: @|pops|::ProgramArena, base_ty: u16, domain_mask: u64) -> u16 terminates? {
     transition {
         domain_mask == 0 -> base_ty,
         base_ty == TY_U32 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U32_WRAP,
         base_ty == TY_U64 && domain_mask == |arena|::DOM_MASK_WRAPPING -> TY_U64_WRAP,
         _ -> walk(prog, base_ty, domain_mask, 1)
     }
-    machine walk(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64, i: u64) -> u16 terminates? {
+    machine walk(prog: @|pops|::ProgramArena, base_ty: u16, mask: u64, i: u64) -> u16 terminates? {
         transition i <= prog.qual_type_count && i < 128 {
             true -> step(prog, base_ty, mask, i),
             _ -> TY_NONE
         }
     }
-    machine step(prog: @|arena|::ProgramArena, base_ty: u16, mask: u64, i: u64) -> u16
+    machine step(prog: @|pops|::ProgramArena, base_ty: u16, mask: u64, i: u64) -> u16
     requires i < 128 terminates? {
-        let q: |arena|::QualTypeEntry = prog.qual_types[i];
+        let q: |ptab|::QualTypeEntry = prog.qual_types[i];
         transition q.base_ty == base_ty && q.domain_mask == mask {
             true -> (TY_QUAL_BASE + (i as u16)),
             _ -> walk(prog, base_ty, mask, i + 1)
@@ -626,15 +628,15 @@ public machine find_in_kw_offset(src: @[u8], start: u64, len: u64) -> u64 termin
 }
 
 // Parse comma-separated domain names in `src[s..e]` for `base_ty` and return combined ancestor_mask (0 on error).
-public machine resolve_domain_list_mask(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s: u64, e: u64) -> u64 terminates? {
+public machine resolve_domain_list_mask(src: @[u8], prog: @|pops|::ProgramArena, base_ty: u16, s: u64, e: u64) -> u64 terminates? {
     resolve_domain_list_mask_in_file(src, prog, base_ty, s, e, 0)
 }
 
 // A declaration-owned spelling resolves each name against that file and its imports.
 // A zero owner preserves the unscoped lookup for the raw carrier readers.
-machine domain_bit_visible(prog: @|arena|::ProgramArena, carrier: u16, file: u64, target: u64, bit: u8) -> u8
+machine domain_bit_visible(prog: @|pops|::ProgramArena, carrier: u16, file: u64, target: u64, bit: u8) -> u8
 requires file < |arena|::MAX_FILES, target < |arena|::MAX_FILES, bit < 64 terminates? {
-    let dom: |arena|::DomainEntry = prog.domains[bit as u64];
+    let dom: |ptab|::DomainEntry = prog.domains[bit as u64];
     let did: u64 = dom.decl_id;
     transition (carrier == 0 || domain_carrier_matches(prog, dom.carrier_ty, carrier))
         && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].file_id == target
@@ -643,9 +645,9 @@ requires file < |arena|::MAX_FILES, target < |arena|::MAX_FILES, bit < 64 termin
     }
 }
 
-machine declared_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8
+machine declared_domain_bit(src: @[u8], prog: @|pops|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8
 requires file > 0, file < |arena|::MAX_FILES terminates? {
-    let name: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
+    let name: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
     let target: u64 = match name.is_qual {
         true -> |arena|::resolve_file_alias(src, prog, file, name.alias_s, name.alias_l),
         _ -> file
@@ -658,7 +660,7 @@ requires file > 0, file < |arena|::MAX_FILES terminates? {
         ubit >= 4 && ubit < 64 && target > 0 && target < |arena|::MAX_FILES -> domain_bit_visible(prog, carrier, file, target, ubit),
         _ -> builtin_declared_bit(src, prog, file, name)
     }
-    machine builtin_declared_bit(src: @[u8], prog: @|arena|::ProgramArena, file: u64, name: |arena|::QualNameSpan) -> u8 terminates? {
+    machine builtin_declared_bit(src: @[u8], prog: @|pops|::ProgramArena, file: u64, name: |ptab|::QualNameSpan) -> u8 terminates? {
         let k_wrap: [u8; 8] = "Wrapping";
         let k_sat: [u8; 10] = "Saturating";
         let k_trap: [u8; 8] = "Trapping";
@@ -675,13 +677,13 @@ requires file > 0, file < |arena|::MAX_FILES terminates? {
             _ -> 0
         }
     }
-    machine is_numeric_policy_import(src: @[u8], prog: @|arena|::ProgramArena, file: u64, alias_s: u64, alias_l: u64) -> bool terminates? {
+    machine is_numeric_policy_import(src: @[u8], prog: @|pops|::ProgramArena, file: u64, alias_s: u64, alias_l: u64) -> bool terminates? {
         let imp: u64 = |arena|::find_file_import(src, prog, file, alias_s, alias_l);
         transition imp > 0 && imp < |arena|::MAX_IMPORTS {
             true -> chk_np(src, prog, imp),
             _ -> false
         }
-        machine chk_np(src: @[u8], prog: @|arena|::ProgramArena, imp: u64) -> bool
+        machine chk_np(src: @[u8], prog: @|pops|::ProgramArena, imp: u64) -> bool
         requires imp < |arena|::MAX_IMPORTS terminates? {
             let rs: u64 = prog.mods.imp_root_start[imp];
             let rl: u64 = prog.mods.imp_root_len[imp];
@@ -694,7 +696,7 @@ requires file > 0, file < |arena|::MAX_FILES terminates? {
     }
 }
 
-public machine lookup_domain_bit_checked(src: @[u8], prog: @|arena|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8 terminates? {
+public machine lookup_domain_bit_checked(src: @[u8], prog: @|pops|::ProgramArena, carrier: u16, start: u64, len: u64, file: u64) -> u8 terminates? {
     transition {
         file > 0 && file < |arena|::MAX_FILES -> declared_domain_bit(src, prog, carrier, start, len, file),
         file == 0 -> lookup_domain_bit(src, prog, carrier, start, len),
@@ -702,7 +704,7 @@ public machine lookup_domain_bit_checked(src: @[u8], prog: @|arena|::ProgramAren
     }
 }
 
-public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s: u64, e: u64, file: u64) -> u64 terminates? {
+public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|pops|::ProgramArena, base_ty: u16, s: u64, e: u64, file: u64) -> u64 terminates? {
     transition s <= e && e <= src.length {
         true -> walk(src, prog, base_ty, s, e, 0, file),
         _ -> 0
@@ -751,7 +753,7 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|arena|::Prog
             }
         }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, cur: u64, e: u64, acc: u64, file: u64) -> u64
+    machine walk(src: @[u8], prog: @|pops|::ProgramArena, base_ty: u16, cur: u64, e: u64, acc: u64, file: u64) -> u64
     requires cur <= e, e <= src.length terminates? {
         let raw_s0: u64 = skip_ws_dl(src, cur, e);
         let s0: u64 = match raw_s0 <= e { true -> raw_s0, _ -> e };
@@ -760,7 +762,7 @@ public machine resolve_domain_list_mask_in_file(src: @[u8], prog: @|arena|::Prog
             _ -> acc
         }
     }
-    machine one(src: @[u8], prog: @|arena|::ProgramArena, base_ty: u16, s0: u64, e: u64, acc: u64, file: u64) -> u64
+    machine one(src: @[u8], prog: @|pops|::ProgramArena, base_ty: u16, s0: u64, e: u64, acc: u64, file: u64) -> u64
     requires s0 < e, e <= src.length terminates? {
         let raw_c: u64 = scan_comma_dl(src, s0, e);
         let c_pos: u64 = match raw_c >= s0 && raw_c <= e { true -> raw_c, _ -> e };
@@ -1698,13 +1700,13 @@ machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminate
 // Look up a domain name (e.g. `Wrapping`, `Positive`, `Positive::Small`, or `Carrier::Name`)
 // in `prog.domains[1..=domain_count]`. Prefer an exact `carrier_ty` match when `carrier_ty != 0`,
 // or fall back to any matching user domain so callers report `CHK_DOMAIN_MISMATCH`.
-public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier: u16, base_ty: u16) -> bool terminates? {
+public machine domain_carrier_matches(prog: @|pops|::ProgramArena, dom_carrier: u16, base_ty: u16) -> bool terminates? {
     transition {
         dom_carrier == 0 || dom_carrier == base_ty -> true,
         dom_carrier > 26 && (dom_carrier as u64) < |arena|::MAX_TYPES -> check_interned(prog, dom_carrier as u64, base_ty),
         _ -> false
     }
-    machine check_interned(prog: @|arena|::ProgramArena, tid: u64, base_ty: u16) -> bool
+    machine check_interned(prog: @|pops|::ProgramArena, tid: u64, base_ty: u16) -> bool
     requires tid < |arena|::MAX_TYPES terminates? {
         let k: u8 = prog.types[tid].kind;
         transition {
@@ -1715,9 +1717,9 @@ public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier:
     }
 }
 
-machine dom_entry_matches_ir(src: @[u8], prog: @|arena|::ProgramArena, did: u64, de: |arena|::DomainEntry, ns: u64, nl: u64) -> bool
+machine dom_entry_matches_ir(src: @[u8], prog: @|pops|::ProgramArena, did: u64, de: |ptab|::DomainEntry, ns: u64, nl: u64) -> bool
 requires did < |arena|::MAX_DECLS terminates? {
-    let d: |arena|::Decl = prog.decls[did];
+    let d: |ptab|::Decl = prog.decls[did];
     transition spans_equal_ir(src, d.name_start, d.name_len, ns, nl) {
         true -> true,
         _ -> check_pref(src, de.carrier_start, de.carrier_len, d.name_start, d.name_len, ns, nl)
@@ -1738,20 +1740,20 @@ requires did < |arena|::MAX_DECLS terminates? {
     }
 }
 
-machine lookup_user_domain_exact_file(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64) -> u8 terminates? {
+machine lookup_user_domain_exact_file(src: @[u8], prog: @|pops|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64) -> u8 terminates? {
     transition file_id > 0 && prog.domain_count >= 4 {
         true -> walk(src, prog, cty, ns, nl, file_id, 4, 0),
         _ -> 0
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, fallback: u8) -> u8 terminates? {
+    machine walk(src: @[u8], prog: @|pops|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, fallback: u8) -> u8 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(src, prog, cty, ns, nl, file_id, bit, fallback),
             _ -> fallback
         }
     }
-    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, fallback: u8) -> u8
+    machine step(src: @[u8], prog: @|pops|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, fallback: u8) -> u8
     requires bit >= 4, bit < 64 terminates? {
-        let de: |arena|::DomainEntry = prog.domains[bit];
+        let de: |ptab|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
         let matched: bool = did > 0 && did < |arena|::MAX_DECLS
             && prog.decls[did].file_id == file_id
@@ -1765,12 +1767,12 @@ machine lookup_user_domain_exact_file(src: @[u8], prog: @|arena|::ProgramArena, 
     }
 }
 
-public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
+public machine lookup_domain_bit(src: @[u8], prog: @|pops|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
     lookup_domain_bit_in_file(src, prog, carrier_ty, ns, nl, 0)
 }
 
 // A contract first resolves an attached domain in the file declaring that contract.
-public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64, file_id: u64) -> u8 terminates? {
+public machine lookup_domain_bit_in_file(src: @[u8], prog: @|pops|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64, file_id: u64) -> u8 terminates? {
     // Strip leading module qualifier `|alias|::` (e.g. `|numeric_policy|::Saturating`) before lookup.
     let q_end: u64 = strip_qual_prefix(src, ns, nl);
     let has_qual: bool = q_end > ns && ns <= src.length && nl <= src.length - ns && q_end < ns + nl;
@@ -1848,15 +1850,15 @@ public machine lookup_domain_bit_in_file(src: @[u8], prog: @|arena|::ProgramAren
             }
         }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8 terminates? {
+    machine walk(src: @[u8], prog: @|pops|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8 terminates? {
         transition bit >= 4 && bit <= prog.domain_count && bit < 64 {
             true -> step(src, prog, cty, ns, nl, file_id, bit, other_file, fallback),
             _ -> match other_file != 0 { true -> other_file, _ -> fallback }
         }
     }
-    machine step(src: @[u8], prog: @|arena|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8
+    machine step(src: @[u8], prog: @|pops|::ProgramArena, cty: u16, ns: u64, nl: u64, file_id: u64, bit: u64, other_file: u8, fallback: u8) -> u8
     requires bit >= 4, bit < 64 terminates? {
-        let de: |arena|::DomainEntry = prog.domains[bit];
+        let de: |ptab|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
         let matched: bool = did > 0 && did < |arena|::MAX_DECLS && dom_entry_matches_ir(src, prog, did, de, ns, nl);
         let exact: bool = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));

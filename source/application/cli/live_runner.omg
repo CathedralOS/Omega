@@ -1,6 +1,7 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -38,7 +39,7 @@ reaches |process_exit|::ProcessExit
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation {
     mutable ts: |lex|::TokenStream;
-    mutable prog: |arena|::ProgramArena;
+    mutable prog: |pops|::ProgramArena;
     mutable ir: |fir|::FlatIR;
     mutable cs: |cst|::CheckState;
     mutable src_buf: [u8; 65536];
@@ -54,7 +55,7 @@ reaches |process_exit|::ProcessExit
         line_buf: @mutable [u8; 512],
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) blocks?
@@ -82,7 +83,7 @@ reaches |process_exit|::ProcessExit
         is_eof: bool,
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) blocks?
@@ -108,7 +109,7 @@ reaches |process_exit|::ProcessExit
         count: u64,
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         ir: @mutable |fir|::FlatIR,
         cs: @mutable |cst|::CheckState
     ) blocks?
@@ -213,7 +214,7 @@ reaches |process_authority|::StandardOutput
       + |time_host|::TimeHost terminates? {
     mutable pool: |pl_pool|::ProjectPool;
     mutable ts: |lex|::TokenStream;
-    mutable prog: |arena|::ProgramArena;
+    mutable prog: |pops|::ProgramArena;
     transition {
         !|bytes|::no_nul(path) -> {
             |lr_hlp|::report_err_simple("cli", path, "path contains NUL");
@@ -227,7 +228,7 @@ reaches |process_authority|::StandardOutput
         path: @[u8],
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
     requires |bytes|::no_nul(path)
     blocks?
@@ -251,7 +252,7 @@ reaches |process_authority|::StandardOutput
         pool: @|pl_pool|::ProjectPool,
         count: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
     reaches |process_authority|::StandardError terminates? {
         transition count <= |lr_hlp|::CLI_SRC_CAP {
@@ -271,7 +272,7 @@ reaches |process_authority|::StandardOutput
         budget: u64,
         pool: @mutable |pl_pool|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
     blocks?
     reaches |process_authority|::StandardOutput
@@ -283,7 +284,7 @@ reaches |process_authority|::StandardOutput
           + |fsauth|::FilesystemNamespaceMutation
           + |time_host|::TimeHost terminates? {
         let t_start: u64 = |time_host|::TimeHost::monotonic_ticks();
-        mutable sidx: |arena|::StreamDeclIndex;
+        mutable sidx: |pops|::StreamDeclIndex;
         let multi_tgt_req: bool = |cli_spec|::count_target_mask(plan.target_mask) > 1;
         let load_tgt: u8 = match multi_tgt_req { true -> |cli|::TGT_NONE, _ -> plan.target };
         let loaded: bool = blocks? |loader|::load_project_from_disk_for_target(
@@ -321,9 +322,9 @@ reaches |process_authority|::StandardOutput
         t_start: u64,
         load_us: u64,
         pool: @mutable |pl_pool|::ProjectPool,
-        sidx: @mutable |arena|::StreamDeclIndex,
+        sidx: @mutable |pops|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
     requires pool.len <= |loader|::POOL_CAP
     blocks?
@@ -380,9 +381,9 @@ reaches |process_authority|::StandardOutput
             use_stream_p2: bool,
             plen: u64,
             pool: @mutable |pl_pool|::ProjectPool,
-            sidx: @mutable |arena|::StreamDeclIndex,
+            sidx: @mutable |pops|::StreamDeclIndex,
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena,
+            prog: @mutable |pops|::ProgramArena,
             pol: @mutable |lr_hlp|::BuildPolicyState
         ) -> i32
         requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
@@ -504,8 +505,8 @@ reaches |process_authority|::StandardOutput
     machine report_pipeline_stats(
         plan: @|cli_spec|::SpecCliPlan,
         pool: @|pl_pool|::ProjectPool,
-        sidx: @|arena|::StreamDeclIndex,
-        prog: @|arena|::ProgramArena,
+        sidx: @|pops|::StreamDeclIndex,
+        prog: @|pops|::ProgramArena,
         rc: i32,
         load_us: u64,
         cmd_us: u64,
@@ -551,8 +552,8 @@ reaches |process_authority|::StandardOutput
     machine report_pipeline_dumps(
         plan: @|cli_spec|::SpecCliPlan,
         pool: @|pl_pool|::ProjectPool,
-        sidx: @|arena|::StreamDeclIndex,
-        prog: @|arena|::ProgramArena
+        sidx: @|pops|::StreamDeclIndex,
+        prog: @|pops|::ProgramArena
     )
     reaches |process_authority|::StandardError terminates? {
         let decls: u64 = match pool.streaming_mode { true -> sidx.count, _ -> prog.decl_count };
@@ -560,7 +561,7 @@ reaches |process_authority|::StandardOutput
         dump_fe(plan.dump_mask, pool.file_count, decls, prog);
         dump_be(plan.dump_mask, decls, opt_off);
 
-        machine dump_fe(mask: u32, files: u64, decls: u64, prog: @|arena|::ProgramArena)
+        machine dump_fe(mask: u32, files: u64, decls: u64, prog: @|pops|::ProgramArena)
         reaches |process_authority|::StandardError terminates? {
             match (mask & |pir|::DUMP_AST) != 0 {
                 true -> {
@@ -652,7 +653,7 @@ reaches |process_authority|::StandardOutput
         entry_name_l: u64,
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
     reaches |process_authority|::StandardError terminates? {
         let vrc: i32 = |lr_pol|::os_handle_check_loaded(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
@@ -833,7 +834,7 @@ reaches |process_authority|::StandardOutput
         pool: @|pl_pool|::ProjectPool,
         pol: @mutable |lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> i32
     requires pool.len <= |loader|::POOL_CAP
     blocks?

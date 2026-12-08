@@ -21,6 +21,8 @@ run so Gate 2 (Psi) and Gate 3 (native) produce identical stdout.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
@@ -81,7 +83,7 @@ machine g1_extent_slab_conservation() -> bool terminates? {
 
 machine g2_scaling_tokens_decls(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool terminates? {
     let ok_tok: bool = test_tokens_5000();
@@ -193,7 +195,7 @@ machine g2_scaling_tokens_decls(
     // M5c end-to-end >512 & >950 decl ProgramArena test (index -> mono -> lower -> check -> emit + Psi + neg overflow twin).
     machine test_program_arena_1000(
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         out: @mutable |obuf|::OutputBuffer
     ) -> bool terminates? {
         mutable src: [u8; 20480];
@@ -267,7 +269,7 @@ machine g2_scaling_tokens_decls(
         machine run_compile_and_psi(
             src: @[u8],
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena,
+            prog: @mutable |pops|::ProgramArena,
             out: @mutable |obuf|::OutputBuffer
         ) -> bool terminates? {
             mutable mt: |mcor|::MonoTable;
@@ -311,20 +313,20 @@ machine g2_scaling_tokens_decls(
             psi_ok && r.outcome == |psi|::PSI_OUTCOME_RETURNED && r.exit_code == 42
         }
 
-        machine test_arena_cap_negative(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+        machine test_arena_cap_negative(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
             let filled: bool = fill_to_cap(prog);
-            let d_over: |arena|::Decl = prog.decls[1];
+            let d_over: |ptab|::Decl = prog.decls[1];
             let push_over: bool = |arena|::push_decl(prog, d_over, 1);
             filled && prog.decl_count == |arena|::MAX_DECLS - 1 && !push_over && !prog.ok
 
-            machine fill_to_cap(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+            machine fill_to_cap(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
                 transition prog.decl_count < |arena|::MAX_DECLS - 1 {
                     true -> step_cap(prog),
                     _ -> prog.ok
                 }
             }
-            machine step_cap(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-                let d: |arena|::Decl = prog.decls[1];
+            machine step_cap(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+                let d: |ptab|::Decl = prog.decls[1];
                 transition |arena|::push_decl(prog, d, 1) {
                     true -> fill_to_cap(prog),
                     _ -> false
@@ -336,7 +338,7 @@ machine g2_scaling_tokens_decls(
     // M5c >= 512 positive late generic/plain record twin & negative soundness twins (term, mono requires, satisfies ensures).
     machine test_late_512_twins(
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena
+        prog: @mutable |pops|::ProgramArena
     ) -> bool terminates? {
         let p_ok: bool = pos_late_512(ts, prog);
         let n1_ok: bool = neg_term_512(ts, prog);
@@ -441,7 +443,7 @@ machine g2_scaling_tokens_decls(
 
         machine pos_late_512(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
             mutable src: [u8; 12288];
             mutable ir: |fir|::FlatIR;
@@ -468,7 +470,7 @@ machine g2_scaling_tokens_decls(
 
         machine neg_term_512(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
             mutable src: [u8; 12288];
             mutable ir: |fir|::FlatIR;
@@ -492,7 +494,7 @@ machine g2_scaling_tokens_decls(
 
         machine neg_mono_req_512(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
             mutable src: [u8; 12288];
             mutable ir: |fir|::FlatIR;
@@ -516,7 +518,7 @@ machine g2_scaling_tokens_decls(
 
         machine neg_trait_ensures_512(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
             mutable src: [u8; 12288];
             let p0: u64 = fill_55_ens_machines(@mutable src, 0, 0, 55);
@@ -547,7 +549,7 @@ machine g2_scaling_tokens_decls(
 
         machine neg_trait_520_decls(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
             mutable src: [u8; 12288];
             mutable ir: |fir|::FlatIR;
@@ -584,8 +586,8 @@ machine g2_scaling_tokens_decls(
         machine run_sidx_sat_case(
             src: @[u8],
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena,
-            sidx: @|arena|::StreamDeclIndex
+            prog: @mutable |pops|::ProgramArena,
+            sidx: @|pops|::StreamDeclIndex
         ) -> bool terminates? {
             |lex|::reset_tokens(ts);
             let fid: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 0, 0, src.length, prog);
@@ -597,9 +599,9 @@ machine g2_scaling_tokens_decls(
 
         machine neg_stream_sat_sidx(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
-            mutable sidx: |arena|::StreamDeclIndex;
+            mutable sidx: |pops|::StreamDeclIndex;
             |lex|::reset_tokens(ts);
             |arena|::reset_program(prog);
             |arena|::reset_stream_decl_index(@mutable sidx);
@@ -678,7 +680,7 @@ machine g2_scaling_tokens_decls(
 
         machine neg_arr_dom_idx(
             ts: @mutable |lex|::TokenStream,
-            prog: @mutable |arena|::ProgramArena
+            prog: @mutable |pops|::ProgramArena
         ) -> bool terminates? {
             mutable ir: |fir|::FlatIR;
             mutable cs: |cst|::CheckState;
@@ -710,7 +712,7 @@ machine g2_scaling_tokens_decls(
 
 // --- Group 3: `.psi` Section 6 Package Interface Summary round-trip & ABI mismatch refusal ---
 
-machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+machine g3_psi_sec6_summary(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
     mutable m: |pw_cod|::PsiModule;
     mutable m_dec: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
@@ -1313,7 +1315,7 @@ machine g8_deterministic_blake3_fixed_point() -> bool terminates? {
 
 public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     out: @mutable |obuf|::OutputBuffer
 ) -> u64 terminates? {
     transition {

@@ -6,6 +6,7 @@ Refuses unchecked bodies, empty bodies, or unknown target IDs fail-closed.
 */
 
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/target_program.omg as tp;
@@ -34,7 +35,7 @@ machine fail_hdr(code: u8, target: u8) -> |tp|::TargetProgramHeader terminates? 
 
 public machine admit_target_program(
     target: u8,
-    prog: @|arena|::ProgramArena,
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cs: @|chk|::CheckState
 ) -> |tp|::TargetProgramHeader terminates? {
@@ -43,7 +44,7 @@ public machine admit_target_program(
         _ -> check_body(target, prog, ir)
     }
 
-    machine check_body(target: u8, prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
+    machine check_body(target: u8, prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR) -> |tp|::TargetProgramHeader terminates? {
         let empty: bool = ir.block_count == 0 || ir.inst_count == 0
             || ir.place_count > |fir|::MAX_PLACES
             || ir.val_count > |fir|::MAX_VALS

@@ -1,6 +1,7 @@
 // x86-64 low-level byte/REX/ModRM encoders, scalar/memory emitters, and fixup patcher.
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/constant_bytes.omg;
 use representations/output_buffer.omg as obuf;
@@ -281,7 +282,7 @@ public machine arg_reg_to_r10_modrm(abi: u8, k: u64) -> u8 terminates? {
     match m >= 128 { true -> ((m - 128) + 192 - 3), _ -> 0 }
 }
 
-public machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 terminates? {
+public machine type_byte_size(prog: @|pops|::ProgramArena, ty: u16) -> u64 terminates? {
     let bty: u16 = match ty > |fir|::TY_QUAL_BASE || ty == |fir|::TY_U32_WRAP || ty == |fir|::TY_U64_WRAP { true -> |fir|::strip_domains(prog, ty), _ -> ty };
     transition {
         |fir|::is_data_type(bty) -> lookup_d(prog, |fir|::data_decl_id(bty)),
@@ -289,13 +290,13 @@ public machine type_byte_size(prog: @|arena|::ProgramArena, ty: u16) -> u64 term
         bty == |fir|::TY_UNIT || bty == |fir|::TY_NEVER -> 0,
         _ -> |fir|::scalar_byte_size(bty)
     }
-    machine lookup_d(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+    machine lookup_d(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> read_sz(prog, did),
             _ -> 0
         }
     }
-    machine read_sz(prog: @|arena|::ProgramArena, did: u64) -> u64
+    machine read_sz(prog: @|pops|::ProgramArena, did: u64) -> u64
     requires did < |arena|::MAX_DECLS terminates? {
         prog.decls[did].byte_size
     }
@@ -305,14 +306,14 @@ public machine aggregate_carrier(ty: u16) -> bool terminates? {
     |fir|::is_data_type(ty) || ty == |fir|::TY_SLICE || ty == |fir|::TY_ARRAY
 }
 
-public machine aggregate_result_size(prog: @|arena|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
+public machine aggregate_result_size(prog: @|pops|::ProgramArena, decl_id: u64, ty: u16) -> u64 terminates? {
     let carrier: u16 = |fir|::strip_domains(prog, ty);
     transition {
         carrier == |fir|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_d(prog, decl_id),
         carrier != |fir|::TY_ARRAY && aggregate_carrier(carrier) -> type_byte_size(prog, carrier),
         _ -> 0
     }
-    machine read_d(prog: @|arena|::ProgramArena, decl_id: u64) -> u64
+    machine read_d(prog: @|pops|::ProgramArena, decl_id: u64) -> u64
     requires decl_id < |arena|::MAX_DECLS terminates? {
         prog.decls[decl_id].align
     }
@@ -664,7 +665,7 @@ public machine emit_frame_zero_x64(out: @mutable |obuf|::OutputBuffer, vb: u64) 
     }
 }
 
-public machine place_arr_bytes(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
+public machine place_arr_bytes(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
 requires pid < |fir|::MAX_PLACES terminates? {
     let p: |fir|::Place = ir.places[pid];
     let esz: u64 = type_byte_size(prog, p.elem_type);
@@ -780,12 +781,12 @@ machine emit_select(out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, con
 }
 
 // True if callee's `k`-th parameter is `[erased]` (excluded from Win64/SysV64 ABI registers & stack).
-public machine is_callee_param_erased(prog: @|arena|::ProgramArena, callee_did: u64, k: u64) -> bool terminates? {
+public machine is_callee_param_erased(prog: @|pops|::ProgramArena, callee_did: u64, k: u64) -> bool terminates? {
     transition callee_did > 0 && callee_did < |arena|::MAX_DECLS {
         true -> chk_fp(prog, prog.decls[callee_did].first_param, k),
         _ -> false
     }
-    machine chk_fp(prog: @|arena|::ProgramArena, fp: u64, k: u64) -> bool terminates? {
+    machine chk_fp(prog: @|pops|::ProgramArena, fp: u64, k: u64) -> bool terminates? {
         transition fp < |arena|::MAX_PARAMS && k < |arena|::MAX_PARAMS && fp + k < |arena|::MAX_PARAMS {
             true -> ((prog.param_flags[fp + k] & |arena|::PARAM_ERASED) != 0),
             _ -> false
@@ -794,7 +795,7 @@ public machine is_callee_param_erased(prog: @|arena|::ProgramArena, callee_did: 
 }
 
 // Tail call (O(1) stack): load register args per ABI (skipping [erased] params); mov rsp,rbp; pop rbp; jmp rel32 (FIXUP_CALL).
-machine emit_tail_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine emit_tail_call(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let reg_cnt: u64 = abi_reg_count(abi);
@@ -802,14 +803,14 @@ machine emit_tail_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64
         true -> load_args(prog, ir, vb, ins, abi, first_a, 0, 0, argc, out),
         _ -> false
     }
-    machine load_args(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine load_args(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 6, first_a + argc <= 512, phys_k <= 6 terminates? {
         transition k < argc && first_a + k < 512 {
             true -> load_one(prog, ir, vb, ins, abi, first_a, k, phys_k, argc, first_a + k, out),
             _ -> do_jmp(ins.arg0, out)
         }
     }
-    machine load_one(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
+    machine load_one(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, first_a: u64, k: u64, phys_k: u64, argc: u64, slot: u64, out: @mutable |obuf|::OutputBuffer) -> bool
     requires vb <= 16777216, first_a <= 512, argc <= 6, first_a + argc <= 512, k < argc, phys_k <= 6, slot < 512 terminates? {
         let vid: u64 = ir.call_args[slot];
         let er_a: bool = is_callee_param_erased(prog, ins.arg0, k) || (vid > 0 && vid < |fir|::MAX_VALS && |fir|::is_erased_type(prog, ir.vals[vid].type_id));
@@ -1103,12 +1104,12 @@ public data ArgCursor [copy] {
 }
 
 // Make borrowed slice header (data_ptr at +0, len at +8) in 16B hdr_p and return ptr to hdr_p in dst_v.
-public machine emit_make_slice(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool terminates? {
+public machine emit_make_slice(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool terminates? {
     transition vb <= 16777216 && dst_v > 0 && dst_v <= |fir|::MAX_VALS && arr_p > 0 && arr_p <= ir.place_count && arr_p < |fir|::MAX_PLACES && hdr_p > 0 && hdr_p <= ir.place_count && hdr_p < |fir|::MAX_PLACES {
         true -> do_ms(prog, ir, out, vb, dst_v, arr_p, hdr_p, arr_len),
         _ -> false
     }
-    machine do_ms(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool
+    machine do_ms(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, arr_p: u64, hdr_p: u64, arr_len: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, arr_p < |fir|::MAX_PLACES, hdr_p < |fir|::MAX_PLACES terminates? {
         let a_off: u64 = place_off(ir, arr_p);
         let h_off: u64 = place_off(ir, hdr_p);
@@ -1957,7 +1958,7 @@ public machine emit_extent_op(ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBu
 // --- M13 Recast, Byte View, Wire Codec (LE/BE), Bitfield, and Location Alignment Codegen ---
 
 // Helper: compute byte size of a Place's pointee/storage for zero-copy byte_view length.
-machine emit_place_byte_size(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
+machine emit_place_byte_size(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
 requires pid < |fir|::MAX_PLACES terminates? {
     let p: |fir|::Place = ir.places[pid];
     let raw_ty: u16 = match |fir|::is_borrow_type(|fir|::strip_domains(prog, p.type_id)) { true -> p.elem_type, _ -> p.type_id };
@@ -1968,21 +1969,21 @@ requires pid < |fir|::MAX_PLACES terminates? {
         |fir|::is_data_type(bty) -> data_sz(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_byte_size(bty)
     }
-    machine ls_sz(prog: @|arena|::ProgramArena, tid: u64) -> u64 terminates? {
+    machine ls_sz(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
         transition tid > 0 && tid < |arena|::MAX_TYPES { true -> r_ls(prog, tid), _ -> 0 }
-        machine r_ls(prog: @|arena|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].byte_size }
+        machine r_ls(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].byte_size }
     }
-    machine data_sz(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+    machine data_sz(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS { true -> r_d(prog, did), _ -> 0 }
-        machine r_d(prog: @|arena|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].byte_size }
+        machine r_d(prog: @|pops|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].byte_size }
     }
-    machine arr_sz(prog: @|arena|::ProgramArena, ety: u16, cnt: u64) -> u64 terminates? {
+    machine arr_sz(prog: @|pops|::ProgramArena, ety: u16, cnt: u64) -> u64 terminates? {
         let esz: u64 = match |fir|::is_data_type(ety) { true -> data_sz(prog, |fir|::data_decl_id(ety)), _ -> |fir|::scalar_byte_size(ety) };
         transition esz <= 65536 && cnt <= 1024 { true -> (esz * cnt), _ -> 0 }
     }
 }
 
-machine emit_place_align(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
+machine emit_place_align(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, pid: u64) -> u64
 requires pid < |fir|::MAX_PLACES terminates? {
     let p: |fir|::Place = ir.places[pid];
     let raw_ty: u16 = match |fir|::is_borrow_type(|fir|::strip_domains(prog, p.type_id)) { true -> p.elem_type, _ -> p.type_id };
@@ -1993,13 +1994,13 @@ requires pid < |fir|::MAX_PLACES terminates? {
         |fir|::is_data_type(bty) -> data_al(prog, |fir|::data_decl_id(bty)),
         _ -> |fir|::scalar_align(bty)
     }
-    machine ls_al(prog: @|arena|::ProgramArena, tid: u64) -> u64 terminates? {
+    machine ls_al(prog: @|pops|::ProgramArena, tid: u64) -> u64 terminates? {
         transition tid > 0 && tid < |arena|::MAX_TYPES { true -> r_la(prog, tid), _ -> 1 }
-        machine r_la(prog: @|arena|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].align }
+        machine r_la(prog: @|pops|::ProgramArena, tid: u64) -> u64 requires tid < |arena|::MAX_TYPES terminates? { prog.types[tid].align }
     }
-    machine data_al(prog: @|arena|::ProgramArena, did: u64) -> u64 terminates? {
+    machine data_al(prog: @|pops|::ProgramArena, did: u64) -> u64 terminates? {
         transition did > 0 && did < |arena|::MAX_DECLS { true -> r_da(prog, did), _ -> 1 }
-        machine r_da(prog: @|arena|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].align }
+        machine r_da(prog: @|pops|::ProgramArena, did: u64) -> u64 requires did < |arena|::MAX_DECLS terminates? { prog.decls[did].align }
     }
 }
 
@@ -2020,7 +2021,7 @@ public machine emit_recast(out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fi
 }
 
 // OP_BYTE_VIEW_EST (82): zero-copy 16B slice header (ptr, len) in hdr_p, returning ptr to hdr_p.
-public machine emit_byte_view_est(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_byte_view_est(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS
         && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES
         && ins.arg1 > 0 && ins.arg1 <= ir.place_count && ins.arg1 < |fir|::MAX_PLACES
@@ -2028,7 +2029,7 @@ public machine emit_byte_view_est(prog: @|arena|::ProgramArena, ir: @|fir|::Flat
         true -> do_bv(prog, ir, out, vb, ins.dst, ins.arg0, ins.arg1),
         _ -> false
     }
-    machine do_bv(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, src_p: u64, hdr_p: u64) -> bool
+    machine do_bv(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, src_p: u64, hdr_p: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, src_p < |fir|::MAX_PLACES, hdr_p < |fir|::MAX_PLACES terminates? {
         let s_off: u64 = place_off(ir, src_p);
         let h_off: u64 = place_off(ir, hdr_p);
@@ -2116,12 +2117,12 @@ public machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
 }
 
 // OP_ALIGN_OF_LOC (87): mov rax, known_align; mov [dst], rax
-public machine emit_align_of_loc(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
+public machine emit_align_of_loc(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, ins: |fir|::Inst) -> bool terminates? {
     transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= ir.place_count && ins.arg0 < |fir|::MAX_PLACES {
         true -> do_al(prog, ir, out, vb, ins.dst, ins.arg0),
         _ -> false
     }
-    machine do_al(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, pid: u64) -> bool
+    machine do_al(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable |obuf|::OutputBuffer, vb: u64, dst_v: u64, pid: u64) -> bool
     requires vb <= 16777216, dst_v <= |fir|::MAX_VALS, pid < |fir|::MAX_PLACES terminates? {
         let al: u64 = emit_place_align(prog, ir, pid);
         push_u8(out, 72) && push_u8(out, 184) && push_u64_le(out, al)

@@ -1,4 +1,6 @@
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as checker;
 use {compiler_foundation}/check_state.omg as cst;
@@ -9,13 +11,13 @@ const REPLACEMENT: u64 = 3;
 const FLAG: u64 = 4;
 
 // Both variants carry a u64. Only the active variant justifies its payload.
-public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState) -> bool terminates? {
+public machine copied_case_guards(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     prog.decl_count = 1;
-    prog.decls[1] = |arena|::Decl { kind: |arena|::DECL_DATA, flags: |arena|::FLAG_IS_SUM, first_member: 1, member_count: 2, copy_kind: |arena|::COPY_COPY, byte_size: 16, align: 8, .. };
-    prog.variants[1] = |arena|::Variant { tag: 0, first_field: 1, field_count: 1, payload_size: 8, payload_align: 8, .. };
-    prog.variants[2] = |arena|::Variant { tag: 1, first_field: 2, field_count: 1, payload_size: 8, payload_align: 8, .. };
-    prog.members[1] = |arena|::Member { kind: |arena|::MEMBER_FIELD, type_id: |fir|::TY_U64, .. };
+    prog.decls[1] = |ptab|::Decl { kind: |arena|::DECL_DATA, flags: |arena|::FLAG_IS_SUM, first_member: 1, member_count: 2, copy_kind: |arena|::COPY_COPY, byte_size: 16, align: 8, .. };
+    prog.variants[1] = |ptab|::Variant { tag: 0, first_field: 1, field_count: 1, payload_size: 8, payload_align: 8, .. };
+    prog.variants[2] = |ptab|::Variant { tag: 1, first_field: 2, field_count: 1, payload_size: 8, payload_align: 8, .. };
+    prog.members[1] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |fir|::TY_U64, .. };
     prog.members[2] = prog.members[1];
     ordinary(prog, ir, state, ORIGINAL, SAVED, ORIGINAL, 1, false)
         && ordinary(prog, ir, state, REPLACEMENT, SAVED, SAVED, 1, false)
@@ -31,7 +33,7 @@ public machine copied_case_guards(prog: @mutable |arena|::ProgramArena, ir: @mut
 
 // Narrow a borrowed sum and pass a reborrow to a helper. A shared helper
 // preserves the observation. A mutable helper can replace the entire sum.
-machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR,
+machine borrowed_after_call(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR,
     state: @mutable |cst|::CheckState, access: u64) -> bool requires access <= |fir|::ACCESS_MUT terminates? {
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;
@@ -39,9 +41,9 @@ machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |
     let sum: u16 = |fir|::TY_DATA_BASE + 1;
     let arg_ty: u16 = match access == |fir|::ACCESS_SHARED { true -> |fir|::TY_BORROW, _ -> |fir|::TY_BORROW_MUT };
     prog.decl_count = 2;
-    prog.decls[2] = |arena|::Decl { kind: |arena|::DECL_MACHINE, first_param: 1, param_count: 1, .. };
+    prog.decls[2] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, first_param: 1, param_count: 1, .. };
     prog.param_count = 1;
-    prog.params[1] = |arena|::Param { type_id: arg_ty, lifetime_id: 1, .. };
+    prog.params[1] = |ptab|::Param { type_id: arg_ty, lifetime_id: 1, .. };
     _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, type_id: |fir|::TY_BORROW_MUT, elem_type: sum, mutable_flag: 1, lifetime_origin: 1, field_count: 1, .. }, 0);
     let observed: u64 = value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, 1, 0, 1);
     let one: u64 = value(ir, |fir|::OP_CONST_INT, |fir|::VAL_CONST_INT, |fir|::TY_U8, 0, 0, 1);
@@ -61,13 +63,13 @@ machine borrowed_after_call(prog: @mutable |arena|::ProgramArena, ir: @mutable |
     ir.ok && |checker|::check_machine(prog, ir, state)
 }
 
-machine refused(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
+machine refused(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
     written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
     !ordinary(prog, ir, state, written_from, guard, subject, tag, read_before_write)
         && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 12
 }
 
-machine ordinary(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
+machine ordinary(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
     written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
     |fir|::reset_flat_ir(ir);
     ir.ret_type = |fir|::TY_UNIT;

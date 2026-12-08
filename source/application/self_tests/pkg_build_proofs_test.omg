@@ -25,6 +25,8 @@ Windows' 1 MiB stack limit.
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
@@ -294,7 +296,7 @@ machine g6_component_wx_macos() -> bool terminates? {
 
 // --- Group 7: Program launch delegation, two-axis 16-bit PhysicalAuthorityClass, Network + 5 children ---
 
-machine g7_launch_phys_network(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g7_launch_phys_network(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     let g_ok: |sa_cor|::LaunchGrant  = |sa_cor|::LaunchGrant { explicitly_delegated: true, allowed_exe_hash: 5555 };
     let g_def: |sa_cor|::LaunchGrant = |sa_cor|::LaunchGrant { explicitly_delegated: false, allowed_exe_hash: 5555 };
     let ok_launch: bool = |cli|::check_program_launch(g_ok, 5555) == 0
@@ -364,7 +366,7 @@ machine g8_scoped_config_ocreq() -> bool terminates? {
 
 // --- Group 9: Pre-opt behavior exclusions, opt rollback & boundary shapes ---
 
-machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g9_exclusions_opt_shapes(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // Slot 1: clean pre-opt summary (no Trap, no Console, history retained).
     // Slot 2: pre-opt had Trap (even if post-opt pruned it), history retained.
@@ -418,12 +420,12 @@ machine g9_exclusions_opt_shapes(prog: @mutable |arena|::ProgramArena, ir: @muta
 }
 
 machine g9_build_exclude_service_part1(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts
 ) -> bool terminates? {
     // 1. Negative syntax/arity & receiver-style forms for Build::exclude_service:
@@ -464,12 +466,12 @@ machine g9_build_exclude_service_part1(
 }
 
 machine g9_build_exclude_service_part2(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts
 ) -> bool terminates? {
     let b_pos: @[u8] = "machine unused(b: @mutable BuildPlan) { Build::exclude_service::<Disk>(b); } machine build(builder: @mutable BuildPlan) { Build::select_provider::<TermOut, SilentOut>(builder, windows_x86_64); Build::select_provider::<Disk, SilentDisk>(builder, windows_x86_64); Build::exclude_service::<TermOut>(builder); Build::exclude_service::<TermOut>(builder); }";
@@ -506,13 +508,13 @@ machine g9_build_exclude_service_part2(
 }
 
 machine g9_build_exclude_service(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
     mutable ts: |lex|::TokenStream;
     mutable cfg: |sa_cor|::BuildConfig;
-    mutable prov: |arena|::ProviderTable;
+    mutable prov: |ptab|::ProviderTable;
     mutable ef: |sa_cor|::ExclFacts;
     g9_build_exclude_service_part1(prog, ir, cs, @mutable ts, @mutable cfg, @mutable prov, @mutable ef)
         && g9_build_exclude_service_part2(prog, ir, cs, @mutable ts, @mutable cfg, @mutable prov, @mutable ef)
@@ -520,9 +522,9 @@ machine g9_build_exclude_service(
 
 machine g9_m5a_twins_b1(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -576,9 +578,9 @@ machine g9_m5a_twins_b1(
 
 machine g9_m5a_twins_b3_m1(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -628,9 +630,9 @@ machine g9_m5a_twins_b3_m1(
 
 machine g9_m5a_regression_twins(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -639,14 +641,14 @@ machine g9_m5a_regression_twins(
         && g9_m5a_twins_b3_m1(ts, prog, cfg, prov, ef, ir, cs)
 }
 
-machine g9_find_first_bnd_op(prog: @|arena|::ProgramArena, d: u64) -> u64 terminates? {
+machine g9_find_first_bnd_op(prog: @|pops|::ProgramArena, d: u64) -> u64 terminates? {
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_bo(prog, d),
         _ -> 0
     }
-    machine step_bo(prog: @|arena|::ProgramArena, d: u64) -> u64
+    machine step_bo(prog: @|pops|::ProgramArena, d: u64) -> u64
     requires d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         let is_bo: bool = dc.kind == |arena|::DECL_MACHINE && dc.parent_decl > 0 && dc.parent_decl < |arena|::MAX_DECLS
             && prog.decls[dc.parent_decl].kind == |arena|::DECL_BOUNDARY;
         transition is_bo {
@@ -656,14 +658,14 @@ machine g9_find_first_bnd_op(prog: @|arena|::ProgramArena, d: u64) -> u64 termin
     }
 }
 
-machine g9_find_first_top_machine(prog: @|arena|::ProgramArena, d: u64) -> u64 terminates? {
+machine g9_find_first_top_machine(prog: @|pops|::ProgramArena, d: u64) -> u64 terminates? {
     transition d <= prog.decl_count && d < |arena|::MAX_DECLS {
         true -> step_tm(prog, d),
         _ -> 0
     }
-    machine step_tm(prog: @|arena|::ProgramArena, d: u64) -> u64
+    machine step_tm(prog: @|pops|::ProgramArena, d: u64) -> u64
     requires d < |arena|::MAX_DECLS terminates? {
-        let dc: |arena|::Decl = prog.decls[d];
+        let dc: |ptab|::Decl = prog.decls[d];
         transition dc.kind == |arena|::DECL_MACHINE && dc.parent_decl == 0 {
             true -> d,
             _ -> g9_find_first_top_machine(prog, d + 1)
@@ -674,13 +676,13 @@ machine g9_find_first_top_machine(prog: @|arena|::ProgramArena, d: u64) -> u64 t
 machine g9_r2_twins_clk_fs(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -758,13 +760,13 @@ machine g9_r2_twins_alias_ambig(
     src_2f: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -827,9 +829,9 @@ machine g9_r2_regression_twins(
     src_2f: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -841,10 +843,10 @@ machine g9_r3_twins_f1_b1(
     src_2h4: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
-    prog: @mutable |arena|::ProgramArena
+    prov: @mutable |ptab|::ProviderTable,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -891,13 +893,13 @@ machine g9_r3_twins_f1_b1(
 machine g9_r3_twins_b2_b3(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -968,10 +970,10 @@ machine g9_r3_twins_b4(
     src_2f: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
-    prog: @mutable |arena|::ProgramArena
+    prov: @mutable |ptab|::ProviderTable,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1006,7 +1008,7 @@ machine g9_r3_twins_b4(
 machine g9_r3_b4_cap129(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     mutable buf: [u8; 1952];
     let tpl: @[u8] = "machine f00(){}";
@@ -1055,9 +1057,9 @@ machine g9_r3_regression_twins(
     src_2f: @[u8],
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1070,13 +1072,13 @@ machine g9_r3_regression_twins(
 machine g9_r4_twins_req_col(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1130,13 +1132,13 @@ machine g9_r4_twins_req_col(
 machine g9_r4_twins_plus_sat(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1192,10 +1194,10 @@ machine g9_r4_twins_plus_sat(
 machine g9_r4_twins_sys_dep(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
-    prog: @mutable |arena|::ProgramArena
+    prov: @mutable |ptab|::ProviderTable,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1233,10 +1235,10 @@ machine g9_r4_twins_sys_dep(
 machine g9_r5_twins_interp_policy(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
-    prog: @mutable |arena|::ProgramArena
+    prov: @mutable |ptab|::ProviderTable,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1275,10 +1277,10 @@ machine g9_r5_twins_interp_policy(
 machine g9_r5_twins_sat_space(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
-    prog: @mutable |arena|::ProgramArena
+    prov: @mutable |ptab|::ProviderTable,
+    prog: @mutable |pops|::ProgramArena
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1333,13 +1335,13 @@ machine g9_r5_twins_sat_space(
 machine g9_r7_eu_sel(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
-    mutable sidx: |arena|::StreamDeclIndex;
+    mutable sidx: |pops|::StreamDeclIndex;
     |arena|::reset_stream_decl_index(@mutable sidx);
     mutable et: |sa_cor|::ExclTargetList;
     |cli|::reset_excl_target_list(@mutable et);
@@ -1399,7 +1401,7 @@ machine g9_r7_eu_sel(
 machine g9_r7_nt1(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     // B-NT-1: all 7 EvaluatedBuildSettings fields vs explicit defaults and reads.
     let b_proof: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::InterpretedBuild { entry: \"s.omg\" }; builder.proof.index_expansion_terms = 4; }";
@@ -1430,7 +1432,7 @@ machine g9_r7_nt1(
 machine g9_r7_nt23_sys(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable
+    prov: @mutable |ptab|::ProviderTable
 ) -> bool terminates? {
     // B-NT-2 & B-NT-3: uncalled helpers with InterpretedBuild / bind / bind_native.
     let b_nt2: @[u8] = "machine unused_ib(b: @mutable BuildPlan) { b.product = BuildProduct::InterpretedBuild { entry: \"bad.omg\" }; } machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"app\" }; }";
@@ -1458,9 +1460,9 @@ machine g9_r7_nt23_sys(
 machine g9_r4_regression_twins(
     ts: @mutable |lex|::TokenStream,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> bool terminates? {
@@ -1479,9 +1481,9 @@ machine g9_excl_opt_invariance_leaf(
     p_pos: @[u8],
     p_neg: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     cfg: @mutable |sa_cor|::BuildConfig,
-    prov: @mutable |arena|::ProviderTable,
+    prov: @mutable |ptab|::ProviderTable,
     ef: @mutable |sa_cor|::ExclFacts,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
@@ -1514,7 +1516,7 @@ machine g9_excl_opt_invariance_leaf(
 
 // --- Group 10: Quotients (`MereEquivalence`/`IsMere`, opacity, `lift`/`define`, `DecidesEquivalence`) ---
 
-machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g10_quotients(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     let fl_full: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_IS_MERE | |arena|::QUOTF_OPAQUE | |arena|::QUOTF_DECIDES_EQ;
     let fl_nomere: u8 = |arena|::QUOTF_MERE_EQ | |arena|::QUOTF_OPAQUE;
@@ -1563,7 +1565,7 @@ machine g10_quotients(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::
 
 // --- Group 11: Classicality audit (zero Classical rules), scoped contradiction elim & kernel metatheory ---
 
-machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g11_classicality_and_kernel(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // Exhaustive audit of all 32 certificate rules:
     let ok_audit: bool = |chk|::audit_all_proof_rules_constructive()
@@ -1622,7 +1624,7 @@ machine g11_classicality_and_kernel(prog: @mutable |arena|::ProgramArena, ir: @m
 
 // --- Group 12: `psi-execution-admission`, pre-opt history retention & `structural_predicates` ---
 
-machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
+machine g12_psi_admission_and_struct_pred(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState) -> bool terminates? {
     |arena|::reset_program(prog);
     // `psi-execution-admission` rules:
     let ok_admit: bool = |psi|::admit_psi_execution(|psi|::PSI_ADMIT_TRUSTED, |psi|::PSI_USE_NATIVE, true, true)
@@ -1668,7 +1670,7 @@ machine g12_psi_admission_and_struct_pred(prog: @mutable |arena|::ProgramArena, 
 
 // Returns 0 if all 12 Layer 12 groups pass, or 1..=12 naming the first failing group.
 public machine run_all_diag(
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState
 ) -> u64 terminates? {

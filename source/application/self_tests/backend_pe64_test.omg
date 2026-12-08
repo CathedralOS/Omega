@@ -2,6 +2,8 @@
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
@@ -60,7 +62,7 @@ machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool termi
 
 machine test_pe64_multi_machine_and_determinism(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -82,7 +84,7 @@ machine test_pe64_multi_machine_and_determinism(
 
 machine test_pe64_neg_rejects_bad_program(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -96,7 +98,7 @@ machine test_pe64_neg_rejects_bad_program(
 
 machine test_pe64_multi_file_modules(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -126,7 +128,7 @@ machine test_pe64_multi_file_modules(
 
 machine test_pe64_nested_tail_loop_and_match(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -143,7 +145,7 @@ machine test_pe64_nested_tail_loop_and_match(
 
 machine test_elf64_same_output_buffer(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -163,7 +165,7 @@ machine test_elf64_same_output_buffer(
 
 machine test_pe64_mutable_borrow_param(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -184,7 +186,7 @@ machine test_pe64_mutable_borrow_param(
 
 machine test_pe64_strings_and_wrapping(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -210,7 +212,7 @@ machine test_pe64_strings_and_wrapping(
 
 machine test_pe64_multi_arm_transition(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -231,7 +233,7 @@ machine test_pe64_multi_arm_transition(
 
 machine test_pe64_win32_io_intrinsics(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -252,7 +254,7 @@ machine test_pe64_win32_io_intrinsics(
 
 machine test_pe64_slices_and_relational_bounds(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -273,7 +275,7 @@ machine test_pe64_slices_and_relational_bounds(
 
 machine test_pe64_radix_escapes_and_slice_lit(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -310,7 +312,7 @@ machine test_pe64_radix_escapes_and_slice_lit(
 
 machine test_pe64_pratt_precedence(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -331,7 +333,7 @@ machine test_pe64_pratt_precedence(
 
 machine test_pe64_short_circuit_and_or(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -357,7 +359,7 @@ machine test_pe64_short_circuit_and_or(
 
 machine test_pe64_lazy_match(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -378,7 +380,7 @@ machine test_pe64_lazy_match(
 
 machine test_pe64_signed_ints_and_negation(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -403,7 +405,7 @@ machine test_pe64_signed_ints_and_negation(
 
 machine test_pe64_bitwise_layout_and_nested_data(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -425,7 +427,7 @@ machine test_pe64_bitwise_layout_and_nested_data(
 
 machine test_pe64_mut_slices_and_subslices(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -450,7 +452,7 @@ machine test_pe64_mut_slices_and_subslices(
 
 machine test_pe64_sums_and_exhaustiveness(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -472,7 +474,7 @@ machine test_pe64_sums_and_exhaustiveness(
 
 machine test_pe64_range_and_record_patterns(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -498,7 +500,7 @@ machine test_pe64_range_and_record_patterns(
 
 machine test_pe64_never_type(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -519,7 +521,7 @@ machine test_pe64_never_type(
 
 machine test_pe64_general_contracts(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -540,7 +542,7 @@ machine test_pe64_general_contracts(
 
 machine test_pe64_loop_invariants(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -561,7 +563,7 @@ machine test_pe64_loop_invariants(
 
 machine test_pe64_win64_6arg_and_sysv64_8arg(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -589,7 +591,7 @@ machine test_pe64_win64_6arg_and_sysv64_8arg(
 
 machine test_pe64_byval_record_slice_and_sret(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -613,7 +615,7 @@ machine test_pe64_byval_record_slice_and_sret(
 
 machine test_pe64_scaled_arena_and_fnv1a_lookup(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -638,7 +640,7 @@ machine test_pe64_scaled_arena_and_fnv1a_lookup(
 
 public machine run_shard_0(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -658,7 +660,7 @@ public machine run_shard_0(
 
 public machine run_shard_1(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -680,7 +682,7 @@ public machine run_shard_1(
 
 public machine run_shard_2(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -698,7 +700,7 @@ public machine run_shard_2(
 
 public machine run_shard_3(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -719,7 +721,7 @@ public machine run_shard_3(
 
 public machine run_all(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -734,7 +736,7 @@ public machine run_all(
 
 machine test_pe64_m5_affine_copy_linear(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -753,7 +755,7 @@ machine test_pe64_m5_affine_copy_linear(
 
 machine test_pe64_m5_nll_reborrow_and_write(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -772,7 +774,7 @@ machine test_pe64_m5_nll_reborrow_and_write(
 
 machine test_pe64_m5_lifetimes_and_restoration(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -791,7 +793,7 @@ machine test_pe64_m5_lifetimes_and_restoration(
 
 machine run_m5_ownership_and_lifetimes(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -805,7 +807,7 @@ machine run_m5_ownership_and_lifetimes(
 
 machine test_pe64_m6_generics_const_width_and_aliases(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -824,7 +826,7 @@ machine test_pe64_m6_generics_const_width_and_aliases(
 
 machine test_pe64_m6_bounds_type_eq_and_nested(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -843,7 +845,7 @@ machine test_pe64_m6_bounds_type_eq_and_nested(
 
 machine run_m6_generics_and_mono(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -856,7 +858,7 @@ machine run_m6_generics_and_mono(
 
 machine test_pe64_m7_traits_satisfies_and_boundaries(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -865,7 +867,7 @@ machine test_pe64_m7_traits_satisfies_and_boundaries(
 ) -> bool terminates? {
     let pos: [u8; 299] = "data C [copy]{p:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{machine f(a:@C)->u64{a.p}} machine pick<T,const O:R<T>>(a:@T)->u64{O::f(a)} boundary trait WC:R<C>{} HC satisfies WC{machine f(a:@C)->u64{a.p}} machine main()->u8{let c:C=C{p:20};((pick::<C,P>(@c)^pick::<C,WC>(@c))&255) as u8}";
     let sc: bool = |index|::scan_file(@pos[..], ts, prog);
-    mutable prov: |arena|::ProviderTable;
+    mutable prov: |ptab|::ProviderTable;
     |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
     let ok_p: bool = sc && |arena|::bind_provider(@mutable prov, 7, 0, |emit|::ABI_WIN64, |arena|::PROV_CHECKED, 8)
         && |e2e|::compile_indexed_to_pe64_prov(@pos[..], @prov, ts, prog, mono, ir, cs, out, img)
@@ -879,7 +881,7 @@ machine test_pe64_m7_traits_satisfies_and_boundaries(
 
 machine run_m7_traits_and_boundaries(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -891,7 +893,7 @@ machine run_m7_traits_and_boundaries(
 
 machine test_pe64_m8_effects_crash_and_process_exit(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -910,7 +912,7 @@ machine test_pe64_m8_effects_crash_and_process_exit(
 
 machine run_m8_effects_and_process_exit(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -922,7 +924,7 @@ machine run_m8_effects_and_process_exit(
 
 machine test_pe64_m9_domains_policies_and_cleanup(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -941,7 +943,7 @@ machine test_pe64_m9_domains_policies_and_cleanup(
 
 machine run_m9_domains_and_cleanup(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -953,7 +955,7 @@ machine run_m9_domains_and_cleanup(
 
 machine test_pe64_m10_termination_and_zero_overhead(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -980,7 +982,7 @@ machine test_pe64_m10_termination_and_zero_overhead(
 
 machine test_pe64_m11_proof_kernel_and_zero_bytes(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1043,7 +1045,7 @@ machine out_has_seq5(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8,
 
 machine test_pe64_m12_atomics_tso_and_zero_work_bytes(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1124,7 +1126,7 @@ machine buf_has_seq2(out: @|obuf|::OutputBuffer, b0: u8, b1: u8) -> bool termina
 // Group 39 (M13): End-to-end PE64 emission for CLayout/PackedLayout, zero-copy byte_view, and BE wire codecs (rol ax, 8 + bswap).
 machine test_pe64_m13_layouts_recasts_and_wire_be(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1141,7 +1143,7 @@ machine test_pe64_m13_layouts_recasts_and_wire_be(
 
 machine run_m13_layouts_codecs_recasts(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1153,7 +1155,7 @@ machine run_m13_layouts_codecs_recasts(
 
 machine run_m12_resources_and_authority(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1165,7 +1167,7 @@ machine run_m12_resources_and_authority(
 
 machine run_m11_proof_kernel(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1177,7 +1179,7 @@ machine run_m11_proof_kernel(
 
 machine run_m10_termination(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1231,7 +1233,7 @@ machine verify_nested_call_args_ir(ir: @|fir|::FlatIR) -> bool terminates? {
 
 machine run_m4_abi_and_scaling(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1282,7 +1284,7 @@ machine compile_two_decl_arm64(
     src: @[u8],
     abi: u8,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1305,7 +1307,7 @@ machine compile_two_decl_arm64(
 
 machine test_macho64_arm64_repeat_determinism(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1339,7 +1341,7 @@ machine test_macho64_arm64_repeat_determinism(
 
 machine test_elf64_arm64_repeat_determinism(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1370,7 +1372,7 @@ machine test_elf64_arm64_repeat_determinism(
 
 machine test_pe64_arm64_repeat_determinism(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1402,7 +1404,7 @@ machine test_pe64_arm64_repeat_determinism(
 
 machine test_elf64_x64_repeat_determinism(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
@@ -1428,7 +1430,7 @@ machine test_elf64_x64_repeat_determinism(
 
 public machine run_multi_target_repeat_determinism(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
@@ -1533,7 +1535,7 @@ machine test_pe64_stage3_streaming_and_selfhost_imports() -> bool terminates? {
 // AArch64 streaming call-fixup patching, and Stage-3 `WIN32_IMP_COUNT == 31`.
 machine test_macos_x86_64_and_6target_streaming(
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
