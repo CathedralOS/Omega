@@ -2429,6 +2429,221 @@ fn promotes_deinterleave3_to_interleave4_rgb_without_stack_round_trip() {
 }
 
 #[test]
+fn coalesces_promoted_interleave_regs_to_mem_packed_load_store128_staging() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let load128_key = keys.packed_load_128.unwrap();
+    let store128_key = keys.packed_store_128.unwrap();
+    let d4_key = keys.packed_deinterleave4_u8x16.unwrap();
+    let i4_key = keys.packed_interleave4_u8x16.unwrap();
+    let i3_key = keys.packed_interleave3_u8x16.unwrap();
+
+    let fa_row = env.constraint(fa_key).unwrap();
+    let load128_row = env.constraint(load128_key).unwrap();
+    let store128_row = env.constraint(store128_key).unwrap();
+    let d4_row = env.constraint(d4_key).unwrap();
+    let i4_row = env.constraint(i4_key).unwrap();
+    let i3_row = env.constraint(i3_key).unwrap();
+    let gpr = fa_row.operands[0].class;
+    let vec128 = load128_row.operands[1].class;
+
+    for (use_interleave4, n_vecs, interleave_kind, interleave_key, interleave_row, expected_kind) in [
+        (
+            true,
+            4u32,
+            SelectedInstructionKind::PackedInterleave4U8x16,
+            i4_key,
+            i4_row,
+            SelectedInstructionKind::PackedInterleave4U8x16RegsToMem,
+        ),
+        (
+            false,
+            3u32,
+            SelectedInstructionKind::PackedInterleave3U8x16,
+            i3_key,
+            i3_row,
+            SelectedInstructionKind::PackedInterleave3U8x16RegsToMem,
+        ),
+    ] {
+        let slot_planar = LocalStorageSlotId::Inlined {
+            call_site: 1,
+            slot_index: 0,
+        };
+        let slot_tmp = LocalStorageSlotId::Inlined {
+            call_site: 1,
+            slot_index: 1,
+        };
+        let ext_in = VirtualRegisterId(0);
+        let ext_out = VirtualRegisterId(1);
+        let lp_planar = VirtualRegisterId(2);
+        let lp_tmp = VirtualRegisterId(3);
+
+        let mut vregs = vec![
+            VirtualRegister {
+                id: ext_in,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            VirtualRegister {
+                id: ext_out,
+                scalar_type: i64_ty(),
+                class: gpr,
+                origin: VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            make_vreg(lp_planar, gpr, SelectedInstructionId(0), 0),
+            make_vreg(lp_tmp, gpr, SelectedInstructionId(1), 0),
+        ];
+
+        let mut insts = vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_planar),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, lp_planar)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_tmp),
+                    byte_offset: 0,
+                },
+                constraint: fa_key,
+                operands: vec![op_from(fa_row, 0, lp_tmp)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::PackedDeinterleave4U8x16,
+                constraint: d4_key,
+                operands: vec![op_from(d4_row, 0, ext_in), op_from(d4_row, 1, lp_planar)],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: interleave_kind,
+                constraint: interleave_key,
+                operands: vec![
+                    op_from(interleave_row, 0, lp_planar),
+                    op_from(interleave_row, 1, lp_tmp),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ];
+
+        let mut next_id = 4u32;
+        for chunk in 0..n_vecs {
+            let vreg = VirtualRegisterId(4 + chunk);
+            let load_id = SelectedInstructionId(next_id);
+            next_id += 1;
+            vregs.push(make_vreg(vreg, vec128, load_id, 1));
+            insts.push(SelectedInstruction {
+                id: load_id,
+                kind: SelectedInstructionKind::PackedLoad128 {
+                    byte_offset: chunk * 16,
+                },
+                constraint: load128_key,
+                operands: vec![
+                    op_from(load128_row, 0, lp_tmp),
+                    op_from(load128_row, 1, vreg),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+            let store_id = SelectedInstructionId(next_id);
+            next_id += 1;
+            insts.push(SelectedInstruction {
+                id: store_id,
+                kind: SelectedInstructionKind::PackedStore128 {
+                    byte_offset: chunk * 16,
+                },
+                constraint: store128_key,
+                operands: vec![
+                    op_from(store128_row, 0, ext_out),
+                    op_from(store128_row, 1, vreg),
+                ],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            });
+        }
+
+        let func = base_function(
+            vec![
+                SelectedLocalStorageSlot {
+                    id: slot_planar,
+                    byte_size: 64,
+                    alignment: 16,
+                },
+                SelectedLocalStorageSlot {
+                    id: slot_tmp,
+                    byte_size: n_vecs * 16,
+                    alignment: 16,
+                },
+            ],
+            vregs,
+            insts,
+            SelectedInstructionId(next_id),
+            keys.return_i64,
+        );
+        let out = validate_selected_program(&env, NativeTarget::linux_arm64(), func);
+        let block = &out.blocks[0];
+        let kinds: Vec<_> = block.instructions.iter().map(|i| i.kind).collect();
+        let st_inst = block
+            .instructions
+            .iter()
+            .find(|i| i.kind == expected_kind)
+            .unwrap_or_else(|| {
+                panic!("expected {expected_kind:?} (use_interleave4={use_interleave4}), kinds={kinds:?}")
+            });
+        assert_eq!(
+            st_inst.operands[0].virtual_register, ext_out,
+            "expected direct write to ext_out without stack temp"
+        );
+        assert!(
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::PackedLoad128 { .. }
+                    | SelectedInstructionKind::PackedStore128 { .. }
+            )),
+            "expected zero PackedLoad128/PackedStore128 staging copies, kinds={kinds:?}"
+        );
+    }
+}
+
+#[test]
 fn promotes_deinterleave4_to_interleave3_rgba_without_stack_round_trip() {
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())

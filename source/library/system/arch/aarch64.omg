@@ -421,20 +421,37 @@ public machine vld3q_u8(source: @[u8; 48]) -> Uint8x16x3 {
     }
 }
 
-public machine vst3q_u8(destination: @mutable [u8; 48], value: @Uint8x16x3) {
+public machine vst3q_u8_lanes(
+    destination: @mutable [u8; 48],
+    v0: @Uint8x16,
+    v1: @Uint8x16,
+    v2: @Uint8x16
+) {
+    let l0: [u8; 16] = v0.lanes;
+    let l1: [u8; 16] = v1.lanes;
+    let l2: [u8; 16] = v2.lanes;
     let planar: [u8; 48] = [
-        value.v0.lanes[0], value.v0.lanes[1], value.v0.lanes[2], value.v0.lanes[3],
-        value.v0.lanes[4], value.v0.lanes[5], value.v0.lanes[6], value.v0.lanes[7],
-        value.v0.lanes[8], value.v0.lanes[9], value.v0.lanes[10], value.v0.lanes[11],
-        value.v0.lanes[12], value.v0.lanes[13], value.v0.lanes[14], value.v0.lanes[15],
-        value.v1.lanes[0], value.v1.lanes[1], value.v1.lanes[2], value.v1.lanes[3],
-        value.v1.lanes[4], value.v1.lanes[5], value.v1.lanes[6], value.v1.lanes[7],
-        value.v1.lanes[8], value.v1.lanes[9], value.v1.lanes[10], value.v1.lanes[11],
-        value.v1.lanes[12], value.v1.lanes[13], value.v1.lanes[14], value.v1.lanes[15],
-        value.v2.lanes[0], value.v2.lanes[1], value.v2.lanes[2], value.v2.lanes[3],
-        value.v2.lanes[4], value.v2.lanes[5], value.v2.lanes[6], value.v2.lanes[7],
-        value.v2.lanes[8], value.v2.lanes[9], value.v2.lanes[10], value.v2.lanes[11],
-        value.v2.lanes[12], value.v2.lanes[13], value.v2.lanes[14], value.v2.lanes[15]
+        l0[0], l0[1], l0[2], l0[3], l0[4], l0[5], l0[6], l0[7],
+        l0[8], l0[9], l0[10], l0[11], l0[12], l0[13], l0[14], l0[15],
+        l1[0], l1[1], l1[2], l1[3], l1[4], l1[5], l1[6], l1[7],
+        l1[8], l1[9], l1[10], l1[11], l1[12], l1[13], l1[14], l1[15],
+        l2[0], l2[1], l2[2], l2[3], l2[4], l2[5], l2[6], l2[7],
+        l2[8], l2[9], l2[10], l2[11], l2[12], l2[13], l2[14], l2[15]
+    ];
+    asm { vinterleave3_u8x16 $destination, planar }
+}
+
+public machine vst3q_u8(destination: @mutable [u8; 48], value: @Uint8x16x3) {
+    let l0: [u8; 16] = value.v0.lanes;
+    let l1: [u8; 16] = value.v1.lanes;
+    let l2: [u8; 16] = value.v2.lanes;
+    let planar: [u8; 48] = [
+        l0[0], l0[1], l0[2], l0[3], l0[4], l0[5], l0[6], l0[7],
+        l0[8], l0[9], l0[10], l0[11], l0[12], l0[13], l0[14], l0[15],
+        l1[0], l1[1], l1[2], l1[3], l1[4], l1[5], l1[6], l1[7],
+        l1[8], l1[9], l1[10], l1[11], l1[12], l1[13], l1[14], l1[15],
+        l2[0], l2[1], l2[2], l2[3], l2[4], l2[5], l2[6], l2[7],
+        l2[8], l2[9], l2[10], l2[11], l2[12], l2[13], l2[14], l2[15]
     ];
     asm { vinterleave3_u8x16 $destination, planar }
 }
@@ -470,26 +487,66 @@ public machine vld4q_u8(source: @[u8; 64]) -> Uint8x16x4 {
     }
 }
 
-public machine vst4q_u8(destination: @mutable [u8; 64], value: @Uint8x16x4) {
+public machine vst4q_u8_lanes(
+    destination: @mutable [u8; 64],
+    v0: @Uint8x16,
+    v1: @Uint8x16,
+    v2: @Uint8x16,
+    v3: @Uint8x16
+) {
+    let l0: Uint8x16 = Uint8x16 { lanes: v0.lanes };
+    let l1: Uint8x16 = Uint8x16 { lanes: v1.lanes };
+    let l2: Uint8x16 = Uint8x16 { lanes: v2.lanes };
+    let l3: Uint8x16 = Uint8x16 { lanes: v3.lanes };
     let planar: [u8; 64] = [
-        value.v0.lanes[0], value.v0.lanes[1], value.v0.lanes[2], value.v0.lanes[3],
-        value.v0.lanes[4], value.v0.lanes[5], value.v0.lanes[6], value.v0.lanes[7],
-        value.v0.lanes[8], value.v0.lanes[9], value.v0.lanes[10], value.v0.lanes[11],
-        value.v0.lanes[12], value.v0.lanes[13], value.v0.lanes[14], value.v0.lanes[15],
-        value.v1.lanes[0], value.v1.lanes[1], value.v1.lanes[2], value.v1.lanes[3],
-        value.v1.lanes[4], value.v1.lanes[5], value.v1.lanes[6], value.v1.lanes[7],
-        value.v1.lanes[8], value.v1.lanes[9], value.v1.lanes[10], value.v1.lanes[11],
-        value.v1.lanes[12], value.v1.lanes[13], value.v1.lanes[14], value.v1.lanes[15],
-        value.v2.lanes[0], value.v2.lanes[1], value.v2.lanes[2], value.v2.lanes[3],
-        value.v2.lanes[4], value.v2.lanes[5], value.v2.lanes[6], value.v2.lanes[7],
-        value.v2.lanes[8], value.v2.lanes[9], value.v2.lanes[10], value.v2.lanes[11],
-        value.v2.lanes[12], value.v2.lanes[13], value.v2.lanes[14], value.v2.lanes[15],
-        value.v3.lanes[0], value.v3.lanes[1], value.v3.lanes[2], value.v3.lanes[3],
-        value.v3.lanes[4], value.v3.lanes[5], value.v3.lanes[6], value.v3.lanes[7],
-        value.v3.lanes[8], value.v3.lanes[9], value.v3.lanes[10], value.v3.lanes[11],
-        value.v3.lanes[12], value.v3.lanes[13], value.v3.lanes[14], value.v3.lanes[15]
+        l0.lanes[0], l0.lanes[1], l0.lanes[2], l0.lanes[3], l0.lanes[4], l0.lanes[5], l0.lanes[6], l0.lanes[7],
+        l0.lanes[8], l0.lanes[9], l0.lanes[10], l0.lanes[11], l0.lanes[12], l0.lanes[13], l0.lanes[14], l0.lanes[15],
+        l1.lanes[0], l1.lanes[1], l1.lanes[2], l1.lanes[3], l1.lanes[4], l1.lanes[5], l1.lanes[6], l1.lanes[7],
+        l1.lanes[8], l1.lanes[9], l1.lanes[10], l1.lanes[11], l1.lanes[12], l1.lanes[13], l1.lanes[14], l1.lanes[15],
+        l2.lanes[0], l2.lanes[1], l2.lanes[2], l2.lanes[3], l2.lanes[4], l2.lanes[5], l2.lanes[6], l2.lanes[7],
+        l2.lanes[8], l2.lanes[9], l2.lanes[10], l2.lanes[11], l2.lanes[12], l2.lanes[13], l2.lanes[14], l2.lanes[15],
+        l3.lanes[0], l3.lanes[1], l3.lanes[2], l3.lanes[3], l3.lanes[4], l3.lanes[5], l3.lanes[6], l3.lanes[7],
+        l3.lanes[8], l3.lanes[9], l3.lanes[10], l3.lanes[11], l3.lanes[12], l3.lanes[13], l3.lanes[14], l3.lanes[15]
     ];
     asm { vinterleave4_u8x16 $destination, planar }
+}
+
+public machine vst4q_u8(destination: @mutable [u8; 64], value: @Uint8x16x4) {
+    let l0: [u8; 16] = value.v0.lanes;
+    let l1: [u8; 16] = value.v1.lanes;
+    let l2: [u8; 16] = value.v2.lanes;
+    let l3: [u8; 16] = value.v3.lanes;
+    let planar: [u8; 64] = [
+        l0[0], l0[1], l0[2], l0[3], l0[4], l0[5], l0[6], l0[7],
+        l0[8], l0[9], l0[10], l0[11], l0[12], l0[13], l0[14], l0[15],
+        l1[0], l1[1], l1[2], l1[3], l1[4], l1[5], l1[6], l1[7],
+        l1[8], l1[9], l1[10], l1[11], l1[12], l1[13], l1[14], l1[15],
+        l2[0], l2[1], l2[2], l2[3], l2[4], l2[5], l2[6], l2[7],
+        l2[8], l2[9], l2[10], l2[11], l2[12], l2[13], l2[14], l2[15],
+        l3[0], l3[1], l3[2], l3[3], l3[4], l3[5], l3[6], l3[7],
+        l3[8], l3[9], l3[10], l3[11], l3[12], l3[13], l3[14], l3[15]
+    ];
+    asm { vinterleave4_u8x16 $destination, planar }
+}
+
+public machine vst4_u8_lanes(
+    destination: @mutable [u8; 32],
+    v0: @Uint8x8,
+    v1: @Uint8x8,
+    v2: @Uint8x8,
+    v3: @Uint8x8
+) {
+    let l0: [u8; 8] = v0.lanes;
+    let l1: [u8; 8] = v1.lanes;
+    let l2: [u8; 8] = v2.lanes;
+    let l3: [u8; 8] = v3.lanes;
+    let planar: [u8; 32] = [
+        l0[0], l0[1], l0[2], l0[3], l0[4], l0[5], l0[6], l0[7],
+        l1[0], l1[1], l1[2], l1[3], l1[4], l1[5], l1[6], l1[7],
+        l2[0], l2[1], l2[2], l2[3], l2[4], l2[5], l2[6], l2[7],
+        l3[0], l3[1], l3[2], l3[3], l3[4], l3[5], l3[6], l3[7]
+    ];
+    asm { vinterleave4_u8x8 $destination, planar }
 }
 
 // --- NEON 8-bit ops ---

@@ -2415,6 +2415,19 @@ public machine main() crashes? Trap {
     mutable rgb_out: [u8; 48];
     |arm|::vst3q_u8(@mutable rgb_out, @planes);
 
+    // Direct multi-vector rgb24 -> rgba8 -> rgb24 round-trip via vst4q_u8_lanes / vld4q_u8 / vst3q_u8_lanes
+    let alpha: |arm|::Uint8x16 = |arm|::vdupq_n_u8(255u8);
+    mutable rgba_out: [u8; 64];
+    |arm|::vst4q_u8_lanes(@mutable rgba_out, @planes.v0, @planes.v1, @planes.v2, @alpha);
+    let rgba_planes: |arm|::Uint8x16x4 = |arm|::vld4q_u8(@rgba_out);
+    mutable rgb_back: [u8; 48];
+    |arm|::vst3q_u8_lanes(@mutable rgb_back, @rgba_planes.v0, @rgba_planes.v1, @rgba_planes.v2);
+
+    // 8-pixel 4-channel interleave via vst4_u8_lanes
+    let a8: |arm|::Uint8x8 = |arm|::Uint8x8 { lanes: [255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8] };
+    mutable rgba8_out: [u8; 32];
+    |arm|::vst4_u8_lanes(@mutable rgba8_out, @lo, @hi, @lo, @a8);
+
     // Rounding shift & float FMA (ACLE order: acc + a * b)
     let s32v: |arm|::Int32x4 = |arm|::Int32x4 { lanes: [3i32, 5i32, -3i32, 8i32] };
     let rshr: |arm|::Int32x4 = |arm|::vrshrq_n_s32::<1>(@s32v);
@@ -2429,6 +2442,11 @@ public machine main() crashes? Trap {
         && planes.v0.lanes[0] == 1u8 && planes.v0.lanes[1] == 4u8
         && planes.v1.lanes[0] == 2u8 && planes.v2.lanes[0] == 3u8
         && rgb_out[0] == 1u8 && rgb_out[1] == 2u8 && rgb_out[2] == 3u8 && rgb_out[47] == 48u8
+        && rgba_out[0] == 1u8 && rgba_out[1] == 2u8 && rgba_out[2] == 3u8 && rgba_out[3] == 255u8
+        && rgba_out[60] == 46u8 && rgba_out[61] == 47u8 && rgba_out[62] == 48u8 && rgba_out[63] == 255u8
+        && rgb_back[0] == 1u8 && rgb_back[1] == 2u8 && rgb_back[2] == 3u8 && rgb_back[47] == 48u8
+        && rgba8_out[0] == 1u8 && rgba8_out[1] == 9u8 && rgba8_out[2] == 1u8 && rgba8_out[3] == 255u8
+        && rgba8_out[28] == 8u8 && rgba8_out[29] == 16u8 && rgba8_out[30] == 8u8 && rgba8_out[31] == 255u8
         && rshr.lanes[0] == 2i32 && rshr.lanes[1] == 3i32 && rshr.lanes[2] == -1i32 && rshr.lanes[3] == 4i32
         && ffma.lanes[0] == 5.0f32 && ffma.lanes[1] == 7.0f32 && ffma.lanes[2] == 9.0f32 && ffma.lanes[3] == 11.0f32;
 
