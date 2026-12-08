@@ -2052,6 +2052,16 @@ fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::MulAddWordsToI32x4 => P::MulAddWordsToI32x4,
                 PackedIntegerBinaryOperation::CmpEqU64x2 => P::CmpEqU64x2,
                 PackedIntegerBinaryOperation::CmpGtI64x2 => P::CmpGtI64x2,
+                PackedIntegerBinaryOperation::UnpackLowDoublewordsI32x4 => {
+                    P::UnpackLowDoublewordsI32x4
+                }
+                PackedIntegerBinaryOperation::UnpackHighDoublewordsI32x4 => {
+                    P::UnpackHighDoublewordsI32x4
+                }
+                PackedIntegerBinaryOperation::UnpackLowQuadwordsI32x4 => P::UnpackLowQuadwordsI32x4,
+                PackedIntegerBinaryOperation::UnpackHighQuadwordsI32x4 => {
+                    P::UnpackHighQuadwordsI32x4
+                }
             })
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary { operation, .. } => {
