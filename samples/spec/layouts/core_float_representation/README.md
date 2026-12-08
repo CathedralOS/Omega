@@ -2,7 +2,7 @@
 
 The ordinary float bit wrappers preserve a negative signaling NaN's exact sign and payload through transport, permitting subtraction of its presented bits.
 
-Capability: `CORE-INTEGER-FLOAT-APIS`, alongside the
+Capability: `core integer float apis`, alongside the
 [integer endpoint row](../../core_integer_endpoint/README.md).
 The [numeric API contract](../../../../../wiki/spec/language/numeric_values.md#core-integer-and-float-apis)
 requires ordinary checked library declarations and exact presented bits, independently

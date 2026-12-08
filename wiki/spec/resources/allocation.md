@@ -23,7 +23,7 @@ A bump allocator tracks three backing states:
 
 | State | Meaning |
 | --- | --- |
-| Allocatable tail | Concrete backing not yet issued by the monotonic cursor. |
+| Allocatable tail | Concrete backing unissued by the monotonic cursor. |
 | Live extent | Exact storage owned by an allocation value. |
 | Retired extent | Cleaned storage returned to the strategy, unavailable until reset. |
 

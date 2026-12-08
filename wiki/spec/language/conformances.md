@@ -83,7 +83,7 @@ Cross-package selection requires public visibility and direct-dependency
 authority. A generic consumer takes an implementation as a typed static
 parameter, `const Order: Ranked<Element>`, under
 [typed static parameters](generics.md#typed-static-parameters). That parameter
-passes an implementation, not a claim that `Element` owns or implements
+passes an implementation rather than asserting that `Element` owns or implements
 operations.
 
 Calls through an evidence binder project service reach from the exact selected

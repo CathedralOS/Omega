@@ -67,7 +67,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `READONLY-BYTE-POOL-RELOCATION` / `BYTE-VIEW-BOUND-DISCHARGE` (`TASKS.md`)
+- **Parent outcome:** `readonly byte pool relocation` / `byte view bound discharge` (`TASKS.md`)
 - **Requirement established:** Static length bounds on read-only byte-pool slice literals (`bytes.length >= 5u64 && bytes.length <= 5u64`) are established at literal definition and preserved across all nine language places, proving safe indexed byte projection (`bytes[4u64]`) without bounds checks and discharging exact unsigned length subtraction (`bytes.length - 5u64`) without underflow across all four hosted native targets.
 
 ### Full 8-Layer Specification and Lowering Evidence

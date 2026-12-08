@@ -60,7 +60,7 @@ All 108 copied files compare identical to their sample sources.
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/language/numeric_values.md#shift-counts`
-Parent task: **ONE-INTEGER-BOUNDS-ENGINE** ([TASKS.md](../../../../../TASKS.md)) — this row is one client group's nine-place transport and execution of the shared carrier-aware bitwise provider's selected exact right shift (`arithmetic/runtime_immutable_unsigned_bitwise_bounds_exit` constrains full-width shift bounds independently of formation and false bounds).
+Parent task: **one integer bounds engine** ([TASKS.md](../../../../../TASKS.md)) — this row is one client group's nine-place transport and execution of the shared carrier-aware bitwise provider's selected exact right shift (`arithmetic/runtime_immutable_unsigned_bitwise_bounds_exit` constrains full-width shift bounds independently of formation and false bounds).
 
 - **Establishment:** Bounded operand facts (`value >= 400 && value <= 400`) and shift count bounds (`shift >= 2 && shift <= 2`) establish the exact post-shift interval (`shifted >= 100 && shifted <= 100`) directly upon evaluating `value >> shift`, without requiring any post-hoc caller equality guard.
 - **Identity and lifetime:** The bounded unsigned scalar values retain their exact interval facts across local bindings, struct fields, machine parameters, return values, and match arms throughout their lifetimes.

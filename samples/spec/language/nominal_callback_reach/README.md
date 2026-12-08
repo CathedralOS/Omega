@@ -6,7 +6,7 @@ implementation. The nine cases carry the callback's value through a local
 binding, a record field, a callee parameter, a call result, a match join arm,
 a const-named argument, another state, another machine, and per-target caller bodies.
 
-Parent task: STATIC-CALLBACK-REACH-RETENTION — the closed reach application
+Parent task: static callback reach retention — the closed reach application
 retains the original binder telescope, the nominal requirement identity, the
 selected contract commitment, and the exact emitted call record through
 lowering, codec reload, interpretation and native execution, including when

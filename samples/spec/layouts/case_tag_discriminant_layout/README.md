@@ -2,7 +2,7 @@
 
 Fact: Constructing and matching a multi-variant case value preserves its exact variant payload bound (payload <= 64u64) alongside its target layout geometry (size_of / align_of), discharging exact subtraction 64u64 - payload across all nine places.
 
-Owning Task: `LAYOUT-PLANS` / `conservation contract` (`TASKS.md`)
+Owning Task: `layout plans` / `conservation contract` (`TASKS.md`)
 Claim Ticket: `c4a52019b8e2444391e6dc698f2b3a10`
 
 ## Places

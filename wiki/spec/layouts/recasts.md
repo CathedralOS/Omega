@@ -101,7 +101,7 @@ bounds alone prove neither alignment nor tiling.
 ## Deferred establishment on exclusive storage casts
 
 An exclusive storage recast may open an
-establishment window when target validity is not yet proved. It uses ordinary
+establishment window when target validity remains unproved. It uses ordinary
 `as` and the invariant-window proof-debt rules—no unchecked cast, new
 keyword, runtime poison flag, or new domain-minting route. The initial result is
 an exclusively held, target-shaped place awaiting establishment, not a valid `T`

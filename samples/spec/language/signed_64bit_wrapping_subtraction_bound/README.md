@@ -52,7 +52,7 @@ The recorded 0 exit is discriminating:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `NUMERIC-VALUES` / `INTEGER-CERTIFICATES` / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `numeric values` / `integer certificates` / `instruction selection` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** 64-bit signed integer wrapping subtraction arithmetic bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that wrapping subtraction `lhs - rhs` (denoted `lhs -% rhs`) on bounded `i64 in Wrapping` operands produces a bounded difference `40i64 <= diff <= 100i64`, which proves that exact 64-bit signed subtractions `100i64 - diff` and `diff - 40i64` are provably overflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -76,7 +76,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA wrapping subtraction instructions: 64-bit `sub r64, r64` on `x86_64` and `sub x, x, x` on `arm64` without overflow trapping certificates. Register allocation assigns register homes and activation frames honoring the `StatePlan` ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open under NUMERIC-VALUES: multi-word 128-bit modular wrapping subtraction borrow propagation, SIMD packed 64-bit signed wrapping subtraction kernels, and modular ring homomorphisms across arithmetic boundaries.
+Remaining open under numeric values: multi-word 128-bit modular wrapping subtraction borrow propagation, SIMD packed 64-bit signed wrapping subtraction kernels, and modular ring homomorphisms across arithmetic boundaries.
 
 ## Build-owned target-body migration
 

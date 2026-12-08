@@ -26,7 +26,7 @@ Run each place with `mbx xtask sample-gate --filter samples/cli/facts/signed_64b
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `NUMERIC-VALUES` / `INTEGER-CERTIFICATES` / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `numeric values` / `integer certificates` / `instruction selection` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** 64-bit signed integer arithmetic right shift bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that shifting bounded `i64` value (`val >= 300i64 && val <= 300i64`) right by `2u64` bits establishes the interval `shifted >= 75i64 && shifted <= 75i64`, which proves that exact signed subtraction `shifted - 75i64 == 0i64` is provably overflow-free across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -50,7 +50,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA arithmetic right shift instructions: 64-bit `sar r64, imm8` on `x86_64` and `asr x, x, #imm` on `arm64`, preserving the sign bit while shifting down by 2 bits. Exact signed subtraction lowers to 64-bit `sub`, and register allocation assigns register homes and disjoint stack activation frames honoring the `StatePlan` ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open under NUMERIC-VALUES: dynamic runtime shift counts requiring masking certificates, 128-bit wide shifts across register pairs, and vector SIMD packed arithmetic right shifts.
+Remaining open under numeric values: dynamic runtime shift counts requiring masking certificates, 128-bit wide shifts across register pairs, and vector SIMD packed arithmetic right shifts.
 
 ## Build-owned target-body migration
 

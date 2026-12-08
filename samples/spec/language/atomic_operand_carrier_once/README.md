@@ -1,6 +1,6 @@
 # Atomic operand carrier, checked once
 
-Owner: `ARITHMETIC-POLICY-REALIZATION`, its `IMPLICIT-STORE-CONVERSION` clause
+Owner: `arithmetic policy realization`, its `implicit store conversion` clause
 (one actionable diagnostic per authored conversion error). The item left
 [TASKS.md](../../../../../TASKS.md) when its acceptance passed.
 

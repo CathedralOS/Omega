@@ -65,7 +65,7 @@ route and the batch route. Each mirror is byte-identical to its per-place twin.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls". This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy realization.
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls". This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy realization.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 8-bit signed (`i8`) division remainder bounds (`[numeric values](wiki/spec/language/numeric_values.md)`). Specifically, exact 8-bit signed remainder operation on bounded inputs (`dividend >= 0i8 && dividend <= 100i8`, `divisor >= 16i8 && divisor <= 16i8`) statically establishes `rem >= 0i8 && rem <= 15i8`, discharging downstream contract requirement `rem >= 0 && rem <= 15` and exact subtraction `15i8 - rem` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

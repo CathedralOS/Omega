@@ -3,7 +3,7 @@
 **Fact:** an 8-bit unsigned `u8` division of bounded inputs (`dividend >= 120u8 && dividend <= 120u8`, `divisor >= 4u8 && divisor <= 4u8`) establishes `quotient >= 30u8 && quotient <= 30u8` so exact 8-bit subtraction `quotient - 30u8` is proved underflow-free across all nine places.
 
 **Owning task & specification:**
-- Owning outcome: `TERMINAL-INTEGER-ARITHMETIC-INTERVALS` (`TASKS.md`).
+- Owning outcome: `terminal integer arithmetic intervals` (`TASKS.md`).
 - Governing specification: [numeric values](../../../../../wiki/spec/language/numeric_values.md), [domains](../../../../../wiki/spec/language/domains.md), [invocation contracts](../../../../../wiki/spec/language/state_contracts.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md).
 
 ## Witnesses and Pinned Corpus Fixtures

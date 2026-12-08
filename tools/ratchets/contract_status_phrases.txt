@@ -2,11 +2,3 @@
 # "Implementation status" heading, ...) per contract file.
 # Counts may only fall: put open work on its TASKS.md item, not in the contract.
 # Written by `cargo xtask check-rules --update-status-phrases`.
-1 wiki/spec/build/configuration.md
-1 wiki/spec/build/embedding.md
-1 wiki/spec/build/external_roots.md
-1 wiki/spec/language/conformances.md
-1 wiki/spec/layouts/recasts.md
-1 wiki/spec/packages/resolver_security.md
-1 wiki/spec/packages/review.md
-1 wiki/spec/resources/allocation.md

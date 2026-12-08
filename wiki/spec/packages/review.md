@@ -78,7 +78,7 @@ scope, bounds, profile/target, and accepted-versus-candidate delta. Keep
 suspicious changes and unchanged-authority source edits visible for code audit;
 only explicit project decisions accept blocking requests.
 
-That pre-execution report does not claim a complete final product review. When
+That pre-execution report is never a complete final product review. When
 further findings depend on unaccepted execution, mark them unavailable/pending
 and follow [restricted-build acceptance](acceptance.md#restricted-build-acceptance).
 An audit must never run the action it is asking the owner to approve, and an

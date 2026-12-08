@@ -33,7 +33,7 @@ All ten positive programs returned normally on `omega-mac` with status 0 and emp
 
 The following notes record the earlier borrowed-cleanup implementation and its diagnostics. The execution section above describes the owned cleanup exercised by the current programs.
 
-- **Parent outcome:** `RESOURCE-CLEANUP-MODEL` (`TASKS.md`).
+- **Parent outcome:** `resource cleanup model` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for deterministic affine scope-exit cleanup (`DiscardRoot`, `DiscardResidual`, and `InvokeNominal`) with automatic contract precondition checking and exact subtraction preservation across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
 - **Authority:** [Ownership](wiki/spec/terminal-psi/ownership.md#affine-cleanup), [Loans](wiki/spec/terminal-psi/loans.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
@@ -83,7 +83,7 @@ is proved from the bound the cleanup preserves).
 
 ## What remains open
 
-Compound nested linear resource graphs with multiple non-trivial drop dependencies, conditional drop flags with partially moved fields, and asynchronous cancellation cleanup paths remain governed under the wider `RESOURCE-CLEANUP-MODEL` roadmap.
+Compound nested linear resource graphs with multiple non-trivial drop dependencies, conditional drop flags with partially moved fields, and asynchronous cancellation cleanup paths remain governed under the wider `resource cleanup model` roadmap.
 
 ## Build-owned target-body migration
 

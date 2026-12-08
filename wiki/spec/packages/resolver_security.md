@@ -8,7 +8,7 @@ selection; [acceptance](acceptance.md) owns project decisions.
 
 The resolver is trusted application code running with the invoking user's host
 authority. Git, HTTPS, and SSH authentication use that user's host tooling and
-credentials. Omega does not claim to strip ambient authority from a desktop OS,
+credentials. Omega makes no guarantee of stripping ambient authority from a desktop OS,
 protect against another hostile process running as the same user, or repair a
 compromised Git, SSH, kernel, credential store, or OS.
 

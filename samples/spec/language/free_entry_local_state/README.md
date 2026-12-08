@@ -4,7 +4,7 @@ A free entry owns and cleans an ordinary local tally of 7, and the hosted contra
 
 Every place copies that sentence. The bound is code 7. The operation is the same: the free entry `start` owns an ordinary local `Tally`, a mark whose code is 7 cleans into that tally, and the entry exits 0 only when the tally reads 7. No place adds an entry parameter, a provisioned context, or a different bound. The entry name is `start`, not a reserved `main`.
 
-Parent outcome: `EXPLICIT-ENTRY-STORAGE` in `TASKS.md`. This row establishes the free-entry local clause of that acceptance: a hosted entry with no parameters owns and cleans ordinary local state, and an unprovided value parameter still rejects. The companion [installed-entry row](../../installed_entry_storage/README.md) records historical measurements of explicitly lent backing and the contract needed for a current run; the [applied-zero row](../../applied_zero_establishment/README.md) and [dynamic-selection controls](../../dynamic_trait_dispatch/README.md) cover ordinary initialization validity. Those distinct obligations are not inferred from this tally row.
+Parent outcome: `explicit entry storage` in `TASKS.md`. This row establishes the free-entry local clause of that acceptance: a hosted entry with no parameters owns and cleans ordinary local state, and an unprovided value parameter still rejects. The companion [installed-entry row](../../installed_entry_storage/README.md) records historical measurements of explicitly lent backing and the contract needed for a current run; the [applied-zero row](../../applied_zero_establishment/README.md) and [dynamic-selection controls](../../dynamic_trait_dispatch/README.md) cover ordinary initialization validity. Those distinct obligations are not inferred from this tally row.
 
 | Place | Positive program | Reject twin | Transport |
 | --- | --- | --- | --- |
@@ -41,7 +41,7 @@ The nine place positives and their `invalid/main.omg` twins differ only in the e
 
 ## Requirements and evidence
 
-- **Owning requirement:** `EXPLICIT-ENTRY-STORAGE` — a free entry owns and cleans ordinary local state, with no provisioned ZII context. Unprovided parameters still reject.
+- **Owning requirement:** `explicit entry storage` — a free entry owns and cleans ordinary local state, with no provisioned ZII context. Unprovided parameters still reject.
 - **Establishment:** `start` has no parameters, so the hosted signature is a free entry. The tally is an ordinary local the entry constructs. The mark's cleanup requirement `mark.code == 7` is established by the transported code, not by a post-hoc guard after cleanup. The transition reads the value the hook wrote.
 - **Identity and lifetime:** The tally is the entry's own local storage. The mark borrows that exact local, writes it, and ends before the read. No provisioned context is substituted for the local. A later write of a different tally would be a different fact.
 - **Composition:** Calls, joins, fields, constants, states, machines, and target bodies carry the same code 7 into the same cleanup. Each twin changes only the entry signature.

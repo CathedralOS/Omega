@@ -5,7 +5,7 @@
 Owning Task: `scalar range contracts` (`TASKS.md`): "machine/state parameters
 `requires`, results `ensures`, locals the facts from initializers, guards and calls" — this row
 is one customer group's nine-place transport and execution of that settled proposition-based
-scalar range contract for unsigned `u64` exact addition; `ARITHMETIC-POLICY-REALIZATION` owns the
+scalar range contract for unsigned `u64` exact addition; `arithmetic policy realization` owns the
 underlying numeric-policy realization.
 Claim Ticket: `3765574628ce4387b2c234732374037e`
 

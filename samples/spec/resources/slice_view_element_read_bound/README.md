@@ -73,7 +73,7 @@ omega --check samples/cli/facts/slice_view_element_read_bound/<place>/invalid/ma
 
 ## Indexed record-held descriptors
 
-The [indexed descriptor production](indexed_descriptor/README.md) carries this same guard, element read and subtraction through runtime-selected record-held views. It exercises the checking-to-Terminal selector route and its nine insufficient-guard twins for `CHECKER-CARRIES-OPERATION-DECISIONS`.
+The [indexed descriptor production](indexed_descriptor/README.md) carries this same guard, element read and subtraction through runtime-selected record-held views. It exercises the checking-to-Terminal selector route and its nine insufficient-guard twins for `checker carries operation decisions`.
 
 ## Build-owned target-body migration
 

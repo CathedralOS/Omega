@@ -59,7 +59,7 @@ omega --check samples/cli/facts/unsigned_32bit_division_remainder_bound/<place>/
 - 9/9 intended-invalid controls match their authored rejection (`may overflow \`u32\``).
 ## Requirements and Evidence
 
-- **Parent outcome:** `TERMINAL-INTEGER-ARITHMETIC-INTERVALS` ([`TASKS.md`](../../../../../TASKS.md)).
+- **Parent outcome:** `terminal integer arithmetic intervals` ([`TASKS.md`](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place 32-bit unsigned (`u32`) bounded remainder, remainder upper-bound synthesis (`rem <= divisor - 1`), consuming exact subtraction underflow discharge, and native realization agreement ([numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**
@@ -94,7 +94,7 @@ original helper contract and actual calls. It must reject the remainder's own
 zero-divisor obligation; the desired result guarantee cannot form that partial
 operation.
 
-This control belongs to the DOMAIN-DEFAULT-PREDICATE-UNIFICATION native-harness
+This control belongs to the domain default predicate unification native-harness
 prerequisite. The retained `177a9d65` baseline rejects the valid local return's
 postcondition and rejects the twin for the intended definedness obligation.
 Actual optimized integrated producer

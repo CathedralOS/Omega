@@ -3,7 +3,7 @@
 Case membership `Boolean` plus the formed default domain recovers `T == bool`,
 so the Boolean payload is a `bool`.
 
-Parent: `DOMAIN-DEFAULT-PREDICATE-UNIFICATION` in
+Parent: `domain default predicate unification` in
 [TASKS.md](../../../../../TASKS.md). This witness is formation of that
 predicate. `Value::Boolean { value: true }` and `Value::Boolean { value: false }`
 are `Value<bool>`. The match reads only `Boolean` because `T == bool` refutes

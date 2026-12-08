@@ -62,7 +62,7 @@ Every reject twin fails closed with:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls". This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy realization.
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state parameters `requires`, results `ensures`, locals the facts from initializers, guards and calls". This row is one customer group's nine-place transport and execution of that settled proposition-based scalar range contract; `arithmetic policy realization` owns the underlying numeric-policy realization.
 - **Requirement established:** End-to-end nine-place fact preservation for 8-bit signed `i8` division quotient interval synthesis (`dividend >= 90i8 && dividend <= 90i8`, `divisor >= 3i8 && divisor <= 3i8` -> `quotient >= 30i8 && quotient <= 30i8`), discharging exact downstream subtraction `quotient - 30i8` and contract `requires q >= 30i8 && q <= 30i8` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
 - **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer certificates](wiki/spec/terminal-psi/integer_certificates.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 

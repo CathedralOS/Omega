@@ -2,7 +2,7 @@
 
 Fact: masking an unsigned 64-bit integer to its low byte (val & 255u64) establishes the exact byte-width upper bound (masked <= 255u64), discharging exact subtraction 255u64 - masked across all nine places.
 
-Owning Task: `INTEGER-TRUNCATION-MASK`
+Owning Task: `integer truncation mask`
 Specification Reference: [Numeric values](wiki/spec/language/numeric_values.md), [Integer certificates](wiki/spec/terminal-psi/integer_certificates.md), and [Instruction selection](wiki/spec/resources/storage.md)
 
 This fact row demonstrates that masking an unsigned 64-bit integer to its low byte (`val & 255u64`) establishes the exact byte-width upper bound (`masked <= 255u64`) across all nine standard places. The compiler statically derives that clearing the upper 56 bits constrains the scalar to the interval `[0, 255]`, discharging exact unsigned subtraction `255u64 - masked` without underflow or overflow across both Terminal Psi and native targets.
@@ -74,7 +74,7 @@ Every reject twin fails closed with:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `INTEGER-TRUNCATION-MASK` (`TASKS.md`).
+- **Parent outcome:** `integer truncation mask` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for byte-width integer truncation masking (`val & 255u64`) establishing the exact upper bound (`masked <= 255u64`), discharging exact subtraction `255u64 - masked` across all nine language transport places with differential agreement between Terminal Psi and native execution across hosted targets.
 - **Authority:** [Numeric values](wiki/spec/language/numeric_values.md#exact-subtraction), [Integer certificates](wiki/spec/terminal-psi/integer_certificates.md), and [Control flow](wiki/spec/terminal-psi/control_flow.md).
 
@@ -91,7 +91,7 @@ Full 8-layer specification and lowering evidence:
 
 ## What remains open
 
-Dynamic symbolic masks with non-constant bit-widths, signed truncation sign-extension bounds, and multi-word integer mask certificates remain governed under the wider `INTEGER-TRUNCATION-MASK` roadmap.
+Dynamic symbolic masks with non-constant bit-widths, signed truncation sign-extension bounds, and multi-word integer mask certificates remain governed under the wider `integer truncation mask` roadmap.
 
 Source checking also exercises selected contract equations whose entry premises
 project integer predicates. Exact application and premise context must survive

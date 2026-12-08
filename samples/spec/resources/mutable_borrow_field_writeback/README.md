@@ -91,7 +91,7 @@ Run each place with `mbx xtask sample-gate --filter samples/cli/facts/mutable_bo
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `conservation contract` / `STRUCTURAL-ACCESS` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `conservation contract` / `structural access` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place exclusive mutable borrow writeback, loan retirement, and path-sensitive field bound restoration, verifying that mutating a record field through `@mutable Counter` and ending the borrow restores the refined field bound (`counter.used <= 80u64`) while preserving unrelated fields (`counter.limit == 80u64`), statically discharging exact subtraction `80u64 - counter.used`.
 
 Full 8-layer specification and lowering evidence:
@@ -115,7 +115,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects target ISA instructions (`x86_64` and `arm64`) for indirect pointer stores (`mov [reg + offset], val`), 64-bit subtraction (`sub`), and equality comparisons. Backend register allocation assigns register homes and disjoint stack activation frames, inserting entry prologues and restoration epilogues honoring the `StatePlan` frame ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Symbolic stack displacements and field offsets resolve into concrete memory displacements. Basic blocks and branch offsets relax with offset reflow, machine-state footprint evidence validates, and direct PE/ELF/Mach-O images execute natively with Terminal Psi agreement (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across host platforms.
 
-Remaining open under STRUCTURAL-ACCESS: dynamic multi-field disjoint loans on aggregate slices, reborrow projection splits across nested variants, and conditional lifetime extension.
+Remaining open under structural access: dynamic multi-field disjoint loans on aggregate slices, reborrow projection splits across nested variants, and conditional lifetime extension.
 
 ## Build-owned target-body migration
 

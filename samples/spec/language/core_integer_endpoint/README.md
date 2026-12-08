@@ -3,7 +3,7 @@
 The ordinary integer query preserves the exact u32 maximum through transport,
 permitting subtraction of that endpoint.
 
-Parent: `CORE-INTEGER-FLOAT-APIS` in [TASKS.md](../../../../../TASKS.md).
+Parent: `core integer float apis` in [TASKS.md](../../../../../TASKS.md).
 The governing [numeric API contract](../../../../../wiki/spec/language/numeric_values.md#core-integer-and-float-apis)
 requires ordinary checked declarations, exact unqualified carrier identity and
 semantic widths independent of physical layouts. No caller equality guard

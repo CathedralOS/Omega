@@ -6,7 +6,7 @@ that subject. The fact and the operation are one sentence — *for u64 `index`,
 `index < 4` proves `index <= 4` at `count(index)`* — and every place copies it;
 only the transport of the premise changes.
 
-Owning requirement: **ONE-INTEGER-BOUNDS-ENGINE** (TASKS.md) — call-argument
+Owning requirement: **one integer bounds engine** (TASKS.md) — call-argument
 domain membership and parameter-versus-literal `requires` entailment through
 the integer interval domain — under the declared-range/dependent-value
 delivery contract of
@@ -120,7 +120,7 @@ Foreign hosted bodies (`windows_x86_64`, `linux_x86_64`, `linux_arm64`) are
 source checked here; their native executions record on their own hosts'
 goldens. The float admit row covers only same-format f64 delivery; the
 separate float engine's mixed-format and non-orderable cases stay under
-numeric-values scope. **ONE-INTEGER-BOUNDS-ENGINE**'s unification of the
+numeric-values scope. **one integer bounds engine**'s unification of the
 private interval engines, and wider premise-chain shapes beyond the strict
 narrowing shown here, remain open under the task.
 

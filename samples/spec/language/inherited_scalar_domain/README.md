@@ -3,7 +3,7 @@
 Nested domain `Nested` requires `self in Small`, and inherited domain
 `Nested::Inherited` establishes `self < 5`, so `5 - held` is exact.
 
-Parent: `DOMAIN-DEFAULT-PREDICATE-UNIFICATION` in
+Parent: `domain default predicate unification` in
 [TASKS.md](../../../../../../TASKS.md). The qualified constant and the same
 value carried through the other eight places establish the nested parent
 predicate. `const HELD: u64 in Nested::Inherited = 3` exits 0. Initializer

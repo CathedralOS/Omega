@@ -5,8 +5,8 @@ Fact: Multiplying two bounded unsigned u64 values (factor >= 10u64 && factor <= 
 Owning Task: `scalar range contracts` (`TASKS.md`): "machine/state parameters
 `requires`, results `ensures`, locals the facts from initializers, guards and calls" — this row
 is one customer group's nine-place transport and execution of that settled proposition-based
-scalar range contract for unsigned `u64` exact multiplication; `ARITHMETIC-POLICY-REALIZATION`
-owns the underlying numeric-policy realization. (The former `NUMERIC-SCALARS` reference names no
+scalar range contract for unsigned `u64` exact multiplication; `arithmetic policy realization`
+owns the underlying numeric-policy realization. (The former `numeric scalars` reference names no
 item on the current board.)
 Claim Ticket: `849de924ec9d4048a9e827cd93136e05`
 

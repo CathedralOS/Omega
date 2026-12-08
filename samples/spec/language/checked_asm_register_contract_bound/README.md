@@ -49,7 +49,7 @@ runner weighs against the refusal it actually produced.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** checked assembly / `INSTRUCTION-SELECTION` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** checked assembly / `instruction selection` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place checked `asm` block register operand binding, label contract verification, and post-assembly range bound establishment, verifying that inline checked assembly with explicit register bindings and destination label contracts (`done requires eax <= 96`) statically establishes the postcondition bound (`result <= 96u64`), discharging exact subtraction `96u64 - result`.
 
 Full 8-layer specification and lowering evidence:

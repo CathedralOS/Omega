@@ -1,6 +1,6 @@
 # Static callback identity through conformance invocation
 
-Parent: **STATIC-CALLBACK-REACH-RETENTION**, `TASKS.md`.
+Parent: **static callback reach retention**, `TASKS.md`.
 Contract: [static callback reach dependencies](../../../../../wiki/spec/language/effects.md#static-callback-reach-dependencies).
 
 A static callback retains its exact selection and bounded reach through a

@@ -32,7 +32,7 @@ Evidence with the shared generation producer (`gen-9d9ba4fb625`, revision `9d9ba
 - all nine twins: `omega --check` — rejected with `cannot prove index ... is within length 256`;
 ## Requirements and Evidence
 
-- **Parent outcome:** `LAYOUT-PLANS` / `COUNTS-AND-ADDRESSES` / `STRUCTURAL-ACCESS` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `layout plans` / `counts and addresses` / `structural access` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** Fixed-size 256-element array `[u64; 256]` value carrier and in-bounds indexing bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that a static index bound `idx < 256u64` proves safe fixed-size array indexing `arr[idx]` on `[u64; 256]` across all nine standard places.
 
 Full 8-layer specification and lowering evidence:
@@ -56,7 +56,7 @@ Full 8-layer specification and lowering evidence:
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** Backend lowering selects scaled-index addressing modes (e.g. `[base + idx * 8]` on `x86_64` and `[base, idx, lsl #3]` on `arm64`). Activation frames allocate disjoint stack storage for the 2048-byte array honoring the `StatePlan` ceiling.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
-Remaining open under LAYOUT-PLANS: dynamically sized slice views `@[u64]`, multidimensional array indexing layout plans, and non-power-of-two element counts exceeding register spills.
+Remaining open under layout plans: dynamically sized slice views `@[u64]`, multidimensional array indexing layout plans, and non-power-of-two element counts exceeding register spills.
 
 ## Build-owned target-body migration
 

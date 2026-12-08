@@ -2,7 +2,7 @@
 
 Every private arrival supplies an integer from 0 through 255, so exact narrowing to u8 preserves its value.
 
-Owning task: **DOMAIN-DEFAULT-PREDICATE-UNIFICATION**, including its product
+Owning task: **domain default predicate unification**, including its product
 native-harness prerequisite. Console byte reads and lexer hex assembly require
 the shared occurrence proof for exact narrowing.
 

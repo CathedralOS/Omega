@@ -72,7 +72,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `TERMINAL-INTEGER-ARITHMETIC-INTERVALS` ([`TASKS.md`](../../../../../TASKS.md)).
+- **Parent outcome:** `terminal integer arithmetic intervals` ([`TASKS.md`](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place 64-bit signed (`i64`) bounded saturating subtraction, difference interval synthesis (`[40, 100]`), consuming exact subtractions (`100 - diff` and `diff - 40`), non-negative range verification, and native realization agreement.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

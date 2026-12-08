@@ -67,7 +67,7 @@ omega --check samples/cli/facts/register_stack_arg_calling_plan/<place>/invalid/
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `conservation contract` / `CALLING-PLAN-STACK-DISCHARGE` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` / `calling plan stack discharge` (`TASKS.md`)
 - **Requirement established:** Passing multi-argument integer values exceeding target register argument ceilings across ABI calling boundaries preserves static interval bounds (`a7 <= 85u64`) on stack-passed slots, discharging exact subtraction (`85u64 - a7`) across all nine language places without arithmetic underflow.
 
 ### Full 8-Layer Specification and Lowering Evidence

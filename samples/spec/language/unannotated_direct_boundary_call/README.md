@@ -8,7 +8,7 @@ carried from that call equals 7, `done()` exits 0, and any other value takes
 The provider `MarkerMark` returns 7. The requirement `Mark::read` publishes
 `reaches Mark`. The calling machine writes no `reaches` clause.
 
-Owning task: `OPTIONAL-REACH-CEILINGS` (`TASKS.md`). This row establishes one
+Owning task: `optional reach ceilings` (`TASKS.md`). This row establishes one
 requirement of that item: one unannotated direct boundary call runs, and an
 empty ceiling rejects that hidden direct service. It does not close the item.
 
@@ -140,7 +140,7 @@ reach ceiling. The runtime oracle is the same selected read returning 7, followe
 by native and Terminal exit 0. `Mark` is an exact boundary declaration; no caller
 value guard establishes or changes a service row.
 
-`OPTIONAL-REACH-CEILINGS` owns this evidence. The existing direct production stays
+`optional reach ceilings` owns this evidence. The existing direct production stays
 in place. `transitive/` carries the same call through a public wrapper with an
 independent `invokes Mark;` contract and a private helper. `generic/` retains an
 exact nominal machine requirement and substitutes the selected callable's
