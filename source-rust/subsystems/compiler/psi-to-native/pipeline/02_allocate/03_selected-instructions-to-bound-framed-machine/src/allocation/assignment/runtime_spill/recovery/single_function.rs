@@ -359,6 +359,7 @@ fn recover_single_function_pass(
                 0,
                 &legality,
                 &ranges,
+                Some(function.as_ref()),
                 environment.physical(),
                 None,
             )
@@ -632,6 +633,7 @@ fn recover_single_function_pass(
                     )?;
                     match home_reuse.probe_all(
                         environment.identity(),
+                        selected.selected_plan(),
                         unsealed.legality_functions(),
                         unsealed.range_functions(),
                         environment.physical(),
@@ -742,6 +744,7 @@ fn recover_single_function_pass(
                             )?;
                             match home_reuse.probe_all(
                                 environment.identity(),
+                                crossing.selected_plan(),
                                 probe.legality_functions(),
                                 probe.range_functions(),
                                 environment.physical(),
@@ -1056,6 +1059,7 @@ fn recover_single_function_pass(
             )?;
             let probe_result = home_reuse.probe_all(
                 environment.identity(),
+                rewrite.selected().selected_plan(),
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
                 environment.physical(),

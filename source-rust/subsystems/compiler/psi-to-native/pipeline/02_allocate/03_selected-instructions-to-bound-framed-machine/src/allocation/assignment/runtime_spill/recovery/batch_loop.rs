@@ -211,6 +211,8 @@ fn recover_over_unsealed(
                 crate::allocation::RegisterHomeError::RootMismatch,
             ));
         }
+        let selected_ref = rewrite.selected();
+        let selected_plan = selected_ref.selected_plan();
         let physical = environment.physical();
         let check_one = |index: usize| {
             let legality = &legality_functions[index];
@@ -227,6 +229,7 @@ fn recover_over_unsealed(
                 0,
                 legality,
                 ranges,
+                selected_plan.functions.get(index),
                 physical,
                 Some(&mut local_pressure),
             );
@@ -413,6 +416,7 @@ fn recover_over_unsealed(
     }
     let initial_failure = match home_reuse.probe_all(
         environment.identity(),
+        rewrite.selected().selected_plan(),
         initial_facts.legality_functions(),
         initial_facts.range_functions(),
         environment.physical(),
@@ -573,6 +577,7 @@ fn recover_over_unsealed(
                     )?;
                     match home_reuse.probe_all(
                         environment.identity(),
+                        selected.selected_plan(),
                         unsealed.legality_functions(),
                         unsealed.range_functions(),
                         environment.physical(),
@@ -662,6 +667,7 @@ fn recover_over_unsealed(
                                 )?;
                                 match home_reuse.probe_all(
                                     environment.identity(),
+                                    crossing.selected_plan(),
                                     probe.legality_functions(),
                                     probe.range_functions(),
                                     environment.physical(),
@@ -762,6 +768,7 @@ fn recover_over_unsealed(
             )?;
             let probe_result = home_reuse.probe_all(
                 environment.identity(),
+                rewrite.selected().selected_plan(),
                 unsealed.legality_functions(),
                 unsealed.range_functions(),
                 environment.physical(),
