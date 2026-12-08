@@ -191,6 +191,7 @@ fn adapt_flow(
         entry: (machine.entry, 0),
         flow: BTreeMap::new(),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),

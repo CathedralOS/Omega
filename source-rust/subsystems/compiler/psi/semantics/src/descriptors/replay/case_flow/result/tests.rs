@@ -48,6 +48,7 @@ fn machine(id: u64, root: u64, successors: &[Vec<u32>]) -> DescriptorMachine {
             })
             .collect(),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
@@ -310,14 +311,15 @@ fn an_inactive_payload_can_be_excluded_only_at_its_exact_subject() {
     let mut other_owner = payload.clone();
     other_owner.root = place(2).root;
     let mut facts = CurrentCases::default();
-    assert!(!facts.excludes_payload(&payload));
+    let empty = std::iter::empty();
+    assert!(!facts.excludes_payload(empty.clone(), &payload));
     facts
         .facts
         .insert(owner.clone(), CaseSet::singleton(sibling));
-    assert!(facts.excludes_payload(&payload));
-    assert!(!facts.excludes_payload(&other_owner));
+    assert!(facts.excludes_payload(empty.clone(), &payload));
+    assert!(!facts.excludes_payload(empty.clone(), &other_owner));
     facts.facts.insert(owner, CaseSet::singleton(selected));
-    assert!(!facts.excludes_payload(&payload));
+    assert!(!facts.excludes_payload(empty, &payload));
 }
 
 #[test]
@@ -503,4 +505,151 @@ fn established_case_handles_exact_single_successor_without_copy_classes() {
         ),
         None
     );
+}
+
+#[test]
+fn zeroed_array_cases_survive_partial_write_join_and_call_return() {
+    use terminal_psi::{ArrayExtent, StructuralMultiplicity};
+
+    let sum_ty = StructuralTypeId::new(1).unwrap();
+    let array_ty = StructuralTypeId::new(2).unwrap();
+    let types = vec![
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: sum_ty,
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::Sum {
+                cases: (1..=3)
+                    .map(|id| StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(id).unwrap(),
+                        identity: TerminalIdentityIndex(id as u32),
+                        fields: Vec::new(),
+                    })
+                    .collect(),
+            },
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: array_ty,
+            identity: TerminalIdentityIndex(2),
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::FixedArray {
+                element: sum_ty,
+                length: ArrayExtent::Literal(64),
+            },
+        },
+    ];
+    let elem = |root: u64, index: u64| DescriptorLocation {
+        root: PlaceId::new(root).unwrap(),
+        path: vec![DescriptorPathSegment::FixedIndex(index)],
+    };
+    let elem_pred = |root: u64, index: u64, case: u64| DescriptorCasePredicate {
+        subject: elem(root, index).into(),
+        case: StructuralCaseId::new(case).unwrap(),
+    };
+
+    // Callee (id=2):
+    //   pos 0: zero-init place 2 ([Sum; 64]), branch to pos 1 (keep zero) and pos 2 (overwrite [3] = case 2)
+    //   pos 1 -> pos 3
+    //   pos 2 -> pos 3
+    //   pos 3: return place 2
+    let mut callee = machine(2, 2, &[vec![1, 2], vec![3], vec![3], vec![]]);
+    callee
+        .place_types
+        .insert(PlaceId::new(2).unwrap(), array_ty);
+    callee
+        .payload_producers
+        .insert(position(0), PlaceId::new(2).unwrap());
+    callee
+        .zeroed_case_roots
+        .insert(position(0), (PlaceId::new(2).unwrap(), array_ty));
+    callee
+        .flow
+        .get_mut(&position(0))
+        .unwrap()
+        .definitions
+        .push(place(2));
+    callee
+        .flow
+        .get_mut(&position(2))
+        .unwrap()
+        .definitions
+        .push(elem(2, 3));
+    callee
+        .case_constructors
+        .insert(position(2), vec![elem_pred(2, 3, 2)]);
+    callee.returns = Some(vec![(position(3), place(2))]);
+    callee.normal_exits = vec![position(3)];
+
+    // Caller (id=1): calls callee into place 1 at pos 0, observes place 1 at pos 1.
+    let mut caller = machine(1, 1, &[vec![1], vec![]]);
+    caller
+        .place_types
+        .insert(PlaceId::new(1).unwrap(), array_ty);
+    caller
+        .payload_producers
+        .insert(position(0), PlaceId::new(1).unwrap());
+    caller
+        .flow
+        .get_mut(&position(0))
+        .unwrap()
+        .definitions
+        .push(place(1));
+    caller.calls.insert(
+        position(0),
+        Some(vec![DescriptorInvocation {
+            native_address_arguments: Vec::new(),
+            scalar_arguments: Vec::new(),
+            owner: DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap()),
+            target: DescriptorInvocationTarget::Machine(callee.id),
+            arguments: Vec::new(),
+            argument_contents: Vec::new(),
+            result: Some(place(1)),
+        }]),
+    );
+
+    let graph = vec![caller, callee];
+    let mut analysis = DescriptorAnalysis::new(&types, &graph);
+
+    // At callee join (pos 3) and after return in caller (pos 1):
+    // - element [3] can be case 1 (from zero branch) or case 2 (from write branch), never case 3;
+    // - untouched element [42] is uniquely established as zero case 1.
+    for (mid, pos, root) in [(graph[1].id, position(3), 2), (graph[0].id, position(1), 1)] {
+        assert!(!analysis.case_is_established(mid, pos, &elem_pred(root, 3, 1)));
+        assert_eq!(
+            analysis.case_feasibility(mid, pos, &elem_pred(root, 3, 1)),
+            FlowFeasibility::Possible
+        );
+        assert_eq!(
+            analysis.case_feasibility(mid, pos, &elem_pred(root, 3, 2)),
+            FlowFeasibility::Possible
+        );
+        assert_eq!(
+            analysis.case_feasibility(mid, pos, &elem_pred(root, 3, 3)),
+            FlowFeasibility::ProvedImpossible
+        );
+        assert!(analysis.case_is_established(mid, pos, &elem_pred(root, 42, 1)));
+        assert_eq!(
+            analysis.case_feasibility(mid, pos, &elem_pred(root, 42, 2)),
+            FlowFeasibility::ProvedImpossible
+        );
+    }
 }

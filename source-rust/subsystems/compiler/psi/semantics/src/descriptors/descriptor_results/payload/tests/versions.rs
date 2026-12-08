@@ -64,6 +64,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
         entry: position(1),
         flow,
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         payload_producers: BTreeMap::from([(position(2), original.root), (position(3), copy.root)]),
         originations: BTreeMap::new(),

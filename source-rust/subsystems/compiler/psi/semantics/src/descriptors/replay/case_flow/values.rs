@@ -636,20 +636,26 @@ pub(crate) fn overlaps(left: &DescriptorLocation, right: &DescriptorLocation) ->
 
 /// A store to a payload field can change its contents while preserving
 /// the case that owns it. A store to the entire sum can replace its tag.
-pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLocation) -> bool {
-    if write.root == subject.root
-        && let Some(
-            [DescriptorPathSegment::Field(_), ..]
-            | [
-                DescriptorPathSegment::Case(_),
-                DescriptorPathSegment::Field(_),
-                ..,
-            ],
-        ) = write.path.strip_prefix(subject.path.as_slice())
+pub(crate) fn path_overwrites_tag(
+    write: &[DescriptorPathSegment],
+    subject: &[DescriptorPathSegment],
+) -> bool {
+    if let Some(
+        [DescriptorPathSegment::Field(_), ..]
+        | [
+            DescriptorPathSegment::Case(_),
+            DescriptorPathSegment::Field(_),
+            ..,
+        ],
+    ) = write.strip_prefix(subject)
     {
         return false;
     }
-    overlaps(write, subject)
+    crate::storage::place_paths::may_overlap(&Default::default(), write, subject)
+}
+
+pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLocation) -> bool {
+    write.root == subject.root && path_overwrites_tag(&write.path, &subject.path)
 }
 
 #[cfg(test)]

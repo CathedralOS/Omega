@@ -1472,10 +1472,11 @@ impl<'a> Replay<'a> {
                     );
                 }
                 if origins.is_empty() {
-                    if !summary
-                        .result_cases
-                        .excludes_payload(result_type, &packet.path)
-                    {
+                    if !summary.result_cases.excludes_payload(
+                        &*self.type_index,
+                        result_type,
+                        &packet.path,
+                    ) {
                         return Err("a reachable result contains borrowed storage with no source");
                     }
                     // Absence supplies no contents or access. The result's

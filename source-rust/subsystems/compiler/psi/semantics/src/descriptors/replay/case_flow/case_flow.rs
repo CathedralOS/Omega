@@ -8,6 +8,8 @@ pub(crate) mod values;
 pub(crate) use values::{Storage, Transfer, contains_case};
 pub(crate) mod result;
 pub(crate) use result::ResultCases;
+pub(crate) mod zeroed;
+pub(crate) use zeroed::ZeroedSubtree;
 
 /// Compact set of active sum cases for one subject. Most case facts name a
 /// single variant, so storing singletons inline and sharing multi-variant sets
@@ -130,16 +132,36 @@ impl CaseSet {
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct CurrentCases {
     facts: LocationMap<CaseSet>,
+    zeroed: LocationMap<ZeroedSubtree>,
     copies: values::Copies,
 }
 
 impl CurrentCases {
     pub(crate) fn is_empty(&self) -> bool {
-        self.facts.is_empty() && self.copies.is_empty()
+        self.facts.is_empty() && self.zeroed.is_empty() && self.copies.is_empty()
     }
 
-    pub(super) fn excludes_payload(&self, location: &DescriptorLocation) -> bool {
-        if self.facts.is_empty()
+    pub(crate) fn has_case_info(&self) -> bool {
+        !self.facts.is_empty() || !self.zeroed.is_empty()
+    }
+
+    pub(super) fn lookup_case<'a>(
+        &self,
+        types: impl crate::StructuralDeclarations<'a>,
+        location: &DescriptorLocation,
+    ) -> Option<CaseSet> {
+        if let Some(active) = self.facts.get(location) {
+            return Some(active.clone());
+        }
+        zeroed::lookup_in_map(&self.zeroed, types, location).map(CaseSet::singleton)
+    }
+
+    pub(super) fn excludes_payload<'a>(
+        &self,
+        types: impl crate::StructuralDeclarations<'a>,
+        location: &DescriptorLocation,
+    ) -> bool {
+        if !self.has_case_info()
             || !location
                 .path
                 .iter()
@@ -151,8 +173,7 @@ impl CurrentCases {
         for segment in &location.path {
             if let DescriptorPathSegment::Case(case) = segment
                 && self
-                    .facts
-                    .get(&prefix)
+                    .lookup_case(types.clone(), &prefix)
                     .is_some_and(|active| !active.is_empty() && !active.contains(case))
             {
                 return true;
@@ -198,6 +219,13 @@ pub(crate) fn validate_graph(
             valid_subject(replay, machine, predicate)?;
             predicate.subject.exact_location()?;
         }
+    }
+    for (position, (place, structural_type)) in &machine.zeroed_case_roots {
+        machine.flow.get(position)?;
+        if machine.place_types.get(place) != Some(structural_type) {
+            return None;
+        }
+        replay.type_index.unique_position(*structural_type)?;
     }
     for (position, predicates) in &machine.case_successors {
         if predicates.len() != machine.flow.get(position)?.successors.len() {
@@ -247,6 +275,68 @@ fn valid_subject(
     terminal_psi::find_structural_case(cases, predicate.case).map(|_| ty)
 }
 
+/// Record a fresh `EstablishZeroedStructural` root symbolically in O(1)
+/// instead of inserting one `CaseSet` per nested fixed-array element.
+pub(crate) fn establish_zeroed(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    root: PlaceId,
+    structural_type: StructuralTypeId,
+) -> Option<()> {
+    let whole = DescriptorLocation::whole(root);
+    let storage = replay.canonical_storage(machine, state, &whole, None)?;
+    let subtree = ZeroedSubtree::fresh(structural_type);
+    if state.cases.copies.is_empty() {
+        let facts_clear = state.cases.facts.descendants(&storage).next().is_none();
+        let zeroed_exact = state.cases.zeroed.get(&storage) == Some(&subtree)
+            && state
+                .cases
+                .zeroed
+                .descendants(&storage)
+                .all(|(loc, _)| *loc == storage);
+        if facts_clear && zeroed_exact {
+            return Some(());
+        }
+        let cases = Arc::make_mut(&mut state.cases);
+        if !facts_clear {
+            cases
+                .facts
+                .retain(|existing, _| !storage.contains(existing));
+        }
+        retire_zeroed_location(&mut cases.zeroed, &storage);
+        cases.zeroed.insert(storage, subtree);
+        return Some(());
+    }
+    let subjects = state
+        .cases
+        .copies
+        .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
+    let all_ready = subjects.iter().all(|subject| {
+        state.cases.facts.descendants(subject).next().is_none()
+            && state.cases.zeroed.get(subject) == Some(&subtree)
+            && state
+                .cases
+                .zeroed
+                .descendants(subject)
+                .all(|(loc, _)| loc == subject)
+    });
+    if all_ready {
+        return Some(());
+    }
+    let cases = Arc::make_mut(&mut state.cases);
+    for subject in subjects {
+        if cases.facts.descendants(&subject).next().is_some() {
+            cases
+                .facts
+                .retain(|existing, _| !subject.contains(existing));
+        }
+        retire_zeroed_location(&mut cases.zeroed, &subject);
+        cases.zeroed.insert(subject, subtree.clone());
+    }
+    Some(())
+}
+
 #[cfg(test)]
 pub(crate) fn establish(
     replay: &Replay<'_>,
@@ -270,13 +360,14 @@ pub(crate) fn establish_validated(
     if state.cases.copies.is_empty() {
         if state
             .cases
-            .facts
-            .get(&storage)
+            .lookup_case(&*replay.type_index, &storage)
             .is_some_and(|known| known.unique() == Some(predicate.case))
         {
             return Some(());
         }
-        Arc::make_mut(&mut state.cases)
+        let cases = Arc::make_mut(&mut state.cases);
+        exclude_location_in_zeroed(&mut cases.zeroed, &storage);
+        cases
             .facts
             .insert(storage, CaseSet::singleton(predicate.case));
         return Some(());
@@ -288,14 +379,14 @@ pub(crate) fn establish_validated(
     if subjects.iter().all(|subject| {
         state
             .cases
-            .facts
-            .get(subject)
+            .lookup_case(&*replay.type_index, subject)
             .is_some_and(|known| known.unique() == Some(predicate.case))
     }) {
         return Some(());
     }
     let cases = Arc::make_mut(&mut state.cases);
     for subject in subjects {
+        exclude_location_in_zeroed(&mut cases.zeroed, &subject);
         cases
             .facts
             .insert(subject, CaseSet::singleton(predicate.case));
@@ -387,8 +478,7 @@ fn selection(
         if state.cases.copies.is_empty() {
             let feasible = state
                 .cases
-                .facts
-                .get(&storage)
+                .lookup_case(&*replay.type_index, &storage)
                 .is_none_or(|known| known.contains(&predicate.case));
             return Some(Selection::ExactSingle {
                 subject: storage,
@@ -406,8 +496,7 @@ fn selection(
         let feasible = subjects.iter().all(|subject| {
             state
                 .cases
-                .facts
-                .get(subject)
+                .lookup_case(&*replay.type_index, subject)
                 .is_none_or(|known| known.contains(&predicate.case))
         });
         return Some(Selection::Exact {
@@ -431,7 +520,7 @@ fn selection(
     possible.sort_unstable();
     possible.dedup();
     if state.cases.copies.is_empty() {
-        if let Some(known) = state.cases.facts.get(&storage) {
+        if let Some(known) = state.cases.lookup_case(&*replay.type_index, &storage) {
             possible.retain(|case| known.contains(case));
         }
         return Some(Selection::ExactSingle {
@@ -444,7 +533,7 @@ fn selection(
         .copies
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
     for subject in &subjects {
-        if let Some(known) = state.cases.facts.get(subject) {
+        if let Some(known) = state.cases.lookup_case(&*replay.type_index, subject) {
             possible.retain(|case| known.contains(case));
         }
     }
@@ -465,7 +554,7 @@ pub(crate) fn select(
                 return Some(false);
             }
             let possible = CaseSet::from_sorted_unique(possible);
-            if state.cases.facts.get(&subject) != Some(&possible) {
+            if state.cases.lookup_case(&*replay.type_index, &subject) != Some(possible.clone()) {
                 Arc::make_mut(&mut state.cases)
                     .facts
                     .insert(subject, possible);
@@ -477,10 +566,9 @@ pub(crate) fn select(
                 return Some(false);
             }
             let possible = CaseSet::from_sorted_unique(possible);
-            if !subjects
-                .iter()
-                .all(|subject| state.cases.facts.get(subject) == Some(&possible))
-            {
+            if !subjects.iter().all(|subject| {
+                state.cases.lookup_case(&*replay.type_index, subject) == Some(possible.clone())
+            }) {
                 let cases = Arc::make_mut(&mut state.cases);
                 for subject in subjects {
                     cases.facts.insert(subject, possible.clone());
@@ -525,14 +613,15 @@ pub(crate) fn assume(
         (!possible.is_empty()).then(|| CaseSet::from_sorted_unique(possible))
     };
     if state.cases.copies.is_empty() {
-        if state.cases.facts.get(&storage) == possible.as_ref() {
+        if state.cases.lookup_case(&*replay.type_index, &storage) == possible {
             return Some(());
         }
-        let facts = &mut Arc::make_mut(&mut state.cases).facts;
+        let cases = Arc::make_mut(&mut state.cases);
+        exclude_location_in_zeroed(&mut cases.zeroed, &storage);
         if let Some(possible) = possible {
-            facts.insert(storage, possible);
+            cases.facts.insert(storage, possible);
         } else {
-            facts.remove(&storage);
+            cases.facts.remove(&storage);
         }
         return Some(());
     }
@@ -542,18 +631,20 @@ pub(crate) fn assume(
         .equivalents(&storage, machine.flow.len().saturating_mul(4096).max(4096))?;
     if subjects
         .iter()
-        .all(|subject| state.cases.facts.get(subject) == possible.as_ref())
+        .all(|subject| state.cases.lookup_case(&*replay.type_index, subject) == possible)
     {
         return Some(());
     }
-    let facts = &mut Arc::make_mut(&mut state.cases).facts;
+    let cases = Arc::make_mut(&mut state.cases);
     if let Some(possible) = possible {
         for subject in subjects {
-            facts.insert(subject, possible.clone());
+            exclude_location_in_zeroed(&mut cases.zeroed, &subject);
+            cases.facts.insert(subject, possible.clone());
         }
     } else {
         for subject in subjects {
-            facts.remove(&subject);
+            exclude_location_in_zeroed(&mut cases.zeroed, &subject);
+            cases.facts.remove(&subject);
         }
     }
     Some(())
@@ -599,7 +690,10 @@ pub(crate) fn established_case(
             }
         }
     }
-    state.cases.facts.get(storage.as_ref())?.unique()
+    state
+        .cases
+        .lookup_case(&*replay.type_index, storage.as_ref())?
+        .unique()
 }
 
 pub(crate) fn membership(
@@ -617,7 +711,10 @@ pub(crate) fn membership(
     let Some(storage) = replay.canonical_storage_cow(machine, state, subject, None) else {
         return FlowFeasibility::Unknown;
     };
-    match state.cases.facts.get(storage.as_ref()) {
+    match state
+        .cases
+        .lookup_case(&*replay.type_index, storage.as_ref())
+    {
         Some(cases) if !cases.contains(&predicate.case) => FlowFeasibility::ProvedImpossible,
         Some(_) => FlowFeasibility::Possible,
         None => FlowFeasibility::Unknown,
@@ -641,8 +738,7 @@ pub(crate) fn established(
     };
     state
         .cases
-        .facts
-        .get(storage.as_ref())
+        .lookup_case(&*replay.type_index, storage.as_ref())
         .is_some_and(|cases| cases.len() == 1 && cases.contains(&predicate.case))
 }
 
@@ -750,6 +846,223 @@ impl<'writes> Survival<'writes> {
     }
 }
 
+pub(super) fn slice_ancestor_zeroed<'a>(
+    map: &LocationMap<ZeroedSubtree>,
+    types: impl crate::StructuralDeclarations<'a>,
+    target: &DescriptorLocation,
+    expected_type: Option<StructuralTypeId>,
+) -> Option<ZeroedSubtree> {
+    if map.is_empty() || target.path.is_empty() {
+        return None;
+    }
+    if let Some(whole) = map.get_whole(target.root)
+        && let Some(sliced) = whole.slice_descendant(types.clone(), &target.path)
+        && expected_type.is_none_or(|ty| ty == sliced.structural_type)
+    {
+        return Some(sliced);
+    }
+    for (root_loc, subtree) in map.projected_rows(target.root) {
+        if root_loc.path.len() < target.path.len() && root_loc.contains(target) {
+            let rel = &target.path[root_loc.path.len()..];
+            if let Some(sliced) = subtree.slice_descendant(types.clone(), rel)
+                && expected_type.is_none_or(|ty| ty == sliced.structural_type)
+            {
+                return Some(sliced);
+            }
+        }
+    }
+    None
+}
+
+fn exclude_location_in_zeroed(
+    zeroed: &mut LocationMap<ZeroedSubtree>,
+    written: &DescriptorLocation,
+) {
+    if zeroed.is_empty() {
+        return;
+    }
+    let mut updates: Vec<(DescriptorLocation, Option<ZeroedSubtree>)> = Vec::new();
+    if let Some(whole) = zeroed.get_whole(written.root) {
+        let root_loc = DescriptorLocation::whole(written.root);
+        if written.path.is_empty() {
+            updates.push((root_loc, None));
+        } else if !whole.write_is_noop(&written.path) {
+            updates.push((root_loc, whole.exclude_write(&written.path)));
+        }
+    }
+    for (z_loc, z_sub) in zeroed.projected_rows(written.root) {
+        if z_loc.contains(written) && z_loc != written {
+            let rel = &written.path[z_loc.path.len()..];
+            if !z_sub.write_is_noop(rel) {
+                updates.push((z_loc.clone(), z_sub.exclude_write(rel)));
+            }
+        } else if values::overlaps(written, z_loc) {
+            updates.push((z_loc.clone(), None));
+        }
+    }
+    for (loc, next) in updates {
+        match next {
+            Some(subtree) => {
+                zeroed.insert(loc, subtree);
+            }
+            None => {
+                zeroed.remove(&loc);
+            }
+        }
+    }
+}
+
+fn zeroed_needs_location_retire(
+    zeroed: &LocationMap<ZeroedSubtree>,
+    written: &DescriptorLocation,
+) -> bool {
+    if zeroed.is_empty() {
+        return false;
+    }
+    if let Some(whole) = zeroed.get_whole(written.root) {
+        if written.path.is_empty() {
+            return true;
+        }
+        if !whole.write_is_noop(&written.path) {
+            return true;
+        }
+    }
+    for (z_loc, z_sub) in zeroed.projected_rows(written.root) {
+        if written.contains(z_loc) || values::overlaps(written, z_loc) {
+            if z_loc.contains(written) && z_loc != written {
+                let rel = &written.path[z_loc.path.len()..];
+                if !z_sub.write_is_noop(rel) {
+                    return true;
+                }
+            } else {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn retire_zeroed_location(zeroed: &mut LocationMap<ZeroedSubtree>, written: &DescriptorLocation) {
+    if zeroed.is_empty() {
+        return;
+    }
+    let mut updates: Vec<(DescriptorLocation, Option<ZeroedSubtree>)> = Vec::new();
+    if let Some(whole) = zeroed.get_whole(written.root) {
+        let root_loc = DescriptorLocation::whole(written.root);
+        if written.path.is_empty() {
+            updates.push((root_loc, None));
+        } else if !whole.write_is_noop(&written.path) {
+            updates.push((root_loc, whole.exclude_write(&written.path)));
+        }
+    }
+    for (z_loc, z_sub) in zeroed.projected_rows(written.root) {
+        if written.contains(z_loc) {
+            updates.push((z_loc.clone(), None));
+        } else if z_loc.contains(written) {
+            let rel = &written.path[z_loc.path.len()..];
+            if !z_sub.write_is_noop(rel) {
+                updates.push((z_loc.clone(), z_sub.exclude_write(rel)));
+            }
+        } else if values::overlaps(written, z_loc) {
+            updates.push((z_loc.clone(), None));
+        }
+    }
+    for (loc, next) in updates {
+        match next {
+            Some(subtree) => {
+                zeroed.insert(loc, subtree);
+            }
+            None => {
+                zeroed.remove(&loc);
+            }
+        }
+    }
+}
+
+fn survive_zeroed_entry(
+    storage: &Storage,
+    survival: &Survival<'_>,
+    z_loc: &DescriptorLocation,
+    z_sub: &ZeroedSubtree,
+) -> Option<Option<ZeroedSubtree>> {
+    // Returns `None` if unchanged, `Some(None)` if dropped, `Some(Some(next))` if updated.
+    match survival {
+        Survival::All => None,
+        Survival::Nothing => Some(None),
+        Survival::Disjoint(writes) => {
+            if !storage.owns_location(z_loc) {
+                return Some(None);
+            }
+            let mut current: Option<ZeroedSubtree> = None;
+            for write in *writes {
+                if write.root != z_loc.root {
+                    continue;
+                }
+                if z_loc.contains(write) && z_loc != write {
+                    let rel = &write.path[z_loc.path.len()..];
+                    let active = current.as_ref().unwrap_or(z_sub);
+                    if !active.write_is_noop(rel) {
+                        match active.exclude_write(rel) {
+                            Some(next) => current = Some(next),
+                            None => return Some(None),
+                        }
+                    }
+                } else if values::overlaps(write, z_loc) {
+                    return Some(None);
+                }
+            }
+            current.map(Some)
+        }
+    }
+}
+
+fn zeroed_needs_survival_update(
+    zeroed: &LocationMap<ZeroedSubtree>,
+    storage: &Storage,
+    survival: &Survival<'_>,
+) -> bool {
+    if zeroed.is_empty() || matches!(survival, Survival::All) {
+        return false;
+    }
+    if matches!(survival, Survival::Nothing) {
+        return true;
+    }
+    zeroed
+        .iter()
+        .any(|(z_loc, z_sub)| survive_zeroed_entry(storage, survival, z_loc, z_sub).is_some())
+}
+
+fn apply_survival_to_zeroed(
+    zeroed: &mut LocationMap<ZeroedSubtree>,
+    storage: &Storage,
+    survival: &Survival<'_>,
+) {
+    if zeroed.is_empty() || matches!(survival, Survival::All) {
+        return;
+    }
+    if matches!(survival, Survival::Nothing) {
+        *zeroed = LocationMap::default();
+        return;
+    }
+    let updates: Vec<_> = zeroed
+        .iter()
+        .filter_map(|(z_loc, z_sub)| {
+            survive_zeroed_entry(storage, survival, z_loc, z_sub)
+                .map(|change| (z_loc.clone(), change))
+        })
+        .collect();
+    for (loc, change) in updates {
+        match change {
+            Some(next) => {
+                zeroed.insert(loc, next);
+            }
+            None => {
+                zeroed.remove(&loc);
+            }
+        }
+    }
+}
+
 pub(crate) fn transport<'locations>(
     replay: &Replay<'_>,
     machine: &DescriptorMachine,
@@ -766,7 +1079,7 @@ pub(crate) fn transport<'locations>(
 ) -> Option<Arc<CurrentCases>> {
     let (before, base) = states;
     let has_case_types = storage.has_case_types();
-    if before.cases.facts.is_empty() && base.cases.is_empty() && !has_case_types {
+    if !before.cases.has_case_info() && base.cases.is_empty() && !has_case_types {
         return Some(base.cases.clone());
     }
     let reads = transfer.reads();
@@ -787,7 +1100,9 @@ pub(crate) fn transport<'locations>(
         // leave a privately held tag intact even when their referents are unknown.
         // The result and every consumed or replaced place still retire their facts,
         // and the callee's checked effects are applied after this transfer.
-        let private_writes = (!base.cases.facts.is_empty())
+        let private_writes = base
+            .cases
+            .has_case_info()
             .then(|| {
                 position
                     .and_then(|at| machine.direct_call(at))
@@ -819,12 +1134,33 @@ pub(crate) fn transport<'locations>(
                     .facts
                     .iter()
                     .any(|(subject, _)| !keep_fact(subject));
+            let zeroed_changes =
+                zeroed_needs_survival_update(&base.cases.zeroed, storage, &survival);
             let copies_drop =
                 !base.cases.copies.is_empty() && !base.cases.copies.all_match(keep_copy);
-            if facts_drop || copies_drop {
+            if facts_drop || zeroed_changes || copies_drop {
                 let mut next = (*base.cases).clone();
                 if facts_drop {
                     next.facts.retain(|subject, _| keep_fact(subject));
+                }
+                if zeroed_changes {
+                    if let Some(private_defs) = private_writes {
+                        for tag in &machine.private_storage.case_tags {
+                            if next.facts.get(tag).is_none()
+                                && storage.owns_location(tag)
+                                && private_defs
+                                    .iter()
+                                    .all(|write| !values::overwrites_tag(write, tag))
+                                && let Some(case) =
+                                    zeroed::lookup_in_map(&next.zeroed, &*replay.type_index, tag)
+                            {
+                                next.facts.insert(tag.clone(), CaseSet::singleton(case));
+                            }
+                        }
+                        next.zeroed = LocationMap::default();
+                    } else {
+                        apply_survival_to_zeroed(&mut next.zeroed, storage, &survival);
+                    }
                 }
                 if copies_drop {
                     next.copies.retain(keep_copy);
@@ -835,9 +1171,10 @@ pub(crate) fn transport<'locations>(
             }
         }
     };
-    if derivations.peek().is_some() && (!before.cases.facts.is_empty() || has_case_types) {
+    if derivations.peek().is_some() && (before.cases.has_case_info() || has_case_types) {
         let derivations = derivations.collect::<Vec<_>>();
         let mut assigned: Vec<(DescriptorLocation, CaseSet)> = Vec::new();
+        let mut assigned_zeroed = BTreeMap::<DescriptorLocation, Option<ZeroedSubtree>>::new();
         let mut copies = Vec::new();
         for (source, destination) in &derivations {
             if !transfer.transports_value(machine, storage, source, destination) {
@@ -864,6 +1201,60 @@ pub(crate) fn transport<'locations>(
                         actual_destination.as_ref(),
                     ) {
                         assigned.push((target, active.clone()));
+                    }
+                }
+            }
+            if !before.cases.zeroed.is_empty() {
+                let unique_destination = derivations.len() == 1
+                    || derivations.iter().all(|(other_source, other_destination)| {
+                        (*other_source == *source && *other_destination == *destination)
+                            || !values::overlaps(other_destination, destination)
+                    });
+                if unique_destination {
+                    let mut matched_whole = false;
+                    for (z_loc, z_sub) in before.cases.zeroed.descendants(actual_source.as_ref()) {
+                        if let Some(target) = values::transported_subject(
+                            replay,
+                            machine,
+                            z_loc,
+                            actual_source.as_ref(),
+                            actual_destination.as_ref(),
+                        ) {
+                            if z_loc == actual_source.as_ref() {
+                                matched_whole = true;
+                            }
+                            assigned_zeroed
+                                .entry(target)
+                                .and_modify(|slot| {
+                                    *slot = slot
+                                        .as_ref()
+                                        .and_then(|existing| existing.intersect(z_sub));
+                                })
+                                .or_insert_with(|| Some(z_sub.clone()));
+                        }
+                    }
+                    if !matched_whole {
+                        let dest_type = machine.location_type_indexed(
+                            &replay.type_index,
+                            actual_destination.as_ref(),
+                            None,
+                        );
+                        if let Some(sliced) = slice_ancestor_zeroed(
+                            &before.cases.zeroed,
+                            &*replay.type_index,
+                            actual_source.as_ref(),
+                            dest_type,
+                        ) {
+                            let target = actual_destination.as_ref().clone();
+                            assigned_zeroed
+                                .entry(target)
+                                .and_modify(|slot| {
+                                    *slot = slot
+                                        .as_ref()
+                                        .and_then(|existing| existing.intersect(&sliced));
+                                })
+                                .or_insert_with(|| Some(sliced));
+                        }
                     }
                 }
             }
@@ -902,6 +1293,23 @@ pub(crate) fn transport<'locations>(
                         .equivalents(actual_source.as_ref(), storage.limit)?,
                     actual_destination.into_owned(),
                 ));
+            }
+        }
+        if !assigned_zeroed.is_empty() {
+            let assigned_zeroed: Vec<_> = assigned_zeroed
+                .into_iter()
+                .filter_map(|(target, sub)| sub.map(|sub| (target, sub)))
+                .collect();
+            if !assigned_zeroed.is_empty()
+                && (cases.is_some()
+                    || assigned_zeroed
+                        .iter()
+                        .any(|(target, sub)| base.cases.zeroed.get(target) != Some(sub)))
+            {
+                let next = cases.get_or_insert_with(|| (*base.cases).clone());
+                for (target, sub) in assigned_zeroed {
+                    next.zeroed.insert(target, sub);
+                }
             }
         }
         if !assigned.is_empty() {
@@ -970,17 +1378,21 @@ pub(crate) fn retire_location(state: &mut State, written: &DescriptorLocation) {
     }
     let facts_drop =
         !state.cases.facts.is_empty() && state.cases.facts.descendants(written).next().is_some();
+    let zeroed_changes = zeroed_needs_location_retire(&state.cases.zeroed, written);
     let copies_drop = !state.cases.copies.is_empty()
         && !state
             .cases
             .copies
             .all_match(|subject| !written.contains(subject));
-    if !facts_drop && !copies_drop {
+    if !facts_drop && !zeroed_changes && !copies_drop {
         return;
     }
     let cases = Arc::make_mut(&mut state.cases);
     if facts_drop {
         cases.facts.retain(|subject, _| !written.contains(subject));
+    }
+    if zeroed_changes {
+        retire_zeroed_location(&mut cases.zeroed, written);
     }
     if copies_drop {
         cases.copies.retain(|subject| !written.contains(subject));
@@ -1026,12 +1438,13 @@ pub(crate) fn retire_query(
             .facts
             .iter()
             .any(|(subject, _)| !survival.keeps(storage, subject, values::overwrites_tag));
+    let zeroed_changes = zeroed_needs_survival_update(&after.cases.zeroed, storage, &survival);
     let copies_drop = !after.cases.copies.is_empty()
         && !after
             .cases
             .copies
             .all_match(|subject| survival.keeps(storage, subject, values::overlaps));
-    if !facts_drop && !copies_drop {
+    if !facts_drop && !zeroed_changes && !copies_drop {
         return;
     }
     let cases = Arc::make_mut(&mut after.cases);
@@ -1040,6 +1453,9 @@ pub(crate) fn retire_query(
             .facts
             .retain(|subject, _| survival.keeps(storage, subject, values::overwrites_tag));
     }
+    if zeroed_changes {
+        apply_survival_to_zeroed(&mut cases.zeroed, storage, &survival);
+    }
     if copies_drop {
         cases
             .copies
@@ -1047,16 +1463,80 @@ pub(crate) fn retire_query(
     }
 }
 
-pub(crate) fn join(left: &CurrentCases, right: &CurrentCases) -> CurrentCases {
+pub(crate) fn join<'a>(
+    types: impl crate::StructuralDeclarations<'a>,
+    left: &CurrentCases,
+    right: &CurrentCases,
+) -> CurrentCases {
     if left.is_empty() || right.is_empty() {
         return CurrentCases::default();
     }
+    let mut facts = left
+        .facts
+        .intersect_with(&right.facts, |left_cases, right_cases| {
+            left_cases.union(right_cases)
+        });
+    if !right.zeroed.is_empty() && !left.facts.is_empty() {
+        for (location, left_cases) in left.facts.iter() {
+            if right.facts.get(location).is_none()
+                && let Some(right_case) =
+                    zeroed::lookup_in_map(&right.zeroed, types.clone(), location)
+            {
+                facts.insert(
+                    location.clone(),
+                    left_cases.union(&CaseSet::singleton(right_case)),
+                );
+            }
+        }
+    }
+    if !left.zeroed.is_empty() && !right.facts.is_empty() {
+        for (location, right_cases) in right.facts.iter() {
+            if left.facts.get(location).is_none()
+                && let Some(left_case) =
+                    zeroed::lookup_in_map(&left.zeroed, types.clone(), location)
+            {
+                facts.insert(
+                    location.clone(),
+                    CaseSet::singleton(left_case).union(right_cases),
+                );
+            }
+        }
+    }
+    let mut zeroed = LocationMap::default();
+    if !left.zeroed.is_empty() && !right.zeroed.is_empty() {
+        for (loc, left_sub) in left.zeroed.iter() {
+            if let Some(right_sub) = right.zeroed.get(loc) {
+                if let Some(merged) = left_sub.intersect(right_sub) {
+                    zeroed.insert(loc.clone(), merged);
+                }
+            } else if let Some(sliced) = slice_ancestor_zeroed(
+                &right.zeroed,
+                types.clone(),
+                loc,
+                Some(left_sub.structural_type),
+            ) && let Some(merged) = left_sub.intersect(&sliced)
+            {
+                zeroed.insert(loc.clone(), merged);
+            }
+        }
+        for (loc, right_sub) in right.zeroed.iter() {
+            if left.zeroed.get(loc).is_none()
+                && zeroed.get(loc).is_none()
+                && let Some(sliced) = slice_ancestor_zeroed(
+                    &left.zeroed,
+                    types.clone(),
+                    loc,
+                    Some(right_sub.structural_type),
+                )
+                && let Some(merged) = sliced.intersect(right_sub)
+            {
+                zeroed.insert(loc.clone(), merged);
+            }
+        }
+    }
     CurrentCases {
-        facts: left
-            .facts
-            .intersect_with(&right.facts, |left_cases, right_cases| {
-                left_cases.union(right_cases)
-            }),
+        facts,
+        zeroed,
         copies: left.copies.meet(&right.copies),
     }
 }

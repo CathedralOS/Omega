@@ -8,6 +8,7 @@ use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 pub(crate) struct ResultCases {
     root_type: Option<StructuralTypeId>,
     facts: BTreeMap<Vec<DescriptorPathSegment>, CaseSet>,
+    zeroed: BTreeMap<Vec<DescriptorPathSegment>, ZeroedSubtree>,
 }
 
 impl ResultCases {
@@ -20,54 +21,139 @@ impl ResultCases {
         let Some(storage) = replay.canonical_storage(machine, state, returned, None) else {
             return Self::default();
         };
+        let root_type = machine.place_types.get(&returned.root).copied();
+        let facts = state
+            .cases
+            .facts
+            .descendants(&storage)
+            .filter(|(subject, _)| {
+                !subject.path[storage.path.len()..].contains(&DescriptorPathSegment::Referent)
+            })
+            .map(|(subject, cases)| (subject.path[storage.path.len()..].to_vec(), cases.clone()))
+            .collect();
+        let mut zeroed = BTreeMap::new();
+        if !state.cases.zeroed.is_empty() {
+            for (z_loc, subtree) in state.cases.zeroed.descendants(&storage) {
+                let rel = &z_loc.path[storage.path.len()..];
+                if !rel.contains(&DescriptorPathSegment::Referent) {
+                    zeroed.insert(rel.to_vec(), subtree.clone());
+                }
+            }
+            if !zeroed.contains_key(&Vec::new())
+                && let Some(sliced) = slice_ancestor_zeroed(
+                    &state.cases.zeroed,
+                    &*replay.type_index,
+                    &storage,
+                    root_type,
+                )
+            {
+                zeroed.insert(Vec::new(), sliced);
+            }
+        }
         Self {
-            root_type: machine.place_types.get(&returned.root).copied(),
-            facts: state
-                .cases
-                .facts
-                .iter()
-                .filter(|(subject, _)| {
-                    subject.root == storage.root
-                        && subject.path.starts_with(&storage.path)
-                        && !subject.path[storage.path.len()..]
-                            .contains(&DescriptorPathSegment::Referent)
-                })
-                .map(|(subject, cases)| {
-                    (subject.path[storage.path.len()..].to_vec(), cases.clone())
-                })
-                .collect(),
+            root_type,
+            facts,
+            zeroed,
         }
     }
 
-    pub(crate) fn join(&mut self, other: &Self) {
+    fn lookup_case<'a>(
+        &self,
+        types: impl crate::StructuralDeclarations<'a>,
+        path: &[DescriptorPathSegment],
+    ) -> Option<CaseSet> {
+        if let Some(active) = self.facts.get(path) {
+            return Some(active.clone());
+        }
+        if self.zeroed.is_empty() {
+            return None;
+        }
+        for (z_path, subtree) in &self.zeroed {
+            if let Some(rel) = path.strip_prefix(z_path.as_slice())
+                && !rel.contains(&DescriptorPathSegment::Referent)
+                && let Some(case) = subtree.case_at(types.clone(), rel)
+            {
+                return Some(CaseSet::singleton(case));
+            }
+        }
+        None
+    }
+
+    pub(crate) fn join<'a>(&mut self, types: impl crate::StructuralDeclarations<'a>, other: &Self) {
         if self.root_type != other.root_type {
             self.root_type = None;
             self.facts.clear();
+            self.zeroed.clear();
             return;
         }
-        self.facts.retain(|path, cases| {
-            let Some(other) = other.facts.get(path) else {
-                return false;
-            };
-            *cases = cases.union(other);
-            true
-        });
+        let mut joined_facts = BTreeMap::new();
+        for (path, left_cases) in &self.facts {
+            if let Some(right_cases) = other.facts.get(path) {
+                joined_facts.insert(path.clone(), left_cases.union(right_cases));
+            } else if let Some(right_zero) = other.lookup_case(types.clone(), path) {
+                joined_facts.insert(path.clone(), left_cases.union(&right_zero));
+            }
+        }
+        if !self.zeroed.is_empty() {
+            for (path, right_cases) in &other.facts {
+                if !self.facts.contains_key(path)
+                    && let Some(left_zero) = self.lookup_case(types.clone(), path)
+                {
+                    joined_facts.insert(path.clone(), left_zero.union(right_cases));
+                }
+            }
+        }
+        let mut joined_zeroed = BTreeMap::new();
+        if !self.zeroed.is_empty() && !other.zeroed.is_empty() {
+            for (path, left_sub) in &self.zeroed {
+                if let Some(right_sub) = other.zeroed.get(path) {
+                    if let Some(merged) = left_sub.intersect(right_sub) {
+                        joined_zeroed.insert(path.clone(), merged);
+                    }
+                } else {
+                    for (other_path, right_sub) in &other.zeroed {
+                        if let Some(rel) = path.strip_prefix(other_path.as_slice())
+                            && let Some(sliced) = right_sub.slice_descendant(types.clone(), rel)
+                            && let Some(merged) = left_sub.intersect(&sliced)
+                        {
+                            joined_zeroed.insert(path.clone(), merged);
+                            break;
+                        }
+                    }
+                }
+            }
+            for (path, right_sub) in &other.zeroed {
+                if !self.zeroed.contains_key(path) && !joined_zeroed.contains_key(path) {
+                    for (left_path, left_sub) in &self.zeroed {
+                        if let Some(rel) = path.strip_prefix(left_path.as_slice())
+                            && let Some(sliced) = left_sub.slice_descendant(types.clone(), rel)
+                            && let Some(merged) = sliced.intersect(right_sub)
+                        {
+                            joined_zeroed.insert(path.clone(), merged);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.facts = joined_facts;
+        self.zeroed = joined_zeroed;
     }
 
-    pub(crate) fn excludes_payload(
+    pub(crate) fn excludes_payload<'a>(
         &self,
+        types: impl crate::StructuralDeclarations<'a>,
         root_type: StructuralTypeId,
         path: &[DescriptorPathSegment],
     ) -> bool {
-        if self.root_type != Some(root_type) {
+        if self.root_type != Some(root_type) || (self.facts.is_empty() && self.zeroed.is_empty()) {
             return false;
         }
         path.iter().enumerate().any(|(position, segment)| {
             let DescriptorPathSegment::Case(case) = segment else {
                 return false;
             };
-            self.facts
-                .get(&path[..position])
+            self.lookup_case(types.clone(), &path[..position])
                 .is_some_and(|active| !active.is_empty() && !active.contains(case))
         })
     }
@@ -79,13 +165,29 @@ impl ResultCases {
         state: &mut State,
         result: &DescriptorLocation,
     ) -> Option<()> {
-        if self.facts.is_empty() {
+        if self.facts.is_empty() && self.zeroed.is_empty() {
             return Some(());
         }
         if machine.place_types.get(&result.root).copied() != self.root_type {
             return None;
         }
         let storage = replay.canonical_storage(machine, state, result, None)?;
+        for (path, subtree) in &self.zeroed {
+            let mut subject = result.clone();
+            subject.path.extend_from_slice(path);
+            if machine.location_type_indexed(&replay.type_index, &subject, None)
+                != Some(subtree.structural_type)
+            {
+                return None;
+            }
+            let mut destination = storage.clone();
+            destination.path.extend_from_slice(path);
+            if state.cases.zeroed.get(&destination) != Some(subtree) {
+                Arc::make_mut(&mut state.cases)
+                    .zeroed
+                    .insert(destination, subtree.clone());
+            }
+        }
         let mut entries = Vec::with_capacity(self.facts.len());
         for (path, active) in &self.facts {
             let mut subject = result.clone();

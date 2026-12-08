@@ -181,6 +181,7 @@ impl<'a> Replay<'a> {
         let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
         let has_calls = !machine.calls.is_empty();
         let has_case_constructors = !machine.case_constructors.is_empty();
+        let has_zeroed_case_roots = !machine.zeroed_case_roots.is_empty();
         let has_contents_transfers = !machine.contents_transfers.is_empty();
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
@@ -259,6 +260,17 @@ impl<'a> Replay<'a> {
                         machine,
                         &mut after,
                         constructors,
+                    )?;
+                }
+                if has_zeroed_case_roots
+                    && let Some(&(root, structural_type)) = machine.zeroed_case_roots.get(&position)
+                {
+                    super::super::case_flow::establish_zeroed(
+                        self,
+                        machine,
+                        &mut after,
+                        root,
+                        structural_type,
                     )?;
                 }
                 if has_contents_transfers
@@ -487,7 +499,7 @@ impl<'a> Replay<'a> {
                         pending.insert(target_rank);
                     }
                     std::collections::btree_map::Entry::Occupied(mut slot) => {
-                        if merge_state(slot.get_mut(), &carried) {
+                        if merge_state(&*self.type_index, slot.get_mut(), &carried) {
                             pending.insert(target_rank);
                         }
                     }
@@ -556,6 +568,7 @@ impl<'a> Replay<'a> {
         let has_unresolved_writes = !machine.unresolved_contents_writes.is_empty();
         let has_calls = !machine.calls.is_empty();
         let has_case_constructors = !machine.case_constructors.is_empty();
+        let has_zeroed_case_roots = !machine.zeroed_case_roots.is_empty();
         let has_contents_transfers = !machine.contents_transfers.is_empty();
         let has_originations = !machine.originations.is_empty();
         let has_case_successors = !machine.case_successors.is_empty();
@@ -644,7 +657,7 @@ impl<'a> Replay<'a> {
                     pending.insert(target_rank);
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
-                    if merge_state(slot.get_mut(), &carried) {
+                    if merge_state(&*self.type_index, slot.get_mut(), &carried) {
                         pending.insert(target_rank);
                     }
                 }
@@ -705,6 +718,17 @@ impl<'a> Replay<'a> {
                         machine,
                         &mut after,
                         constructors,
+                    )?;
+                }
+                if has_zeroed_case_roots
+                    && let Some(&(root, structural_type)) = machine.zeroed_case_roots.get(&position)
+                {
+                    super::super::case_flow::establish_zeroed(
+                        self,
+                        machine,
+                        &mut after,
+                        root,
+                        structural_type,
                     )?;
                 }
                 if has_contents_transfers
@@ -918,7 +942,7 @@ impl<'a> Replay<'a> {
                         pending.insert(target_rank);
                     }
                     std::collections::btree_map::Entry::Occupied(mut slot) => {
-                        if merge_state(slot.get_mut(), &carried) {
+                        if merge_state(&*self.type_index, slot.get_mut(), &carried) {
                             pending.insert(target_rank);
                         }
                     }

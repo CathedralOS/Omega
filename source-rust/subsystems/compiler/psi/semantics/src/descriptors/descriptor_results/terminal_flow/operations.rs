@@ -105,11 +105,11 @@ impl FlowAdapter<'_> {
             }
             OperationKind::EstablishZeroedStructural {} => {
                 let result = result?;
-                self.graph.case_constructors.insert(
-                    position,
-                    self.zeroed_cases
-                        .predicates_for(result.place, result.structural_type),
-                );
+                if self.zeroed_cases.has_zeroed_cases(result.structural_type) {
+                    self.graph
+                        .zeroed_case_roots
+                        .insert(position, (result.place, result.structural_type));
+                }
                 let template = self.slot_kind.inventory_template_indexed(
                     self.zeroed_cases.types(),
                     result.structural_type,

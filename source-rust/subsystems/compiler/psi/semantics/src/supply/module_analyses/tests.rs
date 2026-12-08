@@ -132,7 +132,7 @@ fn shape(row: &DescriptorMachine) -> String {
         })
         .collect::<Vec<_>>();
     format!(
-        "{:?} returns {:?} places {:?} types {:?} entry {:?} flow {:?} cases {:?} {:?} \
+        "{:?} returns {:?} places {:?} types {:?} entry {:?} flow {:?} cases {:?} {:?} {:?} \
          origins {:?} projections {:?} queries {:?} producers {:?} literals {:?} \
          derivations {:?} unresolved {:?} exits {:?} calls {:?}",
         row.id,
@@ -145,6 +145,7 @@ fn shape(row: &DescriptorMachine) -> String {
         row.entry,
         row.flow.keys().collect::<Vec<_>>(),
         row.case_constructors,
+        row.zeroed_case_roots,
         row.case_successors,
         row.originations,
         row.projections,

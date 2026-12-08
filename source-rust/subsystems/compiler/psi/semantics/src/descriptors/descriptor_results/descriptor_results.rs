@@ -535,6 +535,10 @@ pub struct DescriptorMachine {
     pub entry: DescriptorPosition,
     pub flow: BTreeMap<DescriptorPosition, DescriptorFlowStep>,
     pub case_constructors: BTreeMap<DescriptorPosition, Vec<DescriptorCasePredicate>>,
+    /// `EstablishZeroedStructural` operations whose result type contains at
+    /// least one zero-initialized sum. Kept symbolically as `(place, type)`
+    /// rather than expanding every fixed-array element into `case_constructors`.
+    pub zeroed_case_roots: BTreeMap<DescriptorPosition, (PlaceId, StructuralTypeId)>,
     pub case_successors: BTreeMap<DescriptorPosition, Vec<(DescriptorCasePredicate, bool)>>,
     pub originations: BTreeMap<DescriptorPosition, Vec<(DescriptorLocation, DescriptorCallOrigin)>>,
     pub projections:

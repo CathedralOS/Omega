@@ -97,6 +97,7 @@ fn returning(identity: u64, callee: Option<u64>) -> DescriptorMachine {
             (point(1), DescriptorFlowStep::default()),
         ]),
         case_constructors: BTreeMap::new(),
+        zeroed_case_roots: BTreeMap::new(),
         case_successors: BTreeMap::new(),
         originations: BTreeMap::new(),
         projections: BTreeMap::new(),
