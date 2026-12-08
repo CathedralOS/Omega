@@ -48,6 +48,18 @@ requires source.length >= 32u64 && offset <= source.length - 32u64 {
     from_halves(@lo, @hi)
 }
 
+public machine store_le_bytes(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @|simd|::Lanes<u32, 8>
+)
+requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
+    let lo: |simd|::Lanes<u32, 4> = low(value);
+    let hi: |simd|::Lanes<u32, 4> = high(value);
+    |u32x4|::store_slice_le(destination, offset, @lo);
+    |u32x4|::store_slice_le(destination, offset + 16u64, @hi);
+}
+
 public machine to_le_bytes(input: @|simd|::Lanes<u32, 8>) -> |simd|::Lanes<u8, 32> {
     let lo: |simd|::Lanes<u32, 4> = low(input);
     let hi: |simd|::Lanes<u32, 4> = high(input);

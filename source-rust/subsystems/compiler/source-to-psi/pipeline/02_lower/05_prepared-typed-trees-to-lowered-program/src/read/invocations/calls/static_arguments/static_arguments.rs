@@ -1262,13 +1262,7 @@ impl<'t> Program<'t> {
                     expression,
                     carrier,
                 } => {
-                    operands.push(self.read_expression(
-                        id,
-                        slots,
-                        *expression,
-                        Some(*carrier),
-                        false,
-                    )?);
+                    operands.push(self.expression(id, slots, *expression, Some(*carrier))?);
                     continue;
                 }
             };
@@ -1649,7 +1643,7 @@ impl<'t> Program<'t> {
                 ),
                 crate::body::Qualification::NONE,
             );
-            let operand = self.read_expression(id, slots, *argument, Some(expected_type), false)?;
+            let operand = self.expression(id, slots, *argument, Some(expected_type))?;
             if operand.result != Some(expected_type) {
                 return Err(crate::reject(
                     id,
@@ -1732,7 +1726,7 @@ impl<'t> Program<'t> {
                         "byte word store expects exactly three arguments",
                     ));
                 };
-                let base = self.read_expression(id, slots, *bytes_arg, None, false)?;
+                let base = self.expression(id, slots, *bytes_arg, None)?;
                 let Some(ValueType::Record(storage_ty, _, _)) = base.result else {
                     return Err(crate::reject(
                         id,
@@ -1768,7 +1762,7 @@ impl<'t> Program<'t> {
                         "byte word store expects a mutable byte slice (@mutable [u8])",
                     ));
                 }
-                let index = self.read_expression(id, slots, *offset_arg, Some(u64_type), false)?;
+                let index = self.expression(id, slots, *offset_arg, Some(u64_type))?;
                 if index.result != Some(u64_type) {
                     return Err(crate::reject(
                         id,
@@ -1776,7 +1770,7 @@ impl<'t> Program<'t> {
                         "byte word store offset must be an unqualified u64",
                     ));
                 }
-                let value = self.read_expression(id, slots, *value_arg, Some(word_type), false)?;
+                let value = self.expression(id, slots, *value_arg, Some(word_type))?;
                 if value.result != Some(word_type) {
                     return Err(crate::reject(
                         id,
@@ -1804,7 +1798,7 @@ impl<'t> Program<'t> {
                         "byte word load expects exactly two arguments",
                     ));
                 };
-                let base = self.read_expression(id, slots, *bytes_arg, None, false)?;
+                let base = self.expression(id, slots, *bytes_arg, None)?;
                 let Some(ValueType::Record(storage_ty, _, _)) = base.result else {
                     return Err(crate::reject(
                         id,
@@ -1836,7 +1830,7 @@ impl<'t> Program<'t> {
                         "byte word load expects a readable byte slice (@[u8])",
                     ));
                 }
-                let index = self.read_expression(id, slots, *offset_arg, Some(u64_type), false)?;
+                let index = self.expression(id, slots, *offset_arg, Some(u64_type))?;
                 if index.result != Some(u64_type) {
                     return Err(crate::reject(
                         id,

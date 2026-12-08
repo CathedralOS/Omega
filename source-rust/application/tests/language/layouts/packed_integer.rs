@@ -5098,3 +5098,216 @@ public machine main() {}
         );
     }
 }
+
+#[test]
+fn portable_simd_unaligned_le_slice_loads_stores_and_swap_bytes_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/f32x16.omg as f32x16;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/simd/f64x4.omg as f64x4;
+use {system}/simd/f64x8.omg as f64x8;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/i64x2.omg as i64x2;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/u32x16.omg as u32x16;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/u32x8.omg as u32x8;
+use {system}/simd/u64x2.omg as u64x2;
+use {system}/simd/u64x4.omg as u64x4;
+use {system}/simd/u64x8.omg as u64x8;
+
+public machine main() crashes? Trap {
+    mutable buf: [u8; 67] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8
+    ];
+
+    // Use unaligned offset = 3 across every lane width to exercise unaligned word loads/stores.
+    let v_u16: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        1u16, 258u16, 4660u16, 65535u16, 32768u16, 1000u16, 42u16, 61680u16
+    ]);
+    |u16x8|::store_le_bytes(@mutable buf[..], 3u64, @v_u16);
+    let r_u16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@buf[..], 3u64);
+    let ok_u16: bool =
+        r_u16.values[0] == 1u16
+        && r_u16.values[1] == 258u16
+        && r_u16.values[3] == 65535u16
+        && r_u16.values[7] == 61680u16
+        && buf[3] == 1u8 && buf[4] == 0u8 && buf[5] == 2u8 && buf[6] == 1u8;
+
+    let v_i16: |simd|::Lanes<i16, 8> = |i16x8|::load(@[
+        -32768i16, -1i16, 0i16, 1i16, 32767i16, -12345i16, 23456i16, -42i16
+    ]);
+    |i16x8|::store_le_bytes(@mutable buf[..], 3u64, @v_i16);
+    let r_i16: |simd|::Lanes<i16, 8> = |i16x8|::from_le_bytes(@buf[..], 3u64);
+    let ok_i16: bool =
+        r_i16.values[0] == -32768i16
+        && r_i16.values[1] == -1i16
+        && r_i16.values[4] == 32767i16
+        && r_i16.values[5] == -12345i16
+        && r_i16.values[7] == -42i16;
+
+    let v_u32: |simd|::Lanes<u32, 4> = |u32x4|::load(@[
+        16909060u32, 305419896u32, 4294967295u32, 2147483648u32
+    ]);
+    |u32x4|::store_slice_le(@mutable buf[..], 3u64, @v_u32);
+    let r_u32: |simd|::Lanes<u32, 4> = |u32x4|::from_slice_le(@buf[..], 3u64);
+    let sw_u32: |simd|::Lanes<u32, 4> = |u32x4|::swap_bytes(@r_u32);
+    let ok_u32: bool =
+        r_u32.values[0] == 16909060u32
+        && r_u32.values[1] == 305419896u32
+        && r_u32.values[2] == 4294967295u32
+        && r_u32.values[3] == 2147483648u32
+        && sw_u32.values[0] == 67305985u32
+        && sw_u32.values[1] == 2018915346u32
+        && sw_u32.values[3] == 128u32;
+
+    let v_i32: |simd|::Lanes<i32, 4> = |i32x4|::load(@[
+        -2147483648i32, -1i32, 16909060i32, 2147483647i32
+    ]);
+    |i32x4|::store_le_bytes(@mutable buf[..], 3u64, @v_i32);
+    let r_i32: |simd|::Lanes<i32, 4> = |i32x4|::from_le_bytes(@buf[..], 3u64);
+    let sw_i32: |simd|::Lanes<i32, 4> = |i32x4|::swap_bytes(@r_i32);
+    let ok_i32: bool =
+        r_i32.values[0] == -2147483648i32
+        && r_i32.values[1] == -1i32
+        && r_i32.values[2] == 16909060i32
+        && r_i32.values[3] == 2147483647i32
+        && sw_i32.values[0] == 128i32
+        && sw_i32.values[2] == 67305985i32;
+
+    let v_f32: |simd|::Lanes<f32, 4> = |f32x4|::load(@[-3.5f32, 0.25f32, 128.0f32, 42.125f32]);
+    |f32x4|::store_le_bytes(@mutable buf[..], 3u64, @v_f32);
+    let r_f32: |simd|::Lanes<f32, 4> = |f32x4|::from_le_bytes(@buf[..], 3u64);
+    let ok_f32: bool =
+        r_f32.values[0] == -3.5f32
+        && r_f32.values[1] == 0.25f32
+        && r_f32.values[2] == 128.0f32
+        && r_f32.values[3] == 42.125f32;
+
+    let v_u64: |simd|::Lanes<u64, 2> = |u64x2|::load(@[
+        72623859790382856u64, 18446744073709551615u64
+    ]);
+    |u64x2|::store_le_bytes(@mutable buf[..], 3u64, @v_u64);
+    let r_u64: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(@buf[..], 3u64);
+    let sw_u64: |simd|::Lanes<u64, 2> = |u64x2|::swap_bytes(@r_u64);
+    let ok_u64: bool =
+        r_u64.values[0] == 72623859790382856u64
+        && r_u64.values[1] == 18446744073709551615u64
+        && sw_u64.values[0] == 578437695752307201u64
+        && sw_u64.values[1] == 18446744073709551615u64;
+
+    let v_i64: |simd|::Lanes<i64, 2> = |i64x2|::load(@[-9223372036854775808i64, 72623859790382856i64]);
+    |i64x2|::store_le_bytes(@mutable buf[..], 3u64, @v_i64);
+    let r_i64: |simd|::Lanes<i64, 2> = |i64x2|::from_le_bytes(@buf[..], 3u64);
+    let ok_i64: bool =
+        r_i64.values[0] == -9223372036854775808i64
+        && r_i64.values[1] == 72623859790382856i64;
+
+    let v_f64: |simd|::Lanes<f64, 2> = |f64x2|::load(@[-12.75f64, 1024.0625f64]);
+    |f64x2|::store_le_bytes(@mutable buf[..], 3u64, @v_f64);
+    let r_f64: |simd|::Lanes<f64, 2> = |f64x2|::from_le_bytes(@buf[..], 3u64);
+    let ok_f64: bool = r_f64.values[0] == -12.75f64 && r_f64.values[1] == 1024.0625f64;
+
+    // Wider 256/512-bit store_le_bytes -> from_le_bytes roundtrips at unaligned offset = 3.
+    let w_u32_16: |simd|::Lanes<u32, 16> = |u32x16|::from_halves(
+        @|u32x8|::from_halves(@v_u32, @sw_u32),
+        @|u32x8|::from_halves(@sw_u32, @v_u32)
+    );
+    |u32x16|::store_le_bytes(@mutable buf[..], 3u64, @w_u32_16);
+    let r_u32_16: |simd|::Lanes<u32, 16> = |u32x16|::from_le_bytes(@buf[..], 3u64);
+
+    let w_f32_16: |simd|::Lanes<f32, 16> = |f32x16|::from_halves(
+        @|f32x8|::from_halves(@v_f32, @v_f32),
+        @|f32x8|::from_halves(@v_f32, @v_f32)
+    );
+    |f32x16|::store_le_bytes(@mutable buf[..], 3u64, @w_f32_16);
+    let r_f32_16: |simd|::Lanes<f32, 16> = |f32x16|::from_le_bytes(@buf[..], 3u64);
+
+    let w_u64_8: |simd|::Lanes<u64, 8> = |u64x8|::from_halves(
+        @|u64x4|::from_halves(@v_u64, @sw_u64),
+        @|u64x4|::from_halves(@sw_u64, @v_u64)
+    );
+    |u64x8|::store_le_bytes(@mutable buf[..], 3u64, @w_u64_8);
+    let r_u64_8: |simd|::Lanes<u64, 8> = |u64x8|::from_le_bytes(@buf[..], 3u64);
+
+    let w_f64_8: |simd|::Lanes<f64, 8> = |f64x8|::from_halves(
+        @|f64x4|::from_halves(@v_f64, @v_f64),
+        @|f64x4|::from_halves(@v_f64, @v_f64)
+    );
+    |f64x8|::store_le_bytes(@mutable buf[..], 3u64, @w_f64_8);
+    let r_f64_8: |simd|::Lanes<f64, 8> = |f64x8|::from_le_bytes(@buf[..], 3u64);
+
+    let ok_wide: bool =
+        r_u32_16.values[0] == 16909060u32
+        && r_u32_16.values[4] == 67305985u32
+        && r_u32_16.values[15] == 2147483648u32
+        && r_f32_16.values[0] == -3.5f32
+        && r_f32_16.values[15] == 42.125f32
+        && r_u64_8.values[0] == 72623859790382856u64
+        && r_u64_8.values[2] == 578437695752307201u64
+        && r_u64_8.values[7] == 18446744073709551615u64
+        && r_f64_8.values[0] == -12.75f64
+        && r_f64_8.values[7] == 1024.0625f64;
+
+    transition ok_u16 && ok_i16 && ok_u32 && ok_i32 && ok_f32 && ok_u64 && ok_i64 && ok_f64 && ok_wide {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn portable_simd_store_le_bytes_rejects_short_buffer() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u64x2.omg as u64x2;
+
+public machine bad(dst: @mutable [u8], v: @|simd|::Lanes<u64, 2>)
+requires dst.length >= 15u64 {
+    |u64x2|::store_le_bytes(dst, 0u64, v);
+}
+public machine main() {}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "store_le_bytes with length >= 15 must be refused, but succeeded:\n{report}"
+    );
+    assert!(
+        !report.contains("expected an installed"),
+        "store_le_bytes failed on import instead of buffer length contract:\n{report}"
+    );
+}

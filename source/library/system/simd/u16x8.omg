@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use simd/mask.omg as mask;
@@ -31,11 +32,6 @@ machine from_i16_array(values: @[i16; 8]) -> |simd|::Lanes<u16, 8> {
             |convert|::narrow_i16_to_u16_wrapping(values[7])
         ]
     }
-}
-
-machine read_le_u16(bytes: @[u8], offset: u64) -> u16
-requires bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
-    (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
 }
 
 machine swap_u16(v: u16) -> u16 {
@@ -75,18 +71,38 @@ public machine splat(value: u16) -> |simd|::Lanes<u16, 8> {
 
 public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<u16, 8>
 requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    let w0: u32 = |bytes|::load_u32_le(source, offset);
+    let w1: u32 = |bytes|::load_u32_le(source, offset + 4u64);
+    let w2: u32 = |bytes|::load_u32_le(source, offset + 8u64);
+    let w3: u32 = |bytes|::load_u32_le(source, offset + 12u64);
     |simd|::Lanes {
         values: [
-            read_le_u16(source, offset),
-            read_le_u16(source, offset + 2u64),
-            read_le_u16(source, offset + 4u64),
-            read_le_u16(source, offset + 6u64),
-            read_le_u16(source, offset + 8u64),
-            read_le_u16(source, offset + 10u64),
-            read_le_u16(source, offset + 12u64),
-            read_le_u16(source, offset + 14u64)
+            (w0 & 65535u32) as u16,
+            (w0 >> 16u32) as u16,
+            (w1 & 65535u32) as u16,
+            (w1 >> 16u32) as u16,
+            (w2 & 65535u32) as u16,
+            (w2 >> 16u32) as u16,
+            (w3 & 65535u32) as u16,
+            (w3 >> 16u32) as u16
         ]
     }
+}
+
+public machine store_le_bytes(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @|simd|::Lanes<u16, 8>
+)
+requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    let w0: u32 = (value.values[0] as u32) | ((value.values[1] as u32) << 16u32);
+    let w1: u32 = (value.values[2] as u32) | ((value.values[3] as u32) << 16u32);
+    let w2: u32 = (value.values[4] as u32) | ((value.values[5] as u32) << 16u32);
+    let w3: u32 = (value.values[6] as u32) | ((value.values[7] as u32) << 16u32);
+    |bytes|::store_u32_le(destination, offset, w0);
+    |bytes|::store_u32_le(destination, offset + 4u64, w1);
+    |bytes|::store_u32_le(destination, offset + 8u64, w2);
+    |bytes|::store_u32_le(destination, offset + 12u64, w3);
 }
 
 public machine to_le_bytes(input: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<u8, 16> {

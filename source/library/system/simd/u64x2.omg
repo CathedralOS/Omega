@@ -1,31 +1,10 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/numeric/integer.omg as integer;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use simd/mask.omg as mask;
 use simd/simd.omg as simd;
 
 // Portable 2-lane unsigned 64-bit SIMD operations.
-
-machine read_le_u64(bytes: @[u8], offset: u64) -> u64
-requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
-    (bytes[offset] as u64)
-        | ((bytes[offset + 1u64] as u64) << 8u64)
-        | ((bytes[offset + 2u64] as u64) << 16u64)
-        | ((bytes[offset + 3u64] as u64) << 24u64)
-        | ((bytes[offset + 4u64] as u64) << 32u64)
-        | ((bytes[offset + 5u64] as u64) << 40u64)
-        | ((bytes[offset + 6u64] as u64) << 48u64)
-        | ((bytes[offset + 7u64] as u64) << 56u64)
-}
-
-machine swap_u64(v: u64) -> u64 {
-    ((v & 255u64) << 56u64)
-        | (((v >> 8u64) & 255u64) << 48u64)
-        | (((v >> 16u64) & 255u64) << 40u64)
-        | (((v >> 24u64) & 255u64) << 32u64)
-        | (((v >> 32u64) & 255u64) << 24u64)
-        | (((v >> 40u64) & 255u64) << 16u64)
-        | (((v >> 48u64) & 255u64) << 8u64)
-        | (v >> 56u64)
-}
 
 machine bool_to_u64_mask(flag: bool) -> u64 {
     transition flag {
@@ -74,10 +53,20 @@ public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<u64, 2
 requires source.length >= 16u64 && offset <= source.length - 16u64 {
     |simd|::Lanes {
         values: [
-            read_le_u64(source, offset),
-            read_le_u64(source, offset + 8u64)
+            |bytes|::load_u64_le(source, offset),
+            |bytes|::load_u64_le(source, offset + 8u64)
         ]
     }
+}
+
+public machine store_le_bytes(
+    destination: @mutable [u8],
+    offset: u64,
+    value: @|simd|::Lanes<u64, 2>
+)
+requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    |bytes|::store_u64_le(destination, offset, value.values[0]);
+    |bytes|::store_u64_le(destination, offset + 8u64, value.values[1]);
 }
 
 public machine to_le_bytes(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u8, 16> {
@@ -99,7 +88,10 @@ public machine to_le_bytes(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u8, 1
 
 public machine swap_bytes(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<u64, 2> {
     |simd|::Lanes {
-        values: [swap_u64(input.values[0]), swap_u64(input.values[1])]
+        values: [
+            |integer|::swap_bytes_u64(input.values[0]),
+            |integer|::swap_bytes_u64(input.values[1])
+        ]
     }
 }
 
