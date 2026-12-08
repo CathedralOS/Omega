@@ -1036,6 +1036,12 @@ public const OP_IRQ_LOCK_USE: u8 = 175;      // arg0 = lock_id (1..=15), arg1 = 
 public const OP_LOCK_TRY: u8 = 176;          // dst = bool ValId (or 0), arg0 = lock_id (1..=15), arg1 = irq_masked (0/1), imm = (rank_val << 8) | worker_id
 public const OP_BYTE_OBS: u8 = 177;          // dst = ValId (TY_BOOL), arg0 = slice ValId (ptr to 16B hdr), imm = 1(no_nul)|2(valid_utf8)|4(ascii_only)|8(non_empty)
 public const OP_MATH_APP: u8 = 178;          // INST_ERASED: dst = ValId (TY_BOOL), arg0 = DECL_MATH_DEF DeclId, arg1 = first_call_arg, imm = arg_count
+public const OP_INT_BIT_OP: u8 = 179;        // dst = ValId (TY_U64|TY_U32), arg0 = ValId (same width), imm = BITOP_* (0=ctz, 1=clz, 2=bswap)
+
+// Scalar integer bit-count / byte-order opcodes for OP_INT_BIT_OP (matches wire tag 155):
+public const BITOP_CTZ: u64   = 0;           // trailing_zeros_u64 / trailing_zeros_u32
+public const BITOP_CLZ: u64   = 1;           // leading_zeros_u64 / leading_zeros_u32
+public const BITOP_BSWAP: u64 = 2;           // swap_bytes_u64 / swap_bytes_u32
 
 // M19 BoundarySignature shape kinds (`wiki/spec/build/boundary_shapes.md`):
 public const BSHAPE_SCALAR: u64          = 1;
@@ -2617,3 +2623,39 @@ requires i < MAX_INSTS terminates? {
         && body.places[op.dst].kind == PLACE_LOCAL && body.places[op.dst].type_id == TY_SLICE;
     descriptor || op.op == OP_NOP || observed_place_unchanged(body, i, i + 1)
 }
+
+// Canonical evaluation of OP_INT_BIT_OP (BITOP_CTZ=0, BITOP_CLZ=1, BITOP_BSWAP=2)
+// on unqualified u64/u32 values. Shared by psi_opt constant folding and psi_wire.
+public machine eval_int_bit_op(ty: u16, bop: u64, raw_v: u64) -> u64 terminates? {
+    let is_32: bool = ty == TY_U32;
+    let width: u64 = match is_32 { true -> 32, _ -> 64 };
+    let v: u64 = match is_32 { true -> raw_v & 4294967295u64, _ -> raw_v };
+    transition bop {
+        0 -> count_tz(v, width, 0),
+        1 -> count_lz(v, width, match is_32 { true -> 2147483648u64, _ -> 9223372036854775808u64 }, 0),
+        _ -> match is_32 {
+            true -> (((v & 255) << 24) | (((v >> 8) & 255) << 16) | (((v >> 16) & 255) << 8) | ((v >> 24) & 255)),
+            _ -> (((v & 255) << 56) | (((v >> 8) & 255) << 48) | (((v >> 16) & 255) << 40) | (((v >> 24) & 255) << 32)
+                | (((v >> 32) & 255) << 24) | (((v >> 40) & 255) << 16) | (((v >> 48) & 255) << 8) | ((v >> 56) & 255))
+        }
+    }
+
+    machine count_tz(x: u64, lim: u64, k: u64) -> u64
+    requires lim <= 64 terminates? {
+        transition {
+            k >= lim -> lim,
+            (x & 1) != 0 -> k,
+            _ -> count_tz(x >> 1, lim, k + 1)
+        }
+    }
+
+    machine count_lz(x: u64, lim: u64, mask: u64, k: u64) -> u64
+    requires lim <= 64 terminates? {
+        transition {
+            k >= lim || mask == 0 -> lim,
+            (x & mask) != 0 -> k,
+            _ -> count_lz(x, lim, mask >> 1, k + 1)
+        }
+    }
+}
+

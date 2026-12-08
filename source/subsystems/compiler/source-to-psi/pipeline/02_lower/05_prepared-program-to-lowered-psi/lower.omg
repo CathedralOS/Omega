@@ -13966,11 +13966,51 @@ requires i < 4089 terminates? {
         }
     }
 
+    machine is_integer_alias(src: @[u8], a_s: u64, a_l: u64) -> bool terminates? {
+        let s_int: [u8; 7] = "integer";
+        span_eq(src, a_s, a_l, @s_int[..])
+    }
+
+    machine lower_integer_intrinsic(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, n_s: u64, n_l: u64, arg_i: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+        let k_tz64: [u8; 18] = "trailing_zeros_u64";
+        let k_tz32: [u8; 18] = "trailing_zeros_u32";
+        let k_lz64: [u8; 17] = "leading_zeros_u64";
+        let k_lz32: [u8; 17] = "leading_zeros_u32";
+        let k_sb64: [u8; 14] = "swap_bytes_u64";
+        let k_sb32: [u8; 14] = "swap_bytes_u32";
+        transition {
+            span_eq(src, n_s, n_l, @k_tz64[..]) -> do_bitop(src, prog, ts, arg_i, |fir|::TY_U64, |fir|::BITOP_CTZ, pos, base, ir),
+            span_eq(src, n_s, n_l, @k_tz32[..]) -> do_bitop(src, prog, ts, arg_i, |fir|::TY_U32, |fir|::BITOP_CTZ, pos, base, ir),
+            span_eq(src, n_s, n_l, @k_lz64[..]) -> do_bitop(src, prog, ts, arg_i, |fir|::TY_U64, |fir|::BITOP_CLZ, pos, base, ir),
+            span_eq(src, n_s, n_l, @k_lz32[..]) -> do_bitop(src, prog, ts, arg_i, |fir|::TY_U32, |fir|::BITOP_CLZ, pos, base, ir),
+            span_eq(src, n_s, n_l, @k_sb64[..]) -> do_bitop(src, prog, ts, arg_i, |fir|::TY_U64, |fir|::BITOP_BSWAP, pos, base, ir),
+            span_eq(src, n_s, n_l, @k_sb32[..]) -> do_bitop(src, prog, ts, arg_i, |fir|::TY_U32, |fir|::BITOP_BSWAP, pos, base, ir),
+            _ -> ExprResult { val_id: 0, type_id: 0, next_tok: 0 }
+        }
+        machine do_bitop(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, arg_i: u64, ty: u16, bop: u64, pos: u64, base: u64, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
+            let a: ExprResult = lower_arg_expr(src, ts, arg_i, base, ty, ir);
+            let bty: u16 = |fir|::strip_domains(prog, a.type_id);
+            let ok_rp: bool = a.val_id > 0 && bty == ty && a.next_tok < |lex|::TOK_LAST && tok_kind(ts, a.next_tok) == |lex|::TOK_RPAREN;
+            let vid: u64 = match ok_rp { true -> emit_val_inst_local(|fir|::OP_INT_BIT_OP, ty, a.val_id, 0, bop, pos, ir), _ -> 0 };
+            transition vid > 0 {
+                true -> ExprResult { val_id: vid, type_id: ty, next_tok: a.next_tok + 1 },
+                _ -> err_expr_d(ir, 165, pos)
+            }
+        }
+    }
+
     machine do_q_call(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, prov: @|arena|::ProviderTable, ts: @|lex|::TokenStream, arg_i: u64, pos: u64, cur_fid: u64, a_s: u64, a_l: u64, n_s: u64, n_l: u64, base: u64, expected_ty: u16, ir: @mutable |fir|::FlatIR) -> ExprResult terminates? {
         let nb_op: u8 = match is_unsafe_alias(src, prog, a_s, a_l) { true -> match_native_borrow_op(src, n_s, n_l), _ -> 0 };
         transition {
             is_reflect_alias(src, a_s, a_l) -> lower_reflect_call(src, prog, ts, arg_i, cur_fid, n_s, n_l, pos, base, ir),
             is_float_alias(src, a_s, a_l) -> lower_float_intrinsic(src, prog, ts, n_s, n_l, arg_i, pos, base, expected_ty, ir),
+            is_integer_alias(src, a_s, a_l) -> {
+                let ib: ExprResult = lower_integer_intrinsic(src, prog, ts, n_s, n_l, arg_i, pos, base, ir);
+                match ib.val_id > 0 || !ir.ok {
+                    true -> ib,
+                    _ -> do_q_call_user(src, prog, mono, prov, ts, arg_i, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir)
+                }
+            },
             nb_op > 0 -> lower_native_borrow(src, prog, mono, ts, nb_op, arg_i, 0, 0, pos, base, ir),
             _ -> do_q_call_user(src, prog, mono, prov, ts, arg_i, pos, cur_fid, a_s, a_l, n_s, n_l, base, expected_ty, ir)
         }

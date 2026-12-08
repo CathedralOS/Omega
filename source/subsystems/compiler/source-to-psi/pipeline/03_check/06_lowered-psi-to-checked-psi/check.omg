@@ -2499,6 +2499,7 @@ machine compute_nll_uses(ir: @|fir|::FlatIR, uses: @mutable |cst|::NllUses) term
             84 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); bump_val_use(uses, ins.arg1, idx); },
             177 -> bump_val_use(uses, ins.arg0, idx), // OP_BYTE_OBS
             178 -> bump_call_arg_uses(ir, ins.arg1, ins.imm, idx, uses), // OP_MATH_APP
+            179 -> bump_val_use(uses, ins.arg0, idx), // OP_INT_BIT_OP
             85 -> bump_val_use(uses, ins.arg0, idx),
             86 -> { bump_place_use(uses, ins.dst, idx); bump_val_use(uses, ins.arg0, idx); },
             87 -> bump_place_use(uses, ins.arg0, idx),
@@ -11508,6 +11509,27 @@ machine check_bit_not_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: 
     }
 }
 
+machine check_int_bit_op_inst(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
+    transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.imm <= |fir|::BITOP_BSWAP {
+        true -> prove(prog, ins, idx, ins.dst, ins.arg0, cs),
+        _ -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+    }
+    machine prove(prog: @|arena|::ProgramArena, ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable |cst|::CheckState) -> bool
+    requires dst < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS terminates? {
+        let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
+        let is_u64: bool = bty == |fir|::TY_U64;
+        let is_u32: bool = bty == |fir|::TY_U32;
+        let hi_mag: u64 = match ins.imm == |fir|::BITOP_BSWAP {
+            true -> match is_u64 { true -> 18446744073709551615u64, _ -> 4294967295u64 },
+            _ -> match is_u64 { true -> 64, _ -> 32 }
+        };
+        transition (is_u64 || is_u32) && cs.val_known[a0] == 1 {
+            true -> set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: hi_mag }, cs),
+            _ -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
+        }
+    }
+}
+
 machine check_cast_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable |cst|::CheckState) -> bool terminates? {
     transition ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS {
         true -> prove(prog, ir, ins, idx, ins.dst, ins.arg0, cs),
@@ -13609,6 +13631,7 @@ machine propagate_val_erased(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, i
             69 -> is_val_er(cs, ins.arg0),
             70 -> is_val_er(cs, ins.arg0),
             177 -> is_val_er(cs, ins.arg0),
+            179 -> is_val_er(cs, ins.arg0),
             16 -> is_place_er(ir, ins.arg0) || is_val_er(cs, ins.arg1),
             36 -> is_place_er(ir, ins.arg0) || is_val_er(cs, ins.arg1),
             18 -> is_place_er(ir, ins.arg0),
@@ -17711,6 +17734,7 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         176 -> check_m25_lock_try(ins, cs),                        // OP_LOCK_TRY (M25 non-waiting try_lock)
         177 -> check_byte_obs_inst(prog, ir, ins, idx, cs),        // OP_BYTE_OBS
         178 -> check_math_app_inst(ir, ins, idx, cs),              // OP_MATH_APP
+        179 -> check_int_bit_op_inst(prog, ins, idx, cs),          // OP_INT_BIT_OP
         _  -> reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
     }
     }
