@@ -1259,6 +1259,32 @@ pub(super) fn form_body_facts<'a>(
                         Justification::OperationSemantics(operation.id),
                     );
                 }
+                terminal_psi::OperationKind::IntegerBitOp {
+                    operation:
+                        semantic_vocabulary::ScalarBitOperation::TrailingZeros
+                        | semantic_vocabulary::ScalarBitOperation::LeadingZeros,
+                    ..
+                } => {
+                    if let Some(result) = operation.result.scalar_ref()
+                        && let ScalarType::Integer(int_ty) = result.scalar_type
+                        && int_ty.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && let Some(bits) = int_ty.bits()
+                        && let Ok(width_lit) = ScalarTerm::integer(
+                            int_ty,
+                            semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
+                        )
+                    {
+                        push_knowledge(
+                            tables,
+                            Proposition::LessOrEqual(
+                                ScalarTerm::value(result.id, result.scalar_type),
+                                width_lit,
+                            ),
+                            ProgramPoint::AfterOperation(operation.id),
+                            Justification::OperationSemantics(operation.id),
+                        );
+                    }
+                }
                 _ => {}
             }
             if let terminal_psi::OperationKind::ReadScalarApplication { application } =

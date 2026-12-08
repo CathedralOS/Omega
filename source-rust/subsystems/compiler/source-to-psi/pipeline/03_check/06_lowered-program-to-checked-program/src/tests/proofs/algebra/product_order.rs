@@ -132,3 +132,70 @@ fn weighted_bound_reports_a_counterexample_at_the_consuming_call() {
     );
     assert!(row.detail.contains("counterexample:"), "{row:?}");
 }
+
+#[test]
+fn bit_count_ops_prove_width_upper_bounds_and_reject_tighter_or_bswap() {
+    let positive = r#"
+use {omega}/language/core/numeric/integer.omg as integer;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine check_u64(x: u64) -> u64
+ensures result <= 65u64 {
+    let tz: u64 = |integer|::trailing_zeros_u64(x);
+    let lz: u64 = |integer|::leading_zeros_u64(x);
+    // Proving tz <= 64 and lz <= 64 discharges overflow on tz + 1 and lz <= 64.
+    match lz <= 64u64 {
+        true -> tz + 1u64,
+        _ -> 0u64
+    }
+}
+
+machine check_u32(x: u32) -> u32
+ensures result <= 33u32 {
+    let tz: u32 = |integer|::trailing_zeros_u32(x);
+    let lz: u32 = |integer|::leading_zeros_u32(x);
+    match lz <= 32u32 {
+        true -> tz + 1u32,
+        _ -> 0u32
+    }
+}
+"#;
+    assert!(
+        accepted(positive),
+        "expected trailing_zeros/leading_zeros width bounds to prove: {:?}",
+        judged(positive, false)
+    );
+
+    // Negative twin 1: input 0 yields 64, so `<= 63` must be refused.
+    let too_tight_u64 = r#"
+use {omega}/language/core/numeric/integer.omg as integer;
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine bad_u64(x: u64) -> u64
+ensures result <= 63u64 {
+    |integer|::trailing_zeros_u64(x)
+}
+"#;
+    assert!(!accepted(too_tight_u64));
+
+    // Negative twin 2: input 0 yields 32, so `<= 31` must be refused.
+    let too_tight_u32 = r#"
+use {omega}/language/core/numeric/integer.omg as integer;
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine bad_u32(x: u32) -> u32
+ensures result <= 31u32 {
+    |integer|::leading_zeros_u32(x)
+}
+"#;
+    assert!(!accepted(too_tight_u32));
+
+    // Negative twin 3: swap_bytes covers the full u64 range, so `<= 64` must be refused.
+    let bswap_unbounded = r#"
+use {omega}/language/core/numeric/integer.omg as integer;
+use {omega}/language/core/numeric/numeric_policy.omg;
+machine bad_bswap(x: u64) -> u64
+ensures result <= 64u64 {
+    |integer|::swap_bytes_u64(x)
+}
+"#;
+    assert!(!accepted(bswap_unbounded));
+}
