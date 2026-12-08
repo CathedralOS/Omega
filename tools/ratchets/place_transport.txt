@@ -10,8 +10,8 @@
 3 source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms/scalar_terms.rs
 6 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs
 1 source-rust/subsystems/compiler/foundation/semantic-records/src/storage/structural_places.rs
-5 source-rust/subsystems/compiler/psi/access/borrows.rs
-2 source-rust/subsystems/compiler/psi/access/validated-placements/access_fields.rs
+4 source-rust/subsystems/compiler/psi/access/borrows.rs
+1 source-rust/subsystems/compiler/psi/access/validated-placements/access_fields.rs
 3 source-rust/subsystems/compiler/psi/access/validated-placements/plan.rs
 1 source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/fields.rs
 1 source-rust/subsystems/compiler/psi/artifact/declaration-encoding/src/results.rs

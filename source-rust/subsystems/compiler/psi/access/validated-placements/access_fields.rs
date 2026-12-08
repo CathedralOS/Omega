@@ -262,51 +262,64 @@ impl LogicalFieldFragment {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
-pub struct RelativeEffectFootprint {
-    pub(crate) byte_offset: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ByteFootprint<const ABSOLUTE: bool> {
+    pub(crate) start: u64,
     pub(crate) length_bytes: u64,
+}
+
+pub type RelativeEffectFootprint = ByteFootprint<false>;
+pub type EffectFootprint = ByteFootprint<true>;
+
+impl<const ABSOLUTE: bool> ByteFootprint<ABSOLUTE> {
+    pub(crate) const fn new(start: u64, length_bytes: u64) -> Self {
+        Self {
+            start,
+            length_bytes,
+        }
+    }
+
+    pub const fn length_bytes(self) -> u64 {
+        self.length_bytes
+    }
+
+    pub const fn end(self) -> u64 {
+        self.start + self.length_bytes
+    }
+
+    pub const fn overlaps(self, other: Self) -> bool {
+        self.start < other.end() && other.start < self.end()
+    }
 }
 
 impl RelativeEffectFootprint {
     pub const fn byte_offset(self) -> u64 {
-        self.byte_offset
-    }
-
-    pub const fn length_bytes(self) -> u64 {
-        self.length_bytes
-    }
-
-    pub const fn end(self) -> u64 {
-        self.byte_offset + self.length_bytes
-    }
-
-    pub const fn overlaps(self, other: Self) -> bool {
-        self.byte_offset < other.end() && other.byte_offset < self.end()
+        self.start
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EffectFootprint {
-    pub(crate) address: u64,
-    pub(crate) length_bytes: u64,
+impl record_storage::Record for RelativeEffectFootprint {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.start, output)?;
+        record_storage::Record::write(&self.length_bytes, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        Ok(Self {
+            start: record_storage::Record::read(input)?,
+            length_bytes: record_storage::Record::read(input)?,
+        })
+    }
 }
 
 impl EffectFootprint {
     pub const fn address(self) -> u64 {
-        self.address
-    }
-
-    pub const fn length_bytes(self) -> u64 {
-        self.length_bytes
-    }
-
-    pub const fn end(self) -> u64 {
-        self.address + self.length_bytes
-    }
-
-    pub const fn overlaps(self, other: Self) -> bool {
-        self.address < other.end() && other.address < self.end()
+        self.start
     }
 }
 
@@ -528,10 +541,7 @@ impl ValidatedAccessFields {
             logical_extent: LogicalFieldExtent {
                 fragments: vec![fragment],
             },
-            effect_footprint: RelativeEffectFootprint {
-                byte_offset,
-                length_bytes,
-            },
+            effect_footprint: RelativeEffectFootprint::new(byte_offset, length_bytes),
             observation: region.observation,
             permissions: region.permissions,
             exposure: region.exposure,
