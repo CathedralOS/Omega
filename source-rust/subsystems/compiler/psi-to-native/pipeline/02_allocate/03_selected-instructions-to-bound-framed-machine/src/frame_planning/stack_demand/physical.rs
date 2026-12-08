@@ -7,7 +7,9 @@ use machine_code::physical_stack::{
     ForeignStackExtent, LocalStackExtent, PhysicalForeignStackCall, PhysicalStackCall,
     PhysicalStackFunction, PhysicalStackProgram,
 };
-use selected_instructions::{MachineEncodedStackEffect, SelectedCallTarget};
+use selected_instructions::{
+    MachineEncodedStackEffect, SelectedCallTarget, SelectedInstructionKind,
+};
 use semantic_vocabulary::InvocationSite;
 use target::Architecture;
 use target_vocabulary::{CallSiteOwner, NativeCallTarget};
@@ -79,6 +81,15 @@ pub fn plan_physical_stack_program_for_entry(
             let Some(selected_target) = instruction.kind.call_target() else {
                 continue;
             };
+            // A sibling tail call tears down the caller's frame and jumps
+            // without pushing a return address, so zero caller stack bytes
+            // remain live across the edge.
+            let edge_caller_live_bytes =
+                if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+                    0
+                } else {
+                    caller_live_bytes
+                };
             let first =
                 calls_by_instruction.partition_point(|call| call.instruction < instruction.id);
             let call = calls_by_instruction
@@ -130,9 +141,9 @@ pub fn plan_physical_stack_program_for_entry(
                 calls.push(PhysicalStackCall {
                     target,
                     owner: call.owner,
-                    caller_live_bytes,
+                    caller_live_bytes: edge_caller_live_bytes,
                 });
-                local = local.max(caller_live_bytes);
+                local = local.max(edge_caller_live_bytes);
             }
         }
         let roster = if function.normalized_foreign_calls.is_empty() {
