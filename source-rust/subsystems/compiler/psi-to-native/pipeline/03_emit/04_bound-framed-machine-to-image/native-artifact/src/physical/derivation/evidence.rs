@@ -82,6 +82,7 @@ fn blocked(subject: NativePhysicalEvidenceGapSubject) -> NativePhysicalEvidenceD
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn derive_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
     terminal_artifact: terminal_codec::TerminalExecutionView<'_>,
@@ -95,6 +96,7 @@ pub(crate) fn derive_physical_evidence(
     native_calling: &[calling_conventions::BoundaryCallingApplication],
     boundary_application_coverage: Option<&TerminalBoundaryApplicationCoverage>,
     originals: &crate::NativePhysicalOriginals,
+    seal_digests: bool,
 ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
     originals.require_roster(object)?;
     derive_object_physical_evidence(
@@ -112,9 +114,11 @@ pub(crate) fn derive_physical_evidence(
         native_calling,
         boundary_application_coverage,
         originals,
+        seal_digests,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn derive_object_physical_evidence(
     scope: &NativePhysicalEvidenceScope,
     terminal_artifact: terminal_codec::TerminalExecutionView<'_>,
@@ -130,6 +134,7 @@ fn derive_object_physical_evidence(
     native_calling: &[calling_conventions::BoundaryCallingApplication],
     boundary_application_coverage: Option<&TerminalBoundaryApplicationCoverage>,
     originals: &crate::NativePhysicalOriginals,
+    seal_digests: bool,
 ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
     if matches!(scope, NativePhysicalEvidenceScope::Unavailable) {
         return Ok(NativePhysicalEvidenceDerivation::Unavailable);
@@ -282,6 +287,7 @@ fn derive_object_physical_evidence(
     let placement = PhysicalChildPlacement {
         projection: projection.identity(),
         image_text_offset,
+        seal_digests,
     };
     let mut children = Vec::new();
     let mut consumed_port_effects = BTreeSet::new();
@@ -500,7 +506,11 @@ fn derive_object_physical_evidence(
     }
     children.sort_by_key(|child| child.occurrence());
     validate_exact_physical_children(&projection, &children)?;
-    let identity = physical_evidence_identity(projection.identity(), &children);
+    let identity = if seal_digests {
+        physical_evidence_identity(projection.identity(), &children)
+    } else {
+        [0; 32]
+    };
     let mut evidence = native_physical_evidence(projection, children, identity);
     for private in object.private_functions() {
         let Some(source) = originals.private(private.identity) else {
@@ -538,6 +548,7 @@ fn derive_object_physical_evidence(
             native_calling,
             Some(source.coverage()),
             originals,
+            seal_digests,
         )?;
         let NativePhysicalEvidenceDerivation::Complete(body_evidence) = derived else {
             return Ok(derived);
@@ -553,7 +564,7 @@ fn derive_object_physical_evidence(
                 evidence: body_evidence,
             });
     }
-    if !evidence.private_functions.is_empty() {
+    if seal_digests && !evidence.private_functions.is_empty() {
         let mut digest = DomainDigestEncoder::new(b"omega.native-physical-composition.blake3.v1\0");
         digest.raw(&evidence.identity);
         digest.len(evidence.private_functions.len());
@@ -953,6 +964,7 @@ fn validate_physical_child_spans(child: &NativePhysicalChild) -> Result<(), &'st
 pub(super) struct PhysicalChildPlacement {
     pub(super) projection: NativeOptimizationProjectionIdentity,
     pub(super) image_text_offset: usize,
+    pub(super) seal_digests: bool,
 }
 
 impl PhysicalChildPlacement {
@@ -965,7 +977,11 @@ impl PhysicalChildPlacement {
         unchanged_bytes: &[u8],
         relocation: PhysicalRelocationDisposition,
     ) -> Result<NativePhysicalChild, &'static str> {
-        let digest = crate::digest_encoder::content_identity(unchanged_bytes);
+        let digest = if self.seal_digests {
+            crate::digest_encoder::content_identity(unchanged_bytes)
+        } else {
+            [0; 32]
+        };
         self.seal(
             parent,
             occurrence,
@@ -999,18 +1015,22 @@ impl PhysicalChildPlacement {
             .collect::<Result<Vec<_>, &'static str>>()?;
         // Every derivation compares the original machine bytes with the object bytes.
         let machine_bytes_digest = object_bytes_digest;
-        let identity = physical_child_identity(
-            &parent,
-            self.projection,
-            occurrence,
-            &machine_spans,
-            &object_spans,
-            &final_image_spans,
-            machine_bytes_digest,
-            object_bytes_digest,
-            final_image_bytes_digest,
-            &relocation,
-        );
+        let identity = if self.seal_digests {
+            physical_child_identity(
+                &parent,
+                self.projection,
+                occurrence,
+                &machine_spans,
+                &object_spans,
+                &final_image_spans,
+                machine_bytes_digest,
+                object_bytes_digest,
+                final_image_bytes_digest,
+                &relocation,
+            )
+        } else {
+            [0; 32]
+        };
         Ok(NativePhysicalChildParts {
             parent,
             projection: self.projection,

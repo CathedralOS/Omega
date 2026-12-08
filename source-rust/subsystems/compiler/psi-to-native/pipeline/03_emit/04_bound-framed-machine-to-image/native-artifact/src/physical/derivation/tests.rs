@@ -1510,6 +1510,7 @@ fn physical_child_identity_binds_every_retained_field() {
         super::evidence::PhysicalChildPlacement {
             projection,
             image_text_offset,
+            seal_digests: true,
         }
         .seal(
             parent.clone(),

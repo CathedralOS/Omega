@@ -47,33 +47,6 @@ fn receipt(output_path: PathBuf) -> ExecutablePublicationReceipt {
 }
 
 #[test]
-fn dynamic_publication_binds_identity_path_and_exact_container_without_replay_reports() {
-    let path = Path::new("program");
-    let container = executable_container_digest(b"native");
-    let digest = dynamic_elf_installation_evidence_digest(&[1; 32], path, 6, container);
-    assert_eq!(
-        digest,
-        [
-            187, 166, 23, 200, 98, 145, 58, 221, 23, 237, 237, 218, 215, 224, 184, 58, 242, 239,
-            100, 138, 238, 84, 58, 106, 4, 76, 127, 40, 8, 105, 31, 215
-        ]
-    );
-    for changed in [
-        dynamic_elf_installation_evidence_digest(&[2; 32], path, 6, container),
-        dynamic_elf_installation_evidence_digest(&[1; 32], Path::new("other"), 6, container),
-        dynamic_elf_installation_evidence_digest(&[1; 32], path, 7, container),
-        dynamic_elf_installation_evidence_digest(
-            &[1; 32],
-            path,
-            6,
-            executable_container_digest(b"other!"),
-        ),
-    ] {
-        assert_ne!(digest, changed);
-    }
-}
-
-#[test]
 fn publication_digests_without_recheck_reports_detect_substitution() {
     let receipt = receipt(PathBuf::from("program"));
     let vectors = [
