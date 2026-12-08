@@ -1028,3 +1028,109 @@ fn control_flow_cleanup_preserves_short_circuit_negated_join_facts() {
         .expect("short-circuit negated joins must recheck cleanly after Psi optimization");
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn sccp_folds_absorbing_constants_and_reflexive_ops_without_folding_signed_saturation() {
+    let source = "machine entry(x: u64, shift: u64, u: u8, s: i8) -> u64 {
+        let z_and: u64 = x & 0u64;
+        let all_or: u64 = x | 0xffffffffffffffffu64;
+        let z_xor: u64 = x ^ x;
+        let z_sub: u64 = x -% x;
+        let z_mul: u64 = x *% 0u64;
+        let z_shl: u64 = 0u64 <<% shift;
+        let z_shr: u64 = 0u64 >>% shift;
+        let u_sat_max: u8 = u +| 255u8;
+        let u_sat_zero: u8 = 0u8 -| u;
+        // Negative twins: signed saturation must NOT fold (127i8 +| -1i8 = 126, 0i8 -| -5i8 = 5).
+        let s_sat_add: i8 = s +| 127i8;
+        let s_sat_sub: i8 = 0i8 -| s;
+        let kept_signed: bool = s_sat_add == s_sat_sub;
+        let branch_val: u64 = match x == x {
+            true -> match x < x {
+                true -> 999u64,
+                false -> match x <= x {
+                    true -> 7u64,
+                    false -> 888u64
+                }
+            },
+            false -> 777u64
+        };
+        let u_sum: u64 = match u_sat_max == 255u8 && u_sat_zero == 0u8 {
+            true -> 1u64,
+            false -> 2u64
+        };
+        let base: u64 = z_and +% z_xor +% z_sub +% z_mul +% z_shl +% z_shr +% branch_val +% u_sum;
+        match kept_signed {
+            true -> base ^ all_or,
+            false -> base
+        }
+    }";
+    let selection =
+        PsiOptimizationSelections::new([PsiOptimization::SparseConditionalConstantPropagation])
+            .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                 pred: fn(&OperationKind) -> bool| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| pred(&operation.kind))
+            .count()
+    };
+
+    let is_and = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseAnd { .. });
+    let is_or = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseOr { .. });
+    let is_add = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerAdd { .. });
+    let is_sub = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerSubtract { .. });
+    let is_mul = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerMultiply { .. });
+    let is_shl = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerShiftLeft { .. });
+    let is_shr = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerShiftRight { .. });
+    let is_lt = |k: &OperationKind| matches!(k, OperationKind::IntegerLessThan { .. });
+    let is_le = |k: &OperationKind| matches!(k, OperationKind::IntegerLessOrEqual { .. });
+    let is_sat_add = |k: &OperationKind| matches!(k, OperationKind::SaturatingIntegerAdd { .. });
+    let is_sat_sub =
+        |k: &OperationKind| matches!(k, OperationKind::SaturatingIntegerSubtract { .. });
+    let is_const_8 = |k: &OperationKind| {
+        matches!(
+            k,
+            OperationKind::IntegerConstant {
+                value: semantic_vocabulary::IntegerValue::Unsigned(8),
+            }
+        )
+    };
+
+    assert_eq!(count(&original.artifact, is_and), 1);
+    assert_eq!(count(&original.artifact, is_or), 1);
+    assert_eq!(count(&original.artifact, is_add), 7);
+    assert_eq!(count(&original.artifact, is_sub), 1);
+    assert_eq!(count(&original.artifact, is_mul), 1);
+    assert_eq!(count(&original.artifact, is_shl), 1);
+    assert_eq!(count(&original.artifact, is_shr), 1);
+    assert_eq!(count(&original.artifact, is_lt), 1);
+    assert_eq!(count(&original.artifact, is_le), 1);
+    assert_eq!(count(&original.artifact, is_sat_add), 2);
+    assert_eq!(count(&original.artifact, is_sat_sub), 2);
+    assert_eq!(count(&original.artifact, is_const_8), 0);
+
+    // Every absorbing op, reflexive comparison, and the entire joined sum (`base == 8u64`)
+    // folds directly inside a single SCCP pass.
+    assert_eq!(count(&selected.artifact, is_and), 0);
+    assert_eq!(count(&selected.artifact, is_or), 0);
+    assert_eq!(count(&selected.artifact, is_add), 0);
+    assert_eq!(count(&selected.artifact, is_sub), 0);
+    assert_eq!(count(&selected.artifact, is_mul), 0);
+    assert_eq!(count(&selected.artifact, is_shl), 0);
+    assert_eq!(count(&selected.artifact, is_shr), 0);
+    assert_eq!(count(&selected.artifact, is_lt), 0);
+    assert_eq!(count(&selected.artifact, is_le), 0);
+    assert!(count(&selected.artifact, is_const_8) >= 1);
+    // Negative twins: only unsigned saturating add/sub fold; signed remain intact.
+    assert_eq!(count(&selected.artifact, is_sat_add), 1);
+    assert_eq!(count(&selected.artifact, is_sat_sub), 1);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
