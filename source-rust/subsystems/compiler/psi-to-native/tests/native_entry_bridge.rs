@@ -469,8 +469,8 @@ mod entry_tests {
         }
         assert!(
             before_call
-                .windows(8)
-                .any(|bytes| bytes == [0x0f, 0x11, 0xb4, 0x24, 16, 0, 0, 0])
+                .windows(5)
+                .any(|bytes| bytes == [0x0f, 0x11, 0x74, 0x24, 16])
         );
         assert!(
             after_call

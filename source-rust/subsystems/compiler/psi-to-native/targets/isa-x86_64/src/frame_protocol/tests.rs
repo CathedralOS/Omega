@@ -19,7 +19,7 @@ fn full_vector_frame_transfer_uses_unaligned_128_bit_moves() {
     for (load, opcode) in [(false, 0x11), (true, 0x10)] {
         assert_eq!(
             super::encode_x86_64_frame_memory(model, vector, 8, 16, load).unwrap(),
-            vec![0x44, 0x0f, opcode, 0xbc, 0x24, 8, 0, 0, 0]
+            vec![0x44, 0x0f, opcode, 0x7c, 0x24, 8]
         );
     }
     let integer = model.model().view_named("r15").unwrap().id;
@@ -42,20 +42,21 @@ fn frame_transfer_reports_the_unsupported_width_for_each_register_class() {
 fn physical_frame_transfers_keep_byte_and_float_store_extents() {
     let model = crate::validated_x86_64_physical_register_model();
     for (name, offset, width, load, expected) in [
-        ("rsi", 3, 1, false, vec![0x40, 0x88, 0xb4, 0x24, 3, 0, 0, 0]),
-        (
-            "r9",
-            2,
-            2,
-            true,
-            vec![0x44, 0x0f, 0xb7, 0x8c, 0x24, 2, 0, 0, 0],
-        ),
+        ("rsi", 3, 1, false, vec![0x40, 0x88, 0x74, 0x24, 3]),
+        ("r9", 2, 2, true, vec![0x44, 0x0f, 0xb7, 0x4c, 0x24, 2]),
         (
             "xmm8",
             4,
             4,
             false,
-            vec![0xf3, 0x44, 0x0f, 0x11, 0x84, 0x24, 4, 0, 0, 0],
+            vec![0xf3, 0x44, 0x0f, 0x11, 0x44, 0x24, 4],
+        ),
+        (
+            "xmm8",
+            256,
+            4,
+            false,
+            vec![0xf3, 0x44, 0x0f, 0x11, 0x84, 0x24, 0, 1, 0, 0],
         ),
     ] {
         let view = model.model().view_named(name).unwrap().id;
@@ -70,29 +71,26 @@ fn physical_frame_transfers_keep_byte_and_float_store_extents() {
 fn pointer_transfers_encode_extended_base_and_exact_tail_width() {
     let model = crate::validated_x86_64_physical_register_model();
     for (value, base, offset, width, load, expected) in [
-        (
-            "r11",
-            "r10",
-            24,
-            8,
-            false,
-            vec![0x4d, 0x89, 0x9a, 24, 0, 0, 0],
-        ),
-        (
-            "r9",
-            "r12",
-            13,
-            1,
-            false,
-            vec![0x45, 0x88, 0x8c, 0x24, 13, 0, 0, 0],
-        ),
+        ("r11", "r10", 0, 8, false, vec![0x4d, 0x89, 0x1a]),
+        ("r11", "r13", 0, 8, false, vec![0x4d, 0x89, 0x5d, 0]),
+        ("r11", "r12", 0, 8, false, vec![0x4d, 0x89, 0x1c, 0x24]),
+        ("r11", "r10", 24, 8, false, vec![0x4d, 0x89, 0x5a, 24]),
+        ("r9", "r12", 13, 1, false, vec![0x45, 0x88, 0x4c, 0x24, 13]),
         (
             "xmm0",
             "r12",
             4,
             8,
             true,
-            vec![0xf2, 0x41, 0x0f, 0x10, 0x84, 0x24, 4, 0, 0, 0],
+            vec![0xf2, 0x41, 0x0f, 0x10, 0x44, 0x24, 4],
+        ),
+        (
+            "xmm0",
+            "r12",
+            256,
+            8,
+            true,
+            vec![0xf2, 0x41, 0x0f, 0x10, 0x84, 0x24, 0, 1, 0, 0],
         ),
     ] {
         let value = model.model().view_named(value).unwrap().id;
@@ -333,15 +331,15 @@ fn encodes_xmm_callee_save_slots_and_unwind_effects() {
         &[
             0x48, 0x83, 0xec, 64, // sub rsp, 64
             0x48, 0x89, 0x1c, 0x24, // mov [rsp], rbx
-            0x0f, 0x11, 0xb4, 0x24, 16, 0, 0, 0, // movups [rsp+16], xmm6
-            0x44, 0x0f, 0x11, 0xa4, 0x24, 32, 0, 0, 0, // movups [rsp+32], xmm12
+            0x0f, 0x11, 0x74, 0x24, 16, // movups [rsp+16], xmm6
+            0x44, 0x0f, 0x11, 0x64, 0x24, 32, // movups [rsp+32], xmm12
         ]
     );
     assert_eq!(
         encoded.epilogue,
         &[
-            0x44, 0x0f, 0x10, 0xa4, 0x24, 32, 0, 0, 0, // movups xmm12, [rsp+32]
-            0x0f, 0x10, 0xb4, 0x24, 16, 0, 0, 0, // movups xmm6, [rsp+16]
+            0x44, 0x0f, 0x10, 0x64, 0x24, 32, // movups xmm12, [rsp+32]
+            0x0f, 0x10, 0x74, 0x24, 16, // movups xmm6, [rsp+16]
             0x48, 0x8b, 0x1c, 0x24, // mov rbx, [rsp]
             0x48, 0x83, 0xc4, 64, // add rsp, 64
         ]
@@ -361,14 +359,14 @@ fn encodes_xmm_callee_save_slots_and_unwind_effects() {
                 },
             },
             FrameProtocolStep {
-                end_offset: 16,
+                end_offset: 13,
                 effect: FrameProtocolEffect::Register {
                     register: MachineRegister::X86Xmm(6),
                     frame_offset_bytes: 16,
                 },
             },
             FrameProtocolStep {
-                end_offset: 25,
+                end_offset: 19,
                 effect: FrameProtocolEffect::Register {
                     register: MachineRegister::X86Xmm(12),
                     frame_offset_bytes: 32,
@@ -376,4 +374,90 @@ fn encodes_xmm_callee_save_slots_and_unwind_effects() {
             },
         ]
     );
+}
+
+#[test]
+fn frame_address_and_pointer_store_use_shortest_canonical_displacement_and_reject_overlong() {
+    let model = crate::validated_x86_64_physical_register_model();
+    let rax = model.model().view_named("rax").unwrap().id;
+    let r12 = model.model().view_named("r12").unwrap().id;
+    let r13 = model.model().view_named("r13").unwrap().id;
+    let rbx = model.model().view_named("rbx").unwrap().id;
+
+    for (view, disp, expected) in [
+        (rax, 0, vec![0x48, 0x8d, 0x04, 0x24]),
+        (r12, 0, vec![0x4c, 0x8d, 0x24, 0x24]),
+        (rax, 8, vec![0x48, 0x8d, 0x44, 0x24, 8]),
+        (rax, -128, vec![0x48, 0x8d, 0x44, 0x24, 0x80]),
+        (rax, 127, vec![0x48, 0x8d, 0x44, 0x24, 0x7f]),
+        (rax, 128, vec![0x48, 0x8d, 0x84, 0x24, 0x80, 0, 0, 0]),
+        (
+            rax,
+            -129,
+            vec![0x48, 0x8d, 0x84, 0x24, 0x7f, 0xff, 0xff, 0xff],
+        ),
+    ] {
+        let encoded = super::encode_frame_address_signed(model, view, disp).unwrap();
+        assert_eq!(encoded, expected, "disp {disp}");
+        assert!(super::validate_frame_address(
+            model, view, disp, 1, 0, &encoded
+        ));
+    }
+
+    // Overlong disp32/disp8 for disp=0 or disp=8 must be rejected as non-canonical.
+    assert!(!super::validate_frame_address(
+        model,
+        rax,
+        0,
+        1,
+        0,
+        &[0x48, 0x8d, 0x84, 0x24, 0, 0, 0, 0],
+    ));
+    assert!(!super::validate_frame_address(
+        model,
+        rax,
+        0,
+        1,
+        0,
+        &[0x48, 0x8d, 0x44, 0x24, 0],
+    ));
+    assert!(!super::validate_frame_address(
+        model,
+        rax,
+        8,
+        1,
+        0,
+        &[0x48, 0x8d, 0x84, 0x24, 8, 0, 0, 0],
+    ));
+
+    // Aligned frame addresses round-trip with compact disp8 and disp32 steps.
+    for (view, offset, align, member) in [(r12, 48, 64, 24), (rax, 16, 32, 0), (rbx, 256, 64, 160)]
+    {
+        let aligned =
+            super::encode_x86_64_aligned_frame_address(model, view, offset, align, member).unwrap();
+        assert!(super::validate_frame_address(
+            model,
+            view,
+            offset as i32,
+            align,
+            member,
+            &aligned,
+        ));
+    }
+
+    // Pointer store suffix matches canonical zero-displacement encodings for ordinary, SIB, and R13 bases.
+    for base in [rbx, r12, r13] {
+        let mut combined = super::encode_frame_address_signed(model, base, 16).unwrap();
+        let prefix_len = combined.len();
+        combined.extend_from_slice(
+            &super::encode_x86_64_pointer_memory(model, rax, base, 0, 8, false).unwrap(),
+        );
+        assert_eq!(
+            super::decode_pointer_store_suffix(model, rax, base, &combined),
+            Some(&combined[..prefix_len])
+        );
+    }
+    // Overlong 7-byte disp32 store suffix must be rejected.
+    let overlong = [0x48, 0x8d, 0x5c, 0x24, 16, 0x48, 0x89, 0x83, 0, 0, 0, 0];
+    assert!(super::decode_pointer_store_suffix(model, rax, rbx, &overlong).is_none());
 }
