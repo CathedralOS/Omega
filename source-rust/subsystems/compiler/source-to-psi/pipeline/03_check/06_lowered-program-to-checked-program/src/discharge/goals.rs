@@ -643,6 +643,52 @@ pub(crate) fn decide_indexed_with_arrivals(
                     verify_compacted(context, id, obligation, goal, narrowed, certificate)?;
                 return Ok(finish(evidence, used_assumptions, used_axioms));
             }
+            // Every row excluded by `narrowed_or_full` is variable-disjoint from
+            // `goal` and `narrowed` when the machine has no incomplete rows.
+            // Disjoint premises can prove `goal` only by contradicting each other
+            // (`Falsehood` -> `ex_falso`), avoiding a redundant full search over
+            // the same connected component on weakenable join arrivals.
+            if let Some(disconnected) = knowledge.disconnected_from_last_narrow(graph, point)? {
+                let mut disjoint_activity = activity.continuation();
+                let disjoint_absurd = search_certificate(
+                    context,
+                    &tables.values,
+                    id,
+                    obligation,
+                    &Proposition::Falsehood,
+                    &disconnected.assumptions,
+                    &disconnected.axioms,
+                    unreached,
+                    &mut disjoint_activity,
+                    None,
+                    false,
+                );
+                activity.record_continuation_work(&mut disjoint_activity);
+                if let Ok(mut absurd) = disjoint_absurd {
+                    let both = proof_admission::ProofNode {
+                        conclusion: Proposition::Conjunction(vec![
+                            Proposition::Falsehood,
+                            goal.clone(),
+                        ]),
+                        rule: proof_admission::ProofRule::PredicateDenotation {
+                            premise: std::sync::Arc::new(absurd.proof),
+                        },
+                    };
+                    absurd.proof = proof_admission::ProofNode {
+                        conclusion: goal.clone(),
+                        rule: proof_admission::ProofRule::ConjunctionElimination {
+                            conjunction: std::sync::Arc::new(both),
+                            conjunct: 1,
+                        },
+                    };
+                    let (evidence, used_assumptions, used_axioms) =
+                        verify_compacted(context, id, obligation, goal, disconnected, absurd)?;
+                    return Ok(finish(evidence, used_assumptions, used_axioms));
+                }
+                if !diagnose {
+                    return Err(narrowed_result.expect_err("checked Ok above"));
+                }
+            }
             let full = knowledge.full(graph, tables, id, concerns, point)?;
             if let Some(outcome) = lookup(&goal, &full) {
                 return Ok(outcome);

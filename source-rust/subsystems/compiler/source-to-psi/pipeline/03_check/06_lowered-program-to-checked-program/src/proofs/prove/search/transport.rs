@@ -240,11 +240,17 @@ impl<'a> Prover<'a> {
                             .flatten()
                     })
                     // An exact copied value may expose an open relation. Reuse
-                    // ordinary proof rules only when its denotation has changed.
+                    // ordinary proof rules only when its denotation has changed
+                    // and is not still a compound connective whose parts already
+                    // tried transport individually in `prove_structural`.
                     .or_else(|| {
-                        (target != *goal)
-                            .then(|| self.prove_direct_subgoal(&target).ok())
-                            .flatten()
+                        (target != *goal
+                            && !matches!(
+                                target,
+                                Proposition::Conjunction(_) | Proposition::Disjunction(_)
+                            ))
+                        .then(|| self.prove_direct_subgoal(&target).ok())
+                        .flatten()
                     })?,
             )
         };

@@ -375,17 +375,56 @@ impl<'a> Prover<'a> {
                 // Failed partial conjunction proofs are discarded; return any
                 // combinations spent by earlier conjuncts so an outer split
                 // can share one case tree across the whole conjunction.
+                // Prove atomic conjuncts before compound ones (`Conjunction`,
+                // `Disjunction`, `Implication`) so a wrong disjunct fails fast
+                // on a cheap scalar relation instead of expanding nested
+                // disjunctions first.
                 let before = self.remaining_case_combinations;
-                let mut proofs = Vec::with_capacity(parts.len());
-                for part in parts {
-                    match self.prove(part) {
-                        Ok(proof) => proofs.push(Arc::new(proof)),
-                        Err(reason) => {
-                            self.remaining_case_combinations = before;
-                            return Err(reason);
+                let has_compound = parts.len() >= 2
+                    && parts.iter().any(|part| {
+                        matches!(
+                            part,
+                            Proposition::Conjunction(_)
+                                | Proposition::Disjunction(_)
+                                | Proposition::Implication { .. }
+                        )
+                    });
+                let proofs = if has_compound {
+                    let mut slots: Vec<Option<Arc<ProofNode>>> = vec![None; parts.len()];
+                    for compound in [false, true] {
+                        for (index, part) in parts.iter().enumerate() {
+                            let is_compound = matches!(
+                                part,
+                                Proposition::Conjunction(_)
+                                    | Proposition::Disjunction(_)
+                                    | Proposition::Implication { .. }
+                            );
+                            if is_compound != compound {
+                                continue;
+                            }
+                            match self.prove(part) {
+                                Ok(proof) => slots[index] = Some(Arc::new(proof)),
+                                Err(reason) => {
+                                    self.remaining_case_combinations = before;
+                                    return Err(reason);
+                                }
+                            }
                         }
                     }
-                }
+                    slots.into_iter().map(Option::unwrap).collect()
+                } else {
+                    let mut proofs = Vec::with_capacity(parts.len());
+                    for part in parts {
+                        match self.prove(part) {
+                            Ok(proof) => proofs.push(Arc::new(proof)),
+                            Err(reason) => {
+                                self.remaining_case_combinations = before;
+                                return Err(reason);
+                            }
+                        }
+                    }
+                    proofs
+                };
                 Ok(node(
                     goal.clone(),
                     ProofRule::ConjunctionIntroduction(proofs),
@@ -408,7 +447,12 @@ impl<'a> Prover<'a> {
                                 },
                             ));
                         }
-                        Err(reason) => last = reason,
+                        Err(reason) => {
+                            last = reason;
+                            if self.steps_exhausted {
+                                break;
+                            }
+                        }
                     }
                 }
                 self.case_split = case_split;

@@ -825,6 +825,98 @@ impl<'a> KnowledgeIndex<'a> {
         }
     }
 
+    /// Dominating hypotheses at `point` that were excluded by the immediately
+    /// preceding `narrowed_or_full` call, when every excluded row is provably
+    /// variable-disjoint from both `goal` and the narrowed component.
+    ///
+    /// Every incomplete or value-free row is in `shared.always_kept` and thus
+    /// already in `self.kept_rows` when dominating; every excluded row therefore
+    /// has complete `ValueId` inputs. Returns `Ok(None)` if any excluded row
+    /// shares a `ValueId` with a dominating `always_kept` row, so the caller
+    /// falls back to `full`.
+    pub(crate) fn disconnected_from_last_narrow(
+        &self,
+        graph: &Graph,
+        point: ProgramPoint,
+    ) -> Checked<Option<Hypotheses>> {
+        let shared = &*self.shared;
+        let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
+        let mut disconnected = Vec::new();
+        let mut cur = Some(used_block);
+        while let Some(block) = cur {
+            let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
+            let rows = &shared.block_rows[slot];
+            let limit = if block == used_block {
+                rows.partition_point(|row| row.pos <= used_pos)
+            } else {
+                rows.len()
+            };
+            for row in &rows[..limit] {
+                if self.kept_rows.binary_search(&row.row_idx).is_err() {
+                    disconnected.push(row.row_idx);
+                }
+            }
+            for &row_idx in &shared.edge_target_rows[slot] {
+                if self.kept_rows.binary_search(&row_idx).is_err() {
+                    disconnected.push(row_idx);
+                }
+            }
+            cur = graph.immediate_dominator(block)?;
+        }
+        if let ProgramPoint::Edge(used_edge) = point {
+            let start = shared
+                .exact_edge_rows
+                .partition_point(|&(edge, _)| edge < used_edge);
+            for &(edge, row_idx) in &shared.exact_edge_rows[start..] {
+                if edge != used_edge {
+                    break;
+                }
+                let already_counted = match shared.row_locations[row_idx as usize] {
+                    RowLocation::EdgeDominated { target } => {
+                        graph.dominance_of(target)?.dominates(used_dom)
+                    }
+                    _ => false,
+                };
+                if !already_counted && self.kept_rows.binary_search(&row_idx).is_err() {
+                    disconnected.push(row_idx);
+                }
+            }
+        }
+        for &row_idx in &shared.cleanup_rows {
+            if self.kept_rows.binary_search(&row_idx).is_err()
+                && graph.dominates(shared.row_points[row_idx as usize], point)?
+            {
+                disconnected.push(row_idx);
+            }
+        }
+        if shared.has_incomplete_rows {
+            let mut always_kept_vals: Vec<u32> = Vec::new();
+            for &row_idx in &shared.always_kept {
+                let idx = row_idx as usize;
+                let (start, end) = shared.row_val_ranges[idx];
+                if start < end && self.kept_rows.binary_search(&row_idx).is_ok() {
+                    always_kept_vals
+                        .extend_from_slice(&shared.row_vals[start as usize..end as usize]);
+                }
+            }
+            if !always_kept_vals.is_empty() {
+                always_kept_vals.sort_unstable();
+                always_kept_vals.dedup();
+                for &row_idx in &disconnected {
+                    let (start, end) = shared.row_val_ranges[row_idx as usize];
+                    if shared.row_vals[start as usize..end as usize]
+                        .iter()
+                        .any(|val| always_kept_vals.binary_search(val).is_ok())
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        disconnected.sort_unstable();
+        Ok(Some(shared.materialize(&disconnected)))
+    }
+
     fn collect_narrowed_for_values(
         &mut self,
         graph: &Graph,
