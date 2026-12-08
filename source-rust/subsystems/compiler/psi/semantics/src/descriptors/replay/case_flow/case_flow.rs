@@ -45,12 +45,6 @@ impl CaseSet {
         }
     }
 
-    pub(super) fn from_unsorted(mut cases: Vec<StructuralCaseId>) -> Self {
-        cases.sort_unstable();
-        cases.dedup();
-        Self::from_sorted_unique(cases)
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         match self {
             Self::Single(_) => false,
@@ -120,10 +114,6 @@ impl CaseSet {
             return other.clone();
         }
         Self::from_sorted_unique(merged)
-    }
-
-    pub(super) fn extend_into(&self, target: &mut Vec<StructuralCaseId>) {
-        target.extend_from_slice(self.as_slice());
     }
 
     pub(super) fn for_each_try<E>(
@@ -309,6 +299,58 @@ pub(crate) fn establish_validated(
         cases
             .facts
             .insert(subject, CaseSet::singleton(predicate.case));
+    }
+    Some(())
+}
+
+/// Apply all pre-validated case-constructor predicates at one operation in a
+/// single sorted `LocationMap` merge, avoiding O(K^2) `Vec::insert` shifts for
+/// large fixed arrays of sum-typed elements (such as `AccessPlan` initialization).
+pub(crate) fn establish_batch_validated(
+    replay: &Replay<'_>,
+    machine: &DescriptorMachine,
+    state: &mut State,
+    predicates: &[DescriptorCasePredicate],
+) -> Option<()> {
+    if predicates.len() <= 1 {
+        for predicate in predicates {
+            establish_validated(replay, machine, state, predicate)?;
+        }
+        return Some(());
+    }
+    let copies_empty = state.cases.copies.is_empty();
+    let limit = machine.flow.len().saturating_mul(4096).max(4096);
+    let mut entries = Vec::with_capacity(predicates.len());
+    for predicate in predicates {
+        let storage =
+            replay.canonical_storage(machine, state, predicate.subject.exact_location()?, None)?;
+        let fact = CaseSet::singleton(predicate.case);
+        if copies_empty {
+            entries.push((storage, fact));
+        } else {
+            let subjects = state.cases.copies.equivalents(&storage, limit)?;
+            for subject in subjects {
+                entries.push((subject, fact.clone()));
+            }
+        }
+    }
+    // Stable sort + last-write-wins matches sequential `establish_validated`.
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut deduped: Vec<(DescriptorLocation, CaseSet)> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(last) = deduped.last_mut()
+            && last.0 == entry.0
+        {
+            *last = entry;
+        } else {
+            deduped.push(entry);
+        }
+    }
+    if deduped
+        .iter()
+        .any(|(target, set)| state.cases.facts.get(target) != Some(set))
+    {
+        Arc::make_mut(&mut state.cases).facts.extend_sorted(deduped);
     }
     Some(())
 }
@@ -787,7 +829,7 @@ pub(crate) fn transport<'locations>(
     };
     if derivations.peek().is_some() && (!before.cases.facts.is_empty() || has_case_types) {
         let derivations = derivations.collect::<Vec<_>>();
-        let mut assigned = BTreeMap::<DescriptorLocation, Vec<StructuralCaseId>>::new();
+        let mut assigned: Vec<(DescriptorLocation, CaseSet)> = Vec::new();
         let mut copies = Vec::new();
         for (source, destination) in &derivations {
             if !transfer.transports_value(machine, source, destination) {
@@ -813,7 +855,7 @@ pub(crate) fn transport<'locations>(
                         actual_source.as_ref(),
                         actual_destination.as_ref(),
                     ) {
-                        active.extend_into(assigned.entry(target).or_default());
+                        assigned.push((target, active.clone()));
                     }
                 }
             }
@@ -855,10 +897,21 @@ pub(crate) fn transport<'locations>(
             }
         }
         if !assigned.is_empty() {
-            let assigned = assigned
-                .into_iter()
-                .map(|(target, set)| (target, CaseSet::from_unsorted(set)))
-                .collect::<Vec<_>>();
+            if derivations.len() > 1 {
+                assigned.sort_by(|(a, _), (b, _)| a.cmp(b));
+                let mut merged: Vec<(DescriptorLocation, CaseSet)> =
+                    Vec::with_capacity(assigned.len());
+                for (target, set) in assigned {
+                    if let Some(last) = merged.last_mut()
+                        && last.0 == target
+                    {
+                        last.1 = last.1.union(&set);
+                    } else {
+                        merged.push((target, set));
+                    }
+                }
+                assigned = merged;
+            }
             if cases.is_some()
                 || assigned
                     .iter()
@@ -867,7 +920,7 @@ pub(crate) fn transport<'locations>(
                 cases
                     .get_or_insert_with(|| (*base.cases).clone())
                     .facts
-                    .extend(assigned);
+                    .extend_sorted(assigned);
             }
         }
         if !copies.is_empty() {

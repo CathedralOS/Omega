@@ -254,14 +254,12 @@ impl<'a> Replay<'a> {
                 if has_case_constructors
                     && let Some(constructors) = machine.case_constructors.get(&position)
                 {
-                    for constructor in constructors {
-                        super::super::case_flow::establish_validated(
-                            self,
-                            machine,
-                            &mut after,
-                            constructor,
-                        )?;
-                    }
+                    super::super::case_flow::establish_batch_validated(
+                        self,
+                        machine,
+                        &mut after,
+                        constructors,
+                    )?;
                 }
                 if has_contents_transfers
                     && let Some(transfers) = machine.contents_transfers.get(&position)
@@ -702,14 +700,12 @@ impl<'a> Replay<'a> {
                 if has_case_constructors
                     && let Some(constructors) = machine.case_constructors.get(&position)
                 {
-                    for constructor in constructors {
-                        super::super::case_flow::establish_validated(
-                            self,
-                            machine,
-                            &mut after,
-                            constructor,
-                        )?;
-                    }
+                    super::super::case_flow::establish_batch_validated(
+                        self,
+                        machine,
+                        &mut after,
+                        constructors,
+                    )?;
                 }
                 if has_contents_transfers
                     && let Some(transfers) = machine.contents_transfers.get(&position)

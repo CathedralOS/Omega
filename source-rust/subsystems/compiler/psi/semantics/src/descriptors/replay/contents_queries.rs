@@ -1858,13 +1858,17 @@ impl Replay<'_> {
         state: &mut State,
         replacements: BTreeMap<DescriptorPayloadTarget, Value>,
     ) {
+        if replacements.is_empty() {
+            return;
+        }
+        let mut storage_updates = Vec::new();
         for (target, value) in replacements {
             match target {
                 DescriptorPayloadTarget::Storage {
                     location,
                     completed: None,
                 } => {
-                    state.slots_mut().replace_subtree(location, value);
+                    storage_updates.push((location, value));
                 }
                 DescriptorPayloadTarget::Storage {
                     completed: Some(_), ..
@@ -1875,6 +1879,24 @@ impl Replay<'_> {
                     state.contents_mut().insert(query, value);
                 }
             }
+        }
+        if !storage_updates.is_empty() {
+            if !storage_updates.windows(2).all(|w| w[0].0 < w[1].0) {
+                storage_updates.sort_by(|(a, _), (b, _)| a.cmp(b));
+                let mut deduped: Vec<(DescriptorLocation, Value)> =
+                    Vec::with_capacity(storage_updates.len());
+                for entry in storage_updates {
+                    if let Some(last) = deduped.last_mut()
+                        && last.0 == entry.0
+                    {
+                        *last = entry;
+                    } else {
+                        deduped.push(entry);
+                    }
+                }
+                storage_updates = deduped;
+            }
+            state.slots_mut().replace_subtrees_sorted(storage_updates);
         }
     }
 
