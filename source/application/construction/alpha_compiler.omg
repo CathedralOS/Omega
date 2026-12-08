@@ -68,6 +68,7 @@ public const TK_BANG: u64 = 29;
 public const TK_PIPE: u64 = 30;
 public const TK_AT: u64 = 31;
 public const TK_QUEST: u64 = 32;
+public const TK_DOTDOT: u64 = 33;
 public const TK_STR: u64 = 34;
 
 // Operator stack kinds.
@@ -90,6 +91,8 @@ public const OPK_LPAREN: u64 = 20;
 public const OPK_CALL: u64 = 21;
 public const OPK_INDEX: u64 = 22;
 public const OPK_BUILTIN: u64 = 23;
+public const OPK_SLICE_START: u64 = 24;
+public const OPK_SLICE_END: u64 = 25;
 
 // Alpha opcodes.
 public const OP_HALT: u8 = 0;
@@ -703,7 +706,15 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 93 { true -> { st.tok_kind = TK_RBRACK; }, _ -> {} };
     match b == 59 { true -> { st.tok_kind = TK_SEMI; }, _ -> {} };
     match b == 44 { true -> { st.tok_kind = TK_COMMA; }, _ -> {} };
-    match b == 46 { true -> { st.tok_kind = TK_DOT; }, _ -> {} };
+    match b == 46 {
+        true -> {
+            match has2 && b2 == 46 {
+                true -> { st.tok_kind = TK_DOTDOT; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
+                _ -> { st.tok_kind = TK_DOT; }
+            };
+        },
+        _ -> {}
+    };
     match b == 43 { true -> { st.tok_kind = TK_PLUS; }, _ -> {} };
     match b == 42 { true -> { st.tok_kind = TK_STAR; }, _ -> {} };
     match b == 47 { true -> { st.tok_kind = TK_SLASH; }, _ -> {} };
@@ -1125,8 +1136,18 @@ machine parse_type_and_size(st: @mutable CompilerState) -> u64 terminates? {
                 true -> { next_tok(st); },
                 _ -> {}
             };
-            parse_type_path_name(st);
-            res = 1000008;
+            match st.tok_kind == TK_LBRACK {
+                true -> {
+                    next_tok(st);
+                    next_tok(st);
+                    expect(st, TK_RBRACK);
+                    res = 3000008;
+                },
+                _ -> {
+                    parse_type_path_name(st);
+                    res = 1000008;
+                }
+            };
         },
         _ -> {
             match st.tok_kind == TK_LBRACK {
@@ -1691,7 +1712,53 @@ machine expr_push_lparen(st: @mutable CompilerState, base: u64) terminates? {
 machine expr_want_d4(st: @mutable CompilerState, base: u64) terminates? {
     transition st.tok_kind == TK_INT {
         true -> expr_lit_int(st, base),
+        _ -> expr_want_d4b(st, base)
+    }
+}
+
+machine expr_want_d4b(st: @mutable CompilerState, base: u64) terminates? {
+    transition st.tok_kind == TK_STR {
+        true -> expr_lit_str(st, base),
         _ -> expr_want_d5(st, base)
+    }
+}
+
+machine expr_lit_str(st: @mutable CompilerState, base: u64) terminates? {
+    let ts: u64 = st.tok_start;
+    let tl: u64 = st.tok_len;
+    let ss: u64 = ((ts as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+    mutable sl: u64 = 0;
+    match tl >= 2 {
+        true -> { sl = ((tl as + |numeric_policy|::Wrapping) - 2) as - |numeric_policy|::Wrapping; },
+        _ -> {}
+    };
+    let p_skip: u64 = emit_jmp(st, 0);
+    let str_addr: u64 = st.out_len;
+    emit_pkt_bytes(st, ss, sl);
+    patch_here(st, p_skip);
+    let packed: u64 = ((((sl as + |numeric_policy|::Wrapping) * 4294967296) + str_addr)) as - |numeric_policy|::Wrapping;
+    emit_imm(st, 0, packed);
+    st.last_expr_bool = 0;
+    next_tok(st);
+    transition { _ -> expr_have_val(st, base) }
+}
+
+machine emit_pkt_bytes(st: @mutable CompilerState, s: u64, n: u64) terminates? {
+    transition n > 0 && st.err == 0 {
+        true -> emit_pkt_byte_one(st, s, n),
+        _ -> {}
+    }
+}
+
+machine emit_pkt_byte_one(st: @mutable CompilerState, s: u64, n: u64) terminates? {
+    let b: u8 = pkt_at(st, s);
+    emit_u8(st, b);
+    transition {
+        _ -> emit_pkt_bytes(
+            st,
+            ((s as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping,
+            ((n as + |numeric_policy|::Wrapping) - 1) as - |numeric_policy|::Wrapping
+        )
     }
 }
 
@@ -1720,10 +1787,94 @@ machine expr_borrow(st: @mutable CompilerState, base: u64) terminates? {
     let l: u64 = st.tok_len;
     expect(st, TK_IDENT);
     let vi: u64 = find_var(st, s, l);
-    match vi < MAX_VARS {
-        true -> { emit_borrow_var(st, vi); },
-        _ -> { set_err(st, ERR_RESOLUTION); }
-    };
+    transition vi < MAX_VARS {
+        true -> emit_borrow_var_or_slice(st, base, vi),
+        _ -> expr_borrow_err(st, base)
+    }
+}
+
+machine expr_borrow_err(st: @mutable CompilerState, base: u64) terminates? {
+    set_err(st, ERR_RESOLUTION);
+    transition { _ -> expr_have_val(st, base) }
+}
+
+machine emit_borrow_var_or_slice(st: @mutable CompilerState, base: u64, vi: u64)
+requires vi < MAX_VARS
+terminates?
+{
+    let off: u64 = st.v_off[vi];
+    let kind: u64 = st.v_kind[vi];
+    let dtype: u64 = st.v_dtype[vi];
+    transition st.tok_kind == TK_DOT {
+        true -> emit_borrow_field_slice(st, base, off, kind, dtype),
+        _ -> emit_borrow_sub_or_var(st, base, vi, off, kind)
+    }
+}
+
+machine emit_borrow_sub_or_var(st: @mutable CompilerState, base: u64, vi: u64, off: u64, kind: u64)
+requires vi < MAX_VARS
+terminates?
+{
+    transition st.tok_kind == TK_LBRACK {
+        true -> emit_borrow_subslice(st, base, off, kind),
+        _ -> emit_borrow_plain(st, base, vi)
+    }
+}
+
+machine emit_borrow_plain(st: @mutable CompilerState, base: u64, vi: u64)
+requires vi < MAX_VARS
+terminates?
+{
+    emit_borrow_var(st, vi);
+    transition { _ -> expr_have_val(st, base) }
+}
+
+machine emit_borrow_field_slice(st: @mutable CompilerState, base: u64, off: u64, kind: u64, dtype: u64) terminates? {
+    next_tok(st);
+    let fs: u64 = st.tok_start;
+    let fl: u64 = st.tok_len;
+    expect(st, TK_IDENT);
+    let fi: u64 = find_field(st, dtype, fs, fl);
+    transition fi < MAX_FIELDS {
+        true -> emit_borrow_field_slice_ok(st, base, off, kind, fi),
+        _ -> expr_borrow_err(st, base)
+    }
+}
+
+machine emit_borrow_field_slice_ok(st: @mutable CompilerState, base: u64, off: u64, kind: u64, fi: u64)
+requires fi < MAX_FIELDS
+terminates?
+{
+    let foff: u64 = st.f_off[fi];
+    let fkind: u64 = st.f_kind[fi];
+    transition fkind == 1 {
+        true -> emit_borrow_field_slice_push(st, base, off, kind, foff),
+        _ -> expr_borrow_type_err(st, base)
+    }
+}
+
+machine emit_borrow_field_slice_push(st: @mutable CompilerState, base: u64, off: u64, kind: u64, foff: u64) terminates? {
+    expect(st, TK_LBRACK);
+    let packed: u64 = (((kind as + |numeric_policy|::Wrapping) * 10) + 1) as - |numeric_policy|::Wrapping;
+    op_push(st, OPK_SLICE_START, off, foff, packed);
+    transition { _ -> expr_want_val(st, base) }
+}
+
+machine emit_borrow_subslice(st: @mutable CompilerState, base: u64, off: u64, kind: u64) terminates? {
+    transition kind == 3 {
+        true -> emit_borrow_subslice_push(st, base, off),
+        _ -> expr_borrow_type_err(st, base)
+    }
+}
+
+machine emit_borrow_subslice_push(st: @mutable CompilerState, base: u64, off: u64) terminates? {
+    expect(st, TK_LBRACK);
+    op_push(st, OPK_SLICE_START, off, 0, 39);
+    transition { _ -> expr_want_val(st, base) }
+}
+
+machine expr_borrow_type_err(st: @mutable CompilerState, base: u64) terminates? {
+    set_err(st, ERR_TYPING);
     transition { _ -> expr_have_val(st, base) }
 }
 
@@ -1893,10 +2044,53 @@ terminates?
     let off: u64 = st.v_off[vi];
     let kind: u64 = st.v_kind[vi];
     let dtype: u64 = st.v_dtype[vi];
+    transition kind == 3 {
+        true -> expr_slice_access(st, base, off),
+        _ -> expr_non_slice_access(st, base, off, kind, dtype)
+    }
+}
+
+machine expr_non_slice_access(st: @mutable CompilerState, base: u64, off: u64, kind: u64, dtype: u64) terminates? {
     transition st.tok_kind == TK_DOT {
         true -> expr_field_access(st, base, off, kind, dtype),
         _ -> expr_var_scalar(st, base, off)
     }
+}
+
+machine expr_slice_access(st: @mutable CompilerState, base: u64, off: u64) terminates? {
+    transition st.tok_kind == TK_DOT {
+        true -> expr_slice_length(st, base, off),
+        _ -> expr_slice_index_or_val(st, base, off)
+    }
+}
+
+machine expr_slice_length(st: @mutable CompilerState, base: u64, off: u64) terminates? {
+    next_tok(st);
+    match tok_is6(st, 108, 101, 110, 103, 116, 104) {
+        true -> {
+            next_tok(st);
+            emit_slot_addr(st, 1, off);
+            emit_rr(st, OP_LOAD, 0, 1);
+            emit_imm(st, 1, 4294967296);
+            emit_rr(st, OP_DIV, 0, 1);
+            st.last_expr_bool = 0;
+        },
+        _ -> { set_err(st, ERR_RESOLUTION); }
+    };
+    transition { _ -> expr_have_val(st, base) }
+}
+
+machine expr_slice_index_or_val(st: @mutable CompilerState, base: u64, off: u64) terminates? {
+    transition st.tok_kind == TK_LBRACK {
+        true -> expr_slice_index(st, base, off),
+        _ -> expr_var_scalar(st, base, off)
+    }
+}
+
+machine expr_slice_index(st: @mutable CompilerState, base: u64, off: u64) terminates? {
+    next_tok(st);
+    op_push(st, OPK_INDEX, off, 0, 39);
+    transition { _ -> expr_want_val(st, base) }
 }
 
 machine expr_var_scalar(st: @mutable CompilerState, base: u64, off: u64) terminates? {
@@ -2035,26 +2229,97 @@ machine expr_end_index(st: @mutable CompilerState, base: u64, idx: u64, var_off:
     expect(st, TK_RBRACK);
     let var_kind: u64 = packed / 10;
     let fkind: u64 = packed % 10;
-    match fkind == 2 {
+    match var_kind == 3 {
         true -> {
-            emit_imm(st, 2, 8);
-            emit_rr(st, OP_MUL, 0, 2);
+            emit_slot_addr(st, 1, var_off);
+            emit_rr(st, OP_LOAD, 1, 1);
+            emit_imm(st, 2, 4294967296);
+            emit_rr(st, OP_MOD, 1, 2);
+            emit_rr(st, OP_ADD, 1, 0);
+            emit_rr(st, OP_LOADB, 0, 1);
         },
-        _ -> {}
-    };
-    emit_struct_base(st, 1, var_off, var_kind);
-    emit_imm(st, 2, foff);
-    emit_rr(st, OP_ADD, 1, 2);
-    emit_rr(st, OP_ADD, 1, 0);
-    match fkind == 1 {
-        true -> { emit_rr(st, OP_LOADB, 0, 1); },
-        _ -> { emit_rr(st, OP_LOAD, 0, 1); }
+        _ -> {
+            match fkind == 2 {
+                true -> {
+                    emit_imm(st, 2, 8);
+                    emit_rr(st, OP_MUL, 0, 2);
+                },
+                _ -> {}
+            };
+            emit_struct_base(st, 1, var_off, var_kind);
+            emit_imm(st, 2, foff);
+            emit_rr(st, OP_ADD, 1, 2);
+            emit_rr(st, OP_ADD, 1, 0);
+            match fkind == 1 {
+                true -> { emit_rr(st, OP_LOADB, 0, 1); },
+                _ -> { emit_rr(st, OP_LOAD, 0, 1); }
+            };
+        }
     };
     st.last_expr_bool = 0;
     transition { _ -> expr_have_val(st, base) }
 }
 
 machine expr_pop_frame3(st: @mutable CompilerState, base: u64, idx: u64, k: u64, a: u64, b: u64, c: u64)
+requires idx < MAX_OPS
+terminates?
+{
+    transition k == OPK_SLICE_START {
+        true -> expr_slice_mid(st, base, idx),
+        _ -> expr_pop_frame4(st, base, idx, k, a, b, c)
+    }
+}
+
+machine expr_slice_mid(st: @mutable CompilerState, base: u64, idx: u64)
+requires idx < MAX_OPS
+terminates?
+{
+    emit_push(st, 0);
+    expect(st, TK_DOTDOT);
+    st.op_k[idx] = OPK_SLICE_END;
+    transition { _ -> expr_want_val(st, base) }
+}
+
+machine expr_pop_frame4(st: @mutable CompilerState, base: u64, idx: u64, k: u64, a: u64, b: u64, c: u64)
+requires idx < MAX_OPS
+terminates?
+{
+    transition k == OPK_SLICE_END {
+        true -> expr_slice_end(st, base, idx, a, b, c),
+        _ -> expr_pop_frame5(st, base, idx, k, a, b, c)
+    }
+}
+
+machine expr_slice_end(st: @mutable CompilerState, base: u64, idx: u64, var_off: u64, foff: u64, packed: u64) terminates? {
+    st.op_sp = idx;
+    expect(st, TK_RBRACK);
+    let var_kind: u64 = packed / 10;
+    emit_pop(st, 1);
+    emit_rr(st, OP_SUB, 0, 1);
+    emit_imm(st, 2, 4294967296);
+    emit_rr(st, OP_MUL, 0, 2);
+    match var_kind == 3 {
+        true -> {
+            emit_slot_addr(st, 3, var_off);
+            emit_rr(st, OP_LOAD, 2, 3);
+            emit_imm(st, 3, 4294967296);
+            emit_rr(st, OP_MOD, 2, 3);
+            emit_rr(st, OP_ADD, 2, 1);
+            emit_rr(st, OP_ADD, 0, 2);
+        },
+        _ -> {
+            emit_struct_base(st, 2, var_off, var_kind);
+            emit_imm(st, 3, foff);
+            emit_rr(st, OP_ADD, 2, 3);
+            emit_rr(st, OP_ADD, 2, 1);
+            emit_rr(st, OP_ADD, 0, 2);
+        }
+    };
+    st.last_expr_bool = 0;
+    transition { _ -> expr_have_val(st, base) }
+}
+
+machine expr_pop_frame5(st: @mutable CompilerState, base: u64, idx: u64, k: u64, a: u64, b: u64, c: u64)
 requires idx < MAX_OPS
 terminates?
 {
@@ -2431,7 +2696,7 @@ terminates?
             expect(st, TK_SEMI);
         },
         _ -> {
-            match st.tok_kind == TK_DOT {
+            match st.tok_kind == TK_DOT && kind != 3 {
                 true -> { compile_field_assign(st, off, kind, dtype); },
                 _ -> {
                     st.pos = saved_pos;

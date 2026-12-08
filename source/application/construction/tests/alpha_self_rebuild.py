@@ -508,6 +508,69 @@ public machine main() -> u8 {
         bad_code, bad_out = run_alpha_native(r_gen2.stdout, sample_in + b"\x00")
         assert bad_code == 253 and bad_out == b""
 
+        # Compile and run the real build_sources.omg alongside wire/codec.omg,
+        # input.omg, and input_reader.omg on Alpha, exercising @[u8] slices,
+        # @input.bytes[start..end], @path[start..index], .length, indexing,
+        # and string literals (".", "..", "build.omg", "defaults/build.omg").
+        build_sources_omg = (constr_dir / "build_sources.omg").read_bytes()
+        bs_driver = b"""
+use input.omg as input_packet;
+use input_reader.omg as reader;
+use build_sources.omg as bs;
+public machine main() -> u8 {
+    mutable packet: |input_packet|::ConstructionInput;
+    blocks? |reader|::read_input(@mutable packet);
+    |bs|::check_closed_input(@packet);
+    mutable score: u64 = 0;
+    match |bs|::relative_path_valid("a/b.omg") { true -> { score = score + 10; }, _ -> {} };
+    match !|bs|::relative_path_valid("../x.omg") { true -> { score = score + 20; }, _ -> {} };
+    match !|bs|::relative_path_valid("a//b.omg") { true -> { score = score + 40; }, _ -> {} };
+    match |bs|::relative_path_valid("defaults/build.omg") { true -> { score = score + 5; }, _ -> {} };
+    score as u8
+}
+"""
+        bs_pkt = encode_packet(
+            packages=[("app", 0), ("wire", 0)],
+            edges=[(0, 1, "wire")],
+            units=[
+                (0, "main.omg", bs_driver),
+                (0, "input.omg", input_omg),
+                (0, "input_reader.omg", input_reader_omg),
+                (0, "build_sources.omg", build_sources_omg),
+                (1, "codec.omg", wire_codec),
+            ],
+            entry_unit=0,
+            entry_name="main",
+        )
+        b_nat = subprocess.run([str(binary)], input=bs_pkt, capture_output=True)
+        b_gen2 = subprocess.run([str(gen2_exe)], input=bs_pkt, capture_output=True)
+        assert b_nat.returncode == 0 and b_gen2.returncode == 0 and b_nat.stdout == b_gen2.stdout
+        ref_code, ref_out = alpha_observe(b_gen2.stdout, sample_in)
+        assert (ref_code & 0xFF) == 75 and ref_out == b""
+        nat_code, nat_out = run_alpha_native(b_gen2.stdout, sample_in)
+        assert nat_code == 75 and nat_out == b""
+        # Invalid parent-traversal unit path must be rejected by check_closed_input -> exit 253.
+        bad_path_in = encode_packet(
+            packages=[("demo", 0)],
+            edges=[],
+            units=[(0, "../escape.omg", b"public machine main() -> u8 { 0 }")],
+            entry_unit=0,
+            entry_name="main",
+        )
+        bp_code, bp_out = run_alpha_native(b_gen2.stdout, bad_path_in)
+        assert bp_code == 253 and bp_out == b""
+
+        # Negative twin: unknown property on a @[u8] slice must fail resolution (exit 248).
+        bad_slice_pkt = encode_packet(
+            packages=[("slice", 0)],
+            edges=[],
+            units=[(0, "main.omg", b"machine f(p: @[u8]) -> u64 { p.bogus }\npublic machine main() -> u8 { f(\"hi\") as u8 }\n")],
+            entry_unit=0,
+            entry_name="main",
+        )
+        bsl_res = subprocess.run([str(gen2_exe)], input=bad_slice_pkt, capture_output=True)
+        assert bsl_res.returncode == 248 and bsl_res.stdout == b""
+
     print(
         f"PASS: Gen1 == Gen2 == Gen3 self-rebuild fixed point verified "
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)}) with bit-for-bit repeat identity"
