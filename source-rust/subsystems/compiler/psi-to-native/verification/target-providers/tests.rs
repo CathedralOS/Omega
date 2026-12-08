@@ -214,7 +214,7 @@ fn selected_provider_roster_does_not_treat_a_missing_target_as_a_wildcard() {
         ])
         .unwrap();
     assert_eq!(
-        admit_checked_roster(artifact.view(), "macos_arm64", &selected, &[],).unwrap_err(),
+        admit_checked_roster(artifact.view(), "macos_arm64", &selected, &[], None).unwrap_err(),
         "selected provider plan has no deployment target"
     );
 }
@@ -1200,5 +1200,46 @@ fn composition_enforces_reachable_entry_ceilings_method_isolation_and_native_lea
     assert!(
         cycle_error.contains("selected providers realize a cyclic synchronous `invokes` graph"),
         "{cycle_error}"
+    );
+
+    // Shared `ModuleAnalyses` must agree on both acceptance and refusal, and
+    // ignore analyses built for a different module.
+    let covered_analyses = terminal_semantics::ModuleAnalyses::new(&reaches_handler).unwrap();
+    assert_eq!(
+        validate_provider_composition_with_analyses(
+            &reaches_handler,
+            &covered,
+            &[],
+            Some(&covered_analyses),
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_provider_composition_with_analyses(
+            &reaches_handler,
+            &isolated,
+            &[],
+            Some(&covered_analyses),
+        ),
+        Err(excess.clone())
+    );
+    let cycle_analyses = terminal_semantics::ModuleAnalyses::new(&native_cycle).unwrap();
+    assert_eq!(
+        validate_provider_composition_with_analyses(
+            &native_cycle,
+            &single_a,
+            &[],
+            Some(&cycle_analyses),
+        ),
+        Err(cycle_error.clone())
+    );
+    assert_eq!(
+        validate_provider_composition_with_analyses(
+            &native_cycle,
+            &single_a,
+            &[],
+            Some(&covered_analyses),
+        ),
+        Err(cycle_error)
     );
 }

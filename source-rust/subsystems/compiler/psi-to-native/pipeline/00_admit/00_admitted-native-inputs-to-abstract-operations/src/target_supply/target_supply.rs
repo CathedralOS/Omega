@@ -10,7 +10,7 @@ mod plan_realization;
 mod realized_supply;
 
 pub use incomplete::MissingTargetSupplies;
-pub(crate) use plan_realization::{TargetSupplyCoverage, assess_target_supply};
+pub(crate) use plan_realization::{TargetSupplyCoverage, assess_target_supply_with_analyses};
 
 #[cfg(feature = "test-support")]
 pub use plan_realization::realize_target_supply;

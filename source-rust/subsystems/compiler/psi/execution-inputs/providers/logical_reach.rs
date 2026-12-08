@@ -197,6 +197,36 @@ pub fn close_providers(
     ProviderReach::new(module).close(target, entry, selected_requirements)
 }
 
+/// Close reached logical providers using an already-verified module identity
+/// and shared [`ModuleAnalyses`], avoiding redundant module hashing and
+/// whole-module callable-value projection.
+pub fn close_providers_with_analyses(
+    module: &TerminalModule,
+    identity: terminal_psi::TerminalPsiIdentity,
+    analyses: &ModuleAnalyses<'_>,
+    target: &str,
+    entry: Option<MachineId>,
+    selected_requirements: &[BoundaryMachineId],
+) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+    if !std::ptr::eq(analyses.module(), module) {
+        return ProviderReach::with_identity(module, identity).close(
+            target,
+            entry,
+            selected_requirements,
+        );
+    }
+    let roots: Vec<MachineId> = entry.into_iter().collect();
+    close_roots_with_analyses(
+        module,
+        identity,
+        Ok(analyses),
+        target,
+        &roots,
+        selected_requirements,
+        None,
+    )
+}
+
 pub fn close_providers_with_numeric_support(
     module: &TerminalModule,
     target: &str,
@@ -259,125 +289,143 @@ impl ProviderReach<'_> {
         };
         // A module that repeats a machine is refused only when a question needs
         // the call graph, as before.
-        let analyses = self.analyses();
-        let mut bindings = Vec::new();
-        loop {
-            let reach = analyses
-                .map(|analyses| BoundaryCallReach::new(analyses, &bindings))
-                .map_err(|error| vec![defect(error.clone())]);
-            let reach_from = |entry| {
-                reach
-                    .as_ref()
-                    .map_err(Clone::clone)?
-                    .reach(entry, Some(target))
-                    .map_err(|error| vec![error])
-            };
-            let mut reached = Vec::new();
-            let mut invoked_machines = Vec::new();
-            for &root in entry_roots {
-                if invoked_machines.binary_search(&root).is_err() {
-                    let sub = reach_from(root)?;
-                    reached.extend(sub.boundaries);
-                    invoked_machines.extend(sub.reached_machines);
-                    invoked_machines.sort_unstable();
-                    invoked_machines.dedup();
-                }
+        close_roots_with_analyses(
+            module,
+            program,
+            self.analyses(),
+            target,
+            entry_roots,
+            selected_requirements,
+            numeric_support,
+        )
+    }
+}
+
+fn close_roots_with_analyses(
+    module: &TerminalModule,
+    program: terminal_psi::TerminalPsiIdentity,
+    analyses: Result<&ModuleAnalyses<'_>, &String>,
+    target: &str,
+    entry_roots: &[MachineId],
+    selected_requirements: &[BoundaryMachineId],
+    numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
+) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+    let mut bindings = Vec::new();
+    loop {
+        let reach = analyses
+            .map(|analyses| BoundaryCallReach::new(analyses, &bindings))
+            .map_err(|error| vec![defect(error.clone())]);
+        let reach_from = |entry| {
+            reach
+                .as_ref()
+                .map_err(Clone::clone)?
+                .reach(entry, Some(target))
+                .map_err(|error| vec![error])
+        };
+        let mut reached = Vec::new();
+        let mut invoked_machines = Vec::new();
+        for &root in entry_roots {
+            if invoked_machines.binary_search(&root).is_err() {
+                let sub = reach_from(root)?;
+                reached.extend(sub.boundaries);
+                invoked_machines.extend(sub.reached_machines);
+                invoked_machines.sort_unstable();
+                invoked_machines.dedup();
             }
-            // Walk callback-free selected provider roots before those with
-            // callable formals and accumulate reached machines, so a selected
-            // provider called by another selected root (such as a physical
-            // entry adapter calling a scoped callback helper) receives its
-            // concrete caller actuals instead of being analyzed as an uncalled
-            // root with unresolved callback arrivals.
-            let mut selected_bindings: Vec<_> = bindings
-                .iter()
-                .filter(|binding| {
-                    selected_requirements
-                        .binary_search(&binding.boundary)
-                        .is_ok()
+        }
+        // Walk callback-free selected provider roots before those with
+        // callable formals and accumulate reached machines, so a selected
+        // provider called by another selected root (such as a physical
+        // entry adapter calling a scoped callback helper) receives its
+        // concrete caller actuals instead of being analyzed as an uncalled
+        // root with unresolved callback arrivals.
+        let mut selected_bindings: Vec<_> = bindings
+            .iter()
+            .filter(|binding| {
+                selected_requirements
+                    .binary_search(&binding.boundary)
+                    .is_ok()
+            })
+            .collect();
+        selected_bindings.sort_by_key(|binding| {
+            let has_callable_formal = module.machine(binding.machine).is_some_and(|machine| {
+                machine.parameters.iter().any(|parameter| {
+                    matches!(
+                        parameter.scalar_type,
+                        semantic_vocabulary::ScalarType::Callable(_)
+                    )
                 })
-                .collect();
-            selected_bindings.sort_by_key(|binding| {
-                let has_callable_formal = module.machine(binding.machine).is_some_and(|machine| {
-                    machine.parameters.iter().any(|parameter| {
-                        matches!(
-                            parameter.scalar_type,
-                            semantic_vocabulary::ScalarType::Callable(_)
-                        )
-                    })
-                });
-                (has_callable_formal, binding.boundary, binding.machine)
             });
-            for binding in selected_bindings {
-                if invoked_machines.binary_search(&binding.machine).is_err() {
-                    let sub = reach_from(binding.machine)?;
-                    reached.extend(sub.boundaries);
-                    invoked_machines.extend(sub.reached_machines);
-                    invoked_machines.sort_unstable();
-                    invoked_machines.dedup();
+            (has_callable_formal, binding.boundary, binding.machine)
+        });
+        for binding in selected_bindings {
+            if invoked_machines.binary_search(&binding.machine).is_err() {
+                let sub = reach_from(binding.machine)?;
+                reached.extend(sub.boundaries);
+                invoked_machines.extend(sub.reached_machines);
+                invoked_machines.sort_unstable();
+                invoked_machines.dedup();
+            }
+        }
+        reached.extend(selected_requirements.iter().copied());
+        reached.sort_unstable();
+        reached.dedup();
+        let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
+            module, program, target, &reached,
+        )
+        .map_err(|error| {
+            vec![
+                Diagnostic::error(error.diagnostic(module))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]
+        })?;
+        let mut next = Vec::new();
+        for provider in selected.providers() {
+            // A receiving compilation reaches the independent requirement. Its supplier
+            // closes the implementation in the supplier's own artifact.
+            if provider.choice.composition_mode
+                == semantic_vocabulary::source_selections::CompositionMode::Independent
+            {
+                continue;
+            }
+            for row in &provider.rows {
+                let terminal_semantics::logical_providers::LogicalRealization::Checked(positions) =
+                    &row.realization
+                else {
+                    // Sealed physical operations have no Omega body to traverse.
+                    continue;
+                };
+                for &position in positions {
+                    let candidate = &module.interfaces.provider_candidates[position];
+                    next.push(CallableBoundaryImplementation {
+                        boundary: candidate.boundary,
+                        machine: candidate.candidate,
+                    });
                 }
             }
-            reached.extend(selected_requirements.iter().copied());
-            reached.sort_unstable();
-            reached.dedup();
-            let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
-                module, program, target, &reached,
-            )
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(error.diagnostic(module))
-                        .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
-                ]
-            })?;
-            let mut next = Vec::new();
-            for provider in selected.providers() {
-                // A receiving compilation reaches the independent requirement. Its supplier
-                // closes the implementation in the supplier's own artifact.
-                if provider.choice.composition_mode
-                    == semantic_vocabulary::source_selections::CompositionMode::Independent
-                {
+        }
+        if let Some(support) = numeric_support
+            && support.target == target
+        {
+            for &boundary in &reached {
+                let Some(declaration) = module.boundary_machine(boundary) else {
+                    continue;
+                };
+                if !declaration.declaration.as_ref().is_some_and(|callable| {
+                    callable.execution == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                }) {
                     continue;
                 }
-                for row in &provider.rows {
-                    let terminal_semantics::logical_providers::LogicalRealization::Checked(
-                        positions,
-                    ) = &row.realization
-                    else {
-                        // Sealed physical operations have no Omega body to traverse.
-                        continue;
-                    };
-                    for &position in positions {
-                        let candidate = &module.interfaces.provider_candidates[position];
-                        next.push(CallableBoundaryImplementation {
-                            boundary: candidate.boundary,
-                            machine: candidate.candidate,
-                        });
-                    }
-                }
-            }
-            if let Some(support) = numeric_support
-                && support.target == target
-            {
-                for &boundary in &reached {
-                    let Some(declaration) = module.boundary_machine(boundary) else {
-                        continue;
-                    };
-                    if !declaration.declaration.as_ref().is_some_and(|callable| {
-                        callable.execution
-                            == terminal_psi::CheckedBoundaryExecution::NumericPrimitive
-                    }) {
-                        continue;
-                    }
-                    let Some(requirement) = module.identities.text(declaration.identity) else {
-                        continue;
-                    };
-                    if let Some(
-                        language_core::float_operations::NumericOperationSupport::CheckedMachine(
-                            expected,
-                        ),
-                    ) = support.support_for(requirement)
-                    {
-                        let (_, candidate) =
+                let Some(requirement) = module.identities.text(declaration.identity) else {
+                    continue;
+                };
+                if let Some(
+                    language_core::float_operations::NumericOperationSupport::CheckedMachine(
+                        expected,
+                    ),
+                ) = support.support_for(requirement)
+                {
+                    let (_, candidate) =
                             terminal_semantics::numeric_primitives::checked_float_machine_candidate(
                                 module, boundary, expected,
                             )
@@ -387,47 +435,46 @@ impl ProviderReach<'_> {
                                     expected.machine
                                 )).with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)]
                             })?;
-                        next.push(CallableBoundaryImplementation {
-                            boundary: candidate.boundary,
-                            machine: candidate.candidate,
-                        });
-                    }
+                    next.push(CallableBoundaryImplementation {
+                        boundary: candidate.boundary,
+                        machine: candidate.candidate,
+                    });
                 }
             }
-            next.sort_unstable();
-            next.dedup();
-            if next
-                .windows(2)
-                .any(|pair| pair[0].boundary == pair[1].boundary)
-            {
-                return Err(vec![
-                    Diagnostic::error(
-                        "chosen provider has competing exact bodies for one boundary application",
-                    )
-                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
-                ]);
-            }
-            if next == bindings {
-                return Ok(ClosedLogicalProviderReach {
-                    entry: entry_roots.first().copied(),
-                    selected_requirements: selected_requirements.to_vec(),
-                    selection: selected,
-                    bindings,
-                });
-            }
-            if bindings
-                .iter()
-                .any(|previous| next.binary_search(previous).is_err())
-            {
-                return Err(vec![
-                    Diagnostic::error(
-                        "provider demand changed an already selected exact boundary body",
-                    )
-                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
-                ]);
-            }
-            bindings = next;
         }
+        next.sort_unstable();
+        next.dedup();
+        if next
+            .windows(2)
+            .any(|pair| pair[0].boundary == pair[1].boundary)
+        {
+            return Err(vec![
+                Diagnostic::error(
+                    "chosen provider has competing exact bodies for one boundary application",
+                )
+                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]);
+        }
+        if next == bindings {
+            return Ok(ClosedLogicalProviderReach {
+                entry: entry_roots.first().copied(),
+                selected_requirements: selected_requirements.to_vec(),
+                selection: selected,
+                bindings,
+            });
+        }
+        if bindings
+            .iter()
+            .any(|previous| next.binary_search(previous).is_err())
+        {
+            return Err(vec![
+                Diagnostic::error(
+                    "provider demand changed an already selected exact boundary body",
+                )
+                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]);
+        }
+        bindings = next;
     }
 }
 
@@ -454,7 +501,11 @@ pub fn admit_interpreted_providers(
                     .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
             ]);
         };
-        let closure = close_providers(module, target, Some(entry), &[])?;
+        let closure = ProviderReach::with_identity(module, artifact.identity()).close(
+            target,
+            Some(entry),
+            &[],
+        )?;
         for provider in closure.selection().providers() {
             let name = module
                 .identities

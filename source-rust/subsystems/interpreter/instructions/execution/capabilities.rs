@@ -134,6 +134,19 @@ impl<'program, 'artifact> TerminalCallableAnalysis<'program, 'artifact> {
         }
     }
 
+    pub(crate) fn with_shared_analyses<'m>(
+        program: &'program crate::TerminalProgram<'artifact>,
+        analyses: &'program ModuleAnalyses<'m>,
+        installation: Option<&TerminalRuntimeSupplies>,
+    ) -> Self {
+        Self {
+            program,
+            module: analyses.module(),
+            analyses: Box::new(SharedPreparedAnalyses(analyses)),
+            implementations: boundary_implementations(&program.program, installation).ok(),
+        }
+    }
+
     /// The program this projection was built from.
     pub fn program(&self) -> &'program crate::TerminalProgram<'artifact> {
         self.program
@@ -150,12 +163,29 @@ type PreparedBundle<'module> = Result<ModuleAnalyses<'module>, TerminalInterpret
 /// and callers rely on `TerminalCallableAnalysis` shortening its
 /// `'program` lifetime as the projection it replaced allowed.
 trait PreparedAnalyses: Send + Sync {
-    fn check(&self, check: &mut dyn FnMut(&PreparedBundle<'_>) -> CheckResult) -> CheckResult;
+    fn check(
+        &self,
+        check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
+    ) -> CheckResult;
 }
 
 impl PreparedAnalyses for PreparedBundle<'_> {
-    fn check(&self, check: &mut dyn FnMut(&PreparedBundle<'_>) -> CheckResult) -> CheckResult {
-        check(self)
+    fn check(
+        &self,
+        check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
+    ) -> CheckResult {
+        check(self.as_ref())
+    }
+}
+
+struct SharedPreparedAnalyses<'a, 'm>(&'a ModuleAnalyses<'m>);
+
+impl PreparedAnalyses for SharedPreparedAnalyses<'_, '_> {
+    fn check(
+        &self,
+        check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
+    ) -> CheckResult {
+        check(Ok(self.0))
     }
 }
 
@@ -279,16 +309,19 @@ pub(crate) fn check_with_import_paths(
     }
     let module = program.catalogs.as_ref().as_ref();
     match analysis {
-        None => check_reach(
-            program,
-            installation,
-            private_entry_ram,
-            scalar_scope,
-            entry,
-            &module_analyses(module),
-            None,
-            paths,
-        ),
+        None => {
+            let owned = module_analyses(module);
+            check_reach(
+                program,
+                installation,
+                private_entry_ram,
+                scalar_scope,
+                entry,
+                owned.as_ref(),
+                None,
+                paths,
+            )
+        }
         Some(analysis) => {
             if !std::ptr::eq(analysis.module, module) {
                 return Err(malformed());
@@ -357,7 +390,7 @@ fn check_reach(
     private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
     scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
     entry: semantic_vocabulary::MachineId,
-    analyses: &PreparedBundle<'_>,
+    analyses: Result<&ModuleAnalyses<'_>, &TerminalInterpretError>,
     prepared: Option<
         &Option<Vec<terminal_semantics::callable_values::CallableBoundaryImplementation>>,
     >,
@@ -387,7 +420,7 @@ fn check_reach(
     // Refuse in the order a fresh projection fails: the module
     // projection, this installation's providers, then their application
     // to the projection.
-    let analyses = analyses.as_ref().map_err(Clone::clone)?;
+    let analyses = analyses.map_err(Clone::clone)?;
     let values = project_callable_values(analyses)?;
     let implementations = boundary_implementations(program, installation)?;
     if prepared.is_some_and(|prepared| prepared.as_ref() != Some(&implementations)) {

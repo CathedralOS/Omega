@@ -89,9 +89,10 @@ fn signature(
 }
 
 impl SelectedProgramEntryCallingPlans {
-    pub fn evaluate(
+    pub(crate) fn evaluate_with_analyses(
         program: &CallingProgram,
         request: ProgramEntryCallingPlanRequest<'_>,
+        shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
     ) -> Result<Self, String> {
         let ProgramEntryCallingPlanRequest {
             slot,
@@ -145,7 +146,15 @@ impl SelectedProgramEntryCallingPlans {
         let terminal = program
             .terminal_program()
             .map_err(|error| error.to_string())?;
-        let analysis = terminal.callable_analysis(Some(admission.providers()));
+        let analysis = match shared_analyses
+            .and_then(|access| access.get().ok())
+            .filter(|analyses| std::ptr::eq(analyses.module(), module))
+        {
+            Some(analyses) => {
+                terminal.callable_analysis_with_shared(analyses, Some(admission.providers()))
+            }
+            None => terminal.callable_analysis(Some(admission.providers())),
+        };
         let (semantic_calling_application, physical_calling_application) = if is_direct_physical {
             let physical_app =
                 program.evaluate(&analysis, policy, target, physical, providers, admission)?;

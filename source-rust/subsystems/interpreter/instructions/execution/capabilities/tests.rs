@@ -1949,6 +1949,36 @@ fn capability_check_over_a_prepared_callable_analysis_answers_as_a_fresh_one() {
         Some(&installation)
     )));
 
+    // Shared `ModuleAnalyses` agrees across distinct provider installations
+    // for the same module, and refuses analyses borrowed from a twin module.
+    let shared_same = terminal_semantics::ModuleAnalyses::new(terminal.module()).unwrap();
+    let shared_with_install = TerminalCallableAnalysis::with_shared_analyses(
+        &terminal,
+        &shared_same,
+        Some(&installation),
+    );
+    assert_eq!(
+        reused(&terminal, &shared_with_install, Some(&installation)),
+        agrees(&terminal, Some(&installation))
+    );
+    let shared_without_install =
+        TerminalCallableAnalysis::with_shared_analyses(&terminal, &shared_same, None);
+    assert_eq!(
+        reused(&terminal, &shared_without_install, None),
+        agrees(&terminal, None)
+    );
+    let shared_twin = terminal_semantics::ModuleAnalyses::new(twin.module()).unwrap();
+    let shared_foreign = TerminalCallableAnalysis::with_shared_analyses(
+        &terminal,
+        &shared_twin,
+        Some(&installation),
+    );
+    assert!(is_malformed(reused(
+        &terminal,
+        &shared_foreign,
+        Some(&installation)
+    )));
+
     // The projection covers every machine, so a call to an undeclared
     // boundary is refused whether or not the entry reaches it.
     for caller in [1, 3] {

@@ -112,6 +112,21 @@ impl<'artifact> TerminalProgram<'artifact> {
         crate::engine::capabilities::TerminalCallableAnalysis::new(self, installation.as_ref())
     }
 
+    /// Reuses an existing [`terminal_semantics::ModuleAnalyses`] for this
+    /// program's module while binding the installation's provider bodies.
+    pub fn callable_analysis_with_shared<'program, 'm>(
+        &'program self,
+        analyses: &'program terminal_semantics::ModuleAnalyses<'m>,
+        providers: Option<&psi_provider_selections::AdmittedProviderSelections>,
+    ) -> crate::engine::capabilities::TerminalCallableAnalysis<'program, 'artifact> {
+        let installation = providers.map(crate::boundary::effects::TerminalRuntimeSupplies::from);
+        crate::engine::capabilities::TerminalCallableAnalysis::with_shared_analyses(
+            self,
+            analyses,
+            installation.as_ref(),
+        )
+    }
+
     /// Runs [`Self::execution_requirements`] using a projection from
     /// [`Self::callable_analysis`].
     pub fn execution_requirements_with_callable_analysis(

@@ -138,13 +138,28 @@ pub fn validate_provider_composition(
     selected: &build_providers::selections::SelectedProviderPlanFacts,
     independent: &[IndependentProviderModule<'_>],
 ) -> Result<(), String> {
+    validate_provider_composition_with_analyses(module, selected, independent, None)
+}
+
+/// Same as [`validate_provider_composition`], reusing shared [`ModuleAnalyses`]
+/// for `module` when supplied so callers avoid rebuilding whole-module callable
+/// values.
+pub fn validate_provider_composition_with_analyses(
+    module: &terminal_psi::TerminalModule,
+    selected: &build_providers::selections::SelectedProviderPlanFacts,
+    independent: &[IndependentProviderModule<'_>],
+    analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
+) -> Result<(), String> {
     let independent_digests: Vec<_> = independent.iter().map(|entry| entry.plan_digest).collect();
     let fused_plans = selected
         .plans()
         .iter()
         .filter(|plan| !independent_digests.contains(&plan.identity_digest()));
     let candidates = selected_checked_candidates_for(fused_plans, module)?;
-    let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?;
+    let calls = match analyses {
+        Some(analyses) if std::ptr::eq(analyses.module(), module) => analyses.calls(),
+        _ => terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)?,
+    };
     let mut independent_graphs = Vec::with_capacity(independent.len());
     for entry in independent {
         independent_graphs.push(
@@ -291,11 +306,12 @@ pub fn validate_provider_composition(
     })
 }
 
-pub(crate) fn validate_synchronous_calls(
+pub(crate) fn validate_synchronous_calls_with_analyses(
     artifact: terminal_codec::TerminalArtifactView<'_>,
     selected: &build_providers::selections::SelectedProviderPlanFacts,
+    analyses: Option<&terminal_semantics::ModuleAnalyses<'_>>,
 ) -> Result<(), String> {
-    validate_provider_composition(artifact.module(), selected, &[])
+    validate_provider_composition_with_analyses(artifact.module(), selected, &[], analyses)
 }
 
 fn slot_target(

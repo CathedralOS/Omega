@@ -1,7 +1,7 @@
 //! Rejoin the nominal entry selected by native planning with this exact executable publication.
 use crate::program_entry::{
     PublishedEntryNomination, SelectedCompilerProgramEntry,
-    plan_published_entry_calling_conventions,
+    plan_published_entry_calling_conventions_with_analyses,
 };
 use crate::{PublishedSelection, SelectedExecution};
 use declaration_scope::ProductDeclarationScope;
@@ -50,17 +50,19 @@ impl<'a> PublishedNativeEntry<'a> {
     pub fn schema_declaration(&self) -> terminal_psi::TerminalIdentityIndex {
         self.nomination.schema_declaration()
     }
-    pub fn settle_calling_plans(
+    pub(super) fn settle_calling_plans_with_analyses(
         self,
         requester: DeclarationCustody,
         permissions: Option<&ProductDeclarationScope>,
+        shared_analyses: Option<&crate::execution::CallAnalysesAccess<'_, '_>>,
     ) -> Result<SelectedCompilerProgramEntry, Vec<Diagnostic>> {
-        plan_published_entry_calling_conventions(
+        plan_published_entry_calling_conventions_with_analyses(
             self.nomination,
             self.artifact,
             self.providers,
             requester,
             permissions,
+            shared_analyses,
         )
     }
 }
