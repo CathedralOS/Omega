@@ -124,6 +124,49 @@ public machine abs(input: @|simd|::Lanes<f64, 4>) -> |simd|::Lanes<f64, 4> {
     from_halves(@o0, @o1)
 }
 
+public machine sqrt(input: @|simd|::Lanes<f64, 4>) -> |simd|::Lanes<f64, 4> {
+    let l0: |simd|::Lanes<f64, 2> = low(input);
+    let l1: |simd|::Lanes<f64, 2> = high(input);
+    let o0: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@l0);
+    let o1: |simd|::Lanes<f64, 2> = |f64x2|::sqrt(@l1);
+    from_halves(@o0, @o1)
+}
+
+public machine min(
+    left: @|simd|::Lanes<f64, 4>,
+    right: @|simd|::Lanes<f64, 4>
+) -> |simd|::Lanes<f64, 4> {
+    let l0: |simd|::Lanes<f64, 2> = low(left);
+    let r0: |simd|::Lanes<f64, 2> = low(right);
+    let l1: |simd|::Lanes<f64, 2> = high(left);
+    let r1: |simd|::Lanes<f64, 2> = high(right);
+    let o0: |simd|::Lanes<f64, 2> = |f64x2|::min(@l0, @r0);
+    let o1: |simd|::Lanes<f64, 2> = |f64x2|::min(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine max(
+    left: @|simd|::Lanes<f64, 4>,
+    right: @|simd|::Lanes<f64, 4>
+) -> |simd|::Lanes<f64, 4> {
+    let l0: |simd|::Lanes<f64, 2> = low(left);
+    let r0: |simd|::Lanes<f64, 2> = low(right);
+    let l1: |simd|::Lanes<f64, 2> = high(left);
+    let r1: |simd|::Lanes<f64, 2> = high(right);
+    let o0: |simd|::Lanes<f64, 2> = |f64x2|::max(@l0, @r0);
+    let o1: |simd|::Lanes<f64, 2> = |f64x2|::max(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<f64, 4>,
+    lo: @|simd|::Lanes<f64, 4>,
+    hi: @|simd|::Lanes<f64, 4>
+) -> |simd|::Lanes<f64, 4> {
+    let bounded_lo: |simd|::Lanes<f64, 4> = max(input, lo);
+    min(@bounded_lo, hi)
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<f64, 4>,
     right: @|simd|::Lanes<f64, 4>
@@ -135,6 +178,14 @@ public machine cmp_eq(
     let o0: |mask|::Mask<u64, 2> = |f64x2|::cmp_eq(@l0, @r0);
     let o1: |mask|::Mask<u64, 2> = |f64x2|::cmp_eq(@l1, @r1);
     |mask|::join_u64x4(@o0, @o1)
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<f64, 4>,
+    right: @|simd|::Lanes<f64, 4>
+) -> |mask|::Mask<u64, 4> {
+    let eq: |mask|::Mask<u64, 4> = cmp_eq(left, right);
+    |mask|::not_u64x4(@eq)
 }
 
 public machine cmp_gt(

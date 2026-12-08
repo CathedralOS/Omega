@@ -435,6 +435,15 @@ public machine max(
     |simd|::Lanes { values: values }
 }
 
+public machine clamp(
+    input: @|simd|::Lanes<i16, 8>,
+    lo: @|simd|::Lanes<i16, 8>,
+    hi: @|simd|::Lanes<i16, 8>
+) -> |simd|::Lanes<i16, 8> {
+    let bounded_lo: |simd|::Lanes<i16, 8> = max(input, lo);
+    min(@bounded_lo, hi)
+}
+
 machine pick_i16_shl(values: @[i16; 8], lane: u64, count: u64) -> i16
 requires lane < 8u64 {
     transition count >= 8u64 {

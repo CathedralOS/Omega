@@ -155,6 +155,15 @@ public machine max(
     select(@gt, left, right)
 }
 
+public machine clamp(
+    input: @|simd|::Lanes<f32, 4>,
+    lo: @|simd|::Lanes<f32, 4>,
+    hi: @|simd|::Lanes<f32, 4>
+) -> |simd|::Lanes<f32, 4> {
+    let bounded_lo: |simd|::Lanes<f32, 4> = max(input, lo);
+    min(@bounded_lo, hi)
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>

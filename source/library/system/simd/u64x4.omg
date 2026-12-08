@@ -143,6 +143,24 @@ public machine bit_not(input: @|simd|::Lanes<u64, 4>) -> |simd|::Lanes<u64, 4> {
     from_halves(@o0, @o1)
 }
 
+public machine shift_left<const Count: u64>(input: @|simd|::Lanes<u64, 4>) -> |simd|::Lanes<u64, 4>
+requires Count < 64u64 {
+    let l0: |simd|::Lanes<u64, 2> = low(input);
+    let l1: |simd|::Lanes<u64, 2> = high(input);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<Count>(@l0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<Count>(@l1);
+    from_halves(@o0, @o1)
+}
+
+public machine shift_right<const Count: u64>(input: @|simd|::Lanes<u64, 4>) -> |simd|::Lanes<u64, 4>
+requires Count < 64u64 {
+    let l0: |simd|::Lanes<u64, 2> = low(input);
+    let l1: |simd|::Lanes<u64, 2> = high(input);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<Count>(@l0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<Count>(@l1);
+    from_halves(@o0, @o1)
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<u64, 4>,
     right: @|simd|::Lanes<u64, 4>
@@ -198,6 +216,41 @@ public machine cmp_le(
 ) -> |mask|::Mask<u64, 4> {
     let gt: |mask|::Mask<u64, 4> = cmp_gt(left, right);
     |mask|::not_u64x4(@gt)
+}
+
+public machine min(
+    left: @|simd|::Lanes<u64, 4>,
+    right: @|simd|::Lanes<u64, 4>
+) -> |simd|::Lanes<u64, 4> {
+    let l0: |simd|::Lanes<u64, 2> = low(left);
+    let r0: |simd|::Lanes<u64, 2> = low(right);
+    let l1: |simd|::Lanes<u64, 2> = high(left);
+    let r1: |simd|::Lanes<u64, 2> = high(right);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::min(@l0, @r0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::min(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine max(
+    left: @|simd|::Lanes<u64, 4>,
+    right: @|simd|::Lanes<u64, 4>
+) -> |simd|::Lanes<u64, 4> {
+    let l0: |simd|::Lanes<u64, 2> = low(left);
+    let r0: |simd|::Lanes<u64, 2> = low(right);
+    let l1: |simd|::Lanes<u64, 2> = high(left);
+    let r1: |simd|::Lanes<u64, 2> = high(right);
+    let o0: |simd|::Lanes<u64, 2> = |u64x2|::max(@l0, @r0);
+    let o1: |simd|::Lanes<u64, 2> = |u64x2|::max(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<u64, 4>,
+    lo: @|simd|::Lanes<u64, 4>,
+    hi: @|simd|::Lanes<u64, 4>
+) -> |simd|::Lanes<u64, 4> {
+    let bounded_lo: |simd|::Lanes<u64, 4> = max(input, lo);
+    min(@bounded_lo, hi)
 }
 
 public machine select(

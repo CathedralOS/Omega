@@ -111,6 +111,70 @@ public machine abs(input: @|simd|::Lanes<f64, 8>) -> |simd|::Lanes<f64, 8> {
     from_halves(@o0, @o1)
 }
 
+public machine div(
+    left: @|simd|::Lanes<f64, 8>,
+    right: @|simd|::Lanes<f64, 8>
+) -> |simd|::Lanes<f64, 8> {
+    let l0: |simd|::Lanes<f64, 4> = low(left);
+    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let l1: |simd|::Lanes<f64, 4> = high(left);
+    let r1: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::div(@l0, @r0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::div(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine sqrt(input: @|simd|::Lanes<f64, 8>) -> |simd|::Lanes<f64, 8> {
+    let l0: |simd|::Lanes<f64, 4> = low(input);
+    let l1: |simd|::Lanes<f64, 4> = high(input);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::sqrt(@l0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::sqrt(@l1);
+    from_halves(@o0, @o1)
+}
+
+public machine neg(input: @|simd|::Lanes<f64, 8>) -> |simd|::Lanes<f64, 8> {
+    let l0: |simd|::Lanes<f64, 4> = low(input);
+    let l1: |simd|::Lanes<f64, 4> = high(input);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::neg(@l0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::neg(@l1);
+    from_halves(@o0, @o1)
+}
+
+public machine min(
+    left: @|simd|::Lanes<f64, 8>,
+    right: @|simd|::Lanes<f64, 8>
+) -> |simd|::Lanes<f64, 8> {
+    let l0: |simd|::Lanes<f64, 4> = low(left);
+    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let l1: |simd|::Lanes<f64, 4> = high(left);
+    let r1: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::min(@l0, @r0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::min(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine max(
+    left: @|simd|::Lanes<f64, 8>,
+    right: @|simd|::Lanes<f64, 8>
+) -> |simd|::Lanes<f64, 8> {
+    let l0: |simd|::Lanes<f64, 4> = low(left);
+    let r0: |simd|::Lanes<f64, 4> = low(right);
+    let l1: |simd|::Lanes<f64, 4> = high(left);
+    let r1: |simd|::Lanes<f64, 4> = high(right);
+    let o0: |simd|::Lanes<f64, 4> = |f64x4|::max(@l0, @r0);
+    let o1: |simd|::Lanes<f64, 4> = |f64x4|::max(@l1, @r1);
+    from_halves(@o0, @o1)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<f64, 8>,
+    lo: @|simd|::Lanes<f64, 8>,
+    hi: @|simd|::Lanes<f64, 8>
+) -> |simd|::Lanes<f64, 8> {
+    let bounded_lo: |simd|::Lanes<f64, 8> = max(input, lo);
+    min(@bounded_lo, hi)
+}
+
 public machine cmp_eq(
     left: @|simd|::Lanes<f64, 8>,
     right: @|simd|::Lanes<f64, 8>
@@ -122,6 +186,14 @@ public machine cmp_eq(
     let o0: |mask|::Mask<u64, 4> = |f64x4|::cmp_eq(@l0, @r0);
     let o1: |mask|::Mask<u64, 4> = |f64x4|::cmp_eq(@l1, @r1);
     |mask|::join_u64x8(@o0, @o1)
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<f64, 8>,
+    right: @|simd|::Lanes<f64, 8>
+) -> |mask|::Mask<u64, 8> {
+    let eq: |mask|::Mask<u64, 8> = cmp_eq(left, right);
+    |mask|::not_u64x8(@eq)
 }
 
 public machine cmp_gt(

@@ -265,6 +265,15 @@ public machine max(
     from_u8x16(@packed)
 }
 
+public machine clamp(
+    input: @|simd|::Lanes<i8, 16>,
+    lo: @|simd|::Lanes<i8, 16>,
+    hi: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16> {
+    let bounded_lo: |simd|::Lanes<i8, 16> = max(input, lo);
+    min(@bounded_lo, hi)
+}
+
 public machine shift_elements_left(
     input: @|simd|::Lanes<i8, 16>,
     count: u64

@@ -123,6 +123,14 @@ public machine div(
     from_halves(@o0, @o1)
 }
 
+public machine sqrt(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
+    let l0: |simd|::Lanes<f32, 4> = low(input);
+    let l1: |simd|::Lanes<f32, 4> = high(input);
+    let o0: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@l0);
+    let o1: |simd|::Lanes<f32, 4> = |f32x4|::sqrt(@l1);
+    from_halves(@o0, @o1)
+}
+
 public machine neg(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<f32, 8> {
     let l0: |simd|::Lanes<f32, 4> = low(input);
     let l1: |simd|::Lanes<f32, 4> = high(input);
@@ -163,6 +171,15 @@ public machine max(
     let o0: |simd|::Lanes<f32, 4> = |f32x4|::max(@l0, @r0);
     let o1: |simd|::Lanes<f32, 4> = |f32x4|::max(@l1, @r1);
     from_halves(@o0, @o1)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<f32, 8>,
+    lo: @|simd|::Lanes<f32, 8>,
+    hi: @|simd|::Lanes<f32, 8>
+) -> |simd|::Lanes<f32, 8> {
+    let bounded_lo: |simd|::Lanes<f32, 8> = max(input, lo);
+    min(@bounded_lo, hi)
 }
 
 public machine cmp_eq(
