@@ -34,14 +34,21 @@ def declarations(file, signatures):
 
 
 def byte_writer_input(encode):
-    emitter = ROOT / "source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg"
+    output_buffer = ROOT / "source/subsystems/compiler/psi-to-native/representations/output_buffer.omg"
+    x64_ops = ROOT / "source/subsystems/compiler/psi-to-native/pipeline/03_emit/05_machine-program-to-verified-image/emit_x64_ops.omg"
     cases = ROOT / "tests/bootstrap/independent/fixtures/native/byte_writer.omg"
-    emit_src = emitter.read_bytes()
-    cap_start = emit_src.index(b"public const OUT_BUF_CAP:")
-    cap_line = emit_src[cap_start:emit_src.index(b"\n", cap_start) + 1]
-    parts = declarations(emitter, ("public data Fixup ", "public data OutputBuffer ", "machine push_u8("))
-    source = b"\n\n".join([cap_line.rstrip(b"\n"), *parts, cases.read_bytes()])
-    return encode([("app", 0)], [], [(0, source)], 0, b"main", paths=["main.omg"])[0]
+    obuf_src = output_buffer.read_bytes()
+    cap_start = obuf_src.index(b"public const OUT_BUF_CAP:")
+    cap_line = obuf_src[cap_start:obuf_src.index(b"\n", cap_start) + 1]
+    obuf_parts = declarations(output_buffer, ("public data Fixup ", "public data OutputBuffer "))
+    obuf_unit = b"\n\n".join([cap_line.rstrip(b"\n"), *obuf_parts])
+    push_parts = declarations(x64_ops, ("public machine push_u8(",))
+    main_unit = b"\n\n".join([
+        b"use output_buffer.omg as obuf;",
+        *push_parts,
+        cases.read_bytes().replace(b": OutputBuffer;", b": |obuf|::OutputBuffer;"),
+    ])
+    return encode([("app", 0)], [], [(0, main_unit), (0, obuf_unit)], 0, b"main", paths=["main.omg", "output_buffer.omg"])[0]
 
 
 def signed_mask_checker_input(encode):
