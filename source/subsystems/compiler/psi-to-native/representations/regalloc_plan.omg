@@ -479,7 +479,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             22 -> true, // OP_BIT_AND
             23 -> true, // OP_BIT_OR
             24 -> true, // OP_CAST
-            25 -> is_scalar_gpr_type(ins.type_id), // OP_SELECT
+            25 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)), // OP_SELECT
             26 -> true, // OP_SHL
             27 -> true, // OP_SHR
             28 -> true, // OP_LOG_AND
@@ -493,8 +493,8 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             47 -> true, // OP_UNREACHABLE
             57 -> true, // OP_CRASH
             58 -> true, // OP_PROCESS_EXIT
-            59 -> is_scalar_gpr_type(ins.type_id), // OP_ADMIT_DOMAIN
-            60 -> is_scalar_gpr_type(ins.type_id), // OP_STRIP_DOMAIN
+            59 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)), // OP_ADMIT_DOMAIN
+            60 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)), // OP_STRIP_DOMAIN
             88 -> true, // OP_CONST_FLOAT
             89 -> true, // OP_FADD
             90 -> true, // OP_FSUB
@@ -531,7 +531,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             22 -> true, // OP_BIT_AND
             23 -> true, // OP_BIT_OR
             24 -> true, // OP_CAST
-            25 -> is_scalar_gpr_type(ins.type_id), // OP_SELECT
+            25 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)), // OP_SELECT
             26 -> (ins.imm == 0), // OP_SHL (exact)
             27 -> (ins.imm == 0), // OP_SHR (exact)
             28 -> true, // OP_LOG_AND
@@ -545,8 +545,8 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             47 -> true, // OP_UNREACHABLE
             57 -> true, // OP_CRASH
             58 -> true, // OP_PROCESS_EXIT
-            59 -> is_scalar_gpr_type(ins.type_id), // OP_ADMIT_DOMAIN
-            60 -> is_scalar_gpr_type(ins.type_id), // OP_STRIP_DOMAIN
+            59 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)), // OP_ADMIT_DOMAIN
+            60 -> (is_scalar_gpr_type(ins.type_id) || is_scalar_float_type(ins.type_id)), // OP_STRIP_DOMAIN
             88 -> true, // OP_CONST_FLOAT
             89 -> (ins.imm == 0), // OP_FADD (quiet)
             90 -> (ins.imm == 0), // OP_FSUB (quiet)
