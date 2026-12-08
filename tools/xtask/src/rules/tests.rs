@@ -151,6 +151,18 @@ fn dense_id_scan_requires_a_populated_catalog() {
 }
 
 #[test]
+fn dense_id_maps_catches_backend_selected_ids() {
+    let ids = std::collections::BTreeSet::new();
+    let sample = r#"
+        let a: HashSet<VirtualRegisterId> = HashSet::new();
+        let b: HashMap<SelectedBlockId, usize> = HashMap::new();
+        let c: BTreeSet<selected_instructions::SelectedInstructionId> = BTreeSet::new();
+        let ok: HashMap<String, usize> = HashMap::new();
+    "#;
+    assert_eq!(super::ratchets::count_dense_id_maps(sample, &ids), 3);
+}
+
+#[test]
 fn clause_term_readers_count_new_names_and_multiline_return_types() {
     let source = r#"
 pub(crate) fn expression(

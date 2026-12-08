@@ -77,6 +77,15 @@ impl SelectedFunction {
             .then_some(index)
     }
 
+    /// Returns whether block and virtual-register IDs match their slice indices
+    /// (`0..len`), enabling O(1) direct indexing via `block_index` and
+    /// `virtual_register` without hash/tree maps.
+    ///
+    /// Note: `SelectedInstructionId`s may contain gaps after spill/elision
+    /// rewrites, and `virtual_registers` may retain unreferenced tombstones to
+    /// preserve dense `VirtualRegisterId` positions. Passes tracking instruction
+    /// or register IDs should use `crate::scratch::{StampSet, StampMap}` instead
+    /// of per-function `HashSet`/`HashMap` allocations.
     pub fn ids_are_positions(&self) -> bool {
         self.blocks
             .iter()
@@ -175,6 +184,14 @@ impl SelectedFunctionContracts {
         self.virtual_registers
             .get(register.0 as usize)
             .filter(|row| row.id == register)
+    }
+
+    pub fn vreg_index(&self, register: VirtualRegisterId) -> Option<usize> {
+        let index = register.0 as usize;
+        self.virtual_registers
+            .get(index)
+            .is_some_and(|row| row.id == register)
+            .then_some(index)
     }
 
     pub fn call(&self, instruction: SelectedInstructionId) -> Option<&crate::SelectedCallContract> {

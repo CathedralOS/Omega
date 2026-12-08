@@ -1,4 +1,5 @@
 use super::*;
+use selected_instructions::scratch::{StampMap, StampSet};
 
 pub(crate) struct EdgeCopyRows<'a> {
     pub(crate) copy_i64_row: &'a RegisterInstructionConstraint,
@@ -24,17 +25,19 @@ pub(crate) fn fold_edge_transfer_chains(
     function: &mut SelectedFunction,
     copy_rows: &EdgeCopyRows<'_>,
 ) -> Result<(), StructuralRewriteError> {
+    let mut index_by_id: StampMap<usize> = StampMap::new();
+    let mut pred_counts: Vec<usize> = Vec::new();
+    let mut bound: StampSet = StampSet::new();
     loop {
-        let index_by_id: HashMap<SelectedBlockId, usize> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
-        let mut pred_counts = vec![0usize; function.blocks.len()];
+        index_by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            index_by_id.insert(b.id.0, i);
+        }
+        pred_counts.clear();
+        pred_counts.resize(function.blocks.len(), 0);
         for block in function.blocks.iter() {
             for succ in terminator_successors(&block.terminator) {
-                if let Some(&dst) = index_by_id.get(&succ.block) {
+                if let Some(&dst) = index_by_id.get(succ.block.0) {
                     pred_counts[dst] += 1;
                 }
             }
@@ -68,7 +71,7 @@ pub(crate) fn fold_edge_transfer_chains(
             {
                 continue;
             }
-            let Some(&e_idx) = index_by_id.get(&a_succ.block) else {
+            let Some(&e_idx) = index_by_id.get(a_succ.block.0) else {
                 continue;
             };
             let e = &function.blocks[e_idx];
@@ -88,7 +91,7 @@ pub(crate) fn fold_edge_transfer_chains(
             if !e_succ.structural_bindings.is_empty() || e_succ.structural_case.is_some() {
                 continue;
             }
-            let Some(&b_idx) = index_by_id.get(&e_succ.block) else {
+            let Some(&b_idx) = index_by_id.get(e_succ.block.0) else {
                 continue;
             };
             let b = &function.blocks[b_idx];
@@ -165,19 +168,18 @@ pub(crate) fn fold_edge_transfer_chains(
                 continue;
             }
             // Require the edge to bind every parameter of `B`.
-            let bound: BTreeSet<VirtualRegisterId> = e_succ
-                .bindings
-                .iter()
-                .filter_map(|binding| match binding.transport {
-                    selected_instructions::SelectedValueTransport::Registers {
-                        parameter, ..
-                    } => Some(parameter),
-                    selected_instructions::SelectedValueTransport::Unused => None,
-                })
-                .collect();
+            bound.clear();
+            for binding in &e_succ.bindings {
+                if let selected_instructions::SelectedValueTransport::Registers {
+                    parameter, ..
+                } = binding.transport
+                {
+                    bound.insert(parameter.0);
+                }
+            }
             if function.virtual_registers.iter().enumerate().any(|(index, reg)| {
                 matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { block, .. } if block == b.id)
-                    && !bound.contains(&VirtualRegisterId(index as u32))
+                    && !bound.contains(index as u32)
             }) {
                 continue;
             }
@@ -372,24 +374,31 @@ fn remove_blocks(blocks: &mut SelectedBlocks, removed: &[bool]) {
 /// fallthrough constraints, and removes unreachable blocks.
 pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> bool {
     let mut changed = false;
+    let mut block_param_blocks = StampSet::new();
+    let mut by_id: StampMap<usize> = StampMap::new();
+    let mut trivial_next: StampMap<SelectedBlockId> = StampMap::new();
+    let mut trivial_keys: Vec<SelectedBlockId> = Vec::new();
+    let mut resolved: StampMap<(SelectedBlockId, BlockId)> = StampMap::new();
+    let mut visited = StampSet::new();
+    let mut fallthrough_pred_counts: StampMap<usize> = StampMap::new();
+    let mut fallthrough_next: StampMap<SelectedBlockId> = StampMap::new();
     loop {
-        let mut block_param_blocks: BTreeSet<SelectedBlockId> = BTreeSet::new();
+        block_param_blocks.clear();
         for reg in &function.virtual_registers {
             if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
-                block_param_blocks.insert(block);
+                block_param_blocks.insert(block.0);
             }
         }
-        let by_id: HashMap<SelectedBlockId, usize> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
-        let mut trivial_next: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
+        by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            by_id.insert(b.id.0, i);
+        }
+        trivial_next.clear();
+        trivial_keys.clear();
         for block in &function.blocks {
             if block.id == function.entry_block
                 || !block.instructions.is_empty()
-                || block_param_blocks.contains(&block.id)
+                || block_param_blocks.contains(block.id.0)
                 || !matches!(
                     block.origin,
                     SelectedBlockOrigin::Source(_)
@@ -419,33 +428,38 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
             {
                 continue;
             }
-            trivial_next.insert(block.id, j_succ.block);
+            if trivial_next.insert(block.id.0, j_succ.block).is_none() {
+                trivial_keys.push(block.id);
+            }
         }
-        if trivial_next.is_empty() {
+        if trivial_keys.is_empty() {
             break;
         }
-        let mut resolved: HashMap<SelectedBlockId, (SelectedBlockId, BlockId)> = HashMap::new();
-        for &start in trivial_next.keys() {
+        resolved.clear();
+        let mut resolved_any = false;
+        for &start in &trivial_keys {
             let mut cur = start;
-            let mut visited = BTreeSet::new();
-            while let Some(&next) = trivial_next.get(&cur) {
-                if !visited.insert(cur) {
+            visited.clear();
+            while let Some(&next) = trivial_next.get(cur.0) {
+                if !visited.insert(cur.0) {
                     break;
                 }
                 cur = next;
             }
             if cur != start
-                && let Some(&idx) = by_id.get(&cur)
+                && let Some(&idx) = by_id.get(cur.0)
                 && matches!(function.blocks[idx].origin, SelectedBlockOrigin::Source(_))
             {
-                resolved.insert(start, (cur, function.blocks[idx].source_block()));
+                resolved.insert(start.0, (cur, function.blocks[idx].source_block()));
+                resolved_any = true;
             }
         }
-        if resolved.is_empty() {
+        if !resolved_any {
             break;
         }
-        let mut fallthrough_pred_counts: HashMap<SelectedBlockId, usize> = HashMap::new();
-        let mut fallthrough_next: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
+        fallthrough_pred_counts.clear();
+        fallthrough_next.clear();
+        let mut fallthrough_edges = 0usize;
         for block in &function.blocks {
             let fallthrough = match &block.terminator {
                 SelectedTerminator::ConditionalBranch { when_zero, .. }
@@ -472,8 +486,10 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                 _ => None,
             };
             if let Some(target) = fallthrough {
-                *fallthrough_pred_counts.entry(target).or_insert(0) += 1;
-                fallthrough_next.insert(block.id, target);
+                *fallthrough_pred_counts.get_or_insert_with(target.0, || 0) += 1;
+                if fallthrough_next.insert(block.id.0, target).is_none() {
+                    fallthrough_edges += 1;
+                }
             }
         }
         let entry_block = function.entry_block;
@@ -510,7 +526,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                 {
                     continue;
                 }
-                let Some(&(target_block, target_source_block)) = resolved.get(&edge.block) else {
+                let Some(&(target_block, target_source_block)) = resolved.get(edge.block.0) else {
                     continue;
                 };
                 if target_block == edge.block {
@@ -521,7 +537,7 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                     if target_block == entry_block
                         || target_block == block_id
                         || fallthrough_pred_counts
-                            .get(&target_block)
+                            .get(target_block.0)
                             .copied()
                             .unwrap_or(0)
                             != 0
@@ -530,22 +546,24 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
                     }
                     let mut cycle = false;
                     let mut cursor = Some(target_block);
-                    for _ in 0..fallthrough_next.len() {
+                    for _ in 0..fallthrough_edges {
                         let Some(next) = cursor else { break };
                         if next == block_id {
                             cycle = true;
                             break;
                         }
-                        cursor = fallthrough_next.get(&next).copied();
+                        cursor = fallthrough_next.get(next.0).copied();
                     }
                     if cycle {
                         continue;
                     }
-                    if let Some(count) = fallthrough_pred_counts.get_mut(&edge.block) {
+                    if let Some(count) = fallthrough_pred_counts.get_mut(edge.block.0) {
                         *count = count.saturating_sub(1);
                     }
-                    *fallthrough_pred_counts.entry(target_block).or_insert(0) += 1;
-                    fallthrough_next.insert(block_id, target_block);
+                    *fallthrough_pred_counts.get_or_insert_with(target_block.0, || 0) += 1;
+                    if fallthrough_next.insert(block_id.0, target_block).is_none() {
+                        fallthrough_edges += 1;
+                    }
                 }
                 edge.block = target_block;
                 edge.source_target = target_source_block;
@@ -557,19 +575,17 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
             break;
         }
         // Prune blocks now unreachable from `entry_block`.
-        let by_id: HashMap<SelectedBlockId, usize> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
+        by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            by_id.insert(b.id.0, i);
+        }
         let mut reachable = vec![false; function.blocks.len()];
-        if let Some(&entry_idx) = by_id.get(&function.entry_block) {
+        if let Some(&entry_idx) = by_id.get(function.entry_block.0) {
             let mut stack = vec![entry_idx];
             reachable[entry_idx] = true;
             while let Some(idx) = stack.pop() {
                 for succ in terminator_successors(&function.blocks[idx].terminator) {
-                    if let Some(&next) = by_id.get(&succ.block)
+                    if let Some(&next) = by_id.get(succ.block.0)
                         && !reachable[next]
                     {
                         reachable[next] = true;
@@ -596,10 +612,10 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
         return;
     }
 
-    let mut block_param_blocks: BTreeSet<SelectedBlockId> = BTreeSet::new();
+    let mut block_param_blocks = StampSet::new();
     for reg in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
-            block_param_blocks.insert(block);
+            block_param_blocks.insert(block.0);
         }
     }
     // Only Stage 09's `StructuralBlockParameter` view descriptors and `NormalizedForeignCall`
@@ -626,18 +642,17 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
 
     // Merge intra-source-block chains first so multi-block inlined `OperationContinuation`
     // regions collapse to their enclosing `Semantic` terminator before cross-source merging.
+    let mut index_by_id: StampMap<usize> = StampMap::new();
     for same_source_only in [true, false] {
         let mut removed = vec![false; function.blocks.len()];
-        let index_by_id: HashMap<SelectedBlockId, usize> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
+        index_by_id.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            index_by_id.insert(b.id.0, i);
+        }
         let mut pred_counts = vec![0usize; function.blocks.len()];
         for block in function.blocks.iter() {
             for succ in terminator_successors(&block.terminator) {
-                if let Some(&dst) = index_by_id.get(&succ.block) {
+                if let Some(&dst) = index_by_id.get(succ.block.0) {
                     pred_counts[dst] += 1;
                 }
             }
@@ -671,7 +686,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                     {
                         break;
                     }
-                    let Some(&b2_idx) = index_by_id.get(&successor.block) else {
+                    let Some(&b2_idx) = index_by_id.get(successor.block.0) else {
                         break;
                     };
                     if b1_idx == b2_idx || removed[b2_idx] {
@@ -751,7 +766,7 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
                     if b2.id == function.entry_block
                         || pred_counts[b2_idx] != 1
                         || !source_ok
-                        || block_param_blocks.contains(&b2.id)
+                        || block_param_blocks.contains(b2.id.0)
                         || !matches!(
                             b2.origin,
                             SelectedBlockOrigin::Source(_) | SelectedBlockOrigin::Operation { .. }
@@ -873,22 +888,22 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
         .map_or(1, |m| m.saturating_add(1));
 
     let mut any_changed = false;
+    let mut block_index: StampMap<usize> = StampMap::new();
+    let mut use_counts: StampMap<usize> = StampMap::new();
     for _ in 0..32 {
-        let block_index: HashMap<SelectedBlockId, usize> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (b.id, i))
-            .collect();
+        block_index.clear();
+        for (i, b) in function.blocks.iter().enumerate() {
+            block_index.insert(b.id.0, i);
+        }
         let mut pred_counts = vec![0usize; function.blocks.len()];
         for b in &function.blocks {
             for succ in terminator_successors(&b.terminator) {
-                if let Some(&idx) = block_index.get(&succ.block) {
+                if let Some(&idx) = block_index.get(succ.block.0) {
                     pred_counts[idx] += 1;
                 }
             }
         }
-        let mut use_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+        use_counts.clear();
         for b in &function.blocks {
             for inst in &b.instructions {
                 for op in &inst.operands {
@@ -896,17 +911,17 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                         op.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                     ) {
-                        *use_counts.entry(op.virtual_register).or_insert(0) += 1;
+                        *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
                     }
                 }
             }
             for op in &terminator_instruction(&b.terminator).operands {
-                *use_counts.entry(op.virtual_register).or_insert(0) += 1;
+                *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
             }
             for succ in terminator_successors(&b.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
-                        *use_counts.entry(argument).or_insert(0) += 1;
+                        *use_counts.get_or_insert_with(argument.0, || 0) += 1;
                     }
                 }
             }
@@ -932,10 +947,10 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             |start_idx: usize| -> Option<(
                 Vec<usize>,
                 &selected_instructions::SelectedSuccessor,
-                HashMap<VirtualRegisterId, VirtualRegisterId>,
+                Vec<(VirtualRegisterId, VirtualRegisterId)>,
             )> {
                 let mut chain = Vec::new();
-                let mut copy_map: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+                let mut copy_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
                 let mut cur = start_idx;
                 for _ in 0..2 {
                     if pred_counts[cur] != 1 {
@@ -958,8 +973,12 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                             }
                             let src = inst.operands[0].virtual_register;
                             let dst = inst.operands[1].virtual_register;
-                            let root = copy_map.get(&src).copied().unwrap_or(src);
-                            copy_map.insert(dst, root);
+                            let root = copy_map
+                                .iter()
+                                .rev()
+                                .find(|&&(k, _)| k == src)
+                                .map_or(src, |&(_, v)| v);
+                            copy_map.push((dst, root));
                         }
                     }
                     let SelectedTerminator::Jump {
@@ -976,7 +995,7 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                         return None;
                     }
                     chain.push(cur);
-                    let &next_idx = block_index.get(&successor.block)?;
+                    let &next_idx = block_index.get(successor.block.0)?;
                     if matches!(
                         function.blocks[next_idx].origin,
                         SelectedBlockOrigin::Source(_)
@@ -1063,7 +1082,7 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                         && cmpz_inst.operands[1].virtual_register
                             == mat_inst.operands[0].virtual_register
                         && use_counts
-                            .get(&mat_inst.operands[0].virtual_register)
+                            .get(mat_inst.operands[0].virtual_register.0)
                             .copied()
                             == Some(1);
                     if !is_one {
@@ -1093,7 +1112,7 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             let rhs = cmp_inst.operands[1].virtual_register;
             let cmp_bool = cmp_inst.operands[2].virtual_register;
             if cmpz_inst.operands[0].virtual_register != cmp_bool
-                || use_counts.get(&cmp_bool).copied() != Some(1)
+                || use_counts.get(cmp_bool.0).copied() != Some(1)
             {
                 continue;
             }
@@ -1106,8 +1125,8 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                 continue;
             }
             let (Some(&t_start), Some(&f_start)) = (
-                block_index.get(&true_edge.block),
-                block_index.get(&false_edge.block),
+                block_index.get(true_edge.block.0),
+                block_index.get(false_edge.block.0),
             ) else {
                 continue;
             };
@@ -1124,8 +1143,11 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                 continue;
             }
             let resolve_arg =
-                |v: VirtualRegisterId, map: &HashMap<VirtualRegisterId, VirtualRegisterId>| {
-                    map.get(&v).copied().unwrap_or(v)
+                |v: VirtualRegisterId, map: &[(VirtualRegisterId, VirtualRegisterId)]| {
+                    map.iter()
+                        .rev()
+                        .find(|&&(k, _)| k == v)
+                        .map_or(v, |&(_, root)| root)
                 };
             // Find the single binding index where `t_succ` and `f_succ` differ (after chasing arm copies).
             let mut diff_idx: Option<usize> = None;
@@ -1360,18 +1382,30 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
     if !function.normalized_foreign_calls.is_empty() {
         return;
     }
+    let mut def_counts: StampMap<usize> = StampMap::new();
+    let mut reg_class: StampMap<RegisterClassId> = StampMap::new();
+    let mut aliases: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut f32_to_bits: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut bits_to_f32: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut f64_to_bits: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut bits_to_f64: StampMap<VirtualRegisterId> = StampMap::new();
+    let mut used = StampSet::new();
+    let mut origin_refs: StampMap<Vec<VirtualRegisterId>> = StampMap::new();
+    let mut settlement_blocks = StampSet::new();
+    let mut deleted_insts = StampSet::new();
+    let mut referenced_vregs = StampSet::new();
     for _ in 0..16 {
-        let mut def_counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
-        let mut reg_class: HashMap<VirtualRegisterId, RegisterClassId> = HashMap::new();
+        def_counts.clear();
+        reg_class.clear();
         for reg in &function.virtual_registers {
-            reg_class.insert(reg.id, reg.class);
+            reg_class.insert(reg.id.0, reg.class);
             if matches!(
                 reg.origin,
                 VirtualRegisterOrigin::EntryParameter { .. }
                     | VirtualRegisterOrigin::StructuralParameter { .. }
                     | VirtualRegisterOrigin::BlockParameter { .. }
             ) {
-                *def_counts.entry(reg.id).or_default() += 1;
+                *def_counts.get_or_insert_with(reg.id.0, || 0) += 1;
             }
         }
         for block in &function.blocks {
@@ -1385,18 +1419,19 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                         op.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
-                        *def_counts.entry(op.virtual_register).or_default() += 1;
+                        *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
                     }
                 }
             }
         }
 
-        let mut aliases: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+        aliases.clear();
+        let mut any_alias = false;
         for block in &function.blocks {
-            let mut f32_to_bits: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-            let mut bits_to_f32: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-            let mut f64_to_bits: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
-            let mut bits_to_f64: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            f32_to_bits.clear();
+            bits_to_f32.clear();
+            f64_to_bits.clear();
+            bits_to_f64.clear();
             for inst in &block.instructions {
                 if inst.operands.len() != 2
                     || inst.operands[0].access != RegisterOperandAccess::Use
@@ -1409,54 +1444,58 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                 }
                 let src = inst.operands[0].virtual_register;
                 let dst = inst.operands[1].virtual_register;
-                if def_counts.get(&src).copied().unwrap_or(0) != 1
-                    || def_counts.get(&dst).copied().unwrap_or(0) != 1
+                if def_counts.get(src.0).copied().unwrap_or(0) != 1
+                    || def_counts.get(dst.0).copied().unwrap_or(0) != 1
                 {
                     continue;
                 }
                 match inst.kind {
                     SelectedInstructionKind::CopyI64 => {
-                        if let Some(&f) = f32_to_bits.get(&src) {
-                            f32_to_bits.insert(dst, f);
+                        if let Some(&f) = f32_to_bits.get(src.0) {
+                            f32_to_bits.insert(dst.0, f);
                         }
-                        if let Some(&f) = f64_to_bits.get(&src) {
-                            f64_to_bits.insert(dst, f);
+                        if let Some(&f) = f64_to_bits.get(src.0) {
+                            f64_to_bits.insert(dst.0, f);
                         }
                     }
                     SelectedInstructionKind::Float32ToBits => {
-                        if let Some(&g_orig) = bits_to_f32.get(&src)
-                            && reg_class.get(&g_orig) == reg_class.get(&dst)
+                        if let Some(&g_orig) = bits_to_f32.get(src.0)
+                            && reg_class.get(g_orig.0) == reg_class.get(dst.0)
                         {
-                            aliases.insert(dst, g_orig);
+                            aliases.insert(dst.0, g_orig);
+                            any_alias = true;
                         } else {
-                            f32_to_bits.insert(dst, src);
+                            f32_to_bits.insert(dst.0, src);
                         }
                     }
                     SelectedInstructionKind::BitsToFloat32 => {
-                        if let Some(&f_orig) = f32_to_bits.get(&src)
-                            && reg_class.get(&f_orig) == reg_class.get(&dst)
+                        if let Some(&f_orig) = f32_to_bits.get(src.0)
+                            && reg_class.get(f_orig.0) == reg_class.get(dst.0)
                         {
-                            aliases.insert(dst, f_orig);
+                            aliases.insert(dst.0, f_orig);
+                            any_alias = true;
                         } else {
-                            bits_to_f32.insert(dst, src);
+                            bits_to_f32.insert(dst.0, src);
                         }
                     }
                     SelectedInstructionKind::Float64ToBits => {
-                        if let Some(&g_orig) = bits_to_f64.get(&src)
-                            && reg_class.get(&g_orig) == reg_class.get(&dst)
+                        if let Some(&g_orig) = bits_to_f64.get(src.0)
+                            && reg_class.get(g_orig.0) == reg_class.get(dst.0)
                         {
-                            aliases.insert(dst, g_orig);
+                            aliases.insert(dst.0, g_orig);
+                            any_alias = true;
                         } else {
-                            f64_to_bits.insert(dst, src);
+                            f64_to_bits.insert(dst.0, src);
                         }
                     }
                     SelectedInstructionKind::BitsToFloat64 => {
-                        if let Some(&f_orig) = f64_to_bits.get(&src)
-                            && reg_class.get(&f_orig) == reg_class.get(&dst)
+                        if let Some(&f_orig) = f64_to_bits.get(src.0)
+                            && reg_class.get(f_orig.0) == reg_class.get(dst.0)
                         {
-                            aliases.insert(dst, f_orig);
+                            aliases.insert(dst.0, f_orig);
+                            any_alias = true;
                         } else {
-                            bits_to_f64.insert(dst, src);
+                            bits_to_f64.insert(dst.0, src);
                         }
                     }
                     _ => {}
@@ -1464,13 +1503,13 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             }
         }
 
-        if aliases.is_empty() {
+        if !any_alias {
             break;
         }
 
         let resolve = |mut v: VirtualRegisterId| -> VirtualRegisterId {
             for _ in 0..32 {
-                if let Some(&next) = aliases.get(&v) {
+                if let Some(&next) = aliases.get(v.0) {
                     if next == v {
                         break;
                     }
@@ -1519,8 +1558,7 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             }
         }
 
-        let mut used: std::collections::HashSet<VirtualRegisterId> =
-            std::collections::HashSet::new();
+        used.clear();
         for block in &function.blocks {
             for inst in block
                 .instructions
@@ -1532,35 +1570,35 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                         op.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                     ) {
-                        used.insert(op.virtual_register);
+                        used.insert(op.virtual_register.0);
                     }
                 }
             }
             for succ in terminator_successors(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
-                        used.insert(argument);
+                        used.insert(argument.0);
                     }
                 }
             }
         }
 
-        let mut origin_refs: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
-            HashMap::new();
+        origin_refs.clear();
         for reg in &function.virtual_registers {
             if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
-                origin_refs.entry(instruction).or_default().push(reg.id);
+                origin_refs
+                    .get_or_insert_with(instruction.0, Vec::new)
+                    .push(reg.id);
             }
         }
-        let settlement_blocks: std::collections::HashSet<SelectedBlockId> = function
-            .boundary_settlements
-            .iter()
-            .map(|s| s.block)
-            .collect();
-        let mut deleted_insts: std::collections::HashSet<SelectedInstructionId> =
-            std::collections::HashSet::new();
+        settlement_blocks.clear();
+        for s in &function.boundary_settlements {
+            settlement_blocks.insert(s.block.0);
+        }
+        deleted_insts.clear();
+        let mut any_deleted = false;
         for block in &mut function.blocks {
-            if settlement_blocks.contains(&block.id) {
+            if settlement_blocks.contains(block.id.0) {
                 continue;
             }
             let mut new_insts = Vec::with_capacity(block.instructions.len());
@@ -1568,7 +1606,7 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                 let dst = inst.operands.get(1).map(|o| o.virtual_register);
                 let origin_ok = dst.is_some_and(|d| {
                     origin_refs
-                        .get(&inst.id)
+                        .get(inst.id.0)
                         .is_none_or(|vs| vs.iter().all(|&v| v == d))
                 });
                 let is_dead_xfer = matches!(
@@ -1582,13 +1620,14 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                     && inst.operands[1].fixed_view.is_none()
                     && origin_ok
                     && def_counts
-                        .get(&inst.operands[1].virtual_register)
+                        .get(inst.operands[1].virtual_register.0)
                         .copied()
                         .unwrap_or(0)
                         == 1
-                    && !used.contains(&inst.operands[1].virtual_register);
+                    && !used.contains(inst.operands[1].virtual_register.0);
                 if is_dead_xfer {
-                    deleted_insts.insert(inst.id);
+                    deleted_insts.insert(inst.id.0);
+                    any_deleted = true;
                     changed = true;
                 } else {
                     new_insts.push(inst);
@@ -1597,9 +1636,8 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             block.instructions = new_insts;
         }
 
-        if !deleted_insts.is_empty() {
-            let mut referenced_vregs: std::collections::HashSet<VirtualRegisterId> =
-                std::collections::HashSet::new();
+        if any_deleted {
+            referenced_vregs.clear();
             for block in &function.blocks {
                 for inst in block
                     .instructions
@@ -1607,7 +1645,7 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                     .chain(std::iter::once(terminator_instruction(&block.terminator)))
                 {
                     for op in &inst.operands {
-                        referenced_vregs.insert(op.virtual_register);
+                        referenced_vregs.insert(op.virtual_register.0);
                     }
                 }
                 for succ in terminator_successors(&block.terminator) {
@@ -1617,20 +1655,20 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                             parameter,
                         } = binding.transport
                         {
-                            referenced_vregs.insert(argument);
-                            referenced_vregs.insert(parameter);
+                            referenced_vregs.insert(argument.0);
+                            referenced_vregs.insert(parameter.0);
                         }
                     }
                 }
             }
             function.virtual_registers.retain(|r| {
-                if referenced_vregs.contains(&r.id) {
+                if referenced_vregs.contains(r.id.0) {
                     return true;
                 }
                 !matches!(
                     r.origin,
                     VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-                        if deleted_insts.contains(&instruction)
+                        if deleted_insts.contains(instruction.0)
                 )
             });
         }

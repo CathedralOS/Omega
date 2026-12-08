@@ -17,9 +17,9 @@
      definition (entry-defined origin, instruction def, or edge parameter).
 */
 
-use std::collections::HashSet;
-
 use semantic_vocabulary::MachineId;
+
+use crate::analysis::scratch::{SortedScratchSet, StampSet};
 
 use crate::{
     FrameSlotAccess, FrameStorageSlotId, InstructionSlotRef, LocalStorageSlotId,
@@ -86,124 +86,176 @@ impl std::fmt::Display for SelectedFunctionInvariantError {
 
 impl std::error::Error for SelectedFunctionInvariantError {}
 
+/// Reusable scratch storage for `verify_selected_plan_invariants_with_scratch`
+/// and `verify_selected_function_invariants_with_scratch`.
+///
+/// Allocate once per plan (or per Rayon worker) and pass across functions to
+/// avoid per-function heap allocations and hashing.
+#[derive(Debug, Default)]
+pub struct SelectedInvariantScratch {
+    local_slots: SortedScratchSet<LocalStorageSlotId>,
+    outgoing_slots: SortedScratchSet<OutgoingArgumentSlotId>,
+    live_blocks: StampSet,
+    live_insts: StampSet,
+    declared_vregs: StampSet,
+    defined_vregs: StampSet,
+    referenced_vregs: StampSet,
+}
+
+impl SelectedInvariantScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn reset(&mut self) {
+        self.local_slots.clear();
+        self.outgoing_slots.clear();
+        self.live_blocks.clear();
+        self.live_insts.clear();
+        self.declared_vregs.clear();
+        self.defined_vregs.clear();
+        self.referenced_vregs.clear();
+    }
+}
+
 /// Verifies structural invariants for every function in a `SelectedInstructionPlan`
-/// in O(N) linear time.
+/// in O(N) linear time, reusing a single scratch workspace across functions.
 pub fn verify_selected_plan_invariants(
     plan: &SelectedInstructionPlan,
 ) -> Result<(), SelectedFunctionInvariantError> {
+    let mut scratch = SelectedInvariantScratch::new();
+    verify_selected_plan_invariants_with_scratch(plan, &mut scratch)
+}
+
+/// Verifies structural invariants for every function in a `SelectedInstructionPlan`
+/// using caller-owned reusable scratch storage.
+pub fn verify_selected_plan_invariants_with_scratch(
+    plan: &SelectedInstructionPlan,
+    scratch: &mut SelectedInvariantScratch,
+) -> Result<(), SelectedFunctionInvariantError> {
     for function in &plan.functions {
-        verify_selected_function_invariants(function)?;
+        verify_selected_function_invariants_with_scratch(function, scratch)?;
     }
     Ok(())
+}
+
+/// Verifies structural invariants only for functions in `plan` whose
+/// `Arc<SelectedFunction>` storage changed relative to an already-verified
+/// `baseline` plan, skipping unchanged pages and functions in O(1).
+pub fn verify_selected_plan_invariants_delta(
+    plan: &SelectedInstructionPlan,
+    baseline: &SelectedInstructionPlan,
+) -> Result<(), SelectedFunctionInvariantError> {
+    let mut scratch = SelectedInvariantScratch::new();
+    plan.functions
+        .try_for_each_changed_since(&baseline.functions, |function| {
+            verify_selected_function_invariants_with_scratch(function, &mut scratch)
+        })
 }
 
 /// Verifies structural invariants for a single `SelectedFunction` in O(N) linear time.
 pub fn verify_selected_function_invariants(
     function: &SelectedFunction,
 ) -> Result<(), SelectedFunctionInvariantError> {
+    let mut scratch = SelectedInvariantScratch::new();
+    verify_selected_function_invariants_with_scratch(function, &mut scratch)
+}
+
+/// Verifies structural invariants for a single `SelectedFunction` in O(N) linear
+/// time using reusable scratch storage (zero per-function allocations once warmed).
+pub fn verify_selected_function_invariants_with_scratch(
+    function: &SelectedFunction,
+    scratch: &mut SelectedInvariantScratch,
+) -> Result<(), SelectedFunctionInvariantError> {
+    scratch.reset();
     let machine = function.machine;
 
-    let local_slots: HashSet<LocalStorageSlotId> = function
-        .local_storage_slots
-        .iter()
-        .map(|slot| slot.id)
-        .collect();
-    let outgoing_slots: HashSet<OutgoingArgumentSlotId> = function
-        .outgoing_arguments
-        .iter()
-        .map(|slot| slot.id)
-        .collect();
+    let use_local_scratch = function.local_storage_slots.len() > 8;
+    if use_local_scratch {
+        scratch
+            .local_slots
+            .reset_from(function.local_storage_slots.iter().map(|slot| slot.id));
+    }
+    let use_outgoing_scratch = function.outgoing_arguments.len() > 8;
+    if use_outgoing_scratch {
+        scratch
+            .outgoing_slots
+            .reset_from(function.outgoing_arguments.iter().map(|slot| slot.id));
+    }
 
     let dense = function.ids_are_positions();
     let block_count = function.blocks.len();
     let vreg_count = function.virtual_registers.len();
 
-    let mut live_blocks_set: HashSet<SelectedBlockId> = if dense {
-        HashSet::new()
-    } else {
-        HashSet::with_capacity(block_count)
-    };
-
-    let mut total_insts = 0usize;
-    for block in &function.blocks {
-        total_insts += block.instructions.len() + 1;
-        if !dense {
-            live_blocks_set.insert(block.id);
+    if !dense {
+        for block in &function.blocks {
+            scratch.live_blocks.insert(block.id.0);
+        }
+        for vreg in &function.virtual_registers {
+            scratch.declared_vregs.insert(vreg.id.0);
         }
     }
 
-    let mut live_inst_ids: Vec<SelectedInstructionId> = Vec::new();
+    scratch.defined_vregs.prepare_len(vreg_count);
+    scratch.referenced_vregs.prepare_len(vreg_count);
+
     let mut inst_ids_contiguous = true;
     let mut seen_insts = 0usize;
-    let declared_vregs_set: HashSet<VirtualRegisterId> = if dense {
-        HashSet::new()
-    } else {
-        function.virtual_registers.iter().map(|v| v.id).collect()
-    };
-
-    let mut defined_dense: Vec<bool> = if dense {
-        vec![false; vreg_count]
-    } else {
-        Vec::new()
-    };
-    let mut defined_set: HashSet<VirtualRegisterId> = if dense {
-        HashSet::new()
-    } else {
-        HashSet::with_capacity(vreg_count)
-    };
-    let mut referenced_dense: Vec<bool> = if dense {
-        vec![false; vreg_count]
-    } else {
-        Vec::new()
-    };
-    let mut referenced_set: HashSet<VirtualRegisterId> = if dense {
-        HashSet::new()
-    } else {
-        HashSet::with_capacity(vreg_count)
-    };
-
-    let mark_vreg = |reg: VirtualRegisterId,
-                     dense_flags: &mut [bool],
-                     sparse_set: &mut HashSet<VirtualRegisterId>| {
-        if dense {
-            if let Some(slot) = dense_flags.get_mut(reg.0 as usize) {
-                *slot = true;
-            }
-        } else {
-            sparse_set.insert(reg);
-        }
-    };
 
     // Indirect-return ABI pointers carry `entry_fixed_view: Some(...)` with an
     // `AbiTransport` or `InstructionScratch` origin, so any register with an
     // entry fixed view is live-in at function entry alongside entry origins.
     for vreg in &function.virtual_registers {
         if vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some() {
-            mark_vreg(vreg.id, &mut defined_dense, &mut defined_set);
+            scratch.defined_vregs.insert(vreg.id.0);
         }
     }
 
-    // Pass 1: check all frame/local slots via exhaustive `slot_ref()`, collect
-    // live instruction IDs, and mark all vreg definitions.
+    let has_local_slot = |slot: LocalStorageSlotId, scratch: &SelectedInvariantScratch| -> bool {
+        if use_local_scratch {
+            scratch.local_slots.contains(&slot)
+        } else {
+            function
+                .local_storage_slots
+                .iter()
+                .any(|declared| declared.id == slot)
+        }
+    };
+    let has_outgoing_slot =
+        |slot: OutgoingArgumentSlotId, scratch: &SelectedInvariantScratch| -> bool {
+            if use_outgoing_scratch {
+                scratch.outgoing_slots.contains(&slot)
+            } else {
+                function
+                    .outgoing_arguments
+                    .iter()
+                    .any(|declared| declared.id == slot)
+            }
+        };
+
+    // Pass 1: check all frame/local slots via exhaustive `slot_ref()`, record
+    // live instruction IDs, and mark all vreg definitions and references.
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
         for inst in block.instructions.iter().chain(std::iter::once(term)) {
             if inst_ids_contiguous {
                 if inst.id.0 as usize != seen_insts {
                     inst_ids_contiguous = false;
-                    live_inst_ids.reserve(total_insts);
-                    live_inst_ids.extend((0..seen_insts).map(|i| SelectedInstructionId(i as u32)));
-                    live_inst_ids.push(inst.id);
+                    scratch.live_insts.prepare_len(seen_insts + 1);
+                    for i in 0..seen_insts {
+                        scratch.live_insts.insert(i as u32);
+                    }
+                    scratch.live_insts.insert(inst.id.0);
                 }
             } else {
-                live_inst_ids.push(inst.id);
+                scratch.live_insts.insert(inst.id.0);
             }
             seen_insts += 1;
             if let Some(slot_ref) = inst.kind.slot_ref() {
                 match slot_ref {
                     InstructionSlotRef::Frame(FrameSlotAccess { slot, .. }) => match slot {
                         FrameStorageSlotId::Local(local) => {
-                            if !local_slots.contains(&local) {
+                            if !has_local_slot(local, scratch) {
                                 return Err(SelectedFunctionInvariantError::UnmappedLocalSlot {
                                     machine,
                                     instruction: inst.id,
@@ -212,7 +264,7 @@ pub fn verify_selected_function_invariants(
                             }
                         }
                         FrameStorageSlotId::Outgoing(outgoing) => {
-                            if !outgoing_slots.contains(&outgoing) {
+                            if !has_outgoing_slot(outgoing, scratch) {
                                 return Err(SelectedFunctionInvariantError::UnmappedOutgoingSlot {
                                     machine,
                                     instruction: inst.id,
@@ -224,7 +276,7 @@ pub fn verify_selected_function_invariants(
                         | FrameStorageSlotId::ActivationBase => {}
                     },
                     InstructionSlotRef::DedicatedLocal { slot, .. } => {
-                        if !local_slots.contains(&slot) {
+                        if !has_local_slot(slot, scratch) {
                             return Err(SelectedFunctionInvariantError::UnmappedLocalSlot {
                                 machine,
                                 instruction: inst.id,
@@ -235,13 +287,9 @@ pub fn verify_selected_function_invariants(
                 }
             }
             for op in &inst.operands {
-                mark_vreg(
-                    op.virtual_register,
-                    &mut referenced_dense,
-                    &mut referenced_set,
-                );
+                scratch.referenced_vregs.insert(op.virtual_register.0);
                 if op.access.writes() {
-                    mark_vreg(op.virtual_register, &mut defined_dense, &mut defined_set);
+                    scratch.defined_vregs.insert(op.virtual_register.0);
                 }
             }
         }
@@ -253,9 +301,9 @@ pub fn verify_selected_function_invariants(
                     parameter,
                 } = binding.transport
                 {
-                    mark_vreg(argument, &mut referenced_dense, &mut referenced_set);
-                    mark_vreg(parameter, &mut referenced_dense, &mut referenced_set);
-                    mark_vreg(parameter, &mut defined_dense, &mut defined_set);
+                    scratch.referenced_vregs.insert(argument.0);
+                    scratch.referenced_vregs.insert(parameter.0);
+                    scratch.defined_vregs.insert(parameter.0);
                 }
             }
             for sb in &succ.structural_bindings {
@@ -266,7 +314,7 @@ pub fn verify_selected_function_invariants(
                     | SelectedStructuralTransport::ScalarReference {
                         base, destination, ..
                     } => {
-                        if !local_slots.contains(&destination) {
+                        if !has_local_slot(destination, scratch) {
                             return Err(
                                 SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
                                     machine,
@@ -277,7 +325,7 @@ pub fn verify_selected_function_invariants(
                         }
                         match base {
                             SelectedAddressBase::Local(slot) => {
-                                if !local_slots.contains(&slot) {
+                                if !has_local_slot(slot, scratch) {
                                     return Err(
                                         SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
                                             machine,
@@ -288,7 +336,7 @@ pub fn verify_selected_function_invariants(
                                 }
                             }
                             SelectedAddressBase::Register(reg) => {
-                                mark_vreg(reg, &mut referenced_dense, &mut referenced_set);
+                                scratch.referenced_vregs.insert(reg.0);
                             }
                         }
                     }
@@ -297,8 +345,8 @@ pub fn verify_selected_function_invariants(
                         destination,
                         ..
                     } => {
-                        mark_vreg(argument, &mut referenced_dense, &mut referenced_set);
-                        if !local_slots.contains(&destination) {
+                        scratch.referenced_vregs.insert(argument.0);
+                        if !has_local_slot(destination, scratch) {
                             return Err(
                                 SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
                                     machine,
@@ -314,7 +362,7 @@ pub fn verify_selected_function_invariants(
             if let Some(case) = &succ.structural_case {
                 match case.source {
                     SelectedCaseDispatchSource::Local { slot } => {
-                        if !local_slots.contains(&slot) {
+                        if !has_local_slot(slot, scratch) {
                             return Err(
                                 SelectedFunctionInvariantError::UnmappedSuccessorLocalSlot {
                                     machine,
@@ -325,7 +373,7 @@ pub fn verify_selected_function_invariants(
                         }
                     }
                     SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
-                        mark_vreg(pointer, &mut referenced_dense, &mut referenced_set);
+                        scratch.referenced_vregs.insert(pointer.0);
                     }
                 }
                 for payload in &case.payloads {
@@ -334,13 +382,13 @@ pub fn verify_selected_function_invariants(
                             argument,
                             parameter,
                         } => {
-                            mark_vreg(argument, &mut referenced_dense, &mut referenced_set);
-                            mark_vreg(parameter, &mut referenced_dense, &mut referenced_set);
-                            mark_vreg(parameter, &mut defined_dense, &mut defined_set);
+                            scratch.referenced_vregs.insert(argument.0);
+                            scratch.referenced_vregs.insert(parameter.0);
+                            scratch.defined_vregs.insert(parameter.0);
                         }
                         SelectedCasePayloadTransport::Unmaterialized { parameter } => {
-                            mark_vreg(parameter, &mut referenced_dense, &mut referenced_set);
-                            mark_vreg(parameter, &mut defined_dense, &mut defined_set);
+                            scratch.referenced_vregs.insert(parameter.0);
+                            scratch.defined_vregs.insert(parameter.0);
                         }
                         SelectedCasePayloadTransport::Unused => {}
                     }
@@ -349,34 +397,19 @@ pub fn verify_selected_function_invariants(
         }
     }
 
-    if !inst_ids_contiguous {
-        live_inst_ids.sort_unstable();
-    }
-
-    let is_referenced = |reg: VirtualRegisterId| -> bool {
-        if dense {
-            referenced_dense
-                .get(reg.0 as usize)
-                .copied()
-                .unwrap_or(false)
-        } else {
-            referenced_set.contains(&reg)
-        }
-    };
-
     // Pass 2: verify every referenced VirtualRegisterOrigin points to a live
     // instruction or block. Unreferenced tombstone entries left in
     // `virtual_registers` after spill/elision keep dense vreg indices stable
     // and cannot affect allocation or code emission.
     for vreg in &function.virtual_registers {
-        if !is_referenced(vreg.id) {
+        if !scratch.referenced_vregs.contains(vreg.id.0) {
             continue;
         }
         if let Some(inst_id) = vreg.origin.origin_instruction() {
             let exists = if inst_ids_contiguous {
                 (inst_id.0 as usize) < seen_insts
             } else {
-                live_inst_ids.binary_search(&inst_id).is_ok()
+                scratch.live_insts.contains(inst_id.0)
             };
             if !exists {
                 return Err(
@@ -392,7 +425,7 @@ pub fn verify_selected_function_invariants(
             let exists = if dense {
                 (block_id.0 as usize) < block_count
             } else {
-                live_blocks_set.contains(&block_id)
+                scratch.live_blocks.contains(block_id.0)
             };
             if !exists {
                 return Err(
@@ -410,16 +443,10 @@ pub fn verify_selected_function_invariants(
         if dense {
             (reg.0 as usize) < vreg_count
         } else {
-            declared_vregs_set.contains(&reg)
+            scratch.declared_vregs.contains(reg.0)
         }
     };
-    let is_defined = |reg: VirtualRegisterId| -> bool {
-        if dense {
-            defined_dense.get(reg.0 as usize).copied().unwrap_or(false)
-        } else {
-            defined_set.contains(&reg)
-        }
-    };
+    let is_defined = |reg: VirtualRegisterId| -> bool { scratch.defined_vregs.contains(reg.0) };
 
     // Pass 3: verify every instruction operand and successor edge register is
     // declared, and every use is backed by a valid definition.

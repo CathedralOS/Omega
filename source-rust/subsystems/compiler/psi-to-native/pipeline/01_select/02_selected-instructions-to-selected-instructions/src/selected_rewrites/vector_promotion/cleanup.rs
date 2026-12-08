@@ -5,6 +5,7 @@ pub(super) use super::cleanup_passes::{
 };
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
 use super::*;
+use selected_instructions::scratch::{StampMap, StampSet};
 
 fn is_materialize_boolean(kind: &SelectedInstructionKind) -> bool {
     matches!(
@@ -26,10 +27,12 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
-pub(super) fn collect_vreg_use_counts(
+pub(super) fn collect_vreg_use_counts_into(
     function: &SelectedFunction,
-) -> HashMap<VirtualRegisterId, usize> {
-    let mut counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    counts: &mut StampMap<usize>,
+) {
+    counts.clear();
+    counts.prepare_len(function.virtual_registers.len());
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -37,22 +40,27 @@ pub(super) fn collect_vreg_use_counts(
                     op.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    *counts.entry(op.virtual_register).or_insert(0) += 1;
+                    *counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
         for op in &term.operands {
-            *counts.entry(op.virtual_register).or_insert(0) += 1;
+            *counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
                 if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    *counts.entry(register).or_insert(0) += 1;
+                    *counts.get_or_insert_with(register.0, || 0) += 1;
                 }
             });
         }
     }
+}
+
+pub(super) fn collect_vreg_use_counts(function: &SelectedFunction) -> StampMap<usize> {
+    let mut counts = StampMap::new();
+    collect_vreg_use_counts_into(function, &mut counts);
     counts
 }
 
@@ -117,20 +125,14 @@ pub(super) fn fold_boolean_branches(
     // Pass 1: Remove dead `MaterializeBoolean*` and dead `CompareI64*` (moving their
     // provenance onto the block terminator so work/operation accounting is preserved).
     let use_counts = collect_vreg_use_counts(function);
-    let protected_origin_insts: HashSet<SelectedInstructionId> = function
-        .virtual_registers
-        .iter()
-        .filter(|r| use_counts.contains_key(&r.id))
-        .filter_map(|r| match r.origin {
-            VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-            | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
-            | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
-            | VirtualRegisterOrigin::SpillAddress { instruction, .. }
-            | VirtualRegisterOrigin::AbiTransport { instruction, .. }
-            | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
-            _ => None,
-        })
-        .collect();
+    let mut protected_origin_insts = StampSet::new();
+    for r in &function.virtual_registers {
+        if use_counts.contains_key(r.id.0)
+            && let Some(inst) = r.origin.origin_instruction()
+        {
+            protected_origin_insts.insert(inst.0);
+        }
+    }
 
     for block in &mut function.blocks {
         let can_transfer_to_term = !matches!(
@@ -154,9 +156,9 @@ pub(super) fn fold_boolean_branches(
             let inst = &block.instructions[idx];
             if is_materialize_boolean(&inst.kind) && inst.operands.len() == 1 {
                 let dst = inst.operands[0].virtual_register;
-                if use_counts.get(&dst).copied().unwrap_or(0) == 0
+                if use_counts.get(dst.0).copied().unwrap_or(0) == 0
                     && !multi_def_vregs.contains(&dst)
-                    && !protected_origin_insts.contains(&inst.id)
+                    && !protected_origin_insts.contains(inst.id.0)
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.obligations.is_empty()
                     && (can_transfer_to_term || inst.provenance.work.is_empty())
@@ -167,7 +169,7 @@ pub(super) fn fold_boolean_branches(
                 nzcv_live = true;
             } else if is_scalar_compare(&inst.kind) {
                 if !nzcv_live
-                    && !protected_origin_insts.contains(&inst.id)
+                    && !protected_origin_insts.contains(inst.id.0)
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.obligations.is_empty()
                     && (can_transfer_to_term || inst.provenance.work.is_empty())
@@ -347,7 +349,7 @@ pub(super) fn fold_boolean_branches(
                 let v_out = cset_not.operands[0].virtual_register;
                 let v_in = cmp_not.operands[0].virtual_register;
                 if v_out != cur_vreg
-                    || use_counts.get(&v_out).copied().unwrap_or(0) != 1
+                    || use_counts.get(v_out.0).copied().unwrap_or(0) != 1
                     || multi_def_vregs.contains(&v_out)
                     || !cset_not.provenance.edges.is_empty()
                     || !cset_not.provenance.obligations.is_empty()
@@ -362,7 +364,7 @@ pub(super) fn fold_boolean_branches(
                     || !is_materialize_boolean(&prev_cset.kind)
                     || prev_cset.operands.len() != 1
                     || prev_cset.operands[0].virtual_register != v_in
-                    || use_counts.get(&v_in).copied().unwrap_or(0) != 1
+                    || use_counts.get(v_in.0).copied().unwrap_or(0) != 1
                     || multi_def_vregs.contains(&v_in)
                     || !prev_cset.provenance.edges.is_empty()
                     || !prev_cset.provenance.obligations.is_empty()
@@ -383,7 +385,7 @@ pub(super) fn fold_boolean_branches(
                 || !is_materialize_boolean(&cset_base.kind)
                 || cset_base.operands.len() != 1
                 || cset_base.operands[0].virtual_register != cur_vreg
-                || use_counts.get(&cur_vreg).copied().unwrap_or(0) != 1
+                || use_counts.get(cur_vreg.0).copied().unwrap_or(0) != 1
                 || multi_def_vregs.contains(&cur_vreg)
                 || !cset_base.provenance.edges.is_empty()
                 || !cset_base.provenance.obligations.is_empty()

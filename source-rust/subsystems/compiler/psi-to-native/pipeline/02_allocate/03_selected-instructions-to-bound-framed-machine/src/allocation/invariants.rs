@@ -9,11 +9,10 @@
   fail immediately as compiler errors instead of emitting silent corruption.
 */
 
-use std::collections::HashSet;
-
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_homes::{FunctionRegisterHomes, RegisterHomePlan};
 use register_model::{RegisterUnitId, RegisterViewId};
+use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     FrameStorageSlotId, FunctionLiveRanges, LiveRangePlan, LocalStorageSlotId, SelectedFunction,
     SelectedFunctionInvariantError, SelectedInstructionId, SelectedInstructionPlan,
@@ -110,6 +109,7 @@ pub fn verify_post_allocation_invariants(
         });
     }
 
+    let mut assigned: StampMap<RegisterViewId> = StampMap::new();
     for ((function, function_ranges), function_homes) in selected
         .functions
         .iter()
@@ -124,7 +124,13 @@ pub fn verify_post_allocation_invariants(
                 homes: function_homes.machine,
             });
         }
-        verify_function_register_homes(function, function_ranges, function_homes, environment)?;
+        verify_function_register_homes_with_scratch(
+            function,
+            function_ranges,
+            function_homes,
+            environment,
+            &mut assigned,
+        )?;
     }
 
     Ok(())
@@ -138,24 +144,23 @@ pub fn verify_function_register_homes(
     homes: &FunctionRegisterHomes,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), PostAllocationInvariantError> {
+    let mut assigned = StampMap::new();
+    verify_function_register_homes_with_scratch(function, ranges, homes, environment, &mut assigned)
+}
+
+fn verify_function_register_homes_with_scratch(
+    function: &SelectedFunction,
+    ranges: &FunctionLiveRanges,
+    homes: &FunctionRegisterHomes,
+    environment: &ValidatedTargetRegisterEnvironment,
+    assigned: &mut StampMap<RegisterViewId>,
+) -> Result<(), PostAllocationInvariantError> {
+    assigned.clear();
     let machine = function.machine;
     let model = environment.physical().model();
-    let max_vreg = function
-        .virtual_registers
-        .iter()
-        .map(|v| v.id.0 as usize)
-        .chain(
-            homes
-                .assignments
-                .iter()
-                .map(|h| h.virtual_register.0 as usize),
-        )
-        .max()
-        .map_or(0, |m| m + 1);
+    assigned.prepare_len(function.virtual_registers.len());
 
-    let mut assigned: Vec<Option<RegisterViewId>> = vec![None; max_vreg];
     for home in &homes.assignments {
-        let idx = home.virtual_register.0 as usize;
         if model.view(home.view).is_none() {
             return Err(PostAllocationInvariantError::UnknownRegisterView {
                 machine,
@@ -163,7 +168,10 @@ pub fn verify_function_register_homes(
                 view: home.view,
             });
         }
-        if assigned[idx].replace(home.view).is_some() {
+        if assigned
+            .insert(home.virtual_register.0, home.view)
+            .is_some()
+        {
             return Err(PostAllocationInvariantError::DuplicateRegisterHome {
                 machine,
                 register: home.virtual_register,
@@ -173,13 +181,7 @@ pub fn verify_function_register_homes(
 
     for range in &ranges.virtual_registers {
         let is_live = !range.occurrences.is_empty() || !range.fragments.is_empty();
-        if is_live
-            && assigned
-                .get(range.virtual_register.0 as usize)
-                .copied()
-                .flatten()
-                .is_none()
-        {
+        if is_live && !assigned.contains_key(range.virtual_register.0) {
             return Err(PostAllocationInvariantError::MissingRegisterHome {
                 machine,
                 register: range.virtual_register,
@@ -188,10 +190,10 @@ pub fn verify_function_register_homes(
     }
 
     for edge in ranges.interference.iter() {
-        let Some(first_view) = assigned.get(edge.lower.0 as usize).copied().flatten() else {
+        let Some(&first_view) = assigned.get(edge.lower.0) else {
             continue;
         };
-        let Some(second_view) = assigned.get(edge.higher.0 as usize).copied().flatten() else {
+        let Some(&second_view) = assigned.get(edge.higher.0) else {
             continue;
         };
         if first_view == second_view {
@@ -285,7 +287,21 @@ pub fn verify_spill_reload_not_clobbered(
     }
     let machine = function.machine;
     let target_frame = FrameStorageSlotId::Local(slot);
-    let boundaries: HashSet<SelectedInstructionId> = victim_boundaries.iter().copied().collect();
+    let boundary_set = if victim_boundaries.len() > 8 {
+        let mut set = StampSet::new();
+        for &id in victim_boundaries {
+            set.insert(id.0);
+        }
+        Some(set)
+    } else {
+        None
+    };
+    let is_boundary = |id: SelectedInstructionId, set: &Option<StampSet>| -> bool {
+        match set {
+            Some(set) => set.contains(id.0),
+            None => victim_boundaries.contains(&id),
+        }
+    };
 
     let mut predecessors: Option<Vec<Vec<usize>>> = None;
     let block_count = function.blocks.len();
@@ -318,7 +334,7 @@ pub fn verify_spill_reload_not_clobbered(
 
         if found_reload {
             for inst in block.instructions[..start_body_idx].iter().rev() {
-                if boundaries.contains(&inst.id) {
+                if is_boundary(inst.id, &boundary_set) {
                     safe_in_block = true;
                     break;
                 }
@@ -363,7 +379,7 @@ pub fn verify_spill_reload_not_clobbered(
             let pred_term = terminator_instruction(&pred_block.terminator);
             let mut hit_boundary = false;
             for inst in std::iter::once(pred_term).chain(pred_block.instructions.iter().rev()) {
-                if boundaries.contains(&inst.id) {
+                if is_boundary(inst.id, &boundary_set) {
                     hit_boundary = true;
                     break;
                 }

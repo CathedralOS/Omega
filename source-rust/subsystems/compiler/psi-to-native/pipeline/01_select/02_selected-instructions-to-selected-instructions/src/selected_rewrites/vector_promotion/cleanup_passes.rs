@@ -1,5 +1,6 @@
 use super::cleanup::*;
 use super::*;
+use selected_instructions::scratch::StampMap;
 
 /// AArch64 post-promotion NEON register-level fusion:
 /// - `PackedMulI32x4Reg(a, b) + PackedAddU32x4Reg(c, prod)` -> `PackedMulAddI32x4Reg(a, b, c)` (`mla.4s`)
@@ -36,16 +37,14 @@ pub(super) fn fuse_neon_reg_ops(
 
     let use_counts = collect_vreg_use_counts(function);
     let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
+    let mut mul_defs: StampMap<(usize, VirtualRegisterId, VirtualRegisterId)> = StampMap::new();
+    let mut srshr_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
+    let mut sshr16_defs: StampMap<(usize, u8, VirtualRegisterId)> = StampMap::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-        let mut mul_defs: HashMap<
-            VirtualRegisterId,
-            (usize, VirtualRegisterId, VirtualRegisterId),
-        > = HashMap::new();
-        let mut srshr_defs: HashMap<VirtualRegisterId, (usize, u8, VirtualRegisterId)> =
-            HashMap::new();
-        let mut sshr16_defs: HashMap<VirtualRegisterId, (usize, u8, VirtualRegisterId)> =
-            HashMap::new();
+        mul_defs.clear();
+        srshr_defs.clear();
+        sshr16_defs.clear();
 
         for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
             match inst.kind {
@@ -57,9 +56,9 @@ pub(super) fn fuse_neon_reg_ops(
                         && !multi_def_vregs.contains(&dst)
                         && !multi_def_vregs.contains(&a)
                         && !multi_def_vregs.contains(&b)
-                        && use_counts.get(&dst).copied() == Some(1)
+                        && use_counts.get(dst.0).copied() == Some(1)
                     {
-                        mul_defs.insert(dst, (i_idx, a, b));
+                        mul_defs.insert(dst.0, (i_idx, a, b));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
@@ -70,9 +69,9 @@ pub(super) fn fuse_neon_reg_ops(
                     if inst.provenance.edges.is_empty()
                         && !multi_def_vregs.contains(&dst)
                         && !multi_def_vregs.contains(&src)
-                        && use_counts.get(&dst).copied() == Some(1)
+                        && use_counts.get(dst.0).copied() == Some(1)
                     {
-                        srshr_defs.insert(dst, (i_idx, count, src));
+                        srshr_defs.insert(dst.0, (i_idx, count, src));
                     }
                 }
                 SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
@@ -83,9 +82,9 @@ pub(super) fn fuse_neon_reg_ops(
                     if inst.provenance.edges.is_empty()
                         && !multi_def_vregs.contains(&dst)
                         && !multi_def_vregs.contains(&src)
-                        && use_counts.get(&dst).copied() == Some(1)
+                        && use_counts.get(dst.0).copied() == Some(1)
                     {
-                        sshr16_defs.insert(dst, (i_idx, count, src));
+                        sshr16_defs.insert(dst.0, (i_idx, count, src));
                     }
                 }
                 SelectedInstructionKind::PackedAddU32x4Reg if inst.operands.len() == 3 => {
@@ -93,9 +92,9 @@ pub(super) fn fuse_neon_reg_ops(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        let matched = if let Some(&(mul_idx, a, b)) = mul_defs.get(&rhs) {
+                        let matched = if let Some(&(mul_idx, a, b)) = mul_defs.get(rhs.0) {
                             Some((mul_idx, a, b, lhs))
-                        } else if let Some(&(mul_idx, a, b)) = mul_defs.get(&lhs) {
+                        } else if let Some(&(mul_idx, a, b)) = mul_defs.get(lhs.0) {
                             Some((mul_idx, a, b, rhs))
                         } else {
                             None
@@ -120,7 +119,7 @@ pub(super) fn fuse_neon_reg_ops(
                         let dst = inst.operands[2].virtual_register;
                         if left != right
                             && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
-                                (srshr_defs.get(&left), srshr_defs.get(&right))
+                                (srshr_defs.get(left.0), srshr_defs.get(right.0))
                             && l_count == r_count
                         {
                             inst.kind =
@@ -143,7 +142,7 @@ pub(super) fn fuse_neon_reg_ops(
                         let dst = inst.operands[2].virtual_register;
                         if left != right
                             && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
-                                (sshr16_defs.get(&left), sshr16_defs.get(&right))
+                                (sshr16_defs.get(left.0), sshr16_defs.get(right.0))
                             && l_count == r_count
                         {
                             inst.kind =
@@ -163,7 +162,7 @@ pub(super) fn fuse_neon_reg_ops(
                     if let Some(row) = narrow_u8x8_row {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(&src) {
+                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(src.0) {
                             inst.kind =
                                 SelectedInstructionKind::PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
                                     count,
@@ -1152,7 +1151,7 @@ pub(crate) fn fold_constant_branches(
     let protected_origin_insts: HashSet<SelectedInstructionId> = function
         .virtual_registers
         .iter()
-        .filter(|r| use_counts.contains_key(&r.id))
+        .filter(|r| use_counts.contains_key(r.id.0))
         .filter_map(|r| match r.origin {
             VirtualRegisterOrigin::InstructionScratch { instruction, .. }
             | VirtualRegisterOrigin::StructuralObservation { instruction, .. }

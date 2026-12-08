@@ -2685,15 +2685,18 @@ fn fuse_movemask_bitwise_ops(
         .map_or(0, |m| m + 1);
 
     let mut any_changed = false;
+    let mut use_counts = selected_instructions::scratch::StampMap::new();
+    let mut mm_defs: selected_instructions::scratch::StampMap<(VirtualRegisterId, Vec<usize>)> =
+        selected_instructions::scratch::StampMap::new();
+    let mut deleted = selected_instructions::scratch::StampSet::new();
     loop {
-        let use_counts = cleanup::collect_vreg_use_counts(function);
+        cleanup::collect_vreg_use_counts_into(function, &mut use_counts);
         let mut iter_changed = false;
         let mut added_vregs: Vec<VirtualRegister> = Vec::new();
         for block in &mut function.blocks {
             // Maps a single-use GPR holding a movemask value to
             // `(source_vec, indices_to_delete_if_fused)`.
-            let mut mm_defs: HashMap<VirtualRegisterId, (VirtualRegisterId, Vec<usize>)> =
-                HashMap::new();
+            mm_defs.clear();
             let mut fused_at: HashMap<
                 usize,
                 (
@@ -2706,7 +2709,7 @@ fn fuse_movemask_bitwise_ops(
                     VirtualRegisterId,
                 ),
             > = HashMap::new();
-            let mut deleted: HashSet<usize> = HashSet::new();
+            deleted.clear();
 
             for (i_idx, inst) in block.instructions.iter().enumerate() {
                 if inst.operands.iter().any(|o| o.fixed_view.is_some())
@@ -2723,9 +2726,9 @@ fn fuse_movemask_bitwise_ops(
                         let dst = inst.operands[1].virtual_register;
                         if !multi_def_vregs.contains(&src)
                             && !multi_def_vregs.contains(&dst)
-                            && use_counts.get(&dst).copied() == Some(1)
+                            && use_counts.get(dst.0).copied() == Some(1)
                         {
-                            mm_defs.insert(dst, (src, vec![i_idx]));
+                            mm_defs.insert(dst.0, (src, vec![i_idx]));
                         }
                     }
                     SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU32
@@ -2735,12 +2738,13 @@ fn fuse_movemask_bitwise_ops(
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
                         if !multi_def_vregs.contains(&dst)
-                            && use_counts.get(&dst).copied() == Some(1)
-                            && let Some((vec_src, chain)) = mm_defs.get(&src)
+                            && use_counts.get(dst.0).copied() == Some(1)
+                            && let Some((vec_src, chain)) = mm_defs.get(src.0)
                         {
+                            let vec_src = *vec_src;
                             let mut next_chain = chain.clone();
                             next_chain.push(i_idx);
-                            mm_defs.insert(dst, (*vec_src, next_chain));
+                            mm_defs.insert(dst.0, (vec_src, next_chain));
                         }
                     }
                     SelectedInstructionKind::BitwiseOrI64
@@ -2765,13 +2769,13 @@ fn fuse_movemask_bitwise_ops(
                             continue;
                         }
                         if let (Some((va, chain_a)), Some((vb, chain_b))) =
-                            (mm_defs.get(&lhs), mm_defs.get(&rhs))
-                            && chain_a.iter().all(|idx| !deleted.contains(idx))
-                            && chain_b.iter().all(|idx| !deleted.contains(idx))
+                            (mm_defs.get(lhs.0), mm_defs.get(rhs.0))
+                            && chain_a.iter().all(|&idx| !deleted.contains(idx as u32))
+                            && chain_b.iter().all(|&idx| !deleted.contains(idx as u32))
                         {
                             let mut merged_del = Vec::with_capacity(chain_a.len() + chain_b.len());
                             for &idx in chain_a.iter().chain(chain_b.iter()) {
-                                deleted.insert(idx);
+                                deleted.insert(idx as u32);
                                 merged_del.push(idx);
                             }
                             fused_at.insert(
@@ -2792,7 +2796,7 @@ fn fuse_movemask_bitwise_ops(
             let orig = std::mem::take(&mut block.instructions);
             let mut rebuilt = Vec::with_capacity(orig.len());
             for (i_idx, inst) in orig.iter().enumerate() {
-                if deleted.contains(&i_idx) {
+                if deleted.contains(i_idx as u32) {
                     continue;
                 }
                 if let Some((del_idxs, vec_kind, vec_key, vec_row, va, vb, dst)) =
