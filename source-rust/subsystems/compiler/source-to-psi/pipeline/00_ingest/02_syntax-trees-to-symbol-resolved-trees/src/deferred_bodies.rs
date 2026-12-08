@@ -14,7 +14,7 @@ use crate::declarations::machine_equations::{self, SourceLinks};
 use crate::lowering::lowerer::{ConstResolutionMode, Lowerer};
 use crate::lowering::machine::{PendingMachineBody, complete_machine_body};
 use crate::names::assign_constant_expression_symbols;
-use crate::resolver::{SelectedMachines, symbol_key};
+use crate::resolver::SelectedMachines;
 use crate::source_resolved::continuations::{
     RebasedResolvedBodyCompletion, ResolvedSourceActivation,
 };
@@ -32,24 +32,20 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::item::ItemHandle;
 use syntax_trees::types::TypeReferenceHandle;
 
-// Build from current machine ordinals after any conformance remapping. Sorting
-// positions second preserves the first pending body for each full symbol.
-struct PendingPositions(Vec<((u32, u32), usize)>);
+// Build from current machine ordinals after any conformance remapping.
+// `or_insert` preserves the first pending body for each full symbol.
+struct PendingPositions(arena::HandleKeyMap<SymbolHandle, usize>);
 
 impl PendingPositions {
     fn new(trees: &SymbolResolvedTrees, pending: &[PendingMachineBody]) -> Self {
-        let mut rows = pending
-            .iter()
-            .enumerate()
-            .map(|(position, body)| {
-                (
-                    symbol_key(trees.machines[body.machine_ordinal].symbol),
-                    position,
-                )
-            })
-            .collect::<Vec<_>>();
-        rows.sort_unstable();
-        Self(rows)
+        let mut by_symbol =
+            arena::HandleKeyMap::with_capacity_and_hasher(pending.len(), Default::default());
+        for (position, body) in pending.iter().enumerate() {
+            by_symbol
+                .entry(trees.machines[body.machine_ordinal].symbol)
+                .or_insert(position);
+        }
+        Self(by_symbol)
     }
 
     fn demanded_position(&self, symbol: SymbolHandle) -> Result<usize, Vec<Diagnostic>> {
@@ -62,12 +58,7 @@ impl PendingPositions {
     }
 
     fn position(&self, symbol: SymbolHandle) -> Option<usize> {
-        let key = symbol_key(symbol);
-        let start = self.0.partition_point(|(candidate, _)| *candidate < key);
-        self.0
-            .get(start)
-            .filter(|(candidate, _)| *candidate == key)
-            .map(|(_, position)| *position)
+        self.0.get(&symbol).copied()
     }
 }
 
@@ -851,33 +842,31 @@ impl DeferredResolvedFrontier {
         selected: &[SymbolHandle],
     ) -> Result<Self, Vec<Diagnostic>> {
         let positions = PendingPositions::new(&self.trees, &self.pending);
-        let mut taken = std::collections::BTreeSet::new();
-        let mut pending = Vec::new();
+        let mut taken = std::collections::HashSet::with_capacity_and_hasher(
+            selected.len(),
+            arena::BuildIndexHasher,
+        );
+        let mut taken_slot_order = vec![None; self.pending.len()];
+        let mut ordered_count = 0usize;
         for &symbol in selected {
-            let key = symbol_key(symbol);
-            if taken.contains(&key) {
+            if !taken.insert(symbol) {
                 continue;
             }
-            let body = positions
-                .position(symbol)
-                .map(|position| &self.pending[position])
-                .ok_or_else(|| {
-                    vec![
-                        Diagnostic::error(
-                            "body completion selected a declaration with no pending implementation",
-                        )
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
-                        ),
-                    ]
-                })?;
-            taken.insert(key);
-            pending.push(body.clone());
+            let position = positions.position(symbol).ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "body completion selected a declaration with no pending implementation",
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+                ]
+            })?;
+            taken_slot_order[position] = Some(ordered_count);
+            ordered_count += 1;
         }
         let Self {
             mut syntax,
             trees,
-            pending: mut remaining_pending,
+            pending: original_pending,
             mut pending_type_inputs,
             supplied_operand_owners,
             declaration_inputs,
@@ -890,6 +879,18 @@ impl DeferredResolvedFrontier {
             equation_sources,
             declaration_scopes,
         } = self;
+        let mut pending_slots: Vec<Option<PendingMachineBody>> =
+            (0..ordered_count).map(|_| None).collect();
+        let mut remaining_pending = Vec::with_capacity(original_pending.len() - ordered_count);
+        for (index, body) in original_pending.into_iter().enumerate() {
+            if let Some(order) = taken_slot_order[index] {
+                pending_slots[order] = Some(body);
+            } else if !taken.contains(&trees.machines[body.machine_ordinal].symbol) {
+                remaining_pending.push(body);
+            }
+        }
+        let pending: Vec<PendingMachineBody> =
+            pending_slots.into_iter().map(Option::unwrap).collect();
         let syntax_frontier = syntax.root_item_handles().len();
         let run = |lowerer: &mut Lowerer, syntax: &SyntaxTrees| -> Result<(), Vec<Diagnostic>> {
             append_generated_declarations(lowerer, syntax, syntax_frontier)?;
@@ -929,7 +930,7 @@ impl DeferredResolvedFrontier {
         let hoist_counter = lowerer.hoist_counter;
         let supplied_operand_owners = take(&mut lowerer.supplied_operand_owners);
         let declaration_inputs = take(&mut lowerer.declaration_inputs);
-        remaining_pending.append(&mut lowerer.pending_machine_bodies);
+        let new_pending = take(&mut lowerer.pending_machine_bodies);
         let equation_sources = lowerer.equation_sources.take().map(|mut links| {
             links.expressions.clear();
             links.statements.clear();
@@ -942,9 +943,11 @@ impl DeferredResolvedFrontier {
             &lowerer.pending_type_inputs,
         )?);
         let trees = Arc::new(lowerer.into_trees());
-        remaining_pending.retain(|body| {
-            !taken.contains(&symbol_key(trees.machines[body.machine_ordinal].symbol))
-        });
+        remaining_pending.extend(
+            new_pending
+                .into_iter()
+                .filter(|body| !taken.contains(&trees.machines[body.machine_ordinal].symbol)),
+        );
         Ok(Self {
             syntax,
             trees,

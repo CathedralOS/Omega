@@ -229,8 +229,8 @@ fn with_machine_body_scope<T>(
 #[derive(Debug, Clone, record_storage::Record)]
 pub(crate) struct PendingMachineBody {
     pub(crate) machine_ordinal: usize,
-    source: syntax::item::Machine,
-    states: Vec<(Handle<State>, StateHandle)>,
+    source: std::sync::Arc<syntax::item::Machine>,
+    states: std::sync::Arc<Vec<(Handle<State>, StateHandle)>>,
 }
 
 impl PendingMachineBody {
@@ -341,19 +341,21 @@ fn lower_lexical_machine_parts(
     let body_status = if lowerer.defer_machine_bodies && !machine.bodyless {
         lowerer.pending_machine_bodies.push(PendingMachineBody {
             machine_ordinal: lowerer.symbol_resolved_trees.machines.len(),
-            source: machine.clone(),
-            states: lowerer
-                .symbol_resolved_trees
-                .machine_state_handles(states)
-                .iter()
-                .copied()
-                .zip(
-                    syntax_items(syntax_trees)
-                        .state_handles(machine.states)
-                        .iter()
-                        .copied(),
-                )
-                .collect(),
+            source: std::sync::Arc::new(machine.clone()),
+            states: std::sync::Arc::new(
+                lowerer
+                    .symbol_resolved_trees
+                    .machine_state_handles(states)
+                    .iter()
+                    .copied()
+                    .zip(
+                        syntax_items(syntax_trees)
+                            .state_handles(machine.states)
+                            .iter()
+                            .copied(),
+                    )
+                    .collect(),
+            ),
         });
         MachineBodyStatus::Deferred
     } else {
@@ -560,7 +562,7 @@ pub(crate) fn complete_machine_body(
 ) -> Result<(), Diagnostic> {
     let inputs = crate::lowering::type_inputs::TypeInputScope::new(lowerer);
     with_pending_machine_scope(lowerer, syntax, pending, |lowerer| {
-        for &(state_handle, syntax_state) in &pending.states {
+        for &(state_handle, syntax_state) in pending.states.iter() {
             let state = lowerer
                 .symbol_resolved_trees
                 .machine_state(state_handle)
@@ -599,11 +601,8 @@ fn with_pending_machine_scope<T>(
     pending: &PendingMachineBody,
     operation: impl FnOnce(&mut Lowerer) -> Result<T, Diagnostic>,
 ) -> Result<T, Diagnostic> {
-    let declaration = lowerer
-        .symbol_resolved_trees
-        .machines
-        .iter()
-        .nth(pending.machine_ordinal)
+    let declaration = (pending.machine_ordinal < lowerer.symbol_resolved_trees.machines.len())
+        .then(|| &lowerer.symbol_resolved_trees.machines[pending.machine_ordinal])
         .ok_or_else(|| {
             Diagnostic::error("deferred body lost its indexed machine")
                 .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)

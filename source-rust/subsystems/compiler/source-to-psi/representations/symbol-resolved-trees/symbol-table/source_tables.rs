@@ -2,20 +2,51 @@
 //! completed semantic records remain in their representation vocabulary; these
 //! interners and seeded language choices never enter native compilation.
 
+use arena::HandleKeyMap;
 use semantic_vocabulary::ExternalBindingId;
 use semantic_vocabulary::ExternalBindingIdentity;
 use semantic_vocabulary::SemanticDomainId;
 use semantic_vocabulary::ServiceReachId;
 use semantic_vocabulary::ServiceReachRowId;
+use std::sync::Arc;
 
-#[derive(Debug, Clone, Default, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default, Eq)]
 pub struct ExternalBindingTable {
     identities: arena::RetainedRows<ExternalBindingIdentity>,
+    by_identity: Arc<HandleKeyMap<ExternalBindingIdentity, ExternalBindingId>>,
 }
 
 impl PartialEq for ExternalBindingTable {
     fn eq(&self, other: &Self) -> bool {
         self.identities.eq_shared(&other.identities)
+    }
+}
+
+impl record_storage::Record for ExternalBindingTable {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| self.identities.write(output))
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let identities = arena::RetainedRows::<ExternalBindingIdentity>::read(input)?;
+            let mut by_identity =
+                HandleKeyMap::with_capacity_and_hasher(identities.len(), Default::default());
+            for (index, identity) in identities.iter().enumerate() {
+                by_identity
+                    .entry(identity.clone())
+                    .or_insert(ExternalBindingId(index as u32 + 1));
+            }
+            Ok(Self {
+                identities,
+                by_identity: Arc::new(by_identity),
+            })
+        })
     }
 }
 
@@ -25,15 +56,13 @@ impl ExternalBindingTable {
     }
 
     pub fn intern(&mut self, identity: ExternalBindingIdentity) -> ExternalBindingId {
-        if let Some(index) = self
-            .identities
-            .iter()
-            .position(|existing| existing == &identity)
-        {
-            return ExternalBindingId(index as u32 + 1);
+        if let Some(&existing) = self.by_identity.get(&identity) {
+            return existing;
         }
-        self.identities.push(identity);
-        ExternalBindingId(self.identities.len() as u32)
+        self.identities.push(identity.clone());
+        let id = ExternalBindingId(self.identities.len() as u32);
+        Arc::make_mut(&mut self.by_identity).insert(identity, id);
+        id
     }
 
     pub fn identity(&self, binding: ExternalBindingId) -> Option<&ExternalBindingIdentity> {
@@ -50,9 +79,11 @@ impl ExternalBindingTable {
             .map(|(index, identity)| (ExternalBindingId(index as u32 + 1), identity))
     }
 }
-#[derive(Debug, Clone, Eq, record_storage::Record)]
+
+#[derive(Debug, Clone, Eq)]
 pub struct SemanticDomainTable {
     names: arena::RetainedRows<String>,
+    by_name: Arc<HandleKeyMap<Arc<str>, SemanticDomainId>>,
 }
 
 impl PartialEq for SemanticDomainTable {
@@ -61,8 +92,42 @@ impl PartialEq for SemanticDomainTable {
     }
 }
 
+impl record_storage::Record for SemanticDomainTable {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| self.names.write(output))
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let names = arena::RetainedRows::<String>::read(input)?;
+            let mut by_name =
+                HandleKeyMap::with_capacity_and_hasher(names.len(), Default::default());
+            for (position, name) in names.iter().enumerate() {
+                let id =
+                    SemanticDomainId(u32::try_from(position + 1).expect("domain table fits u32"));
+                if !by_name.contains_key(name.as_str()) {
+                    by_name.insert(Arc::<str>::from(name.as_str()), id);
+                }
+            }
+            Ok(Self {
+                names,
+                by_name: Arc::new(by_name),
+            })
+        })
+    }
+}
+
 impl Default for SemanticDomainTable {
     fn default() -> Self {
+        let mut by_name = HandleKeyMap::with_capacity_and_hasher(4, Default::default());
+        by_name.insert(Arc::<str>::from("Wrapping"), Self::WRAPPING);
+        by_name.insert(Arc::<str>::from("Saturating"), Self::SATURATING);
+        by_name.insert(Arc::<str>::from("Trapping"), Self::TRAPPING);
         Self {
             names: vec![
                 "Wrapping".to_owned(),
@@ -70,6 +135,7 @@ impl Default for SemanticDomainTable {
                 "Trapping".to_owned(),
             ]
             .into(),
+            by_name: Arc::new(by_name),
         }
     }
 }
@@ -92,11 +158,13 @@ impl SemanticDomainTable {
     pub const TRAPPING: SemanticDomainId = SemanticDomainId(3);
 
     pub fn intern(&mut self, name: &str) -> SemanticDomainId {
-        if let Some(position) = self.names.iter().position(|candidate| candidate == name) {
-            return SemanticDomainId(u32::try_from(position + 1).expect("domain table fits u32"));
+        if let Some(&existing) = self.by_name.get(name) {
+            return existing;
         }
         self.names.push(name.to_owned());
-        SemanticDomainId(u32::try_from(self.names.len()).expect("domain table fits u32"))
+        let id = SemanticDomainId(u32::try_from(self.names.len()).expect("domain table fits u32"));
+        Arc::make_mut(&mut self.by_name).insert(Arc::<str>::from(name), id);
+        id
     }
 
     pub fn name(&self, id: SemanticDomainId) -> Option<&str> {
@@ -106,12 +174,7 @@ impl SemanticDomainTable {
     }
 
     pub fn lookup(&self, name: &str) -> Option<SemanticDomainId> {
-        self.names
-            .iter()
-            .position(|candidate| candidate == name)
-            .map(|position| {
-                SemanticDomainId(u32::try_from(position + 1).expect("domain table fits u32"))
-            })
+        self.by_name.get(name).copied()
     }
 }
 
@@ -121,14 +184,57 @@ pub(crate) enum ServiceReachRow {
     AbstractBounded(ServiceReachRowId),
 }
 
-#[derive(Debug, Clone, Default, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default)]
+struct ServiceReachRowIndex {
+    concrete: HandleKeyMap<Vec<ServiceReachId>, ServiceReachRowId>,
+    abstract_bounded: HandleKeyMap<ServiceReachRowId, ServiceReachRowId>,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct ServiceReachRowTable {
     pub(crate) rows: arena::RetainedRows<ServiceReachRow>,
+    index: Arc<ServiceReachRowIndex>,
 }
 
 impl PartialEq for ServiceReachRowTable {
     fn eq(&self, other: &Self) -> bool {
         self.rows.eq_shared(&other.rows)
+    }
+}
+
+impl Eq for ServiceReachRowTable {}
+
+impl record_storage::Record for ServiceReachRowTable {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| self.rows.write(output))
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let rows = arena::RetainedRows::<ServiceReachRow>::read(input)?;
+            let mut index = ServiceReachRowIndex::default();
+            for (position, row) in rows.iter().enumerate() {
+                let id =
+                    ServiceReachRowId(u32::try_from(position + 1).expect("row table fits u32"));
+                match row {
+                    ServiceReachRow::Concrete(services) => {
+                        index.concrete.entry(services.clone()).or_insert(id);
+                    }
+                    ServiceReachRow::AbstractBounded(bound) => {
+                        index.abstract_bounded.entry(*bound).or_insert(id);
+                    }
+                }
+            }
+            Ok(Self {
+                rows,
+                index: Arc::new(index),
+            })
+        })
     }
 }
 
@@ -147,34 +253,39 @@ impl ServiceReachRowTable {
         self.rows.starts_with_shared(&retained.rows)
     }
 
+    fn ensure_empty_row(&mut self) {
+        if self.rows.is_empty() {
+            self.rows.push(ServiceReachRow::Concrete(Vec::new()));
+            Arc::make_mut(&mut self.index)
+                .concrete
+                .insert(Vec::new(), Self::EMPTY_ROW);
+        }
+    }
+
     pub fn intern(&mut self, mut services: Vec<ServiceReachId>) -> ServiceReachRowId {
         services.sort_by_key(|service| service.0);
         services.dedup();
-        if self.rows.is_empty() {
-            self.rows.push(ServiceReachRow::Concrete(Vec::new()));
+        self.ensure_empty_row();
+        if let Some(&existing) = self.index.concrete.get(&services) {
+            return existing;
         }
-        if let Some(position) = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, ServiceReachRow::Concrete(row) if *row == services))
-        {
-            return ServiceReachRowId(u32::try_from(position + 1).expect("row table fits u32"));
-        }
-        self.rows.push(ServiceReachRow::Concrete(services));
-        ServiceReachRowId(u32::try_from(self.rows.len()).expect("row table fits u32"))
+        self.rows.push(ServiceReachRow::Concrete(services.clone()));
+        let id = ServiceReachRowId(u32::try_from(self.rows.len()).expect("row table fits u32"));
+        Arc::make_mut(&mut self.index).concrete.insert(services, id);
+        id
     }
 
     pub fn intern_abstract(&mut self, bound: ServiceReachRowId) -> ServiceReachRowId {
-        if self.rows.is_empty() {
-            self.rows.push(ServiceReachRow::Concrete(Vec::new()));
-        }
-        if let Some(position) = self.rows.iter().position(
-            |row| matches!(row, ServiceReachRow::AbstractBounded(existing) if *existing == bound),
-        ) {
-            return ServiceReachRowId(u32::try_from(position + 1).expect("row table fits u32"));
+        self.ensure_empty_row();
+        if let Some(&existing) = self.index.abstract_bounded.get(&bound) {
+            return existing;
         }
         self.rows.push(ServiceReachRow::AbstractBounded(bound));
-        ServiceReachRowId(u32::try_from(self.rows.len()).expect("row table fits u32"))
+        let id = ServiceReachRowId(u32::try_from(self.rows.len()).expect("row table fits u32"));
+        Arc::make_mut(&mut self.index)
+            .abstract_bounded
+            .insert(bound, id);
+        id
     }
 
     pub fn services(&self, row: ServiceReachRowId) -> &[ServiceReachId] {
@@ -224,12 +335,83 @@ pub struct ServiceReachDefinition<A> {
     pub parents: Vec<ServiceReachId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Default)]
+struct ServiceReachIndex {
+    unapplied_by_symbol: HandleKeyMap<symbols::SymbolHandle, ServiceReachId>,
+    unapplied_by_name: HandleKeyMap<Arc<str>, ServiceReachId>,
+    by_symbol: HandleKeyMap<symbols::SymbolHandle, Vec<ServiceReachId>>,
+}
+
+impl ServiceReachIndex {
+    fn record(
+        &mut self,
+        id: ServiceReachId,
+        symbol: symbols::SymbolHandle,
+        name: &str,
+        is_unapplied: bool,
+    ) {
+        self.by_symbol.entry(symbol).or_default().push(id);
+        if is_unapplied {
+            self.unapplied_by_symbol.entry(symbol).or_insert(id);
+            if !self.unapplied_by_name.contains_key(name) {
+                self.unapplied_by_name.insert(Arc::<str>::from(name), id);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ServiceReachTable<A = ()> {
     definitions: arena::RetainedRows<ServiceReachDefinition<A>>,
     // Source IDs remain stable when a later cohort appends more declarations.
     // Applied copies created by substitution occupy a disjoint ID range.
     derived: arena::RetainedRows<ServiceReachDefinition<A>>,
+    index: Arc<ServiceReachIndex>,
+}
+
+impl<A: PartialEq> PartialEq for ServiceReachTable<A> {
+    fn eq(&self, other: &Self) -> bool {
+        self.definitions == other.definitions && self.derived == other.derived
+    }
+}
+
+impl<A: Eq> Eq for ServiceReachTable<A> {}
+
+impl<A: record_storage::Record> record_storage::Record for ServiceReachTable<A> {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.definitions.write(output)?;
+            self.derived.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let definitions = arena::RetainedRows::<ServiceReachDefinition<A>>::read(input)?;
+            let derived = arena::RetainedRows::<ServiceReachDefinition<A>>::read(input)?;
+            let mut index = ServiceReachIndex::default();
+            for (position, definition) in definitions.iter().enumerate() {
+                let id =
+                    ServiceReachId(u32::try_from(position + 1).expect("service table fits u32"));
+                index.record(
+                    id,
+                    definition.symbol,
+                    &definition.name,
+                    definition.application.is_none(),
+                );
+            }
+            Ok(Self {
+                definitions,
+                derived,
+                index: Arc::new(index),
+            })
+        })
+    }
 }
 
 impl<A> Default for ServiceReachTable<A> {
@@ -237,6 +419,7 @@ impl<A> Default for ServiceReachTable<A> {
         Self {
             definitions: Default::default(),
             derived: Default::default(),
+            index: Arc::default(),
         }
     }
 }
@@ -252,11 +435,21 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
         name: &str,
         application: Option<ServiceReachApplication<A>>,
     ) -> ServiceReachId {
-        if let Some(index) = self.definitions.iter().position(|definition| {
-            definition.symbol == symbol && definition.application == application
-        }) {
-            return ServiceReachId(u32::try_from(index + 1).expect("service table fits u32"));
+        if application.is_none() {
+            if let Some(&existing) = self.index.unapplied_by_symbol.get(&symbol) {
+                return existing;
+            }
+        } else if let Some(candidates) = self.index.by_symbol.get(&symbol) {
+            for &id in candidates {
+                if self
+                    .definition(id)
+                    .is_some_and(|definition| definition.application == application)
+                {
+                    return id;
+                }
+            }
         }
+        let is_unapplied = application.is_none();
         self.definitions.push(ServiceReachDefinition {
             symbol,
             name: name.to_owned(),
@@ -264,21 +457,18 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
             canonical: None,
             parents: Vec::new(),
         });
-        ServiceReachId(u32::try_from(self.definitions.len()).expect("service table fits u32"))
+        let id =
+            ServiceReachId(u32::try_from(self.definitions.len()).expect("service table fits u32"));
+        Arc::make_mut(&mut self.index).record(id, symbol, name, is_unapplied);
+        id
     }
 
     pub fn id_for_symbol(&self, symbol: symbols::SymbolHandle) -> Option<ServiceReachId> {
-        self.definitions
-            .iter()
-            .position(|definition| definition.application.is_none() && definition.symbol == symbol)
-            .map(|index| ServiceReachId(u32::try_from(index + 1).expect("service table fits u32")))
+        self.index.unapplied_by_symbol.get(&symbol).copied()
     }
 
     pub fn id_for_name(&self, name: &str) -> Option<ServiceReachId> {
-        self.definitions
-            .iter()
-            .position(|definition| definition.application.is_none() && definition.name == name)
-            .map(|index| ServiceReachId(u32::try_from(index + 1).expect("service table fits u32")))
+        self.index.unapplied_by_name.get(name).copied()
     }
 
     const DERIVED: u32 = 1 << 31;
@@ -358,6 +548,7 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
                     })
                 })
                 .transpose()?;
+            let is_unapplied = application.is_none();
             target.definitions.push(ServiceReachDefinition {
                 symbol: declaration.symbol,
                 name: declaration.name.clone(),
@@ -365,6 +556,15 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
                 canonical: None,
                 parents: declaration.parents.clone(),
             });
+            let id = ServiceReachId(
+                u32::try_from(target.definitions.len()).expect("service table fits u32"),
+            );
+            Arc::make_mut(&mut target.index).record(
+                id,
+                declaration.symbol,
+                &declaration.name,
+                is_unapplied,
+            );
         }
         Ok(())
     }
