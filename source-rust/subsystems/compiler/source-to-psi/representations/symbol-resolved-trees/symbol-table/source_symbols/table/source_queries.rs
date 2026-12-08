@@ -50,6 +50,10 @@ impl SymbolTable {
         self.sources.as_deref()?.file_at(source_span)
     }
 
+    pub fn source_logical_filename(&self, source_id: SourceId) -> Option<Result<&str, &str>> {
+        self.sources.as_deref()?.logical_filename(source_id)
+    }
+
     pub fn bundled_core_file(
         &self,
         source_span: SourceSpan,
@@ -491,17 +495,27 @@ impl SymbolTable {
         if !self.symbols().nodes().is_valid(symbol) {
             return DeclarationCustody::Missing;
         }
-        if let Some(package) = self.symbol_package_identity(symbol) {
-            return DeclarationCustody::Package(package);
-        }
-        match self.symbol_source_origin(symbol) {
-            Some(SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary) => {
-                DeclarationCustody::Toolchain
+        let source_file = self
+            .provenance_source_span(symbol)
+            .and_then(|span| self.source_file(span));
+        if let Some(file) = source_file {
+            if file.origin == SourceOrigin::User
+                && let Some(package) = file.package_identity
+            {
+                return DeclarationCustody::Package(package);
             }
-            Some(SourceOrigin::ToolchainContract) => DeclarationCustody::ToolchainContract,
-            Some(SourceOrigin::User) => DeclarationCustody::UnownedUser,
-            None if self.builtin_type_atom(symbol).is_some() => DeclarationCustody::Toolchain,
-            None => DeclarationCustody::Missing,
+            return match file.origin {
+                SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary => {
+                    DeclarationCustody::Toolchain
+                }
+                SourceOrigin::ToolchainContract => DeclarationCustody::ToolchainContract,
+                SourceOrigin::User => DeclarationCustody::UnownedUser,
+            };
+        }
+        if self.builtin_type_atom(symbol).is_some() {
+            DeclarationCustody::Toolchain
+        } else {
+            DeclarationCustody::Missing
         }
     }
 
@@ -531,8 +545,9 @@ impl SymbolTable {
     ) -> Option<PackageKeyIdentity> {
         let source_span = self.provenance_source_span(symbol)?;
         let source_file = self.source_file(source_span)?;
-        (source_file.dependency_scope == source_provenance::DependencyScope::Product)
-            .then(|| self.symbol_package_identity(symbol))
+        (source_file.dependency_scope == source_provenance::DependencyScope::Product
+            && source_file.origin == SourceOrigin::User)
+            .then_some(source_file.package_identity)
             .flatten()
     }
 

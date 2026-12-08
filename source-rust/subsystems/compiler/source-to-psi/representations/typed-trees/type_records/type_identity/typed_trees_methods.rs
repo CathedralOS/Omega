@@ -438,11 +438,20 @@ impl TypedTrees {
         symbol: SymbolHandle,
         path: String,
     ) -> Result<String, String> {
-        let Some(source) = self
+        let source = self
             .symbols
             .symbol_provenance_source_span(symbol)
-            .and_then(|span| self.symbols.source_file(span))
-        else {
+            .and_then(|span| self.symbols.source_file(span));
+        self.file_declaration_path_with_source(symbol, source, path)
+    }
+
+    pub(super) fn file_declaration_path_with_source(
+        &self,
+        symbol: SymbolHandle,
+        source: Option<&source_admission::SourceFile>,
+        path: String,
+    ) -> Result<String, String> {
+        let Some(source) = source else {
             return Ok(path);
         };
         // Core and toolchain-contract declarations keep catalog paths; installed
@@ -454,9 +463,17 @@ impl TypedTrees {
         ) {
             return Ok(path);
         }
-        let filename = source.logical_filename()?;
+        let filename = match self.symbols.source_logical_filename(source.source_id) {
+            Some(Ok(name)) => std::borrow::Cow::Borrowed(name),
+            Some(Err(error)) => return Err(error.to_owned()),
+            None => std::borrow::Cow::Owned(source.logical_filename()?),
+        };
         let local = self.symbols.file_member_path(symbol, &path);
-        Ok(format!("{filename}::{local}"))
+        let mut combined = String::with_capacity(filename.len() + 2 + local.len());
+        combined.push_str(&filename);
+        combined.push_str("::");
+        combined.push_str(local);
+        Ok(combined)
     }
 
     /// Returns the declaration path used by the ABI and package review.

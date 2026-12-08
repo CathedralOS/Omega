@@ -38,6 +38,7 @@ pub struct SourceMap {
     files: Vec<SourceFile>,
     bundled_files: Vec<Option<AdmittedBundledFile>>, // Recognized once per file at admission; parallel to `files`.
     toolchain_digests: Vec<Option<Result<[u8; 32], String>>>, // Computed once per toolchain file at admission; parallel to `files`.
+    logical_filenames: Vec<Result<String, String>>, // Computed once per file at admission; parallel to `files`.
     selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order.
     selection: SourceSelection,
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
@@ -52,6 +53,7 @@ impl Default for SourceMap {
             files: Vec::new(),
             bundled_files: Vec::new(),
             toolchain_digests: Vec::new(),
+            logical_filenames: Vec::new(),
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::default(),
             source_rejoins: Vec::new(),
@@ -88,12 +90,14 @@ impl Record for SourceMap {
             // Re-verify bundled files and toolchain digests against admitted bytes on decode.
             let bundled_files = files.iter().map(recognize_bundled_file).collect();
             let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
+            let logical_filenames = files.iter().map(SourceFile::logical_filename).collect();
             let selected_toolchain_identities =
                 build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
             Ok(Self {
                 files,
                 bundled_files,
                 toolchain_digests,
+                logical_filenames,
                 selected_toolchain_identities,
                 selection,
                 source_rejoins,
@@ -184,6 +188,7 @@ impl SourceCatalogue {
             files: self.backing.files.clone(),
             bundled_files: self.backing.bundled_files.clone(),
             toolchain_digests: self.backing.toolchain_digests.clone(),
+            logical_filenames: self.backing.logical_filenames.clone(),
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::Explicit(vec![false; self.backing.files.len()]),
             source_rejoins: Vec::new(),
@@ -306,6 +311,9 @@ impl SourceCatalogue {
         selection
             .toolchain_digests
             .extend_from_slice(&self.backing.toolchain_digests[previous_length..]);
+        selection
+            .logical_filenames
+            .extend_from_slice(&self.backing.logical_filenames[previous_length..]);
         if let SourceSelection::Explicit(selected) = &mut selection.selection {
             selected.resize(self.backing.files.len(), false);
             selected[admitted.0] = true;
@@ -330,6 +338,7 @@ impl SourceMap {
     pub fn from_files(files: Vec<SourceFile>) -> Self {
         let bundled_files = files.iter().map(recognize_bundled_file).collect();
         let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
+        let logical_filenames = files.iter().map(SourceFile::logical_filename).collect();
         let selection = SourceSelection::All;
         let selected_toolchain_identities =
             build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
@@ -337,6 +346,7 @@ impl SourceMap {
             files,
             bundled_files,
             toolchain_digests,
+            logical_filenames,
             selected_toolchain_identities,
             selection,
             source_rejoins: Vec::new(),
@@ -355,15 +365,22 @@ impl SourceMap {
             if file.origin.is_toolchain() && file.path == file.package_root {
                 continue;
             }
-            let name = file.logical_filename()?;
+            let name = self
+                .logical_filename(file.source_id)
+                .ok_or_else(|| {
+                    format!(
+                        "source `{}` is absent from the source map",
+                        file.source_id.0
+                    )
+                })?
+                .map_err(str::to_owned)?;
             let unnamed = file
                 .package_identity
                 .is_none()
                 .then_some((file.package_root.as_path(), file.origin));
             if !names.insert((file.package_identity, unnamed, file.dependency_scope, name)) {
                 return Err(format!(
-                    "more than one source was admitted as logical file `{}` in the same package and source context",
-                    file.logical_filename()?
+                    "more than one source was admitted as logical file `{name}` in the same package and source context"
                 ));
             }
         }
@@ -784,10 +801,12 @@ impl SourceMap {
         };
         let bundled = recognize_bundled_file(&file);
         let digest = admit_toolchain_digest(&file);
+        let logical_filename = file.logical_filename();
         let source_id = file.source_id;
         self.files.push(file);
         self.bundled_files.push(bundled);
         self.toolchain_digests.push(digest.clone());
+        self.logical_filenames.push(logical_filename);
         if let SourceSelection::Explicit(selected) = &mut self.selection {
             selected.push(true);
         }
@@ -817,6 +836,13 @@ impl SourceMap {
 
     pub fn get(&self, source_id: SourceId) -> Option<&SourceFile> {
         self.files.get(source_id.0)
+    }
+
+    /// Returns the precomputed logical filename for `source_id`, if admitted.
+    pub fn logical_filename(&self, source_id: SourceId) -> Option<Result<&str, &str>> {
+        self.logical_filenames
+            .get(source_id.0)
+            .map(|entry| entry.as_deref().map_err(String::as_str))
     }
 
     /// Returns the recognized bundled core file for `source_id`, if any.

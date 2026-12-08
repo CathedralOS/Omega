@@ -308,11 +308,12 @@ impl SymbolTable {
         lookup is O(children) per call; bucketing once per table keeps the
         same candidate pool without rescanning.
     */
-    fn top_level_children_matching_name(
+    fn visit_top_level_children_matching_name(
         &self,
         name: &str,
         include_leaf: bool,
-    ) -> Vec<SymbolHandle> {
+        mut visit: impl FnMut(SymbolHandle),
+    ) {
         let index = self.root_name_rows();
         let exact = index.by_name.get(name).map(Vec::as_slice);
         let leaves = if include_leaf {
@@ -321,17 +322,42 @@ impl SymbolTable {
             None
         };
         match (exact, leaves) {
-            (None, None) => Vec::new(),
+            (None, None) => {}
             (Some(rows), None) | (None, Some(rows)) => {
-                rows.iter().map(|&(_, symbol)| symbol).collect()
+                for &(_, symbol) in rows {
+                    visit(symbol);
+                }
             }
             (Some(exact), Some(leaves)) => {
-                let mut merged = Vec::with_capacity(exact.len() + leaves.len());
-                merged.extend_from_slice(exact);
-                merged.extend_from_slice(leaves);
-                merged.sort_unstable_by_key(|(position, _)| *position);
-                merged.dedup_by_key(|(_, symbol)| *symbol);
-                merged.into_iter().map(|(_, symbol)| symbol).collect()
+                let (mut left, mut right) = (0usize, 0usize);
+                while left < exact.len() && right < leaves.len() {
+                    let (left_pos, left_sym) = exact[left];
+                    let (right_pos, right_sym) = leaves[right];
+                    match left_pos.cmp(&right_pos) {
+                        std::cmp::Ordering::Less => {
+                            visit(left_sym);
+                            left += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            visit(right_sym);
+                            right += 1;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            visit(left_sym);
+                            if right_sym != left_sym {
+                                visit(right_sym);
+                            }
+                            left += 1;
+                            right += 1;
+                        }
+                    }
+                }
+                for &(_, symbol) in &exact[left..] {
+                    visit(symbol);
+                }
+                for &(_, symbol) in &leaves[right..] {
+                    visit(symbol);
+                }
             }
         }
     }
@@ -707,10 +733,25 @@ impl SymbolTable {
 
     /// Return a declaration's path within its owning file.
     pub fn file_member_path<'a>(&self, symbol: SymbolHandle, displayed: &'a str) -> &'a str {
+        fn strip_namespace<'a>(
+            table: &SymbolTable,
+            current: SymbolHandle,
+            displayed: &'a str,
+        ) -> Option<&'a str> {
+            let parent = table.namespace_parent(current);
+            let rest = if parent.is_valid() && parent != table.root {
+                strip_namespace(table, parent, displayed)?.strip_prefix("::")?
+            } else {
+                displayed
+            };
+            rest.strip_prefix(table.name(current))
+        }
+
         let module = self.symbol_module(symbol);
-        let namespace = self.display_path(module, "::");
-        displayed
-            .strip_prefix(&namespace)
+        if !module.is_valid() || module == self.root {
+            return displayed.strip_prefix("::").unwrap_or(displayed);
+        }
+        strip_namespace(self, module, displayed)
             .and_then(|name| name.strip_prefix("::"))
             .unwrap_or(displayed)
     }
@@ -760,19 +801,21 @@ impl SymbolTable {
             // A cast or qualification already supplies the carrier. Within the
             // selected file its domain may be named by its declared leaf.
             let domain_leaf = kinds.contains(&SymbolKind::Domain) && !declaration.contains("::");
-            return self
-                .top_level_children_matching_name(declaration, domain_leaf)
-                .into_iter()
-                .filter(|symbol| {
-                    self.symbol_provenance_source_span(*symbol)
-                        .is_some_and(|span| span.source_id == source)
-                        && kinds.contains(&self.get(*symbol).kind)
-                        && (self.name(*symbol) == declaration
-                            || (domain_leaf && self.get(*symbol).kind == SymbolKind::Domain))
-                        && self.source_reference_can_see_symbol(reference, *symbol)
-                        && matches_candidate(*symbol)
-                })
-                .collect();
+            let mut results = Vec::new();
+            self.visit_top_level_children_matching_name(declaration, domain_leaf, |symbol| {
+                if self
+                    .symbol_provenance_source_span(symbol)
+                    .is_some_and(|span| span.source_id == source)
+                    && kinds.contains(&self.get(symbol).kind)
+                    && (self.name(symbol) == declaration
+                        || (domain_leaf && self.get(symbol).kind == SymbolKind::Domain))
+                    && self.source_reference_can_see_symbol(reference, symbol)
+                    && matches_candidate(symbol)
+                {
+                    results.push(symbol);
+                }
+            });
+            return results;
         }
         // Only the foundation file exports kernel slots. Their internal labels
         // have no source namespace of their own.
@@ -792,24 +835,24 @@ impl SymbolTable {
         if self.child_handles(self.root).is_none() {
             return Vec::new();
         }
-        let candidates = self
-            .top_level_children_matching_name(
-                name,
-                reference_is_source_backed && self.has_namespace_context(reference),
-            )
-            .into_iter()
-            .filter(|symbol| {
-                kinds.contains(&self.get(*symbol).kind)
-                    && matches_candidate(*symbol)
-                    && self.source_reference_can_see_symbol(reference, *symbol)
-            })
-            .collect::<Vec<_>>();
+        let has_namespace_context =
+            reference_is_source_backed && self.has_namespace_context(reference);
+        let mut candidates = Vec::new();
+        self.visit_top_level_children_matching_name(name, has_namespace_context, |symbol| {
+            if kinds.contains(&self.get(symbol).kind)
+                && matches_candidate(symbol)
+                && self.source_reference_can_see_symbol(reference, symbol)
+            {
+                candidates.push(symbol);
+            }
+        });
 
         if !reference_is_source_backed {
             if selection == TopLevelSelection::SignatureFree {
                 return candidates;
             }
-            return candidates.into_iter().take(1).collect();
+            candidates.truncate(1);
+            return candidates;
         }
 
         if let Some(binding) = self
@@ -817,16 +860,16 @@ impl SymbolTable {
             .iter()
             .find(|binding| binding.binds_declaration(name))
         {
-            let targets = candidates.iter().copied().filter(|symbol| {
-                self.name(*symbol) == name
+            candidates.retain(|&symbol| {
+                self.name(symbol) == name
                     && self
-                        .symbol_source_span(*symbol)
+                        .symbol_source_span(symbol)
                         .is_some_and(|span| span.source_id == binding.declaration_source)
             });
-            return targets.collect();
+            return candidates;
         }
 
-        if self.has_namespace_context(reference) {
+        if has_namespace_context {
             return self.select_namespace_candidates(&candidates, name, reference);
         }
         if selection == TopLevelSelection::SignatureFree {

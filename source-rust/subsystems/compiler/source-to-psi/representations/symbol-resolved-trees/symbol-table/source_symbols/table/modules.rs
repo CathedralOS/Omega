@@ -213,7 +213,10 @@ impl SymbolTable {
                     }
                     Owner::Dependency(target) => file.package_identity == Some(target),
                 };
-                owned && file.logical_filename().is_ok_and(|name| name == relative)
+                owned
+                    && sources
+                        .logical_filename(file.source_id)
+                        .is_some_and(|name| name.is_ok_and(|name| name == relative))
             })
             .collect::<Vec<_>>();
         let same_scope = candidates
