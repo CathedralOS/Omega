@@ -138,6 +138,151 @@ fn validate_alignment(
     Ok(())
 }
 
+/// If `function` consists of a single unconditional direct tail-jump instruction
+/// (`b target` on AArch64, `jmp target` on x86-64) with zero prologue, epilogue,
+/// or other bytes, returns `Some(target)`.
+fn pure_tail_call_trampoline_target(
+    architecture: Architecture,
+    function: &FunctionFragment,
+) -> Option<MachineId> {
+    let mut single_instruction = None;
+    for block in &function.blocks {
+        for instruction in &block.instructions {
+            if instruction.bytes.is_empty() {
+                if instruction.internal_machine_fixup().is_some()
+                    || instruction.normalized_foreign_call_fixup().is_some()
+                    || instruction.image_address_fixup().is_some()
+                {
+                    return None;
+                }
+                continue;
+            }
+            if single_instruction.is_some() {
+                return None;
+            }
+            single_instruction = Some(instruction);
+        }
+    }
+    let instruction = single_instruction?;
+    if instruction.offset != 0
+        || instruction.bytes.len() as u64 != function.byte_count
+        || function.bytes != instruction.bytes
+        || instruction.normalized_foreign_call_fixup().is_some()
+        || instruction.image_address_fixup().is_some()
+    {
+        return None;
+    }
+    let FunctionFragmentControlProvenance::TailCall {
+        target: selected_instructions::SelectedCallTarget::Machine(target),
+        ..
+    } = instruction.control
+    else {
+        return None;
+    };
+    if target == function.machine {
+        return None;
+    }
+    let fixup = instruction.internal_machine_fixup()?;
+    if fixup.callee != target
+        || fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
+        || fixup.addend != 0
+        || fixup.opcode_function_offset != 0
+        || fixup.patch_byte_width != 4
+    {
+        return None;
+    }
+    let valid_encoding = match architecture {
+        Architecture::Aarch64 => {
+            fixup.kind
+                == FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+                && instruction.bytes == 0x1400_0000_u32.to_le_bytes()
+                && fixup.patch_function_offset == 0
+                && fixup.reference_function_offset == 0
+        }
+        Architecture::X86_64 => {
+            fixup.kind
+                == FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                && instruction.bytes == [0xe9, 0, 0, 0, 0]
+                && fixup.patch_function_offset == 1
+                && fixup.reference_function_offset == 5
+        }
+        Architecture::Wasm32 | Architecture::Wasm64 => false,
+    };
+    valid_encoding.then_some(target)
+}
+
+/// Computes a sorted `(trampoline, final_target)` table for pure one-instruction
+/// tail-call trampolines in `fragments`, following acyclic multi-hop chains.
+///
+/// Disabled when any instruction carries a fixed-activation foreign-call fixup
+/// so fixed-activation split-stack switch stubs remain bound to their exact
+/// `(caller, callee)` pairs.
+fn direct_tail_call_trampolines(
+    fragments: &FunctionFragmentEmissionPlan,
+) -> Vec<(MachineId, MachineId)> {
+    let has_fixed_activation = fragments.instructions().any(|row| {
+        row.normalized_foreign_call_fixup
+            .as_ref()
+            .is_some_and(|fixup| {
+                fixup.state
+                    == FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1
+            })
+    });
+    if has_fixed_activation {
+        return Vec::new();
+    }
+    let mut defined: Vec<MachineId> = fragments
+        .functions
+        .iter()
+        .map(|function| function.machine)
+        .collect();
+    defined.sort_unstable();
+    let mut raw = Vec::new();
+    for function in &fragments.functions {
+        if let Some(target) =
+            pure_tail_call_trampoline_target(fragments.target.architecture, function)
+            && defined.binary_search(&target).is_ok()
+        {
+            raw.push((function.machine, target));
+        }
+    }
+    if raw.is_empty() {
+        return raw;
+    }
+    raw.sort_unstable_by_key(|&(machine, _)| machine);
+    let mut resolved = Vec::with_capacity(raw.len());
+    for &(start, first_target) in &raw {
+        let mut current = first_target;
+        let mut hops = 0usize;
+        let mut cycled = current == start;
+        while !cycled {
+            let Ok(idx) = raw.binary_search_by_key(&current, |&(machine, _)| machine) else {
+                break;
+            };
+            let next = raw[idx].1;
+            hops += 1;
+            if next == start || hops > raw.len() {
+                cycled = true;
+                break;
+            }
+            current = next;
+        }
+        if !cycled && current != start {
+            resolved.push((start, current));
+        }
+    }
+    resolved
+}
+
+fn resolve_trampoline_target(
+    trampolines: &[(MachineId, MachineId)],
+    callee: MachineId,
+) -> MachineId {
+    trampolines
+        .binary_search_by_key(&callee, |&(machine, _)| machine)
+        .map_or(callee, |idx| trampolines[idx].1)
+}
+
 mod place;
 mod validate;
 
