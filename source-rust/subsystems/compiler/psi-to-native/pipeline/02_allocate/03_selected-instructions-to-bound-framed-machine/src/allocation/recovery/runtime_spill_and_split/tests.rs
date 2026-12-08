@@ -2764,6 +2764,119 @@ fn batched_local_addresses_keep_their_initializing_stores_and_require_unique_evi
 }
 
 #[test]
+fn batched_local_addresses_admit_bounded_headroom_and_skip_duplicates() {
+    let environment = environment();
+    let keys = environment.selected_keys();
+    let frame_address = keys.frame_address.unwrap();
+    let class = environment.constraint(frame_address).unwrap().operands[0].class;
+    let mut body = Body {
+        environment: &environment,
+        instructions: Vec::new(),
+    };
+    let mut slots = Vec::new();
+    let mut registers = vec![scratch(0, class, unsigned(64))];
+    let mut evidence = Vec::new();
+    body.push(
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(7),
+        },
+        keys.materialize_i64,
+        &[0],
+    );
+    for register in 1..=4u32 {
+        let operation = OperationId::new(u64::from(register)).unwrap();
+        let place = PlaceId::new(u64::from(register)).unwrap();
+        let slot = LocalStorageSlotId::Structural { operation, place };
+        slots.push(SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 8,
+            alignment: 8,
+        });
+        let address = body.push(
+            SelectedInstructionKind::FrameAddress {
+                slot: slot_of(slot),
+                byte_offset: 0,
+            },
+            frame_address,
+            &[register],
+        );
+        registers.push(VirtualRegister {
+            id: VirtualRegisterId(register),
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: address,
+                place,
+                byte_offset: 0,
+            },
+            ..scratch(register, class, unsigned(64))
+        });
+        let store = body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[register, 0],
+        );
+        let write = SelectedMemoryAccess {
+            instruction: store,
+            origin: SelectedMemoryAccessOrigin::Operation(operation),
+            place,
+            byte_offset: 0,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::WritePlace,
+        };
+        evidence.push(SelectedMemoryAccess {
+            instruction: address,
+            role: SelectedMemoryAccessRole::AddressLocal { slot },
+            ..write
+        });
+        evidence.push(write);
+    }
+    for register in 1..=4u32 {
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[register, 0],
+        );
+    }
+    let selected = program(&environment, slots, registers, body, evidence);
+    let function = &selected.plan.functions[0];
+    let dominance = BlockDominance::of_function(0, function).unwrap();
+    // Primary failing set is [v1, v2]; headroom offers [v2 (duplicate), v0 (non-FrameAddress), v3, v4]
+    // with max_headroom = 1, so exactly v3 is admitted alongside v1 and v2 while v4 stays untouched.
+    let (rewrite, victims) =
+        super::runtime_rematerialization::rewrite::rematerialize_local_batch_with_headroom(
+            &selected,
+            0,
+            [VirtualRegisterId(1), VirtualRegisterId(2)].into_iter(),
+            [
+                VirtualRegisterId(2),
+                VirtualRegisterId(0),
+                VirtualRegisterId(3),
+                VirtualRegisterId(4),
+            ]
+            .into_iter(),
+            1,
+            &environment,
+            budget(),
+            &dominance,
+        )
+        .expect("batch with headroom must admit primary + 1 headroom address");
+    assert_eq!(
+        victims,
+        [
+            VirtualRegisterId(1),
+            VirtualRegisterId(2),
+            VirtualRegisterId(3),
+        ]
+    );
+    assign(&environment, &rewrite).unwrap();
+}
+
+#[test]
 fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
     use operation_evidence::provenance::ValueDefinitionSite;
     use selected_instructions::{

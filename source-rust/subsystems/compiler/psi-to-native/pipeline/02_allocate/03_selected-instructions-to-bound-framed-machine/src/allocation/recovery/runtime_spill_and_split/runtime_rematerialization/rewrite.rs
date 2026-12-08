@@ -200,6 +200,7 @@ pub fn rematerialize_selected_runtime_value(
 /// Shorten independent, operation-backed local addresses together. Each copy
 /// uses the same fixed frame base and cannot clobber an input to another copy.
 /// Admission keeps address establishment and its initializing store intact.
+#[cfg(test)]
 pub(crate) fn rematerialize_local_batch(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -208,8 +209,36 @@ pub(crate) fn rematerialize_local_batch(
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
 ) -> Option<(ValidatedRuntimeRematerialization, Vec<VirtualRegisterId>)> {
+    rematerialize_local_batch_with_headroom(
+        source,
+        function_index,
+        candidates,
+        std::iter::empty(),
+        0,
+        environment,
+        budget,
+        dominance,
+    )
+}
+
+/// Like `rematerialize_local_batch`, but when at least two primary failing
+/// candidates are admitted, also admits up to `max_headroom` cold interfering
+/// operation-backed local addresses in the same pass so surviving locals do not
+/// fill every physical register and trigger follow-up reanalysis rounds.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rematerialize_local_batch_with_headroom(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    candidates: impl Iterator<Item = VirtualRegisterId>,
+    headroom: impl Iterator<Item = VirtualRegisterId>,
+    max_headroom: usize,
+    environment: &ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &BlockDominance,
+) -> Option<(ValidatedRuntimeRematerialization, Vec<VirtualRegisterId>)> {
     let plan = source.selected_plan();
     let function = plan.functions.get(function_index)?;
+    let batch_ctx = admission::BatchAdmitContext::build(plan, function, budget)?;
     let mut by_register = vec![None; function.virtual_registers.len()];
     let mut admissions = Vec::new();
     let mut batch_uses: Vec<_> = (0..function.blocks.len())
@@ -222,14 +251,15 @@ pub(crate) fn rematerialize_local_batch(
         if index.is_some() {
             continue;
         }
-        let Ok(admitted) = admission::admit(
+        let Ok(admitted) = admission::admit_in_batch(
             source,
             function_index,
             register,
             environment,
             budget,
             dominance,
-            Some(&mut batch_uses),
+            &batch_ctx,
+            &mut batch_uses,
         ) else {
             continue;
         };
@@ -242,6 +272,39 @@ pub(crate) fn rematerialize_local_batch(
     }
     if admissions.len() < 2 {
         return None;
+    }
+    if max_headroom > 0 {
+        let mut headroom_admitted = 0usize;
+        for register in headroom {
+            if headroom_admitted >= max_headroom {
+                break;
+            }
+            let Some(index) = by_register.get_mut(register.0 as usize) else {
+                continue;
+            };
+            if index.is_some() {
+                continue;
+            }
+            let Ok(admitted) = admission::admit_in_batch(
+                source,
+                function_index,
+                register,
+                environment,
+                budget,
+                dominance,
+                &batch_ctx,
+                &mut batch_uses,
+            ) else {
+                continue;
+            };
+            *index = Some(admissions.len());
+            uses = uses.checked_add(admitted.uses)?;
+            for &block in &admitted.use_blocks {
+                affected[block] = true;
+            }
+            admissions.push(admitted);
+            headroom_admitted += 1;
+        }
     }
     let steps = crate::allocation::rewrites::rewrite_scan(plan, function)?
         .checked_add(uses.checked_mul(2)?)?
