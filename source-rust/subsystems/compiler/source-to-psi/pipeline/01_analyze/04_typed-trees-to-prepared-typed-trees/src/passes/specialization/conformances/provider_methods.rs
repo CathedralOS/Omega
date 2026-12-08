@@ -13,7 +13,7 @@ use typed_trees::static_operand_binding::Stop;
 pub(super) struct SelectedMethods {
     providers: Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>,
     scanned_conformances: usize,
-    prepared: HashSet<(SymbolHandle, SymbolHandle)>,
+    prepared: HashSet<(SymbolHandle, SymbolHandle), arena::BuildIndexHasher>,
 }
 
 impl SelectedMethods {
@@ -61,7 +61,7 @@ impl SelectedMethods {
         Self {
             providers,
             scanned_conformances: program.conformances().len(),
-            prepared: HashSet::new(),
+            prepared: HashSet::default(),
         }
     }
 

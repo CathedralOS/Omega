@@ -113,7 +113,8 @@ pub(crate) fn prepare_selected(
     // Reflection creates one potential callback branch per declared case. Lowering
     // decides which branches exist on the exact applied record. Keep a rejection
     // with its branch, including machines specialized solely for that branch.
-    let mut case_branches = std::collections::HashSet::new();
+    let mut case_branches: std::collections::HashSet<_, arena::BuildIndexHasher> =
+        std::collections::HashSet::default();
     let mut roots = Vec::new();
     let mut selected_providers = Vec::new();
     for &selection in selected {

@@ -2087,10 +2087,22 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         let Some(program) = self.program else {
             return Vec::new();
         };
-        let Some(holder) = program.data_definitions.iter().find(|definition| {
-            definition.symbol == literal.type_symbol
-                && definition.supply_mode == language_core::DataSupplyMode::CheckedShape
-        }) else {
+        let Some(holder) = program
+            .data_definitions
+            .symbol_position(literal.type_symbol)
+            .and_then(|(position, duplicate)| {
+                if !duplicate {
+                    let definition = &program.data_definitions[position as usize];
+                    (definition.supply_mode == language_core::DataSupplyMode::CheckedShape)
+                        .then_some(definition)
+                } else {
+                    program.data_definitions.iter().find(|definition| {
+                        definition.symbol == literal.type_symbol
+                            && definition.supply_mode == language_core::DataSupplyMode::CheckedShape
+                    })
+                }
+            })
+        else {
             return Vec::new();
         };
         let authored = self.source.struct_fields(literal.fields);
@@ -2442,13 +2454,15 @@ pub(crate) fn resolved_data_definition_for_type<'program>(
         }
         _ => return None,
     };
-    program.data_definitions.iter().find(|definition| {
-        if symbol.is_valid() {
-            definition.symbol == symbol
-        } else {
-            name.is_some_and(|name| definition.name == *name)
-        }
-    })
+    if symbol.is_valid() {
+        program.data_definition_by_symbol(symbol)
+    } else {
+        let name = name?;
+        program
+            .data_definitions
+            .iter()
+            .find(|definition| definition.name == *name)
+    }
 }
 
 fn lower_unary_operator(
