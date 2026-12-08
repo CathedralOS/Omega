@@ -1,40 +1,41 @@
 /*
-We eliminate dead view-descriptor length loads, hoist loop-used or repeated
-immutable entry-parameter view-descriptor word loads (`ptr` at offset 0 and
-`len` at offset 8) to the entry block, and reuse immutable view-descriptor
-word loads across the dominator tree and within each basic block.
+We clean up redundant Stage 05 descriptor loads, local-slot reloads, and pure
+SSA subexpressions right after `tail_call::promote`:
 
-Every indexed slice read (`src[i]`) lowers with a companion `ByteSequenceLength`
-or `ElementViewLength` operation whose result is carried only as proof metadata
-on `ByteSequenceRead` / `ElementViewRead`, leaving an unused `Load64(+8)` when
-no runtime instruction reads the length. Likewise, loops and multi-block scans
-over borrowed slices (`@[u8]`, `@[T]`, `@mutable [T]`) emit repeated `Load64(+0)`
-and `Load64(+8)` instructions to fetch the same immutable backing pointer and
-length from the 16-byte view descriptor.
-
-After `tail_call::promote`, we run three linear passes over each selected
-function:
 1. Entry-block hoisting for immutable entry `StructuralParameter` view
    descriptors: when the entry block has no incoming edges and the function
-   contains no opaque write or write to the descriptor's own place, any
+   contains no opaque write or `WritePlace` to the descriptor's own place, any
    descriptor word (`offset 0` or `offset 8`) loaded inside a loop or at least
    twice across the function (and not already loaded in the entry block) is
    pre-loaded once at the top of the entry block using the entry parameter.
+   Writes to function-local slots (`WriteLocal`) and `CopyBytes` instructions
+   with explicit destination write roles do not mutate caller-owned entry
+   descriptors.
 2. Dominator-tree and within-block descriptor word reuse: walking the dominator
    tree in preorder, once a pure `Load64` reads word 0 (`.ptr`) or word 8
    (`.len`) of a borrowed view descriptor into an SSA register, subsequent pure
    `Load64`s of the same `(place, slot, offset)` reuse that register across
    dominated blocks (when the descriptor is function-wide immutable) and within
    the same block (until an instruction that could overwrite the descriptor or
-   call external code executes). Writes to backing elements (`WriteByteSequence`,
-   `WriteElementView`, `WriteIndexed*`) and stores to distinct places/slots do
-   not mutate the descriptor and do not invalidate available descriptor words.
+   call external code executes).
 3. Dead pure view-descriptor load cleanup: any `Load64` reading word 0 or 8 of
    a borrowed view descriptor whose single result register has zero uses across
    the function (and carries no work, obligation, or edge provenance) is removed
    together with its `ReadPlace` metadata and any `CopyI64` that becomes unused
    as a result. `FrameAddress` instructions and their `AddressLocal` evidence
    rows are left untouched for Stage 09 `established_views`.
+4. Same-block local-slot 64-bit store-to-load forwarding: forwards
+   `Store64(Local(slot), off, val)` into later same-block `Load64` reads through
+   an SSA `FrameAddress(Local(slot))` when no overlapping store, call, or opaque
+   write intervenes, merging the removed load's work and operation provenance
+   onto the block's terminator.
+5. Call-free pure SSA expression reuse: reuses identical pure SSA integer and
+   addressing expressions across dominator-tree paths that contain no calls on
+   any intermediate path from the immediate dominator (avoiding live-range
+   extension across calls and extra callee-saved registers), and reuses constant
+   and scalar-float materializations within each call-free basic-block segment,
+   merging removed instructions' work and obligation provenance onto the block's
+   terminator.
 */
 
 use register_model::RegisterOperandAccess;
@@ -53,197 +54,218 @@ use terminal_psi::{ByteSequenceCarrier, StructuralTypeShape};
 type DescriptorWordKey = (PlaceId, Option<LocalStorageSlotId>, u32);
 
 pub(crate) fn cleanup(function: &mut SelectedFunction) {
-    let view_places = collect_borrowed_view_places(function);
-    if view_places.is_empty() || function.blocks.is_empty() {
+    if function.blocks.is_empty() {
         return;
     }
+    let view_places = collect_borrowed_view_places(function);
+    let mut any_changed = false;
 
-    let mut inst_accesses = InstructionAccessIndex::new(function);
-    let mut usage = RegisterUsage::new(function);
-    let mut base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
-    let cfg = CfgDominators::compute(function);
-    let mutability = DescriptorMutability::analyze(function, &inst_accesses);
+    if !view_places.is_empty() {
+        let mut inst_accesses = InstructionAccessIndex::new(function);
+        let mut usage = RegisterUsage::new(function);
+        let mut base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
+        let cfg = CfgDominators::compute(function);
+        let mutability = DescriptorMutability::analyze(function, &inst_accesses);
 
-    // 1. Hoist loop-used or repeated immutable entry-parameter view-descriptor
-    //    loads to the top of the entry block when the entry block has no
-    //    predecessors.
-    let hoisted_vregs = hoist_entry_parameter_descriptor_loads(
-        function,
-        &inst_accesses,
-        &usage,
-        &base_view,
-        &view_places,
-        &cfg,
-        &mutability,
-    );
-    let any_hoisted = !hoisted_vregs.is_empty();
-    if any_hoisted {
-        inst_accesses = InstructionAccessIndex::new(function);
-        usage = RegisterUsage::new(function);
-        base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
-    }
-
-    // 2. Reuse loaded descriptor words across the dominator tree (for
-    //    function-wide immutable descriptors) and within each basic block.
-    let vreg_count = function.virtual_registers.len();
-    let mut is_hoisted_vreg = vec![false; vreg_count];
-    for &reg in &hoisted_vregs {
-        if let Some(slot) = is_hoisted_vreg.get_mut(reg.0 as usize) {
-            *slot = true;
-        }
-    }
-
-    let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
-    let mut any_substituted = false;
-    let mut visited = vec![false; function.blocks.len()];
-    if let Some(entry_idx) = cfg.entry_idx {
-        let mut available_words: Vec<(DescriptorWordKey, VirtualRegisterId)> = Vec::new();
-        reuse_in_dom_tree(
-            entry_idx,
+        // 1. Hoist loop-used or repeated immutable entry-parameter view-descriptor
+        //    loads to the top of the entry block when the entry block has no
+        //    predecessors.
+        let hoisted_vregs = hoist_entry_parameter_descriptor_loads(
             function,
             &inst_accesses,
             &usage,
             &base_view,
+            &view_places,
             &cfg,
             &mutability,
-            &is_hoisted_vreg,
-            &mut available_words,
-            &mut visited,
-            &mut substitutions,
-            &mut any_substituted,
         );
-    }
-    for (block_idx, &was_visited) in visited.iter().enumerate() {
-        if was_visited {
-            continue;
-        }
-        let mut available_words: Vec<(DescriptorWordKey, VirtualRegisterId)> = Vec::new();
-        reuse_in_block(
-            block_idx,
-            function,
-            &inst_accesses,
-            &usage,
-            &base_view,
-            &mutability,
-            &is_hoisted_vreg,
-            &mut available_words,
-            &mut substitutions,
-            &mut any_substituted,
-        );
-    }
-
-    if any_substituted {
-        apply_substitutions(function, &substitutions);
-        usage = RegisterUsage::new(function);
-    }
-
-    // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
-    //    dead pure `CopyI64` (such as unused subslice length copies or copies
-    //    freed when a view-descriptor load is deleted).
-    let max_inst_id = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .map(|i| i.id.0 as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut deleted = vec![false; max_inst_id];
-    let mut any_deleted = false;
-
-    for block in &function.blocks {
-        for inst in block.instructions.iter().rev() {
-            if !inst.clobbers.is_empty()
-                || !inst.implicit_defs.is_empty()
-                || !inst.implicit_uses.is_empty()
-            {
-                continue;
-            }
-            let Some(def_reg) = single_unpinned_def(inst) else {
-                continue;
-            };
-            if is_entry_fixed(function, def_reg) || usage.uses_of(def_reg) != 0 {
-                continue;
-            }
-            let can_delete = match inst.kind {
-                SelectedInstructionKind::Load64 {
-                    byte_offset: offset @ (0 | 8),
-                } => is_any_view_descriptor_read(
-                    &function.memory_accesses,
-                    inst_accesses.of(inst.id),
-                    &view_places,
-                    offset,
-                ),
-                SelectedInstructionKind::CopyI64 => {
-                    inst_accesses.of(inst.id).is_empty()
-                        && inst.provenance.work.is_empty()
-                        && inst.provenance.obligations.is_empty()
-                        && inst.provenance.edges.is_empty()
-                }
-                _ => false,
-            };
-            if can_delete {
-                deleted[inst.id.0 as usize] = true;
-                any_deleted = true;
-                for op in &inst.operands {
-                    if op.access == RegisterOperandAccess::Use {
-                        usage.decrement_use(op.virtual_register);
-                    }
-                }
-            }
-        }
-    }
-
-    if !any_deleted && !any_hoisted {
-        return;
-    }
-
-    if any_deleted {
-        let is_deleted =
-            |id: SelectedInstructionId| deleted.get(id.0 as usize).copied().unwrap_or(false);
-
-        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-        contracts
-            .memory_accesses
-            .retain(|access| !is_deleted(access.instruction));
-        let has_settlements = !contracts.boundary_settlements.is_empty();
-
-        let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
-        for block in function.blocks.iter_mut() {
-            let block_has_deleted = block.instructions.iter().any(|i| is_deleted(i.id));
-            if !block_has_deleted {
-                continue;
-            }
-            if has_settlements {
-                let mut prefix = Vec::with_capacity(block.instructions.len() + 1);
-                let mut kept = 0u32;
-                for inst in &block.instructions {
-                    prefix.push(kept);
-                    if !is_deleted(inst.id) {
-                        kept += 1;
-                    }
-                }
-                prefix.push(kept);
-                settlement_remaps.push((block.id, prefix));
-            }
-            block.instructions.retain(|inst| !is_deleted(inst.id));
+        let any_hoisted = !hoisted_vregs.is_empty();
+        if any_hoisted {
+            any_changed = true;
+            inst_accesses = InstructionAccessIndex::new(function);
+            usage = RegisterUsage::new(function);
+            base_view = compute_base_views(function, &inst_accesses, &usage, &view_places);
         }
 
-        if !settlement_remaps.is_empty() {
-            let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-            for settlement in &mut contracts.boundary_settlements {
-                if let Some((_, prefix)) = settlement_remaps
-                    .iter()
-                    .find(|(block_id, _)| *block_id == settlement.block)
-                    && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+        // 2. Reuse loaded descriptor words across the dominator tree (for
+        //    function-wide immutable descriptors) and within each basic block.
+        let vreg_count = function.virtual_registers.len();
+        let mut is_hoisted_vreg = vec![false; vreg_count];
+        for &reg in &hoisted_vregs {
+            if let Some(slot) = is_hoisted_vreg.get_mut(reg.0 as usize) {
+                *slot = true;
+            }
+        }
+
+        let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+        let mut any_substituted = false;
+        let mut visited = vec![false; function.blocks.len()];
+        if let Some(entry_idx) = cfg.entry_idx {
+            let mut available_words: Vec<(DescriptorWordKey, VirtualRegisterId)> = Vec::new();
+            reuse_in_dom_tree(
+                entry_idx,
+                function,
+                &inst_accesses,
+                &usage,
+                &base_view,
+                &cfg,
+                &mutability,
+                &is_hoisted_vreg,
+                &mut available_words,
+                &mut visited,
+                &mut substitutions,
+                &mut any_substituted,
+            );
+        }
+        for (block_idx, &was_visited) in visited.iter().enumerate() {
+            if was_visited {
+                continue;
+            }
+            let mut available_words: Vec<(DescriptorWordKey, VirtualRegisterId)> = Vec::new();
+            reuse_in_block(
+                block_idx,
+                function,
+                &inst_accesses,
+                &usage,
+                &base_view,
+                &mutability,
+                &is_hoisted_vreg,
+                &mut available_words,
+                &mut substitutions,
+                &mut any_substituted,
+            );
+        }
+
+        if any_substituted {
+            apply_substitutions(function, &substitutions);
+            usage = RegisterUsage::new(function);
+        }
+
+        // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
+        //    dead pure `CopyI64` (such as unused subslice length copies or copies
+        //    freed when a view-descriptor load is deleted).
+        let max_inst_id = function
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .map(|i| i.id.0 as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut deleted = vec![false; max_inst_id];
+        let mut any_deleted = false;
+
+        for block in &function.blocks {
+            for inst in block.instructions.iter().rev() {
+                if !inst.clobbers.is_empty()
+                    || !inst.implicit_defs.is_empty()
+                    || !inst.implicit_uses.is_empty()
                 {
-                    settlement.instruction_index = mapped;
+                    continue;
+                }
+                let Some(def_reg) = single_unpinned_def(inst) else {
+                    continue;
+                };
+                if is_entry_fixed(function, def_reg) || usage.uses_of(def_reg) != 0 {
+                    continue;
+                }
+                let can_delete = match inst.kind {
+                    SelectedInstructionKind::Load64 {
+                        byte_offset: offset @ (0 | 8),
+                    } => is_any_view_descriptor_read(
+                        &function.memory_accesses,
+                        inst_accesses.of(inst.id),
+                        &view_places,
+                        offset,
+                    ),
+                    SelectedInstructionKind::CopyI64 => {
+                        inst_accesses.of(inst.id).is_empty()
+                            && inst.provenance.work.is_empty()
+                            && inst.provenance.obligations.is_empty()
+                            && inst.provenance.edges.is_empty()
+                    }
+                    _ => false,
+                };
+                if can_delete {
+                    deleted[inst.id.0 as usize] = true;
+                    any_deleted = true;
+                    for op in &inst.operands {
+                        if op.access == RegisterOperandAccess::Use {
+                            usage.decrement_use(op.virtual_register);
+                        }
+                    }
                 }
             }
         }
+
+        if any_deleted {
+            remove_deleted_instructions(function, &deleted);
+            any_changed = true;
+        }
+    }
+
+    // 4. Same-block 64-bit local-slot store-to-load forwarding (breaks
+    //    store-to-load forwarding stalls on local reference/address slots).
+    if forward_local_slot_loads(function) {
+        any_changed = true;
+    }
+
+    // 5. Dominator-tree & within-block pure SSA expression reuse (within
+    //    call-free regions so live ranges never stretch across calls).
+    if reuse_pure_expressions(function) {
+        any_changed = true;
+    }
+
+    if !any_changed {
+        return;
     }
 
     selected_instructions::compaction::prune_dead_metadata(function);
     selected_instructions::compaction::renumber_function(function);
+}
+
+fn remove_deleted_instructions(function: &mut SelectedFunction, deleted: &[bool]) {
+    let is_deleted =
+        |id: SelectedInstructionId| deleted.get(id.0 as usize).copied().unwrap_or(false);
+
+    let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+    contracts
+        .memory_accesses
+        .retain(|access| !is_deleted(access.instruction));
+    let has_settlements = !contracts.boundary_settlements.is_empty();
+
+    let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+    for block in function.blocks.iter_mut() {
+        let block_has_deleted = block.instructions.iter().any(|i| is_deleted(i.id));
+        if !block_has_deleted {
+            continue;
+        }
+        if has_settlements {
+            let mut prefix = Vec::with_capacity(block.instructions.len() + 1);
+            let mut kept = 0u32;
+            for inst in &block.instructions {
+                prefix.push(kept);
+                if !is_deleted(inst.id) {
+                    kept += 1;
+                }
+            }
+            prefix.push(kept);
+            settlement_remaps.push((block.id, prefix));
+        }
+        block.instructions.retain(|inst| !is_deleted(inst.id));
+    }
+
+    if !settlement_remaps.is_empty() {
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        for settlement in &mut contracts.boundary_settlements {
+            if let Some((_, prefix)) = settlement_remaps
+                .iter()
+                .find(|(block_id, _)| *block_id == settlement.block)
+                && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+            {
+                settlement.instruction_index = mapped;
+            }
+        }
+    }
 }
 
 struct CfgDominators {
@@ -465,7 +487,7 @@ impl DescriptorMutability {
             self.has_any_call = true;
             return;
         }
-        if !is_plain_store_instruction(inst.kind) || indices.is_empty() {
+        if !is_plain_store_with_explicit_writes(inst.kind, all_accesses, indices) {
             self.has_opaque_write = true;
             if inst.kind.call_target().is_some()
                 || matches!(
@@ -496,7 +518,9 @@ impl DescriptorMutability {
                     self.written_places.push(access.place);
                 }
                 SelectedMemoryAccessRole::WriteLocal { slot } => {
-                    self.written_places.push(access.place);
+                    // Writing to a function-local stack slot can only mutate
+                    // that slot, never a caller-owned `StructuralParameter`
+                    // descriptor (`slot_opt == None`).
                     self.written_slots.push(slot);
                 }
                 _ => {
@@ -540,6 +564,34 @@ fn is_plain_store_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedStore256 { .. }
             | SelectedInstructionKind::ZeroBytes
     )
+}
+
+fn is_plain_store_with_explicit_writes(
+    kind: SelectedInstructionKind,
+    all_accesses: &[SelectedMemoryAccess],
+    indices: &[usize],
+) -> bool {
+    if indices.is_empty() {
+        return false;
+    }
+    if is_plain_store_instruction(kind) {
+        return true;
+    }
+    if kind == SelectedInstructionKind::CopyBytes {
+        return indices.iter().any(|&idx| {
+            matches!(
+                all_accesses[idx].role,
+                SelectedMemoryAccessRole::WriteByteSequence { .. }
+                    | SelectedMemoryAccessRole::WriteElementView { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    | SelectedMemoryAccessRole::WritePlace
+                    | SelectedMemoryAccessRole::WriteLocal { .. }
+            )
+        });
+    }
+    false
 }
 
 #[derive(Clone)]
@@ -1506,7 +1558,7 @@ fn invalidate_available_for_instruction(
         });
         return;
     }
-    if !is_plain_store_instruction(inst.kind) || indices.is_empty() {
+    if !is_plain_store_with_explicit_writes(inst.kind, all_accesses, indices) {
         available_words.clear();
         return;
     }
@@ -1533,9 +1585,7 @@ fn invalidate_available_for_instruction(
                 available_words.retain(|&((place, _, _), _)| place != access.place);
             }
             SelectedMemoryAccessRole::WriteLocal { slot } => {
-                available_words.retain(|&((place, slot_opt, _), _)| {
-                    place != access.place && slot_opt != Some(slot)
-                });
+                available_words.retain(|&((_, slot_opt, _), _)| slot_opt != Some(slot));
             }
             _ => {
                 available_words.clear();
@@ -1601,6 +1651,903 @@ fn apply_substitutions(
             }
         }
     }
+}
+
+/// Forward same-block 64-bit stores to a local stack slot (`Store64(Local(slot), off, val)`)
+/// into later `Load64` reads of the same `(slot, offset)` when no intervening
+/// call, opaque write, or overlapping store can alter that slot.
+fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool {
+    let vreg_count = function.virtual_registers.len();
+    if vreg_count == 0 {
+        return false;
+    }
+    let has_local_store = function.blocks.iter().any(|block| {
+        block.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(_),
+                    ..
+                }
+            )
+        })
+    });
+    if !has_local_store {
+        return false;
+    }
+
+    let inst_accesses = InstructionAccessIndex::new(function);
+    let usage = RegisterUsage::new(function);
+    let edge_transported = collect_edge_transported_registers(function);
+
+    // Map every SSA `FrameAddress { slot: Local(slot), byte_offset }` (and SSA
+    // `CopyI64` copies of it) to `(slot, byte_offset)`.
+    let mut local_addr: Vec<Option<(LocalStorageSlotId, u32)>> = vec![None; vreg_count];
+    let mut copy_edges: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } if inst.operands.len() == 1
+                    && inst.operands[0].access == RegisterOperandAccess::Def
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.implicit_defs.is_empty() =>
+                {
+                    let dst = inst.operands[0].virtual_register;
+                    if usage.is_ssa_value(dst) && (dst.0 as usize) < vreg_count {
+                        local_addr[dst.0 as usize] = Some((slot, byte_offset));
+                    }
+                }
+                SelectedInstructionKind::CopyI64
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if usage.is_ssa_value(dst) {
+                        copy_edges.push((src, dst));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for &(src, dst) in &copy_edges {
+            let dst_idx = dst.0 as usize;
+            if dst_idx < vreg_count
+                && local_addr[dst_idx].is_none()
+                && let Some(loc) = local_addr.get(src.0 as usize).copied().flatten()
+            {
+                local_addr[dst_idx] = Some(loc);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let max_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter())
+        .map(|i| i.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+    let mut deleted = vec![false; max_inst_id];
+    let mut merged_term_prov: Vec<
+        Option<selected_instructions::SelectedInstructionProvenanceData>,
+    > = vec![None; function.blocks.len()];
+    let mut any_forwarded = false;
+
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        let mut stored: Vec<((LocalStorageSlotId, u32), VirtualRegisterId)> = Vec::new();
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } => {
+                    stored.retain(|&((s, off), _)| {
+                        !(s == slot
+                            && off < byte_offset.saturating_add(8)
+                            && byte_offset < off.saturating_add(8))
+                    });
+                    if !inst.operands.is_empty()
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.implicit_defs.is_empty()
+                    {
+                        let val =
+                            resolve_substitution(inst.operands[0].virtual_register, &substitutions);
+                        if (usage.is_ssa_value(val) || usage.is_edge_only_parameter(val))
+                            && !is_entry_fixed(function, val)
+                            && !usage.has_tied_use(val)
+                        {
+                            stored.push(((slot, byte_offset), val));
+                        }
+                    }
+                    continue;
+                }
+                SelectedInstructionKind::Load64 {
+                    byte_offset: load_off,
+                } if inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Def
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[1].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && inst.operands[1].tied_to.is_none()
+                    && inst.clobbers.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && inst.implicit_uses.is_empty()
+                    && inst.provenance.edges.is_empty()
+                    && (term_accepts_prov
+                        || (inst.provenance.work.is_empty()
+                            && inst.provenance.obligations.is_empty())) =>
+                {
+                    let base =
+                        resolve_substitution(inst.operands[0].virtual_register, &substitutions);
+                    let dst = inst.operands[1].virtual_register;
+                    if let Some((slot, addr_off)) =
+                        local_addr.get(base.0 as usize).copied().flatten()
+                        && let Some(total_off) = addr_off.checked_add(load_off)
+                        && usage.is_ssa_value(dst)
+                        && !is_entry_fixed(function, dst)
+                        && !usage.has_tied_use(dst)
+                        && !edge_transported
+                            .get(dst.0 as usize)
+                            .copied()
+                            .unwrap_or(true)
+                        && let Some(&(_, val)) =
+                            stored.iter().find(|&&(k, _)| k == (slot, total_off))
+                        && same_register_class_and_type(function, val, dst)
+                    {
+                        substitutions[dst.0 as usize] = Some(val);
+                        deleted[inst.id.0 as usize] = true;
+                        any_forwarded = true;
+                        if term_accepts_prov {
+                            append_merged_provenance(&mut merged_term_prov[block_idx], inst);
+                        }
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+
+            if stored.is_empty() {
+                continue;
+            }
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    stored.retain(|&(_, val)| val != op.virtual_register);
+                }
+            }
+            if is_non_writing_instruction(inst.kind) {
+                continue;
+            }
+            let indices = inst_accesses.of(inst.id);
+            if !is_plain_store_with_explicit_writes(inst.kind, &function.memory_accesses, indices) {
+                stored.clear();
+                continue;
+            }
+            for &idx in indices {
+                match function.memory_accesses[idx].role {
+                    SelectedMemoryAccessRole::WriteByteSequence { .. }
+                    | SelectedMemoryAccessRole::WriteElementView { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
+                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    | SelectedMemoryAccessRole::ReadPlace
+                    | SelectedMemoryAccessRole::ReadByteSequence { .. }
+                    | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                    | SelectedMemoryAccessRole::ReadElementView { .. }
+                    | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+                    | SelectedMemoryAccessRole::AddressLocal { .. }
+                    | SelectedMemoryAccessRole::AddressOutgoing { .. } => {}
+                    SelectedMemoryAccessRole::WriteLocal { slot } => {
+                        stored.retain(|&((s, _), _)| s != slot);
+                    }
+                    _ => {
+                        stored.clear();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if !any_forwarded {
+        return false;
+    }
+
+    // Resolve transitive substitution chains before rewriting uses.
+    for i in 0..vreg_count {
+        if let Some(target) = substitutions[i] {
+            substitutions[i] = Some(resolve_substitution(target, &substitutions));
+        }
+    }
+    apply_substitutions(function, &substitutions);
+    flush_merged_terminator_provenance(function, merged_term_prov);
+    remove_deleted_instructions(function, &deleted);
+    true
+}
+
+fn terminator_accepts_merged_provenance(
+    terminator: &selected_instructions::SelectedTerminator,
+) -> bool {
+    matches!(
+        terminator,
+        selected_instructions::SelectedTerminator::Jump { .. }
+            | selected_instructions::SelectedTerminator::Return { .. }
+            | selected_instructions::SelectedTerminator::TailCall { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranch { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchZero { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | selected_instructions::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+    )
+}
+
+fn append_merged_provenance(
+    slot: &mut Option<selected_instructions::SelectedInstructionProvenanceData>,
+    inst: &SelectedInstruction,
+) {
+    if inst.provenance.operations.is_empty()
+        && inst.provenance.values.is_empty()
+        && inst.provenance.obligations.is_empty()
+        && inst.provenance.work.is_empty()
+    {
+        return;
+    }
+    let extra = inst.provenance.clone().into_data();
+    let entry = slot.get_or_insert_with(Default::default);
+    entry.operations.extend(extra.operations);
+    entry.values.extend(extra.values);
+    entry.obligations.extend(extra.obligations);
+    entry.work.extend(extra.work);
+}
+
+fn flush_merged_terminator_provenance(
+    function: &mut SelectedFunction,
+    merged_term_prov: Vec<Option<selected_instructions::SelectedInstructionProvenanceData>>,
+) {
+    for (block_idx, extra_opt) in merged_term_prov.into_iter().enumerate() {
+        let Some(extra) = extra_opt else {
+            continue;
+        };
+        let term = terminator_instruction_mut(&mut function.blocks[block_idx].terminator);
+        let mut data = term.provenance.clone().into_data();
+        data.operations.extend(extra.operations);
+        data.values.extend(extra.values);
+        data.obligations.extend(extra.obligations);
+        data.work.extend(extra.work);
+        data.operations.sort();
+        data.operations.dedup();
+        data.values.sort();
+        data.values.dedup();
+        data.obligations.sort();
+        data.obligations.dedup();
+        term.provenance = SelectedInstructionProvenance::from_data(data);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PureExpr {
+    // Dominator-tree pure integer/address expressions (cleared at calls/clobbers):
+    AddI64(VirtualRegisterId, VirtualRegisterId),
+    AddI64Imm(VirtualRegisterId, u64),
+    SubI64(VirtualRegisterId, VirtualRegisterId),
+    SubI64Imm(VirtualRegisterId, u64),
+    MulI64(VirtualRegisterId, VirtualRegisterId),
+    ShlImm(VirtualRegisterId, u8),
+    ShrUImm(VirtualRegisterId, u8),
+    ShrIImm(VirtualRegisterId, u8),
+    BitAnd(VirtualRegisterId, VirtualRegisterId),
+    BitOr(VirtualRegisterId, VirtualRegisterId),
+    BitXor(VirtualRegisterId, VirtualRegisterId),
+    BitAndMask(VirtualRegisterId, u8),
+    ZeroExtendU8(VirtualRegisterId),
+    ZeroExtendU16(VirtualRegisterId),
+    ZeroExtendU32(VirtualRegisterId),
+    SignExtendI8(VirtualRegisterId),
+    SignExtendI16(VirtualRegisterId),
+    SignExtendI32(VirtualRegisterId),
+    // Same-block-only pure expressions (never extend constant live ranges across blocks):
+    MaterializeI64(u64),
+    PackedFromGpr64ZeroExtend(VirtualRegisterId),
+    MaterializeScalarFloatImm(u8, u64),
+}
+
+impl PureExpr {
+    fn is_same_block_only(self) -> bool {
+        matches!(
+            self,
+            Self::MaterializeI64(_)
+                | Self::PackedFromGpr64ZeroExtend(_)
+                | Self::MaterializeScalarFloatImm(_, _)
+        )
+    }
+}
+
+fn integer_value_u64_bits(value: semantic_vocabulary::IntegerValue) -> Option<u64> {
+    match value {
+        semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
+        semantic_vocabulary::IntegerValue::Signed(v) => i64::try_from(v).ok().map(|s| s as u64),
+    }
+}
+
+fn pure_expr_of(
+    inst: &SelectedInstruction,
+    usage: &RegisterUsage,
+    substitutions: &[Option<VirtualRegisterId>],
+) -> Option<(PureExpr, VirtualRegisterId)> {
+    if !inst.implicit_defs.is_empty() || !inst.implicit_uses.is_empty() {
+        return None;
+    }
+    let ordered =
+        |a: VirtualRegisterId, b: VirtualRegisterId| -> (VirtualRegisterId, VirtualRegisterId) {
+            if a <= b { (a, b) } else { (b, a) }
+        };
+    let resolve = |op: &SelectedOperand| -> Option<VirtualRegisterId> {
+        if op.access == RegisterOperandAccess::Use
+            && op.fixed_view.is_none()
+            && op.tied_to.is_none()
+        {
+            let reg = resolve_substitution(op.virtual_register, substitutions);
+            if usage.is_ssa_value(reg) || usage.is_edge_only_parameter(reg) {
+                Some(reg)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    let def = |op: &SelectedOperand| -> Option<VirtualRegisterId> {
+        if op.access == RegisterOperandAccess::Def
+            && op.fixed_view.is_none()
+            && op.tied_to.is_none()
+        {
+            Some(op.virtual_register)
+        } else {
+            None
+        }
+    };
+
+    match inst.kind {
+        SelectedInstructionKind::MaterializeI64 { value } => {
+            if inst.operands.len() != 1 {
+                return None;
+            }
+            let dst = def(&inst.operands[0])?;
+            let bits = integer_value_u64_bits(value)?;
+            Some((PureExpr::MaterializeI64(bits), dst))
+        }
+        SelectedInstructionKind::MaterializeScalarFloatImmediate { format, bits } => {
+            if inst.operands.len() != 1 {
+                return None;
+            }
+            let dst = def(&inst.operands[0])?;
+            let fmt_tag = match format {
+                semantic_vocabulary::IeeeFloatFormat::Binary32 => 0,
+                semantic_vocabulary::IeeeFloatFormat::Binary64 => 1,
+            };
+            Some((PureExpr::MaterializeScalarFloatImm(fmt_tag, bits), dst))
+        }
+        SelectedInstructionKind::PackedFromGpr64ZeroExtend => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::PackedFromGpr64ZeroExtend(src), dst))
+        }
+        SelectedInstructionKind::ExactAddI64 { .. }
+        | SelectedInstructionKind::WrappingAddI64
+        | SelectedInstructionKind::ByteViewAddress => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let a = resolve(&inst.operands[0])?;
+            let b = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            let (lo, hi) = ordered(a, b);
+            Some((PureExpr::AddI64(lo, hi), dst))
+        }
+        SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            let bits = integer_value_u64_bits(immediate)?;
+            Some((PureExpr::AddI64Imm(src, bits), dst))
+        }
+        SelectedInstructionKind::AddressOffset { byte_offset } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::AddI64Imm(src, u64::from(byte_offset)), dst))
+        }
+        SelectedInstructionKind::ExactSubtractI64 { .. }
+        | SelectedInstructionKind::WrappingSubtractI64 => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let a = resolve(&inst.operands[0])?;
+            let b = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            Some((PureExpr::SubI64(a, b), dst))
+        }
+        SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            let bits = integer_value_u64_bits(immediate)?;
+            Some((PureExpr::SubI64Imm(src, bits), dst))
+        }
+        SelectedInstructionKind::ExactMultiplyI64 { .. }
+        | SelectedInstructionKind::WrappingMultiplyI64 => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let a = resolve(&inst.operands[0])?;
+            let b = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            let (lo, hi) = ordered(a, b);
+            Some((PureExpr::MulI64(lo, hi), dst))
+        }
+        SelectedInstructionKind::ShiftLeftI64Immediate { shift } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::ShlImm(src, shift), dst))
+        }
+        SelectedInstructionKind::ShiftRightU64Immediate { shift } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::ShrUImm(src, shift), dst))
+        }
+        SelectedInstructionKind::ShiftRightI64Immediate { shift } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::ShrIImm(src, shift), dst))
+        }
+        SelectedInstructionKind::BitwiseAndI64 => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let a = resolve(&inst.operands[0])?;
+            let b = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            let (lo, hi) = ordered(a, b);
+            Some((PureExpr::BitAnd(lo, hi), dst))
+        }
+        SelectedInstructionKind::BitwiseOrI64 => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let a = resolve(&inst.operands[0])?;
+            let b = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            let (lo, hi) = ordered(a, b);
+            Some((PureExpr::BitOr(lo, hi), dst))
+        }
+        SelectedInstructionKind::BitwiseXorI64 => {
+            if inst.operands.len() != 3 {
+                return None;
+            }
+            let a = resolve(&inst.operands[0])?;
+            let b = resolve(&inst.operands[1])?;
+            let dst = def(&inst.operands[2])?;
+            let (lo, hi) = ordered(a, b);
+            Some((PureExpr::BitXor(lo, hi), dst))
+        }
+        SelectedInstructionKind::BitwiseAndI64Mask { width } => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            let src = resolve(&inst.operands[0])?;
+            let dst = def(&inst.operands[1])?;
+            Some((PureExpr::BitAndMask(src, width), dst))
+        }
+        SelectedInstructionKind::ZeroExtendU8 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            Some((
+                PureExpr::ZeroExtendU8(resolve(&inst.operands[0])?),
+                def(&inst.operands[1])?,
+            ))
+        }
+        SelectedInstructionKind::ZeroExtendU16 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            Some((
+                PureExpr::ZeroExtendU16(resolve(&inst.operands[0])?),
+                def(&inst.operands[1])?,
+            ))
+        }
+        SelectedInstructionKind::ZeroExtendU32 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            Some((
+                PureExpr::ZeroExtendU32(resolve(&inst.operands[0])?),
+                def(&inst.operands[1])?,
+            ))
+        }
+        SelectedInstructionKind::SignExtendI8 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            Some((
+                PureExpr::SignExtendI8(resolve(&inst.operands[0])?),
+                def(&inst.operands[1])?,
+            ))
+        }
+        SelectedInstructionKind::SignExtendI16 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            Some((
+                PureExpr::SignExtendI16(resolve(&inst.operands[0])?),
+                def(&inst.operands[1])?,
+            ))
+        }
+        SelectedInstructionKind::SignExtendI32 => {
+            if inst.operands.len() != 2 {
+                return None;
+            }
+            Some((
+                PureExpr::SignExtendI32(resolve(&inst.operands[0])?),
+                def(&inst.operands[1])?,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn is_cse_call_barrier(inst: &SelectedInstruction) -> bool {
+    inst.kind.call_target().is_some()
+        || matches!(
+            inst.kind,
+            SelectedInstructionKind::NormalizedForeignCall { .. }
+                | SelectedInstructionKind::HostedReadByte { .. }
+                | SelectedInstructionKind::HostedWriteByteI32 { .. }
+                | SelectedInstructionKind::HostedExitProcessI32
+        )
+        || inst.clobbers.len() > 2
+}
+
+/// Reuse identical pure SSA expressions across call-free regions in the
+/// dominator tree (for arithmetic/addressing) and within each call-free block
+/// segment (for constants and scalar-float conversions).
+fn reuse_pure_expressions(function: &mut SelectedFunction) -> bool {
+    let vreg_count = function.virtual_registers.len();
+    if vreg_count == 0 || function.blocks.is_empty() {
+        return false;
+    }
+
+    let inst_accesses = InstructionAccessIndex::new(function);
+    let usage = RegisterUsage::new(function);
+    let edge_transported = collect_edge_transported_registers(function);
+    let cfg = CfgDominators::compute(function);
+
+    let block_count = function.blocks.len();
+    let block_has_call: Vec<bool> = function
+        .blocks
+        .iter()
+        .map(|block| block.instructions.iter().any(is_cse_call_barrier))
+        .collect();
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        for succ in terminator_successors(&block.terminator) {
+            let succ_idx = succ.block.0 as usize;
+            if succ_idx < block_count {
+                preds[succ_idx].push(block_idx);
+            }
+        }
+    }
+
+    let max_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter())
+        .map(|i| i.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut substitutions: Vec<Option<VirtualRegisterId>> = vec![None; vreg_count];
+    let mut deleted = vec![false; max_inst_id];
+    let mut merged_term_prov: Vec<
+        Option<selected_instructions::SelectedInstructionProvenanceData>,
+    > = vec![None; block_count];
+    let mut any_reused = false;
+    let mut visited = vec![false; block_count];
+
+    struct CseContext<'a> {
+        function: &'a SelectedFunction,
+        inst_accesses: &'a InstructionAccessIndex,
+        usage: &'a RegisterUsage,
+        edge_transported: &'a [bool],
+        cfg: &'a CfgDominators,
+        preds: &'a [Vec<usize>],
+        block_has_call: &'a [bool],
+        substitutions: &'a mut [Option<VirtualRegisterId>],
+        deleted: &'a mut [bool],
+        merged_term_prov:
+            &'a mut [Option<selected_instructions::SelectedInstructionProvenanceData>],
+        any_reused: &'a mut bool,
+    }
+
+    fn is_call_free_from_idom(
+        parent: usize,
+        child: usize,
+        preds: &[Vec<usize>],
+        block_has_call: &[bool],
+    ) -> bool {
+        let child_preds = &preds[child];
+        if child_preds.len() == 1 && child_preds[0] == parent {
+            return true;
+        }
+        // Walk backwards from `child`'s predecessors to `parent`; if any
+        // intermediate block on any path from `parent` to `child` (including
+        // loop backedges into `child`) contains a call, do not keep expressions
+        // from `parent` live across that call into `child`.
+        let mut seen = vec![false; preds.len()];
+        seen[parent] = true;
+        let mut stack = Vec::new();
+        for &p in child_preds {
+            if !seen[p] {
+                seen[p] = true;
+                stack.push(p);
+            }
+        }
+        while let Some(b) = stack.pop() {
+            if block_has_call[b] {
+                return false;
+            }
+            for &p in &preds[b] {
+                if !seen[p] {
+                    seen[p] = true;
+                    stack.push(p);
+                }
+            }
+        }
+        true
+    }
+
+    fn scan_block(
+        block_idx: usize,
+        ctx: &mut CseContext<'_>,
+        dom_exprs: &mut Vec<(PureExpr, VirtualRegisterId)>,
+    ) {
+        let mut local_exprs: Vec<(PureExpr, VirtualRegisterId)> = Vec::new();
+        let block = &ctx.function.blocks[block_idx];
+        let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+
+        for inst in &block.instructions {
+            if is_cse_call_barrier(inst) {
+                dom_exprs.clear();
+                local_exprs.clear();
+                continue;
+            }
+
+            if ctx.inst_accesses.of(inst.id).is_empty()
+                && let Some((expr, dst)) = pure_expr_of(inst, ctx.usage, ctx.substitutions)
+                && ctx.usage.is_ssa_value(dst)
+                && !is_entry_fixed(ctx.function, dst)
+                && !ctx.usage.has_tied_use(dst)
+            {
+                let existing = if expr.is_same_block_only() {
+                    local_exprs
+                        .iter()
+                        .find(|&&(k, _)| k == expr)
+                        .map(|&(_, r)| r)
+                } else {
+                    dom_exprs.iter().find(|&&(k, _)| k == expr).map(|&(_, r)| r)
+                };
+
+                if let Some(prev_reg) = existing
+                    && !ctx
+                        .edge_transported
+                        .get(dst.0 as usize)
+                        .copied()
+                        .unwrap_or(true)
+                    && same_register_class_and_type(ctx.function, prev_reg, dst)
+                    && inst.provenance.edges.is_empty()
+                    && (term_accepts_prov
+                        || (inst.provenance.work.is_empty()
+                            && inst.provenance.obligations.is_empty()))
+                {
+                    ctx.substitutions[dst.0 as usize] = Some(prev_reg);
+                    ctx.deleted[inst.id.0 as usize] = true;
+                    *ctx.any_reused = true;
+                    if term_accepts_prov {
+                        append_merged_provenance(&mut ctx.merged_term_prov[block_idx], inst);
+                    }
+                    continue;
+                }
+
+                if expr.is_same_block_only() {
+                    local_exprs.push((expr, dst));
+                } else {
+                    dom_exprs.push((expr, dst));
+                }
+            }
+        }
+    }
+
+    fn walk_dom_tree(
+        block_idx: usize,
+        ctx: &mut CseContext<'_>,
+        dom_exprs: &mut Vec<(PureExpr, VirtualRegisterId)>,
+        visited: &mut [bool],
+    ) {
+        visited[block_idx] = true;
+        let saved = dom_exprs.clone();
+        scan_block(block_idx, ctx, dom_exprs);
+        for &child in &ctx.cfg.dom_children[block_idx] {
+            if is_call_free_from_idom(block_idx, child, ctx.preds, ctx.block_has_call) {
+                walk_dom_tree(child, ctx, dom_exprs, visited);
+            } else {
+                let mut empty = Vec::new();
+                walk_dom_tree(child, ctx, &mut empty, visited);
+            }
+        }
+        *dom_exprs = saved;
+    }
+
+    let mut ctx = CseContext {
+        function,
+        inst_accesses: &inst_accesses,
+        usage: &usage,
+        edge_transported: &edge_transported,
+        cfg: &cfg,
+        preds: &preds,
+        block_has_call: &block_has_call,
+        substitutions: &mut substitutions,
+        deleted: &mut deleted,
+        merged_term_prov: &mut merged_term_prov,
+        any_reused: &mut any_reused,
+    };
+
+    if let Some(entry_idx) = cfg.entry_idx {
+        let mut dom_exprs = Vec::new();
+        walk_dom_tree(entry_idx, &mut ctx, &mut dom_exprs, &mut visited);
+    }
+    for (block_idx, &was_visited) in visited.iter().enumerate() {
+        if !was_visited {
+            let mut dom_exprs = Vec::new();
+            scan_block(block_idx, &mut ctx, &mut dom_exprs);
+        }
+    }
+
+    if !any_reused {
+        return false;
+    }
+
+    for i in 0..vreg_count {
+        if let Some(target) = substitutions[i] {
+            substitutions[i] = Some(resolve_substitution(target, &substitutions));
+        }
+    }
+    apply_substitutions(function, &substitutions);
+    flush_merged_terminator_provenance(function, merged_term_prov);
+    remove_deleted_instructions(function, &deleted);
+    true
+}
+
+fn resolve_substitution(
+    mut reg: VirtualRegisterId,
+    substitutions: &[Option<VirtualRegisterId>],
+) -> VirtualRegisterId {
+    let mut hops = 0usize;
+    while let Some(next) = substitutions.get(reg.0 as usize).copied().flatten() {
+        if next == reg || hops >= substitutions.len() {
+            break;
+        }
+        reg = next;
+        hops += 1;
+    }
+    reg
+}
+
+fn same_register_class_and_type(
+    function: &SelectedFunction,
+    a: VirtualRegisterId,
+    b: VirtualRegisterId,
+) -> bool {
+    let Some(va) = function.virtual_registers.get(a.0 as usize) else {
+        return false;
+    };
+    let Some(vb) = function.virtual_registers.get(b.0 as usize) else {
+        return false;
+    };
+    va.class == vb.class && va.scalar_type == vb.scalar_type
+}
+
+fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> {
+    let n = function.virtual_registers.len();
+    let mut transported = vec![false; n];
+    let mut mark = |reg: VirtualRegisterId| {
+        if let Some(slot) = transported.get_mut(reg.0 as usize) {
+            *slot = true;
+        }
+    };
+    for vreg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            mark(register);
+            mark(vreg.id);
+        }
+    }
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
+                    mark(argument);
+                }
+            }
+            for binding in &succ.structural_bindings {
+                match binding.transport {
+                    SelectedStructuralTransport::WholeValue { argument, .. } => mark(argument),
+                    SelectedStructuralTransport::Address {
+                        base: SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base: SelectedAddressBase::Register(reg),
+                        ..
+                    } => mark(reg),
+                    _ => {}
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source {
+                    mark(pointer);
+                }
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers { argument, .. } =
+                        payload.transport
+                    {
+                        mark(argument);
+                    }
+                }
+            }
+        }
+    }
+    transported
 }
 
 #[cfg(test)]
@@ -2574,5 +3521,473 @@ mod tests {
             .count();
         assert_eq!(entry_loads, 0, "written descriptor must not be hoisted");
         assert_eq!(loop_loads, 1, "loop load must stay inside the loop");
+    }
+
+    #[test]
+    fn write_local_and_explicit_copy_bytes_do_not_block_entry_descriptor_hoisting() {
+        let place = PlaceId::new(1).unwrap();
+        let local_slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(1).unwrap(),
+            place: PlaceId::new(9).unwrap(),
+        };
+        let entry_instructions = vec![inst(
+            0,
+            SelectedInstructionKind::CopyI64,
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 1, RegisterOperandAccess::Def),
+            ],
+        )];
+        let loop_instructions = vec![
+            inst(
+                2,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 1, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Def),
+                ],
+            ),
+            // CopyBytes with an explicit WriteLocal destination writes only to
+            // a function-local slot, never to the caller-owned entry descriptor.
+            inst(
+                3,
+                SelectedInstructionKind::CopyBytes,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+        ];
+        let mut vregs = vec![vreg(
+            0,
+            VirtualRegisterOrigin::StructuralParameter {
+                place,
+                parameter_index: 0,
+            },
+        )];
+        for id in 1..3u32 {
+            vregs.push(vreg(
+                id,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(id),
+                    source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+                },
+            ));
+        }
+        let accesses = vec![
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(2),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::ReadPlace,
+                byte_offset: 0,
+                byte_count: 8,
+            },
+            SelectedMemoryAccess {
+                instruction: SelectedInstructionId(3),
+                origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(2).unwrap()),
+                place,
+                role: SelectedMemoryAccessRole::WriteLocal { slot: local_slot },
+                byte_offset: 0,
+                byte_count: 8,
+            },
+        ];
+        let mut function = make_view_function(entry_instructions, vregs, accesses, 2);
+        let loop_block = SelectedBlockId(1);
+        let exit_block = SelectedBlockId(2);
+        let ret_term = function.blocks[0].terminator.clone();
+        function.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: inst(1, SelectedInstructionKind::Jump, Vec::new()),
+            successor: selected_instructions::SelectedSuccessor {
+                role: selected_instructions::SelectedSuccessorRole::Semantic,
+                psi_edge: None,
+                block: loop_block,
+                source_target: BlockId::new(2).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        function.blocks.push(SelectedBlock {
+            id: loop_block,
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: loop_instructions,
+            terminator: SelectedTerminator::ConditionalBranchZero {
+                instruction: inst(
+                    4,
+                    SelectedInstructionKind::ConditionalBranchZero,
+                    vec![op(0, 2, RegisterOperandAccess::Use)],
+                ),
+                when_nonzero: selected_instructions::SelectedSuccessor {
+                    role: selected_instructions::SelectedSuccessorRole::Semantic,
+                    psi_edge: None,
+                    block: loop_block,
+                    source_target: BlockId::new(2).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+                when_zero: selected_instructions::SelectedSuccessor {
+                    role: selected_instructions::SelectedSuccessorRole::Semantic,
+                    psi_edge: None,
+                    block: exit_block,
+                    source_target: BlockId::new(3).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                },
+            },
+        });
+        function.blocks.push(SelectedBlock {
+            id: exit_block,
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term,
+        });
+
+        cleanup(&mut function);
+
+        let entry_loads = function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count();
+        let loop_loads = function.blocks[1]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count();
+        assert_eq!(entry_loads, 1, "entry descriptor should be hoisted");
+        assert_eq!(loop_loads, 0, "loop load should reuse hoisted entry word");
+    }
+
+    #[test]
+    fn forward_local_slot_loads_forwards_store64_and_respects_calls_and_work() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+
+        let slot = LocalStorageSlotId::StructuralBlockParameter {
+            block: BlockId::new(1).unwrap(),
+            place: PlaceId::new(10).unwrap(),
+        };
+        let work_op = OperationId::new(77).unwrap();
+        let make_load = |id: u32, addr_reg: u32, dst_reg: u32, with_work: bool| {
+            let mut i = inst(
+                id,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, addr_reg, RegisterOperandAccess::Use),
+                    op(1, dst_reg, RegisterOperandAccess::Def),
+                ],
+            );
+            if with_work {
+                i.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: vec![work_op],
+                        values: Vec::new(),
+                        edges: Vec::new(),
+                        obligations: Vec::new(),
+                        work: vec![WorkSettlement {
+                            site: PsiProvenance::Operation(work_op),
+                            units: 1,
+                        }],
+                    },
+                );
+            }
+            i
+        };
+
+        // Positive: Store64 -> FrameAddress -> Load64 (with WorkSettlement) forwards
+        // `v0` and preserves work on the block terminator.
+        // Negative: a second Load64 after a CallUnit is NOT forwarded.
+        let instructions = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(42),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 0, RegisterOperandAccess::Use)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            make_load(3, 1, 2, true),
+            inst(
+                4,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(2).unwrap(),
+                    ),
+                },
+                Vec::new(),
+            ),
+            make_load(5, 1, 3, false),
+            inst(
+                6,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 2, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                    op(2, 4, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            vreg(
+                3,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(5),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(6),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        let mut function = make_view_function(instructions, vregs, Vec::new(), 4);
+        cleanup(&mut function);
+
+        let loads = function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. }))
+            .count();
+        assert_eq!(
+            loads, 1,
+            "first Load64 should forward from Store64 while post-call Load64 stays"
+        );
+        let term = selected_instructions::terminator_instruction(&function.blocks[0].terminator);
+        assert_eq!(
+            term.provenance.work.len(),
+            1,
+            "forwarded load's WorkSettlement must be preserved on the terminator"
+        );
+    }
+
+    #[test]
+    fn reuse_pure_expressions_reuses_call_free_dom_exprs_and_blocks_cross_call_merge() {
+        use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+
+        let make_succ = |target: u32, src_block: u64| selected_instructions::SelectedSuccessor {
+            role: selected_instructions::SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: SelectedBlockId(target),
+            source_target: BlockId::new(src_block).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+
+        // Block 0 (entry): v1 = v0 + 4; branch -> block 1 (call-free) or block 2 (has call).
+        // Block 1: recomputes v2 = v0 + 4 (should reuse v1, preserving work on terminator) -> block 3.
+        // Block 2: CallUnit -> block 3.
+        // Block 3 (merge dominated by block 0, but reachable via call in block 2):
+        //   recomputes v3 = v0 + 4 -> MUST NOT reuse v1 across the call in block 2.
+        let mut b1_add = inst(
+            3,
+            SelectedInstructionKind::AddressOffset { byte_offset: 4 },
+            vec![
+                op(0, 0, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        );
+        b1_add.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![OperationId::new(3).unwrap()],
+                values: Vec::new(),
+                edges: Vec::new(),
+                obligations: vec![semantic_vocabulary::ObligationId::new(1).unwrap()],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Operation(OperationId::new(3).unwrap()),
+                    units: 1,
+                }],
+            },
+        );
+
+        let entry_insts = vec![
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(10),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                1,
+                SelectedInstructionKind::AddressOffset { byte_offset: 4 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(1),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            vreg(
+                3,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(7),
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            vreg(
+                4,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        let mut function = make_view_function(entry_insts, vregs, Vec::new(), 3);
+        let ret_term = function.blocks[0].terminator.clone();
+        function.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
+            instruction: inst(
+                2,
+                SelectedInstructionKind::ConditionalBranchZero,
+                vec![op(0, 1, RegisterOperandAccess::Use)],
+            ),
+            when_nonzero: make_succ(1, 2),
+            when_zero: make_succ(2, 3),
+        };
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![
+                b1_add,
+                inst(
+                    4,
+                    SelectedInstructionKind::WrappingAddI64,
+                    vec![
+                        op(0, 2, RegisterOperandAccess::Use),
+                        op(1, 0, RegisterOperandAccess::Use),
+                        op(2, 4, RegisterOperandAccess::Def),
+                    ],
+                ),
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: inst(5, SelectedInstructionKind::Jump, Vec::new()),
+                successor: make_succ(3, 4),
+            },
+        });
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(2),
+            origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+            instructions: vec![inst(
+                6,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(2).unwrap(),
+                    ),
+                },
+                Vec::new(),
+            )],
+            terminator: SelectedTerminator::Jump {
+                instruction: inst(8, SelectedInstructionKind::Jump, Vec::new()),
+                successor: make_succ(3, 4),
+            },
+        });
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(3),
+            origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+            instructions: vec![inst(
+                7,
+                SelectedInstructionKind::AddressOffset { byte_offset: 4 },
+                vec![
+                    op(0, 0, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Def),
+                ],
+            )],
+            terminator: ret_term,
+        });
+
+        cleanup(&mut function);
+
+        let b1_adds = function.blocks[1]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::AddressOffset { .. }))
+            .count();
+        let b3_adds = function.blocks[3]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::AddressOffset { .. }))
+            .count();
+        assert_eq!(
+            b1_adds, 0,
+            "call-free dominated block 1 must reuse entry's `v0 + 4`"
+        );
+        assert_eq!(
+            selected_instructions::terminator_instruction(&function.blocks[1].terminator)
+                .provenance
+                .work
+                .len(),
+            1,
+            "block 1 terminator must preserve removed add's WorkSettlement"
+        );
+        assert_eq!(
+            b3_adds, 1,
+            "merge block 3 reachable via call in block 2 must not reuse entry's `v0 + 4` across the call"
+        );
     }
 }
