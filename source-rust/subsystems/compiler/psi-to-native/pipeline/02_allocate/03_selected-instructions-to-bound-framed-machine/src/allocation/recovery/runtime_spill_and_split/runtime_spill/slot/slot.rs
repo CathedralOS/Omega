@@ -1506,7 +1506,7 @@ fn is_pure_copy_instruction(
     Some((src_op.virtual_register, dst_op.virtual_register))
 }
 
-fn is_compiler_spill_store64(
+pub(crate) fn is_compiler_spill_store64(
     inst: &SelectedInstruction,
 ) -> Option<(VirtualRegisterId, LocalStorageSlotId)> {
     if !inst.provenance.operations.is_empty()

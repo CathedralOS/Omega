@@ -163,34 +163,6 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         &spans.shared_reload,
         &spans.span_closes,
     )?;
-    unit_effects::preserve_live_units(
-        function_index,
-        function,
-        &scanned.definitions,
-        &scanned.use_positions,
-        &checked.reload_clobbers,
-        &checked.store_clobbers,
-    )?;
-    // Shared slots hold 8 bytes, so a packed vector keeps a private slot.
-    let reuse_slots = !packed
-        && function
-            .local_storage_slots
-            .len()
-            .checked_mul(function_scan)
-            .and_then(|slot_scan| steps.checked_add(slot_scan))
-            .map(charged)
-            .transpose()?
-            .is_some_and(|total| total <= ceiling);
-    let assignment = slot::assign(
-        function,
-        register,
-        &scanned.definitions,
-        &scanned.use_positions,
-        &spans.shared_reload,
-        &spans.span_closes,
-        reuse_slots,
-        excluded_slots,
-    );
     let definition_anchors: Vec<Option<usize>> = scanned
         .definitions
         .iter()
@@ -233,6 +205,9 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
                 })
             })
     };
+    // Retain immediate post-definition uses before slot assignment and remove
+    // them from `use_positions` so `slot::assign` computes emitted reload
+    // positions from the exact uses that `rewrite` will actually reload.
     if span_policy != RuntimeSpillSpanPolicy::PerUse && !store_writes_victim_class {
         retain_immediate_post_def_uses(
             function,
@@ -241,15 +216,43 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             &scanned.definitions,
             &definition_anchors,
             &scanned.self_pass_edges,
+            &scanned.structural_uses,
             &scanned.dedicated_tie_uses,
-            &scanned.use_positions,
+            &mut scanned.use_positions,
             &spans.shared_reload,
             &spans.span_closes,
-            &assignment.elided_instructions,
             scanned.uses,
             &mut scanned.retained_uses,
         );
     }
+    unit_effects::preserve_live_units(
+        function_index,
+        function,
+        &scanned.definitions,
+        &scanned.use_positions,
+        &checked.reload_clobbers,
+        &checked.store_clobbers,
+    )?;
+    // Shared slots hold 8 bytes, so a packed vector keeps a private slot.
+    let reuse_slots = !packed
+        && function
+            .local_storage_slots
+            .len()
+            .checked_mul(function_scan)
+            .and_then(|slot_scan| steps.checked_add(slot_scan))
+            .map(charged)
+            .transpose()?
+            .is_some_and(|total| total <= ceiling);
+    let assignment = slot::assign(
+        function,
+        register,
+        &scanned.definitions,
+        &scanned.use_positions,
+        &spans.shared_reload,
+        &spans.span_closes,
+        reuse_slots,
+        excluded_slots,
+    );
     Ok(RuntimeSpillDerivation {
         block_count: function.blocks.len(),
         use_blocks: scanned.use_blocks,
@@ -299,11 +302,11 @@ fn retain_immediate_post_def_uses(
     definitions: &[StorageDefinition],
     definition_anchors: &[Option<usize>],
     self_pass_edges: &[SelfPassBackEdge],
+    structural_uses: &[StructuralArgumentUse],
     dedicated_tie_uses: &[BTreeSet<(usize, u16)>],
-    use_positions: &[slot::BlockUsePositions],
+    use_positions: &mut [slot::BlockUsePositions],
     shared_reload: &[bool],
     span_closes: &[Vec<usize>],
-    elided_instructions: &[(usize, SelectedInstructionId)],
     total_reloaded_uses: usize,
     retained_uses: &mut BTreeSet<(SelectedInstructionId, u16)>,
 ) {
@@ -321,12 +324,19 @@ fn retain_immediate_post_def_uses(
      -> Option<(SelectedInstructionId, Vec<u16>)> {
         let block = &function.blocks[block_index];
         let inst = block.instructions.get(idx)?;
-        if elided_instructions.contains(&(block_index, inst.id)) {
-            return None;
-        }
         if self_pass_edges.iter().any(|edge| {
             edge.block_index == block_index && edge.removed_instructions.contains(&inst.id)
         }) {
+            return None;
+        }
+        if structural_uses.iter().any(|pending| {
+            pending.block == block_index
+                && !pending.dedicated_reload
+                && pending.loads.contains(&inst.id)
+        }) {
+            return None;
+        }
+        if slot::is_compiler_spill_store64(inst).is_some_and(|(val_reg, _)| val_reg == register) {
             return None;
         }
         if def_is_fixed
@@ -371,13 +381,10 @@ fn retain_immediate_post_def_uses(
         let block_index = definition.block_index;
         let block = &function.blocks[block_index];
         let (use_idx, def_is_fixed) = match definition.position {
-            super::StoragePosition::AfterInstruction(def_id) => {
+            super::StoragePosition::AfterInstruction(_) => {
                 let Some(def_idx) = anchor else {
                     continue;
                 };
-                if elided_instructions.contains(&(block_index, def_id)) {
-                    continue;
-                }
                 let def_inst = &block.instructions[def_idx];
                 let mut def_op = None;
                 let mut invalid_def = false;
@@ -413,48 +420,52 @@ fn retain_immediate_post_def_uses(
         if remaining_reloaded <= first_ops.len() {
             continue;
         }
+        let mut retained_indices = vec![use_idx];
         for op in first_ops {
             retained_uses.insert((first_id, op));
             remaining_reloaded -= 1;
         }
 
-        if def_is_fixed || !shared_reload[block_index] {
-            continue;
+        if !def_is_fixed && shared_reload[block_index] {
+            let closes = &span_closes[block_index];
+            let positions = &use_positions[block_index];
+            let mut prev_idx = use_idx;
+            for &next_idx in &positions.unpinned {
+                if next_idx <= prev_idx {
+                    continue;
+                }
+                let has_close = closes[closes.partition_point(|&c| c < prev_idx)..]
+                    .first()
+                    .is_some_and(|&c| c < next_idx);
+                if has_close {
+                    break;
+                }
+                let has_pinned_or_dedicated = positions
+                    .pinned
+                    .iter()
+                    .chain(&positions.dedicated)
+                    .any(|&p| p > prev_idx && p <= next_idx);
+                if has_pinned_or_dedicated {
+                    break;
+                }
+                let Some((next_id, next_ops)) =
+                    collect_retainable_ops(block_index, next_idx, false, retained_uses)
+                else {
+                    break;
+                };
+                if remaining_reloaded <= next_ops.len() {
+                    break;
+                }
+                retained_indices.push(next_idx);
+                for op in next_ops {
+                    retained_uses.insert((next_id, op));
+                    remaining_reloaded -= 1;
+                }
+                prev_idx = next_idx;
+            }
         }
-        let closes = &span_closes[block_index];
-        let positions = &use_positions[block_index];
-        let mut prev_idx = use_idx;
-        for &next_idx in &positions.unpinned {
-            if next_idx <= prev_idx {
-                continue;
-            }
-            let has_close = closes[closes.partition_point(|&c| c < prev_idx)..]
-                .first()
-                .is_some_and(|&c| c < next_idx);
-            if has_close {
-                break;
-            }
-            let has_pinned_or_dedicated = positions
-                .pinned
-                .iter()
-                .chain(&positions.dedicated)
-                .any(|&p| p > prev_idx && p <= next_idx);
-            if has_pinned_or_dedicated {
-                break;
-            }
-            let Some((next_id, next_ops)) =
-                collect_retainable_ops(block_index, next_idx, false, retained_uses)
-            else {
-                break;
-            };
-            if remaining_reloaded <= next_ops.len() {
-                break;
-            }
-            for op in next_ops {
-                retained_uses.insert((next_id, op));
-                remaining_reloaded -= 1;
-            }
-            prev_idx = next_idx;
-        }
+        use_positions[block_index]
+            .unpinned
+            .retain(|idx| !retained_indices.contains(idx));
     }
 }
