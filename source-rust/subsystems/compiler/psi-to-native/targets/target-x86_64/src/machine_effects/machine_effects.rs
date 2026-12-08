@@ -777,6 +777,7 @@ fn encoded_effects(
         | Semantic::Store32Frame
         | Semantic::PackedLoad128Frame
         | Semantic::PackedStore128Frame
+        | Semantic::MultiplyAddI64
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -1078,6 +1079,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::Store32Frame
         | Semantic::PackedLoad128Frame
         | Semantic::PackedStore128Frame
+        | Semantic::MultiplyAddI64
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }

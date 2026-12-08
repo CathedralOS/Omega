@@ -2002,5 +2002,402 @@ pub(crate) fn fuse_compare_zero_branches(
     Ok(())
 }
 
+/// Fuse same-block single-use `WrappingMultiplyI64` / `ExactMultiplyI64`
+/// followed by `WrappingAddI64` / `ExactAddI64` / `ByteViewAddress` into a
+/// single `MultiplyAddI64` (`madd Xd, Xn, Xm, Xa` on AArch64) when the target
+/// constraint catalog supplies `keys.multiply_add_i64`.
+pub(crate) fn fuse_multiply_add(
+    function: &mut SelectedFunction,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), SelectedInstructionError> {
+    let Some(madd_key) = constraints.keys.multiply_add_i64 else {
+        return Ok(());
+    };
+    let constraint_row = row(catalog, madd_key)?;
+    if constraint_row.operands.len() != 4
+        || constraint_row
+            .operands
+            .iter()
+            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some())
+    {
+        return Ok(());
+    }
+    let expected_class = constraint_row.operands[0].class;
+    if constraint_row
+        .operands
+        .iter()
+        .any(|op| op.class != expected_class)
+    {
+        return Ok(());
+    }
+    let implicit_uses = constraint_row.implicit_uses.clone();
+    let implicit_defs = constraint_row.implicit_defs.clone();
+    let clobbers = constraint_row.clobbers.clone();
+
+    // Fast pre-check: require at least one multiply instruction in the function.
+    let has_mul = function.blocks.iter().any(|b| {
+        b.instructions.iter().any(|inst| {
+            matches!(
+                inst.kind,
+                SelectedInstructionKind::WrappingMultiplyI64
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+            )
+        })
+    });
+    if !has_mul {
+        return Ok(());
+    }
+
+    let vreg_count = function.virtual_registers.len();
+    let mut defs = vec![0u32; vreg_count];
+    let mut uses = vec![0u32; vreg_count];
+    let mut pinned_or_tied: Vec<bool> = function
+        .virtual_registers
+        .iter()
+        .map(|reg| reg.entry_fixed_view.is_some())
+        .collect();
+    let is_expected_class: Vec<bool> = function
+        .virtual_registers
+        .iter()
+        .map(|reg| reg.class == expected_class)
+        .collect();
+
+    let record_ops = |ops: &[selected_instructions::SelectedOperand],
+                      defs: &mut [u32],
+                      uses: &mut [u32],
+                      pinned_or_tied: &mut [bool]| {
+        for op in ops {
+            let idx = op.virtual_register.0 as usize;
+            if idx >= defs.len() {
+                continue;
+            }
+            if op.fixed_view.is_some() || op.tied_to.is_some() {
+                pinned_or_tied[idx] = true;
+            }
+            match op.access {
+                register_model::RegisterOperandAccess::Use => {
+                    uses[idx] = uses[idx].saturating_add(1);
+                }
+                register_model::RegisterOperandAccess::Def => {
+                    defs[idx] = defs[idx].saturating_add(1);
+                }
+                register_model::RegisterOperandAccess::UseDef => {
+                    defs[idx] = defs[idx].saturating_add(1);
+                    uses[idx] = uses[idx].saturating_add(1);
+                    pinned_or_tied[idx] = true;
+                }
+            }
+        }
+    };
+
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            record_ops(&inst.operands, &mut defs, &mut uses, &mut pinned_or_tied);
+        }
+        record_ops(
+            &terminator_instruction(&block.terminator).operands,
+            &mut defs,
+            &mut uses,
+            &mut pinned_or_tied,
+        );
+        for succ in terminator_successors(&block.terminator) {
+            for binding in &succ.bindings {
+                if let selected_instructions::SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    if (argument.0 as usize) < vreg_count {
+                        uses[argument.0 as usize] = uses[argument.0 as usize].saturating_add(1);
+                    }
+                    if (parameter.0 as usize) < vreg_count {
+                        defs[parameter.0 as usize] = defs[parameter.0 as usize].saturating_add(1);
+                    }
+                }
+            }
+            for binding in &succ.structural_bindings {
+                match binding.transport {
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        argument,
+                        ..
+                    } if (argument.0 as usize) < vreg_count => {
+                        uses[argument.0 as usize] = uses[argument.0 as usize].saturating_add(1);
+                    }
+                    selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Register(reg),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Register(reg),
+                        ..
+                    } if (reg.0 as usize) < vreg_count => {
+                        uses[reg.0 as usize] = uses[reg.0 as usize].saturating_add(1);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    pointer, ..
+                } = case.source
+                    && (pointer.0 as usize) < vreg_count
+                {
+                    uses[pointer.0 as usize] = uses[pointer.0 as usize].saturating_add(1);
+                }
+                for payload in &case.payloads {
+                    match payload.transport {
+                        selected_instructions::SelectedCasePayloadTransport::Registers {
+                            argument,
+                            parameter,
+                        } => {
+                            if (argument.0 as usize) < vreg_count {
+                                uses[argument.0 as usize] =
+                                    uses[argument.0 as usize].saturating_add(1);
+                            }
+                            if (parameter.0 as usize) < vreg_count {
+                                defs[parameter.0 as usize] =
+                                    defs[parameter.0 as usize].saturating_add(1);
+                            }
+                        }
+                        selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                            parameter,
+                        } if (parameter.0 as usize) < vreg_count => {
+                            defs[parameter.0 as usize] =
+                                defs[parameter.0 as usize].saturating_add(1);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
+        .memory_accesses
+        .iter()
+        .map(|access| access.instruction)
+        .collect();
+    mem_inst_ids.sort_unstable();
+    let has_settlements = !function.boundary_settlements.is_empty();
+    let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
+    let mut any_fused = false;
+
+    for block in function.blocks.iter_mut() {
+        let len = block.instructions.len();
+        if len < 2 {
+            continue;
+        }
+        let mut deleted = vec![false; len];
+        let mut block_changed = false;
+
+        for i in 0..len {
+            if deleted[i] {
+                continue;
+            }
+            let (lhs_op, rhs_op, prod_reg, mul_has_work_or_obl) = {
+                let mul = &block.instructions[i];
+                if !matches!(
+                    mul.kind,
+                    SelectedInstructionKind::WrappingMultiplyI64
+                        | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                ) || mul.operands.len() != 3
+                    || !mul.implicit_uses.is_empty()
+                    || !mul.implicit_defs.is_empty()
+                    || !mul.clobbers.is_empty()
+                    || !mul.provenance.edges.is_empty()
+                    || mem_inst_ids.binary_search(&mul.id).is_ok()
+                {
+                    continue;
+                }
+                let (o0, o1, o2) = (mul.operands[0], mul.operands[1], mul.operands[2]);
+                if o0.access != register_model::RegisterOperandAccess::Use
+                    || o1.access != register_model::RegisterOperandAccess::Use
+                    || o2.access != register_model::RegisterOperandAccess::Def
+                    || o0.fixed_view.is_some()
+                    || o1.fixed_view.is_some()
+                    || o2.fixed_view.is_some()
+                    || o0.tied_to.is_some()
+                    || o1.tied_to.is_some()
+                    || o2.tied_to.is_some()
+                {
+                    continue;
+                }
+                let prod = o2.virtual_register;
+                let p_idx = prod.0 as usize;
+                if p_idx >= vreg_count
+                    || defs[p_idx] != 1
+                    || uses[p_idx] != 1
+                    || pinned_or_tied[p_idx]
+                    || !is_expected_class[p_idx]
+                    || !is_expected_class
+                        .get(o0.virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                    || !is_expected_class
+                        .get(o1.virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(false)
+                {
+                    continue;
+                }
+                (
+                    o0,
+                    o1,
+                    prod,
+                    !mul.provenance.work.is_empty() || !mul.provenance.obligations.is_empty(),
+                )
+            };
+
+            let lhs_reg = lhs_op.virtual_register;
+            let rhs_reg = rhs_op.virtual_register;
+
+            for j in (i + 1)..len {
+                if deleted[j] {
+                    continue;
+                }
+                let cand = &block.instructions[j];
+                let reads_prod = cand.operands.iter().any(|op| {
+                    op.virtual_register == prod_reg
+                        && matches!(
+                            op.access,
+                            register_model::RegisterOperandAccess::Use
+                                | register_model::RegisterOperandAccess::UseDef
+                        )
+                });
+                if reads_prod {
+                    if matches!(
+                        cand.kind,
+                        SelectedInstructionKind::WrappingAddI64
+                            | SelectedInstructionKind::ExactAddI64 { .. }
+                            | SelectedInstructionKind::ByteViewAddress
+                    ) && cand.operands.len() == 3
+                        && cand.implicit_uses.is_empty()
+                        && cand.implicit_defs.is_empty()
+                        && cand.clobbers.is_empty()
+                    {
+                        let (a0, a1, a2) = (cand.operands[0], cand.operands[1], cand.operands[2]);
+                        let addend_op = if a0.virtual_register == prod_reg
+                            && a1.virtual_register != prod_reg
+                        {
+                            Some(a1)
+                        } else if a1.virtual_register == prod_reg && a0.virtual_register != prod_reg
+                        {
+                            Some(a0)
+                        } else {
+                            None
+                        };
+                        if let Some(addend_op) = addend_op
+                            && a0.access == register_model::RegisterOperandAccess::Use
+                            && a1.access == register_model::RegisterOperandAccess::Use
+                            && a2.access == register_model::RegisterOperandAccess::Def
+                            && a0.fixed_view.is_none()
+                            && a1.fixed_view.is_none()
+                            && a2.fixed_view.is_none()
+                            && a0.tied_to.is_none()
+                            && a1.tied_to.is_none()
+                            && a2.tied_to.is_none()
+                            && is_expected_class
+                                .get(addend_op.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                            && is_expected_class
+                                .get(a2.virtual_register.0 as usize)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            let mul_prov = block.instructions[i].provenance.clone().into_data();
+                            let dst_inst = &mut block.instructions[j];
+                            dst_inst.kind = SelectedInstructionKind::MultiplyAddI64;
+                            dst_inst.constraint = madd_key;
+                            dst_inst.operands = vec![
+                                selected_instructions::SelectedOperand {
+                                    operand: 0,
+                                    ..lhs_op
+                                },
+                                selected_instructions::SelectedOperand {
+                                    operand: 1,
+                                    ..rhs_op
+                                },
+                                selected_instructions::SelectedOperand {
+                                    operand: 2,
+                                    ..addend_op
+                                },
+                                selected_instructions::SelectedOperand { operand: 3, ..a2 },
+                            ];
+                            dst_inst.implicit_uses = implicit_uses.clone();
+                            dst_inst.implicit_defs = implicit_defs.clone();
+                            dst_inst.clobbers = clobbers.clone();
+                            merge_provenance(&mut dst_inst.provenance, mul_prov);
+                            deleted[i] = true;
+                            block_changed = true;
+                            any_fused = true;
+                        }
+                    }
+                    break;
+                }
+                // Stop if an intervening instruction redefines `lhs` or `rhs`, or
+                // is a call/barrier while `mul` carries work/obligation provenance.
+                let clobbers_input = cand.operands.iter().any(|op| {
+                    matches!(
+                        op.access,
+                        register_model::RegisterOperandAccess::Def
+                            | register_model::RegisterOperandAccess::UseDef
+                    ) && (op.virtual_register == lhs_reg || op.virtual_register == rhs_reg)
+                });
+                let is_call_barrier = cand.kind.call_target().is_some()
+                    || matches!(
+                        cand.kind,
+                        SelectedInstructionKind::NormalizedForeignCall { .. }
+                            | SelectedInstructionKind::AtomicFence
+                            | SelectedInstructionKind::Crash
+                    );
+                if clobbers_input || (mul_has_work_or_obl && is_call_barrier) {
+                    break;
+                }
+            }
+        }
+
+        if block_changed {
+            if has_settlements {
+                let mut prefix = Vec::with_capacity(len + 1);
+                let mut kept = 0u32;
+                for &is_del in &deleted {
+                    prefix.push(kept);
+                    if !is_del {
+                        kept += 1;
+                    }
+                }
+                prefix.push(kept);
+                settlement_remaps.push((block.id, prefix));
+            }
+            let mut idx = 0usize;
+            block.instructions.retain(|_| {
+                let keep = !deleted[idx];
+                idx += 1;
+                keep
+            });
+        }
+    }
+
+    if any_fused {
+        if !settlement_remaps.is_empty() {
+            let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+            for settlement in &mut contracts.boundary_settlements {
+                if let Some((_, prefix)) = settlement_remaps
+                    .iter()
+                    .find(|(block_id, _)| *block_id == settlement.block)
+                    && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+                {
+                    settlement.instruction_index = mapped;
+                }
+            }
+        }
+        selected_instructions::compaction::prune_dead_metadata(function);
+        selected_instructions::compaction::renumber_function(function);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

@@ -656,6 +656,10 @@ pub enum SelectedInstructionKind {
     AddShiftedLeftI64 {
         shift: u8,
     },
+    /// `destination = addend.wrapping_add(lhs.wrapping_mul(rhs))`.
+    /// Operands are `[lhs, rhs, addend, destination]`; on AArch64 this encodes as
+    /// `madd Xd, Xn, Xm, Xa`.
+    MultiplyAddI64,
     Load8Indexed,
     Load16Indexed,
     Load32Indexed,

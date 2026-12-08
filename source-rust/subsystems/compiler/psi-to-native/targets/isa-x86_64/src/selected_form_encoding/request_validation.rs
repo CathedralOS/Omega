@@ -175,6 +175,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
             (Family::ReturnAggregate, usize::from(fragment_count), 0)
         }
         Kind::ReturnUnit => (Family::ReturnUnit, 0, 0),
+        Kind::MultiplyAddI64 => return Err(Error::AlternativeMismatch),
         selected_instructions::layout_dependent_selected_transfers!()
         | selected_instructions::dedicated_selected_forms!() => {
             return Err(Error::LayoutDependentForm);

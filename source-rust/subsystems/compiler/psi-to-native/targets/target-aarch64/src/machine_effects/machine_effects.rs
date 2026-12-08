@@ -907,6 +907,7 @@ fn encoded_effects(
         | S::ExactAddI64
         | S::ExactSubtractI64
         | S::ExactMultiplyI64 => plain(vec![0, 1], vec![2]),
+        S::MultiplyAddI64 => plain(vec![0, 1, 2], vec![3]),
         S::BranchIfNonZeroI64 | S::BranchIfZeroI64 => {
             let mut effects = plain(vec![0], vec![]);
             effects.implicit_unit_uses = units("pc")?;

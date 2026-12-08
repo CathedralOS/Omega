@@ -2337,6 +2337,19 @@ pub fn aarch64_register_constraint_catalog(
         implicit_defs: units(&["pc"]),
         clobbers: Vec::new(),
     });
+    constraints.push(RegisterInstructionConstraint {
+        id: RegisterConstraintId(0),
+        key: crate::AARCH64_MULTIPLY_ADD_I64,
+        operands: vec![
+            allocatable(0, RegisterOperandAccess::Use, GPR64),
+            allocatable(1, RegisterOperandAccess::Use, GPR64),
+            allocatable(2, RegisterOperandAccess::Use, GPR64),
+            allocatable(3, RegisterOperandAccess::Def, GPR64),
+        ],
+        implicit_uses: Vec::new(),
+        implicit_defs: Vec::new(),
+        clobbers: Vec::new(),
+    });
     for (key, inputs) in [
         (crate::AARCH64_FLOAT_RESULT_TRAPPING, 1),
         (crate::AARCH64_FLOAT_RESULT_SATURATING, 2),

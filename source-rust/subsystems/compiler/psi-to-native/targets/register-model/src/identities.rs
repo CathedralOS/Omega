@@ -403,6 +403,7 @@ pub fn target_register_environment_identity(
         selected_keys.store32_frame,
         selected_keys.packed_load_128_frame,
         selected_keys.packed_store_128_frame,
+        selected_keys.multiply_add_i64,
         selected_keys.vzeroupper,
         selected_keys.packed_load_256,
         selected_keys.packed_store_256,

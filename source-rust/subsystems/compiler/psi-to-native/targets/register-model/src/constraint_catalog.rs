@@ -299,6 +299,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub store32_frame: Option<RegisterConstraintKey>,
     pub packed_load_128_frame: Option<RegisterConstraintKey>,
     pub packed_store_128_frame: Option<RegisterConstraintKey>,
+    pub multiply_add_i64: Option<RegisterConstraintKey>,
     pub vzeroupper: Option<RegisterConstraintKey>,
     pub packed_load_256: Option<RegisterConstraintKey>,
     pub packed_store_256: Option<RegisterConstraintKey>,

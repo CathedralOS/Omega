@@ -36,6 +36,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | AddressOffset { .. }
         | ByteViewAddress
         | AddShiftedLeftI64 { .. }
+        | MultiplyAddI64
         | CopyI64
         | MaterializeI64 { .. }
         | CompareI64

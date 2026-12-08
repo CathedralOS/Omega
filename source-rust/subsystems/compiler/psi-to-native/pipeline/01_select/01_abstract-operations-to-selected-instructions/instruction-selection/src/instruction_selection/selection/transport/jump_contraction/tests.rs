@@ -1670,3 +1670,191 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
         SelectedInstructionKind::ConditionalBranchZero
     );
 }
+
+#[test]
+fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64() {
+    use selected_instructions::{
+        SelectedFunctionContracts, SelectedInstructionProvenance, VirtualRegister,
+        VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let build = |target: NativeTarget, extra_prod_use: bool| {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let catalog = env.constraints().clone();
+        let keys = env.selected_keys();
+        let constraints = SelectedSelectionConstraints {
+            keys: keys.clone(),
+            fixed_inputs: Vec::new(),
+        };
+        let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+        let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: i64_scalar,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mul = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::WrappingMultiplyI64,
+            keys.multiply_i64,
+            &[
+                VirtualRegisterId(0),
+                VirtualRegisterId(1),
+                VirtualRegisterId(3),
+            ],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let add = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::WrappingAddI64,
+            keys.add_i64,
+            &[
+                VirtualRegisterId(2),
+                VirtualRegisterId(3),
+                VirtualRegisterId(4),
+            ],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let mut instructions = vec![mul, add];
+        let mut virtual_registers = vec![
+            v(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 0,
+                    source_value: ValueId::new(1).unwrap(),
+                },
+            ),
+            v(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 1,
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            v(
+                2,
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index: 2,
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            v(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: 2,
+                },
+            ),
+            v(
+                4,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(1),
+                    operand: 2,
+                },
+            ),
+        ];
+        if extra_prod_use {
+            let add2 = crate::instruction_selection::selection::constraints::instruction(
+                SelectedInstructionId(2),
+                SelectedInstructionKind::WrappingAddI64,
+                keys.add_i64,
+                &[
+                    VirtualRegisterId(4),
+                    VirtualRegisterId(3),
+                    VirtualRegisterId(5),
+                ],
+                SelectedInstructionProvenance::default(),
+                &catalog,
+            )
+            .unwrap();
+            instructions.push(add2);
+            virtual_registers.push(v(
+                5,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(2),
+                    operand: 2,
+                },
+            ));
+        }
+        let ret_reg = VirtualRegisterId(if extra_prod_use { 5 } else { 4 });
+        let ret_inst = crate::instruction_selection::selection::constraints::instruction(
+            SelectedInstructionId(instructions.len() as u32),
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            &[ret_reg],
+            SelectedInstructionProvenance::default(),
+            &catalog,
+        )
+        .unwrap();
+        let func = SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions,
+                terminator: SelectedTerminator::Return {
+                    instruction: ret_inst,
+                    psi_return_edge: EdgeId::new(10).unwrap(),
+                },
+            }]
+            .into(),
+        };
+        (func, constraints, catalog)
+    };
+
+    // Positive: AArch64 single-use mul + add -> MultiplyAddI64 (madd).
+    let (mut fused, c, cat) = build(NativeTarget::macos_arm64(), false);
+    super::fuse_multiply_add(&mut fused, &c, &cat).unwrap();
+    assert_eq!(fused.blocks[0].instructions.len(), 1);
+    let inst = &fused.blocks[0].instructions[0];
+    assert_eq!(inst.kind, SelectedInstructionKind::MultiplyAddI64);
+    assert_eq!(inst.constraint, c.keys.multiply_add_i64.unwrap());
+    assert_eq!(inst.operands.len(), 4);
+    assert_eq!(inst.operands[0].virtual_register, VirtualRegisterId(0));
+    assert_eq!(inst.operands[1].virtual_register, VirtualRegisterId(1));
+    assert_eq!(inst.operands[2].virtual_register, VirtualRegisterId(2));
+
+    // Negative 1: AArch64 multi-use product must stay unfused.
+    let (mut multi_use, c, cat) = build(NativeTarget::macos_arm64(), true);
+    super::fuse_multiply_add(&mut multi_use, &c, &cat).unwrap();
+    assert_eq!(multi_use.blocks[0].instructions.len(), 3);
+    assert_eq!(
+        multi_use.blocks[0].instructions[0].kind,
+        SelectedInstructionKind::WrappingMultiplyI64
+    );
+
+    // Negative 2: x86-64 has no multiply_add_i64 key so mul + add stays unfused.
+    let (mut x86_fn, c, cat) = build(NativeTarget::linux_x64(), false);
+    super::fuse_multiply_add(&mut x86_fn, &c, &cat).unwrap();
+    assert_eq!(x86_fn.blocks[0].instructions.len(), 2);
+    assert_eq!(
+        x86_fn.blocks[0].instructions[0].kind,
+        SelectedInstructionKind::WrappingMultiplyI64
+    );
+}
