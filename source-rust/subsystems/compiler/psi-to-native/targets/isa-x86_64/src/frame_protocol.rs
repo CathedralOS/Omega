@@ -377,15 +377,31 @@ fn append_memory_operand(
     base: u8,
     offset_bytes: u32,
 ) -> Result<(), X86_64FrameProtocolError> {
-    if offset_bytes > i32::MAX as u32 {
-        return Err(X86_64FrameProtocolError::OffsetOutOfRange);
-    }
-    bytes.push(0x80 | ((register & 7) << 3) | (base & 7));
+    let disp =
+        i32::try_from(offset_bytes).map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
+    append_signed_memory_operand(bytes, register, base, disp);
+    Ok(())
+}
+
+/// Appends canonical shortest ModRM (+ SIB for RSP/R12) + disp0/disp8/disp32.
+/// RBP and R13 require an explicit displacement even at offset 0.
+fn append_signed_memory_operand(bytes: &mut Vec<u8>, register: u8, base: u8, disp: i32) {
+    let mode = if disp == 0 && base & 7 != 5 {
+        0
+    } else if i8::try_from(disp).is_ok() {
+        1
+    } else {
+        2
+    };
+    bytes.push((mode << 6) | ((register & 7) << 3) | (base & 7));
     if base & 7 == 4 {
         bytes.push(0x24);
     }
-    bytes.extend_from_slice(&offset_bytes.to_le_bytes());
-    Ok(())
+    match mode {
+        0 => {}
+        1 => bytes.push(disp as u8),
+        _ => bytes.extend_from_slice(&disp.to_le_bytes()),
+    }
 }
 
 pub fn encode_x86_64_frame_address(
@@ -407,9 +423,9 @@ pub(crate) fn encode_frame_address_signed(
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
     let register = register_code(model, view)?;
-    let mut bytes = vec![0x48 | ((register >> 3) << 2), 0x8d];
-    bytes.extend_from_slice(&[0x84 | ((register & 7) << 3), 0x24]);
-    bytes.extend_from_slice(&displacement.to_le_bytes());
+    let mut bytes = Vec::with_capacity(8);
+    bytes.extend_from_slice(&[0x48 | ((register >> 3) << 2), 0x8d]);
+    append_signed_memory_operand(&mut bytes, register, 4, displacement);
     Ok(bytes)
 }
 
@@ -455,50 +471,92 @@ pub(crate) fn validate_frame_address(
         return false;
     };
     if alignment_bytes == 1 {
-        return decode_address_step(bytes, register, 4) == Some(displacement);
+        return decode_address_step(bytes, register, 4) == Some((displacement, bytes.len()));
     }
     if alignment_bytes <= 16
         || !alignment_bytes.is_power_of_two()
         || displacement < 0
         || !(displacement as u32).is_multiple_of(16)
-        || bytes.len() < 15
     {
         return false;
     }
     let Some(rounded_offset) = displacement.checked_add(i32::from(alignment_bytes - 1)) else {
         return false;
     };
-    if decode_address_step(&bytes[..8], register, 4) != Some(rounded_offset)
-        || bytes[8..11] != [0x48 | (register >> 3), 0x81, 0xe0 | (register & 7)]
-        || u32::from_le_bytes([bytes[11], bytes[12], bytes[13], bytes[14]])
-            != !u32::from(alignment_bytes - 1)
+    let Some((decoded_rounded, step1_len)) = decode_address_step(bytes, register, 4) else {
+        return false;
+    };
+    if decoded_rounded != rounded_offset || bytes.len() < step1_len + 7 {
+        return false;
+    }
+    if bytes[step1_len..step1_len + 3] != [0x48 | (register >> 3), 0x81, 0xe0 | (register & 7)]
+        || u32::from_le_bytes([
+            bytes[step1_len + 3],
+            bytes[step1_len + 4],
+            bytes[step1_len + 5],
+            bytes[step1_len + 6],
+        ]) != !u32::from(alignment_bytes - 1)
     {
         return false;
     }
+    let rest = &bytes[step1_len + 7..];
     if member_offset_bytes == 0 {
-        bytes.len() == 15
+        rest.is_empty()
     } else {
         i32::try_from(member_offset_bytes)
             .ok()
             .is_some_and(|member| {
-                decode_address_step(&bytes[15..], register, register) == Some(member)
+                decode_address_step(rest, register, register) == Some((member, rest.len()))
             })
     }
 }
 
-fn decode_address_step(bytes: &[u8], register: u8, base: u8) -> Option<i32> {
-    let expected_length = if base & 7 == 4 { 8 } else { 7 };
-    if bytes.len() != expected_length
+fn decode_address_step(bytes: &[u8], register: u8, base: u8) -> Option<(i32, usize)> {
+    if bytes.len() < 3
         || bytes[0] != 0x48 | ((register >> 3) << 2) | (base >> 3)
         || bytes[1] != 0x8d
-        || bytes[2] != 0x80 | ((register & 7) << 3) | (base & 7)
-        || (base & 7 == 4 && bytes[3] != 0x24)
     {
         return None;
     }
-    Some(i32::from_le_bytes(
-        bytes[expected_length - 4..].try_into().ok()?,
-    ))
+    let modrm = bytes[2];
+    if ((modrm >> 3) & 7) != (register & 7) || (modrm & 7) != (base & 7) {
+        return None;
+    }
+    let sib = if base & 7 == 4 {
+        if bytes.get(3) != Some(&0x24) {
+            return None;
+        }
+        1
+    } else {
+        0
+    };
+    match modrm >> 6 {
+        0 => {
+            if base & 7 == 5 {
+                None
+            } else {
+                Some((0, 3 + sib))
+            }
+        }
+        1 => {
+            let disp = i32::from(*bytes.get(3 + sib)? as i8);
+            if disp == 0 && base & 7 != 5 {
+                None
+            } else {
+                Some((disp, 4 + sib))
+            }
+        }
+        2 => {
+            let end = 7 + sib;
+            let disp = i32::from_le_bytes(bytes.get(3 + sib..end)?.try_into().ok()?);
+            if i8::try_from(disp).is_ok() {
+                None
+            } else {
+                Some((disp, end))
+            }
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn decode_pointer_store_suffix<'bytes>(
@@ -509,18 +567,19 @@ pub(crate) fn decode_pointer_store_suffix<'bytes>(
 ) -> Option<&'bytes [u8]> {
     let value = register_code(model, value).ok()?;
     let base = register_code(model, base).ok()?;
-    let store_length = if base & 7 == 4 { 8 } else { 7 };
-    let prefix_length = bytes.len().checked_sub(store_length)?;
-    let store = &bytes[prefix_length..];
-    if store[0] != 0x48 | ((value >> 3) << 2) | (base >> 3)
-        || store[1] != 0x89
-        || store[2] != 0x80 | ((value & 7) << 3) | (base & 7)
-        || (base & 7 == 4 && store[3] != 0x24)
-        || store[store_length - 4..] != [0, 0, 0, 0]
-    {
-        return None;
-    }
-    Some(&bytes[..prefix_length])
+    let rex = 0x48 | ((value >> 3) << 2) | (base >> 3);
+    let mut expected = [0u8; 4];
+    let len = if base & 7 == 4 {
+        expected = [rex, 0x89, ((value & 7) << 3) | 4, 0x24];
+        4
+    } else if base & 7 == 5 {
+        expected = [rex, 0x89, 0x40 | ((value & 7) << 3) | 5, 0];
+        4
+    } else {
+        expected[..3].copy_from_slice(&[rex, 0x89, ((value & 7) << 3) | (base & 7)]);
+        3
+    };
+    bytes.strip_suffix(&expected[..len])
 }
 
 pub fn encode_x86_64_integer_constant(

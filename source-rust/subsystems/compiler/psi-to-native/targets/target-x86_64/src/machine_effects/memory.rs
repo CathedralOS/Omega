@@ -815,7 +815,7 @@ pub(super) fn declaration(
                 stack_pointer,
                 byte_count: 8,
             },
-            crate::encoder_resolved(15, Some(31)),
+            crate::encoder_resolved(7, Some(27)),
         ),
         Semantic::FrameAddress => (
             MachineMemoryEffect::NoneV1,
@@ -823,7 +823,7 @@ pub(super) fn declaration(
             vec![],
             vec![0],
             MachineEncodedMemoryEffect::NoneV1,
-            crate::encoder_resolved(8, Some(23)),
+            crate::encoder_resolved(4, Some(23)),
         ),
         Semantic::CallUnit => (
             MachineMemoryEffect::NoneV1,
