@@ -322,6 +322,10 @@ mod execution_tag_tests {
                 CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun),
                 [16_u8, 1],
             ),
+            (
+                CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun),
+                [16_u8, 2],
+            ),
         ] {
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();
@@ -337,7 +341,7 @@ mod execution_tag_tests {
         assert!(Execution::read(&mut Reader::new(&[15])).is_err());
         assert!(Execution::read(&mut Reader::new(&[15, 2])).is_err());
         assert!(Execution::read(&mut Reader::new(&[16])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[16, 2])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[16, 3])).is_err());
         assert!(Execution::read(&mut Reader::new(&[255])).is_err());
     }
 }
