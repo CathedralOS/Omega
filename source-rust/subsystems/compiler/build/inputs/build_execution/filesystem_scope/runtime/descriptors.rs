@@ -49,7 +49,7 @@ impl BuildFilesystemRuntime {
             None => match self.snapshot(root)?.open_file(path) {
                 Ok(bytes) => FileReader::Captured(std::io::Cursor::new(bytes.clone())),
                 Err(reason) => {
-                    use build_output::SourceSnapshotError::*;
+                    use build_consent::build_output::SourceSnapshotError::*;
                     let errno = match reason {
                         NotFound => 2,
                         NotDirectory => 20,

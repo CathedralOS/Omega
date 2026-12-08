@@ -15,8 +15,8 @@ dependency requests were joined by the coordinator (`source_join`), settles
 filesystem observations and build logs, and assembles `ComputedBuildConfig`.
 */
 
-use crate::{AdmittedBuildProgram, BuildConfig, ComputedBuildConfig, ReturnedBuild};
-use build_declarations::BuildRequest;
+use crate::build_execution::{AdmittedBuildProgram, BuildConfig, ComputedBuildConfig, ReturnedBuild};
+use package_compilation::build_declarations::BuildRequest;
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use diagnostics::Diagnostic;
@@ -24,12 +24,12 @@ use std::sync::Arc;
 
 pub struct PreparedBuildExecution {
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
-    pub(crate) programs: Arc<crate::host::programs::ProgramInstallation>,
+    pub(crate) programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
     original_sources: Option<Arc<super::OriginalBuildSources>>,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<source_compiler::publication::ProducedTerminalProgram>,
     accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
-    providers: Arc<crate::admission::provider_execution::BuildProviderInstallation>,
+    providers: Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: build_model::accounting::EvaluationInvocationAccount,
     machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
@@ -60,7 +60,7 @@ impl PreparedBuildExecution {
             default_sources,
         } = admitted;
         let refuse = |reason: String| failed(&machine.name, &reason);
-        let measurement = crate::activation::measurement();
+        let measurement = crate::build_execution::activation::measurement();
         const INVOCATION_WORK: u64 = 100_000;
         let sponsor = match evaluation_sponsor {
             Some(sponsor) => sponsor,
@@ -101,12 +101,12 @@ impl PreparedBuildExecution {
         })
     }
 
-    pub fn host(&mut self) -> Result<Arc<crate::TerminalBuildHost>, Vec<Diagnostic>> {
+    pub fn host(&mut self) -> Result<Arc<crate::build_execution::TerminalBuildHost>, Vec<Diagnostic>> {
         if self.host_issued {
             return Err(self.refuse("Build invocation already issued its execution host"));
         }
         self.host_issued = true;
-        crate::TerminalBuildHost::new(
+        crate::build_execution::TerminalBuildHost::new(
             self.execution_purpose,
             Arc::clone(&self.produced),
             Arc::clone(&self.accepted),
@@ -136,7 +136,7 @@ impl PreparedBuildExecution {
 
     pub(crate) fn complete(
         self,
-        completed: crate::ReturnedBuild,
+        completed: crate::build_execution::ReturnedBuild,
     ) -> Result<ComputedBuildConfig, Vec<Diagnostic>> {
         self.validate_return(&completed)?;
         if completed.successor_entry().is_some() {
@@ -185,12 +185,12 @@ impl PreparedBuildExecution {
         let declaration = completed.declaration().cloned();
         if matches!(
             declaration,
-            Some(build_declarations::BuildDeclaration::Package(_))
+            Some(package_compilation::build_declarations::BuildDeclaration::Package(_))
         ) && !completed.root_bindings.is_empty()
         {
             return Err(self.refuse("a package Product cannot bind an executable root"));
         }
-        let artifact_only = matches!(&declaration, Some(build_declarations::BuildDeclaration::Application(application)) if application.artifact_only);
+        let artifact_only = matches!(&declaration, Some(package_compilation::build_declarations::BuildDeclaration::Application(application)) if application.artifact_only);
         // Artifact-only mode builds no product, so an entry, provider or
         // native binding would have nothing to apply to. The spec
         // (scoped_execution.md, "Staged products and failure") requires a
@@ -270,7 +270,7 @@ impl PreparedBuildExecution {
             optimization_report_request: completed.optimization_report,
             evaluation_usage: Some(usage),
             observation_summary: Some(observation_summary),
-            executed_entry: Some(build_evaluation_result::ExecutedBuildEntry {
+            executed_entry: Some(crate::build_evaluation_result::ExecutedBuildEntry {
                 declaration: selected_build_declaration,
                 callable_identity: self.machine.normalized_callable_identity.clone(),
             }),
@@ -287,7 +287,7 @@ impl PreparedBuildExecution {
 /// made, described for its refusal. Provider selections and `Build::bind_native`
 /// choose implementations for the executable product, which
 /// artifact-only mode never builds.
-fn executable_selection_in_artifact_only(completed: &crate::ReturnedBuild) -> Option<&'static str> {
+fn executable_selection_in_artifact_only(completed: &crate::build_execution::ReturnedBuild) -> Option<&'static str> {
     use source_compiler::representations::declaration_selection::BuildOperation;
     if !completed.root_bindings.is_empty() {
         return Some("artifact-only Build cannot bind executable entries");
@@ -319,7 +319,7 @@ fn failed(name: &str, reason: &str) -> Vec<Diagnostic> {
 }
 
 fn validate_native_exports(
-    declaration: Option<&build_declarations::BuildDeclaration>,
+    declaration: Option<&package_compilation::build_declarations::BuildDeclaration>,
     exports: &[source_compiler::representations::declaration_selection::ExecutedNativeExport],
 ) -> Result<(), String> {
     use semantic_vocabulary::ForeignExportCandidate;
@@ -330,7 +330,7 @@ fn validate_native_exports(
     }
     if !matches!(
         declaration,
-        Some(build_declarations::BuildDeclaration::SharedLibrary(_))
+        Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(_))
     ) {
         return Err(
             "Build::export_native is only permitted on a `BuildProduct::SharedLibrary` product"

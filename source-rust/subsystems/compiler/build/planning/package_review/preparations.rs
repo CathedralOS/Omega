@@ -1,7 +1,7 @@
 //! A preparing Build has its own checked program, source address and host observations.
 use super::declarations::unavailable;
-use build_declarations::BuildEntryPath;
-use build_evaluation_result::{ComputedBuildConfig, ExecutedBuildEntry};
+use package_compilation::build_declarations::BuildEntryPath;
+use crate::build_evaluation_result::{ComputedBuildConfig, ExecutedBuildEntry};
 use diagnostics::Diagnostic;
 use package_compilation::BuildObservationSummary;
 use semantic_vocabulary::{MachineId, ServiceId, TargetMachineCallable};

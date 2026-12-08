@@ -7,7 +7,7 @@
 // `LPT1..9`, `CONIN$`, `CONOUT$`). Symlink targets must stay relative and never
 // traverse above the Output root.
 
-use crate::staged_output_tree::{MAX_STAGED_OUTPUT_PATH_BYTES, diagnostics};
+use crate::build_output::staged_output_tree::{MAX_STAGED_OUTPUT_PATH_BYTES, diagnostics};
 use diagnostics::Diagnostic;
 use std::path::{Component, Path};
 

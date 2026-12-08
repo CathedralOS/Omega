@@ -119,7 +119,7 @@ impl InputBindings {
 #[cfg(test)]
 mod tests {
     use super::{FrozenBuildBinding, InputBindings, IssuedBinding};
-    use crate::host::requests::{ActivationHandleKind, ActivationHandles};
+    use crate::build_execution::host::requests::{ActivationHandleKind, ActivationHandles};
     use semantic_vocabulary::StructuralTypeId;
     use std::sync::{Arc, Mutex};
 

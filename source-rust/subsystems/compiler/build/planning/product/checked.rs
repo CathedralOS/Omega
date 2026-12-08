@@ -3,7 +3,7 @@ use super::ProductStage;
 use super::outgoing_operations::{
     CheckedEntry, CheckedEntryOutgoingOperations, query_checked_entry,
 };
-use build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::BuildDeclaration;
 use diagnostics::Diagnostic;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use target::TargetProfile;

@@ -17,7 +17,7 @@ lock.
 mod file_result;
 
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
-use filesystem_authority::FilesystemGrantRootIdentity;
+use build_consent::filesystem_authority::FilesystemGrantRootIdentity;
 use package_compilation::build_execution::{
     BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY, BuildDirectoryMappings, BuildFileError,
     BuildFilesystemEffects, BuildFilesystemRuntime, BuildMachineFilesystemScope,
@@ -172,7 +172,7 @@ impl TerminalBuildFilesystemHost {
                 None
             } else {
                 Some(FilesystemFacets {
-                    directories: crate::host::requests::build_facet(
+                    directories: crate::build_execution::host::requests::build_facet(
                         artifact,
                         original,
                         "directories",
@@ -396,7 +396,7 @@ impl FilesystemAdapter {
         buffers: &mut [TerminalBoundaryByteBuffer],
         storage: &[terminal_interpreter::TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, String> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)
             .map_err(|error| error.reason)?;
         let TerminalEffect::BoundaryCall {
             arguments,
@@ -412,7 +412,7 @@ impl FilesystemAdapter {
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .ok_or("filesystem call has no source-issued protocol custody")?;
         let action = call.action;
         let file_result = || {
@@ -772,7 +772,7 @@ fn mint(
     markers
         .try_reserve(1)
         .map_err(|_| "cannot retain issued filesystem marker")?;
-    let identity = crate::host::descending_host_marker_identity(
+    let identity = crate::build_execution::host::descending_host_marker_identity(
         u64::try_from(markers.len()).map_err(|_| "filesystem marker space exhausted")?,
     )
     .ok_or("filesystem marker space exhausted")?;

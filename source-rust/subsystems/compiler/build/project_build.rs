@@ -1,5 +1,12 @@
 //! Runs the accepted Build entry and keeps its original activation until sources resolve.
 
+#[path = "evaluation/evaluation.rs"]
+pub mod build_execution;
+#[path = "evaluation/result/result.rs"]
+pub mod build_evaluation_result;
+#[path = "settings/settings.rs"]
+pub mod build_settings;
+
 mod planning;
 pub use planning::native_entry::NativeEntryLimits;
 pub use planning::observations;
@@ -19,14 +26,16 @@ pub use planning::source::{
     OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,
     PreparedPlanningStage, prepare, rechecks_outlive_caller, with_build_rechecks,
 };
+#[doc(hidden)]
+pub use planning::source::build_recheck_test_support;
 pub use source_compiler::{AutomaticDischargeMode, SourcePreparation};
 
 use planning::source;
 
-use build_declarations::BuildRequest;
-use build_execution::host::bindings::BuildProductQuery;
-use build_execution::host::requests::BuildDependencyPreparation;
-use build_execution::{
+use package_compilation::build_declarations::BuildRequest;
+use crate::build_execution::host::bindings::BuildProductQuery;
+use crate::build_execution::host::requests::BuildDependencyPreparation;
+use crate::build_execution::{
     BuildDependencySelection, BuildSourceResult, CompileFailure, EvaluatedBuild,
     PreparedBuildEvaluation, ReturnedBuild, SourceBuildDeclaration, TerminalBuildActivation,
     TerminalBuildStep,
@@ -69,9 +78,9 @@ pub trait PlanningServices {
     /// Resolves the registration chosen for a full check after the Build returns.
     fn validation_subject(
         &mut self,
-        _issued: &[build_execution::host::requests::IssuedBuildRequest],
-        _request: &build_execution::host::requests::BuildValidationRequest,
-    ) -> Result<build_execution::DependencyValidationSubject, CompileFailure> {
+        _issued: &[crate::build_execution::host::requests::IssuedBuildRequest],
+        _request: &crate::build_execution::host::requests::BuildValidationRequest,
+    ) -> Result<crate::build_execution::DependencyValidationSubject, CompileFailure> {
         Err(refusal(
             "Build validation requires a registered dependency service".into(),
         ))
@@ -140,9 +149,9 @@ impl SettledDependency {
         self.require_own_graph(&inputs)?;
         let mut evaluated = self.evaluated.clone();
         if scope == DependencyCheck::FullPackage
-            && evaluated.subject_validation == build_execution::BuildSubjectValidation::EntryOnly
+            && evaluated.subject_validation == crate::build_execution::BuildSubjectValidation::EntryOnly
         {
-            evaluated.subject_validation = build_execution::BuildSubjectValidation::NeedsOwnerCheck;
+            evaluated.subject_validation = crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck;
         }
         self.source.clone().open_pending(evaluated, Some(&inputs))
     }
@@ -186,7 +195,7 @@ struct BuildPreparations {
     package_capture: Option<package_compilation::BuildSnapshotCapture>,
     first_stage_in_package: usize,
     used_programs: package_compilation::ProgramLaunchTable,
-    stages: Vec<(build_declarations::BuildEntryPath, EvaluatedBuild)>,
+    stages: Vec<(package_compilation::build_declarations::BuildEntryPath, EvaluatedBuild)>,
     files: Vec<std::path::PathBuf>,
     entries: Vec<(
         std::path::PathBuf,
@@ -387,7 +396,7 @@ impl ReturnedPlanningStage {
     ) -> Result<(source::PlanningSource, EvaluatedBuild), CompileFailure> {
         let mut verify = || -> Result<(), String> {
             match (self.returned.declaration(), inputs) {
-                (Some(build_declarations::BuildDeclaration::Workspace(_)), _) => {
+                (Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)), _) => {
                     Err("a workspace Build returns a member roster and has no Product".into())
                 }
                 (Some(_), None) => Err(

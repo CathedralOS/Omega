@@ -11,7 +11,7 @@
 mod fixture_repository;
 
 use artifacts::compile_timings::counters::source_build_execution_count;
-use build_declarations::{BuildDeclaration, BuildDependencySource, DependencyPurpose, ProjectName};
+use package_compilation::build_declarations::{BuildDeclaration, BuildDependencySource, DependencyPurpose, ProjectName};
 use compiler::{Artifact, CompileRequest};
 use package_compilation::BuildSnapshotRequest;
 use package_manager::project::{BuildLibraryRequest, ProjectInput, RootBuildInputs, open_products};

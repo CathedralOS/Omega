@@ -86,12 +86,12 @@ impl crate::ProductStage<'_> {
     pub fn review_policy(
         &self,
         profile: TargetProfile,
-    ) -> Result<CheckedPackagePolicy, build_evaluation_result::CompileFailure> {
+    ) -> Result<CheckedPackagePolicy, crate::build_evaluation_result::CompileFailure> {
         let mut accounting = Default::default();
         self.collect_policy(profile, &mut accounting)
             .map_err(|mut diagnostics| {
                 self.product.attribute_diagnostics(&mut diagnostics);
-                build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+                crate::build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
             })
     }
 
@@ -100,13 +100,13 @@ impl crate::ProductStage<'_> {
         profile: TargetProfile,
     ) -> Result<
         (CheckedPackagePolicy, RetainedPackageSourceReview),
-        build_evaluation_result::CompileFailure,
+        crate::build_evaluation_result::CompileFailure,
     > {
         let mut accounting = Default::default();
         self.collect_policy_retaining_source(profile, &mut accounting)
             .map_err(|mut diagnostics| {
                 self.product.attribute_diagnostics(&mut diagnostics);
-                build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+                crate::build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
             })
     }
 
@@ -115,7 +115,7 @@ impl crate::ProductStage<'_> {
         profile: TargetProfile,
         retained: RetainedPackageSourceReview,
         reuse_providers: bool,
-    ) -> Result<CheckedPackagePolicy, build_evaluation_result::CompileFailure> {
+    ) -> Result<CheckedPackagePolicy, crate::build_evaluation_result::CompileFailure> {
         let RetainedPackageSourceReview {
             source,
             providers,
@@ -129,7 +129,7 @@ impl crate::ProductStage<'_> {
         };
         result.map_err(|mut diagnostics| {
             self.product.attribute_diagnostics(&mut diagnostics);
-            build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+            crate::build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
         })
     }
 

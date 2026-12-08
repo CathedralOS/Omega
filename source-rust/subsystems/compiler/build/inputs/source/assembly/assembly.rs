@@ -68,7 +68,7 @@ pub struct AssembledSyntax {
     pub default_product_entry: Option<source_admission::RetainedDeclaration>,
     pub build_source: Option<BuildSourceSelection>, // Exact authored or compiler-default `Build` source selection.
     pub generated_source_custody:
-        Vec<(source_text::SourceId, build_output::PackageGeneratedSource)>, // Admitted dependency-generated sources keyed by `SourceId`.
+        Vec<(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)>, // Admitted dependency-generated sources keyed by `SourceId`.
     pending_build_imports: Vec<source_compiler::PendingBuildImport>,
     pub build_scope_sources: HashSet<source_text::SourceId>, // Sources owned by the `Build` execution scope.
     /// Sources selected before seeding unimported validation-subject modules.

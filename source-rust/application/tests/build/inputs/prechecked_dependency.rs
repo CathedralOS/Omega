@@ -5,7 +5,7 @@
 #[path = "../../support/project.rs"]
 mod project;
 
-use build_execution::{ComputedBuildConfig, DependencyValidationSubject};
+use project_build::build_execution::{ComputedBuildConfig, DependencyValidationSubject};
 use compiler::{Artifact, CompileRequest, ComponentSourcePublication, ComponentSuppliers, Program};
 use diagnostics::Diagnostic;
 use package_compilation::{PackageBuildHandoff, PackageDependencyAcquisition};

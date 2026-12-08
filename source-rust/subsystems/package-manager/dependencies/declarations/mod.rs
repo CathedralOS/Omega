@@ -17,7 +17,7 @@ mod identity;
 pub(crate) use identity::AliasName;
 pub use identity::{PackageKey, PackageName};
 
-pub use build_declarations::{BuildDeclarationKind, WorkspaceMemberPath};
+pub use package_compilation::build_declarations::{BuildDeclarationKind, WorkspaceMemberPath};
 pub use dependencies::DependencyPurpose;
 pub(crate) use dependencies::PackageSelection;
 pub(crate) use dependencies::edit::{

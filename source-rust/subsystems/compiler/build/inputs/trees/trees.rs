@@ -30,7 +30,6 @@ Module layout:
 */
 
 #![forbid(unsafe_code)]
-#![cfg_attr(windows, feature(windows_by_handle))]
 
 pub(crate) use ::wire::digest_encoder;
 mod capture;

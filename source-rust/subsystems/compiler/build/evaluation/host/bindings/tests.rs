@@ -75,16 +75,16 @@ fn produce(build: &str) -> source_compiler::publication::ProducedTerminalProgram
             )
             .source_id;
         ids.push(id);
-        let tokens = crate::frontend_fixture::Lexer::new(text)
+        let tokens = crate::build_execution::frontend_fixture::Lexer::new(text)
             .tokenize()
             .unwrap();
         match &mut syntax {
             None => {
                 syntax =
-                    Some(crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap())
+                    Some(crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap())
             }
             Some(syntax) => {
-                crate::frontend_fixture::parse(syntax, id, &tokens).unwrap();
+                crate::build_execution::frontend_fixture::parse(syntax, id, &tokens).unwrap();
             }
         }
     }

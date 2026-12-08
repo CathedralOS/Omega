@@ -2,7 +2,7 @@
 // subtractive receipt settlement.
 
 use super::{OptimizationRollback, OptimizationRollbackInputError};
-use crate::{Optimization, OptimizationSelections};
+use crate::optimization_requests::{Optimization, OptimizationSelections};
 
 #[test]
 fn exact_names_reject_aliases_and_duplicates() {

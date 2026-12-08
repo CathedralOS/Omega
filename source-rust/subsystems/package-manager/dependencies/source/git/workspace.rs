@@ -13,10 +13,10 @@
 */
 
 use crate::resolution::source::PackageSourceSelectionEvidenceError;
-use build_declarations::{
+use package_compilation::build_declarations::{
     BuildDeclaration, BuildDeclarationKind, ProjectName, WorkspaceMemberPath,
 };
-use build_execution::SourceBuildDeclaration;
+use project_build::build_execution::SourceBuildDeclaration;
 use std::fmt;
 use std::path::Path;
 
@@ -238,7 +238,7 @@ pub(crate) struct GitWorkspaceSelectionEvidence {
     plan: GitWorkspaceSelectionPlan,
     root_inputs: Vec<crate::resolution::source::CatalogInput>,
     executed: (
-        build_execution::SourceBuildDeclaration,
+        project_build::build_execution::SourceBuildDeclaration,
         Vec<crate::resolution::source::WorkspaceMemberObservation>,
     ),
 }
@@ -246,7 +246,7 @@ pub(crate) struct GitWorkspaceSelectionEvidence {
 impl GitWorkspaceSelectionEvidence {
     pub(crate) fn from_executed(
         selected: &ProjectName,
-        root: build_execution::SourceBuildDeclaration,
+        root: project_build::build_execution::SourceBuildDeclaration,
         root_inputs: Vec<crate::resolution::source::CatalogInput>,
         members: Vec<crate::resolution::source::WorkspaceMemberObservation>,
     ) -> Result<Self, String> {

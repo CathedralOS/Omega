@@ -16,7 +16,7 @@ use compiler::stage_validators::{
 use compiler::{Artifact, CompileRequest, CompilerRequestOutcome};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
+use package_compilation::optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
 use package_compilation::BuildSourceCaptureRequest;
 use package_compilation::build_execution::{
     BuildNetworkInvocation, BuildProgramInvocation, BuildSnapshotRequest, RetainedBuildOutputs,

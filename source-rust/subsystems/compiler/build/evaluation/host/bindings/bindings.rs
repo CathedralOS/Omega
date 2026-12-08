@@ -16,7 +16,7 @@ matching debug name grants selection authority, and committed records remain
 inert until the product owner resolves and admits them.
 */
 
-use crate::host::requests::build_facet;
+use crate::build_execution::host::requests::build_facet;
 use semantic_vocabulary::source_selections::CompositionMode;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_compiler::publication::{
@@ -43,7 +43,7 @@ pub use product_queries::{BuildProductDescription, BuildProductQuery};
 use test_groups::GroupShape;
 
 pub struct TerminalBuildBindingHost {
-    reflected_services: Arc<crate::host::requests::ReflectedServices>,
+    reflected_services: Arc<crate::build_execution::host::requests::ReflectedServices>,
     artifact: terminal_codec::TerminalExecutionIdentity,
     calls: Arc<[TerminalBuildBindingCall]>,
     group_requests: Vec<source_compiler::publication::TerminalBuildRequestCall>,
@@ -131,7 +131,7 @@ impl TerminalBuildBindingHost {
         requests: &source_compiler::publication::TerminalBuildRequests,
         original: TerminalStructuralValue,
         account: Option<&build_model::accounting::EvaluationInvocationAccount>,
-        reflected_services: Arc<crate::host::requests::ReflectedServices>,
+        reflected_services: Arc<crate::build_execution::host::requests::ReflectedServices>,
     ) -> Result<Arc<Self>, String> {
         let calls = bindings
             .calls_for(artifact)
@@ -324,12 +324,12 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         byte_buffers: &mut [terminal_interpreter::TerminalBoundaryByteBuffer],
         storage_buffers: &mut [terminal_interpreter::TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         if let Some(action) = self
             .host
             .group_requests
             .iter()
-            .find(|request| crate::host::is_call_at(effect, request.site))
+            .find(|request| crate::build_execution::host::is_call_at(effect, request.site))
             .map(|request| request.action)
         {
             if !byte_buffers.is_empty() {
@@ -351,7 +351,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .and_then(|call| call.operand.as_ref());
         if let Some(operand) = operand {
             if !byte_buffers.is_empty() {
@@ -412,7 +412,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<bool, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         let TerminalEffect::BoundaryCall { .. } = effect else {
             return Err(TerminalEffectRejection::new("not a Build binding effect"));
         };
@@ -420,7 +420,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
             .host
             .queries
             .iter()
-            .find(|query| crate::host::is_call_at(effect, query.site))
+            .find(|query| crate::build_execution::host::is_call_at(effect, query.site))
         {
             Some(query) => self.host.poll_query(query, effect),
             None => Ok(true),
@@ -431,7 +431,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         &mut self,
         effect: &TerminalEffect,
     ) -> Result<bool, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         let refuse = TerminalEffectRejection::new;
         let TerminalEffect::BoundaryCall {
             arguments,
@@ -447,7 +447,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
             .iter()
             .map(|query| query.site)
             .chain(self.host.group_requests.iter().map(|request| request.site))
-            .any(|site| crate::host::is_call_at(effect, site))
+            .any(|site| crate::build_execution::host::is_call_at(effect, site))
         {
             return Ok(true);
         }
@@ -455,7 +455,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .ok_or_else(|| refuse("Build binding call has no source-issued designated operands"))?;
         if call.action != TerminalBuildBindingOperation::AwaitProvider {
             return Ok(true);
@@ -509,7 +509,7 @@ impl TerminalBuildBindingAdapter {
         provider_option: Option<ProviderSelectionOption>,
         group: Option<usize>,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
         let refuse = TerminalEffectRejection::new;
         let TerminalEffect::BoundaryCall {
@@ -524,7 +524,7 @@ impl TerminalBuildBindingAdapter {
             .host
             .queries
             .iter()
-            .find(|query| crate::host::is_call_at(effect, query.site))
+            .find(|query| crate::build_execution::host::is_call_at(effect, query.site))
         {
             return self.host.complete_query(query, effect);
         }
@@ -532,7 +532,7 @@ impl TerminalBuildBindingAdapter {
             .host
             .calls
             .iter()
-            .find(|call| crate::host::is_call_at(effect, call.site))
+            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
             .ok_or_else(|| refuse("Build binding call has no source-issued designated operands"))?;
         let mut state = lock_state(&self.host.state).map_err(refuse)?;
         // Every selection is prepared on the original Build receiver; a test

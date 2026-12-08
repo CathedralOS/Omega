@@ -3,9 +3,9 @@
 // rejection of missing, duplicate, or directory paths.
 
 use super::baseline_tree;
-use crate::empty;
-use crate::staged_output_tree::RetainedStagedOutputEntryKind;
-use crate::tree_from_entries::{OutputTreeEntry, from_entries};
+use crate::build_output::empty;
+use crate::build_output::staged_output_tree::RetainedStagedOutputEntryKind;
+use crate::build_output::tree_from_entries::{OutputTreeEntry, from_entries};
 use std::sync::Arc;
 
 #[test]

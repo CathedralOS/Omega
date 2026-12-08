@@ -157,7 +157,7 @@ impl PolicySource<'_> {
         }
         cited_services.sort_unstable();
         cited_services.dedup();
-        let purpose = build_declarations::DependencyPurpose::Product;
+        let purpose = package_compilation::build_declarations::DependencyPurpose::Product;
         let mut dependencies = Vec::new();
         for (alias, target) in inputs.direct_dependencies(purpose) {
             let ceiling = inputs

@@ -6,9 +6,9 @@
 // canonical byte order before computing the tree commitment.
 
 use super::BuildStagedOutputTree;
-use crate::materialization::{retained_native_path, validate_retained_tree};
-use crate::portable_paths::{canonical_symlink_target, reserve_path_bytes};
-use crate::staged_output_tree::{
+use crate::build_output::materialization::{retained_native_path, validate_retained_tree};
+use crate::build_output::portable_paths::{canonical_symlink_target, reserve_path_bytes};
+use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES, RetainedStagedOutputEntry,
     RetainedStagedOutputEntryKind, commitment_for_retained_entries, diagnostics,
 };
@@ -136,7 +136,7 @@ pub(crate) fn from_entries(
                         "build output exceeds its {MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES}-byte object ceiling"
                     )));
                 }
-                let digest: [u8; 32] = crate::digest_encoder::content_identity(bytes);
+                let digest: [u8; 32] = crate::build_output::digest_encoder::content_identity(bytes);
                 if distinct_content.insert((digest, length)) {
                     unique_file_bytes = unique_file_bytes
                         .checked_add(length)
@@ -203,8 +203,8 @@ pub(crate) fn from_entries(
 #[cfg(test)]
 mod tests {
     use super::{OutputTreeEntry, from_entries};
-    use crate::empty;
-    use crate::staged_output_tree::MAX_STAGED_OUTPUT_ENTRIES;
+    use crate::build_output::empty;
+    use crate::build_output::staged_output_tree::MAX_STAGED_OUTPUT_ENTRIES;
 
     #[test]
     fn reconstructs_mixed_parent_before_child_output_trees_canonically() {
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn charges_symbolic_link_targets_to_the_shared_path_byte_ceiling() {
-        let target = vec![b'a'; crate::staged_output_tree::MAX_STAGED_OUTPUT_PATH_BYTES];
+        let target = vec![b'a'; crate::build_output::staged_output_tree::MAX_STAGED_OUTPUT_PATH_BYTES];
         assert!(from_entries(&[OutputTreeEntry::symbolic_link(b"link", &target)]).is_err());
     }
 

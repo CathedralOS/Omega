@@ -13,7 +13,7 @@ pub use build_consent::{
     RestrictedBuildSite, RestrictedBuildSubject, RestrictedProgramLaunch,
 };
 use build_model::accounting::BuildEvaluationSponsor;
-use filesystem_authority::FilesystemGrantRoot;
+use build_consent::filesystem_authority::FilesystemGrantRoot;
 
 pub trait RestrictedBuildGrants: Send {
     fn subject(&self) -> Option<RestrictedBuildSubject> {

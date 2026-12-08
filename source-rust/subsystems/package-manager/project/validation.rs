@@ -1,6 +1,6 @@
 //! Check the complete inventory of each dependency the Build explicitly selected.
 use super::services::HandoffSources;
-use build_execution::CompileFailure;
+use project_build::build_execution::CompileFailure;
 use diagnostics::Diagnostic;
 use project_build::SettledDependency;
 use target::TargetProfile;

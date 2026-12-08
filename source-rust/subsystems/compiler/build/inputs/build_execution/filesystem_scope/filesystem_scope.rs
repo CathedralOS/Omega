@@ -33,9 +33,9 @@ use super::observations::{
     BuildActivation, BuildCapturedSourceInventory, BuildRequiredOutputSettlement,
 };
 use crate::BuildCanonicalSourceMetadataIdentity;
-use build_output::{BuildStagedOutputTree, CapturedBuildSourceInput, capture, empty};
+use build_consent::build_output::{BuildStagedOutputTree, CapturedBuildSourceInput, capture, empty};
 use diagnostics::Diagnostic;
-use filesystem_authority::{
+use build_consent::filesystem_authority::{
     FilesystemGrantRoot, FilesystemGrantRootIdentity, FilesystemMetadataLayout, FilesystemSponsor,
     FilesystemSponsorEntry, FsGrants,
 };
@@ -83,7 +83,7 @@ pub const BUILD_OUTPUT_ROOT_IDENTITY: FilesystemGrantRootIdentity =
 pub struct BuildMachineFilesystemScope {
     source_root: PathBuf, // Physical source root path.
     live_source: Option<bound_directory::BoundDirectory>, // Capability-bound live source directory when uncaptured.
-    canonical_source_metadata: Option<filesystem_authority::CanonicalFilesystemMetadataIndex>, // Validated canonical Source metadata index.
+    canonical_source_metadata: Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>, // Validated canonical Source metadata index.
     canonical_source_metadata_required: bool, // Whether package/anonymous custody requires canonical metadata.
     build_dir: PathBuf,                       // Physical Output staging root path.
     admitted_build_dir_key: PathBuf,          // Overlap key of `build_dir` recorded at admission.
@@ -202,7 +202,7 @@ impl BuildMachineFilesystemScope {
         source_root: PathBuf,
         build_dir: PathBuf,
         sponsor: Option<FilesystemSponsor>,
-        metadata: Option<filesystem_authority::CanonicalFilesystemMetadataIndex>,
+        metadata: Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>,
     ) -> Self {
         let admitted_build_dir_key = overlap_key(&build_dir);
         Self {
@@ -298,7 +298,7 @@ impl BuildMachineFilesystemScope {
                 )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)],
                 );
             }
-            if !filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&name, false)
+            if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&name, false)
             {
                 return Err(vec![
                     Diagnostic::error(format!(
@@ -622,7 +622,7 @@ impl BuildMachineFilesystemScope {
 
     fn sponsor_diagnostic(
         &self,
-        error: filesystem_authority::FilesystemSponsorError,
+        error: build_consent::filesystem_authority::FilesystemSponsorError,
     ) -> Vec<Diagnostic> {
         vec![
             Diagnostic::error(format!(

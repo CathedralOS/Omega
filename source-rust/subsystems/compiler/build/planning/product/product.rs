@@ -9,12 +9,12 @@ pub use outgoing_operations::{
 };
 
 use super::super::PlannedProduct;
-use build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::BuildDeclaration;
 use compiler::{NativeApplicationSettings, Program, SourceNativeTarget, StageSource};
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
+use package_compilation::optimization_requests::{OptimizationRollback, OptimizationRollbackReceipt};
 use retained_product_selections::RetainedProviderSelection;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_compiler::compile_product::source_targets::SourceTarget;
@@ -113,7 +113,7 @@ impl PlannedProduct {
         let (defaults, native) = match packages {
             Some(inputs) => (
                 inputs.admitted_package_provider_selections(
-                    build_declarations::DependencyPurpose::Product,
+                    package_compilation::build_declarations::DependencyPurpose::Product,
                 )?,
                 inputs.product_native_bindings()?,
             ),
@@ -328,7 +328,7 @@ impl<'a> ProductStage<'a> {
                         .package_inputs()
                         .map(|inputs| {
                             inputs.execution_reach_policy(
-                                build_declarations::DependencyPurpose::Product,
+                                package_compilation::build_declarations::DependencyPurpose::Product,
                             )
                         })
                         .unwrap_or_default();

@@ -5,7 +5,7 @@ use super::*;
 impl BuildFilesystemRuntime {
     pub fn require(&mut self, path: &[u8]) -> Result<usize, String> {
         self.resolve(BUILD_OUTPUT_ROOT_IDENTITY, path)?;
-        if self.effects.obligations.len() >= filesystem_authority::MAX_BUILD_OUTPUT_OBLIGATIONS {
+        if self.effects.obligations.len() >= build_consent::filesystem_authority::MAX_BUILD_OUTPUT_OBLIGATIONS {
             return Err("Build required-output limit exhausted".into());
         }
         if self.effects.obligations.iter().any(|obligation| {

@@ -8,8 +8,11 @@ version.workspace = true
 path = "requests.rs"
 
 [dependencies]
+diagnostics = { path = "../../../../../../foundation/diagnostics" }
+language-core = { path = "../../../../foundation/language-core" }
+record-storage = { path = "../../../../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
+source-acquisition = { path = "../../../../../package-manager/source-acquisition" }
 build-model = { path = "../../../model" }
-build-output = { path = "../../../inputs/trees" }
-filesystem-authority = { path = "../filesystem" }
 target = { path = "../../../../psi-to-native/targets/target" }
+wire = { path = "../../../../../../foundation/wire" }

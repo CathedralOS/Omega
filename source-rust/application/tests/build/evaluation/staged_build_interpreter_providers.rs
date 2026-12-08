@@ -1173,7 +1173,7 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn missing_host_binding_rejects_before_first_observable_write() {
-    use build_declarations::{BuildDependencySource, ProjectName};
+    use package_compilation::build_declarations::{BuildDependencySource, ProjectName};
     use package_compilation::BuildSnapshotRequest;
     use package_manager::project::{
         BuildLibraryRequest, DiagnosticSinkGrant, ProjectInput, RootBuildInputs, open_products,

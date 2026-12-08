@@ -1,5 +1,5 @@
 //! Immutable workspace member lists held by the original Build invocation.
-use build_declarations::WorkspaceMemberPath;
+use package_compilation::build_declarations::WorkspaceMemberPath;
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use semantic_vocabulary::StructuralTypeId;
 use std::collections::BTreeSet;

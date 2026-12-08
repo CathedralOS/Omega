@@ -44,7 +44,7 @@ pub(super) fn admit_toolchain_build_activation(
         is_exact_toolchain_build_prelude_data(
             typed,
             definition.symbol,
-            build_declarations::BUILD_TYPE_NAME,
+            crate::build_declarations::BUILD_TYPE_NAME,
         )
     });
     let Some(build) = builds.next() else {

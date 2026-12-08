@@ -12,7 +12,7 @@ mod request;
 pub use receipt::OptimizationRollbackReceipt;
 pub use request::OptimizationRollbackInputError;
 
-use crate::OptimizationSelections;
+use crate::optimization_requests::OptimizationSelections;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OptimizationRollback {

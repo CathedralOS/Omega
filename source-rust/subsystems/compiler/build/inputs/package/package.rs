@@ -55,8 +55,8 @@ pub use dependency_graph::PackageDependencyClosure;
 pub use errors::PackageCompilationInputError;
 
 use crate::{AcceptedSemanticBinding, AcceptedSemanticBindingRole, BuildDeclarationKind};
-use build_declarations::DependencyPurpose;
-use filesystem_authority::CanonicalFilesystemMetadataIndex;
+use crate::build_declarations::DependencyPurpose;
+use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
 use semantic_vocabulary::PackageKeyIdentity;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ pub struct PackageCompilationSourceInputs {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyAcquisition {
     pub request_ordinal: usize,
-    pub request: build_declarations::BuildRequest,
+    pub request: crate::build_declarations::BuildRequest,
     pub package: PackageKeyIdentity,
 }
 
@@ -126,7 +126,7 @@ pub(crate) struct PackageCompilationSourceRecord {
     canonical_name: String,
     canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>,
     captured_source: Option<Arc<source_acquisition::capture::CapturedSourceTree>>,
-    captured_build_source: Option<build_output::CapturedBuildSourceInput>,
+    captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>,
     dependencies: BTreeMap<String, PackageUse>,
     build_dependencies: BTreeMap<String, PackageUse>, // Only the compilation root may hold build-scope edges.
 }
@@ -208,7 +208,7 @@ impl PackageCompilationInputs {
         };
         let mut counts = [0usize; 2];
         for acquisition in &acquisitions {
-            let build_declarations::BuildRequest::Dependency {
+            let crate::build_declarations::BuildRequest::Dependency {
                 purpose,
                 alias,
                 max_reach,
@@ -308,7 +308,7 @@ impl PackageCompilationInputs {
     pub(crate) fn captured_source_input(
         &self,
         identity: PackageKeyIdentity,
-    ) -> Option<&build_output::CapturedBuildSourceInput> {
+    ) -> Option<&build_consent::build_output::CapturedBuildSourceInput> {
         self.source
             .packages
             .get(&identity)?
@@ -566,7 +566,7 @@ fn display_identity(identity: PackageKeyIdentity) -> String {
 #[cfg(test)]
 mod acquisition_tests {
     use super::*;
-    use build_declarations::{BuildDependencySource, BuildRequest, ProjectName};
+    use crate::build_declarations::{BuildDependencySource, BuildRequest, ProjectName};
 
     #[test]
     fn acquisition_order_and_aliases_are_scoped_by_purpose() {

@@ -257,87 +257,13 @@ name = "build-consent"
 version = "0.1.0"
 dependencies = [
  "build-model",
- "build-output",
- "filesystem-authority",
- "semantic-vocabulary",
- "target",
-]
-
-[[package]]
-name = "build-declarations"
-version = "0.1.0"
-dependencies = [
- "optimization-selections",
+ "diagnostics",
+ "language-core",
  "record-storage",
  "semantic-vocabulary",
  "source-acquisition",
- "source-syntax",
- "syntax-trees",
-]
-
-[[package]]
-name = "build-evaluation-result"
-version = "0.1.0"
-dependencies = [
- "build-consent",
- "build-declarations",
- "build-model",
- "build-output",
- "diagnostics",
- "language-core",
- "normalized-build-settings",
- "optimization-requests",
- "package-compilation",
- "prepared-source",
- "provider-choice-inputs",
- "source-admission",
- "source-completion-accounting",
- "source-declarations",
- "source-provenance",
- "symbols",
- "terminal-codec",
- "typed-trees",
-]
-
-[[package]]
-name = "build-execution"
-version = "0.1.0"
-dependencies = [
- "application-identity",
- "artifacts",
- "bounded-process",
- "build-declarations",
- "build-evaluation-result",
- "build-model",
- "build-output",
- "build-program-launch",
- "build-settings",
- "build-time-evaluation",
- "declaration-scope",
- "diagnostics",
- "filesystem-authority",
- "language-core",
- "normalized-build-settings",
- "optimization-requests",
- "package-compilation",
- "psi-authorization",
- "psi-provider-selections",
- "psi-target-layouts",
- "runtime-abi",
- "semantic-vocabulary",
- "source-admission",
- "source-compiler",
- "source-provenance",
- "source-text",
- "symbols",
- "syntax-trees",
  "target",
- "terminal-codec",
- "terminal-interpreter",
- "terminal-psi",
- "terminal-semantics",
- "terminal-work",
- "tokens",
+ "wire",
 ]
 
 [[package]]
@@ -358,17 +284,6 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "terminal-work",
- "wire",
-]
-
-[[package]]
-name = "build-output"
-version = "0.1.0"
-dependencies = [
- "diagnostics",
- "filesystem-authority",
- "language-core",
- "record-storage",
  "wire",
 ]
 
@@ -398,19 +313,6 @@ dependencies = [
  "target",
  "terminal-psi",
  "wire",
-]
-
-[[package]]
-name = "build-settings"
-version = "0.1.0"
-dependencies = [
- "build-model",
- "normalized-build-settings",
- "optimization-requests",
- "package-compilation",
- "semantic-vocabulary",
- "terminal-interpreter",
- "terminal-psi",
 ]
 
 [[package]]
@@ -855,15 +757,6 @@ version = "0.1.0"
 dependencies = [
  "arena",
  "record-storage",
-]
-
-[[package]]
-name = "filesystem-authority"
-version = "0.1.0"
-dependencies = [
- "record-storage",
- "source-acquisition",
- "wire",
 ]
 
 [[package]]
@@ -1698,14 +1591,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "normalized-build-settings"
-version = "0.1.0"
-dependencies = [
- "optimization-selections",
- "target",
-]
-
-[[package]]
 name = "normalized-foreign-call-plan"
 version = "0.1.0"
 dependencies = [
@@ -1775,8 +1660,6 @@ version = "0.1.0"
 dependencies = [
  "artifacts",
  "blake3",
- "build-declarations",
- "build-execution",
  "build-model",
  "build-program-launch",
  "build-time-evaluation",
@@ -1787,7 +1670,6 @@ dependencies = [
  "mimalloc",
  "native-provider-sponsor",
  "omega-source",
- "optimization-requests",
  "package-compilation",
  "package-manager",
  "platform-custody",
@@ -1869,13 +1751,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "optimization-requests"
-version = "0.1.0"
-dependencies = [
- "optimization-selections",
-]
-
-[[package]]
 name = "optimization-selections"
 version = "0.1.0"
 dependencies = [
@@ -1921,9 +1796,7 @@ dependencies = [
  "artifacts",
  "blake3",
  "build-consent",
- "build-declarations",
  "build-model",
- "build-output",
  "build-program-launch",
  "build-providers",
  "cap-fs-ext",
@@ -1931,10 +1804,7 @@ dependencies = [
  "cap-std",
  "declaration-scope",
  "diagnostics",
- "filesystem-authority",
  "language-core",
- "normalized-build-settings",
- "optimization-requests",
  "optimization-selections",
  "platform-custody",
  "record-storage",
@@ -1946,8 +1816,10 @@ dependencies = [
  "source-declarations",
  "source-provenance",
  "source-symbol-table",
+ "source-syntax",
  "source-text",
  "symbols",
+ "syntax-trees",
  "target",
  "terminal-psi",
  "wire",
@@ -1959,18 +1831,14 @@ version = "0.1.0"
 dependencies = [
  "artifacts",
  "blake3",
- "build-declarations",
- "build-evaluation-result",
- "build-execution",
+ "build-consent",
  "build-model",
- "build-output",
  "build-providers",
  "cap-fs-ext",
  "cap-std",
  "compiler-identity",
  "declaration-scope",
  "diagnostics",
- "filesystem-authority",
  "host-provider-inputs",
  "package-compilation",
  "platform-custody",
@@ -2182,21 +2050,21 @@ version = "0.1.0"
 dependencies = [
  "access-vocabulary",
  "admitted-native-inputs-to-abstract-operations",
+ "application-identity",
  "arena",
  "artifacts",
  "bounded-process",
- "build-declarations",
- "build-evaluation-result",
- "build-execution",
+ "build-consent",
  "build-model",
+ "build-program-launch",
  "build-providers",
+ "build-time-evaluation",
  "calling-conventions",
  "compiler",
  "component-description",
  "declaration-scope",
  "diagnostics",
  "direct-boundary-bindings",
- "filesystem-authority",
  "host-provider-inputs",
  "installation-conditions",
  "language-core",
@@ -2205,12 +2073,13 @@ dependencies = [
  "native-intrinsics",
  "numeric-literals",
  "numerics",
- "optimization-requests",
  "package-compilation",
  "package-manager",
  "platform-custody",
+ "prepared-source",
  "product-publication",
  "provider-admission",
+ "provider-choice-inputs",
  "psi-authorization",
  "psi-entry-memory",
  "psi-provider-selections",
@@ -2219,14 +2088,17 @@ dependencies = [
  "retained-image-runtime",
  "retained-product-selections",
  "review-evidence",
+ "runtime-abi",
  "semantic-vocabulary",
  "service-surface",
  "source-admission",
  "source-compiler",
+ "source-completion-accounting",
  "source-declarations",
  "source-provenance",
  "source-text",
  "symbols",
+ "syntax-trees",
  "target",
  "target-provider-admission",
  "target-vocabulary",
@@ -2236,6 +2108,8 @@ dependencies = [
  "terminal-runtime",
  "terminal-semantics",
  "terminal-work",
+ "tokens",
+ "typed-trees",
  "worker-budget",
 ]
 

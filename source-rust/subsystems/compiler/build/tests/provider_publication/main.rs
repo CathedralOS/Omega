@@ -52,7 +52,7 @@ fn reviewed_policy(path: &Path, target: TargetProfile) -> project_build::Checked
 fn try_reviewed_policy(
     path: &Path,
     target: TargetProfile,
-) -> Result<project_build::CheckedPackagePolicy, build_evaluation_result::CompileFailure> {
+) -> Result<project_build::CheckedPackagePolicy, project_build::build_evaluation_result::CompileFailure> {
     let (returned, inputs) = run_project_build(path, &[target]);
     let settled = returned.settle_dependency(inputs.clone()).unwrap();
     let product = settled.open_product(inputs).unwrap();
@@ -75,21 +75,21 @@ struct ProductQueries<'a> {
 impl project_build::PlanningServices for ProductQueries<'_> {
     fn query_dependencies(
         &mut self,
-        _activation: &build_execution::TerminalBuildActivation,
-        _query: &build_execution::host::bindings::BuildProductQuery,
+        _activation: &project_build::build_execution::TerminalBuildActivation,
+        _query: &project_build::build_execution::host::bindings::BuildProductQuery,
     ) -> Result<
         Vec<package_compilation::source_imports::ProductQueryDependency>,
-        build_execution::CompileFailure,
+        project_build::build_execution::CompileFailure,
     > {
         Ok(Vec::new())
     }
 
     fn declared_source(
         &mut self,
-        activation: &build_execution::TerminalBuildActivation,
+        activation: &project_build::build_execution::TerminalBuildActivation,
     ) -> Result<
         Option<package_compilation::PackageCompilationInputs>,
-        build_execution::CompileFailure,
+        project_build::build_execution::CompileFailure,
     > {
         self.root
             .declared_source_inputs(activation)
@@ -150,7 +150,7 @@ fn run_project_build_with_sources(
                         .acquire_issued(
                             &acquired,
                             returned.returned().requests(),
-                            build_declarations::DependencyPurpose::Product,
+                            package_compilation::build_declarations::DependencyPurpose::Product,
                             dependency_ordinal,
                         )
                         .unwrap()
@@ -2046,7 +2046,7 @@ fn check_qualified_parameter(
     provider_domain: &str,
     structural: bool,
 ) {
-    use build_evaluation_result::CompileFailure;
+    use project_build::build_evaluation_result::CompileFailure;
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "review-qualified-provider",
         false,

@@ -13,8 +13,8 @@ impl SourceHost<'_, '_> {
         acquired: &AcquiredBuildSource,
         mut snapshot: Option<BuildSnapshotRequest>,
         dependency: Option<(
-            build_declarations::DependencyPurpose,
-            &build_execution::DependencyBacking,
+            package_compilation::build_declarations::DependencyPurpose,
+            &project_build::build_execution::DependencyBacking,
         )>,
         supplied: &[BuildLibraryRequest],
     ) -> Result<ExecutedBuild, PackageCommandError> {

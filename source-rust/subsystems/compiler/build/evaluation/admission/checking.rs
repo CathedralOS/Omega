@@ -2,7 +2,7 @@
 //! its actual constant reads when a returned Build rejoins the Product.
 
 use artifacts::compile_timings::StageMeta;
-use build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
+use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
 use diagnostics::Diagnostic;
 use package_compilation::PackageCompilationInputs;
 use std::sync::Arc;
@@ -313,7 +313,7 @@ pub(crate) fn prepare_admitted_build(
                 entry,
                 subject.as_slice(),
                 providers
-                    .selection_scope(build_declarations::DependencyPurpose::Build)
+                    .selection_scope(package_compilation::build_declarations::DependencyPurpose::Build)
                     .map(Arc::new),
                 anonymous_source.map(|capture| capture.invocation_consent(Arc::clone(libraries))),
                 interpreter_providers,
@@ -337,7 +337,7 @@ pub(crate) fn prepare_admitted_build(
 #[cfg(test)]
 mod tests {
     use super::settle_rejoined_build_slice;
-    use build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
+    use crate::build_evaluation_result::{BuildConstants, BuildSubjectValidation, CompileFailure};
 
     fn settle(constants: &BuildConstants) -> Result<(), Vec<String>> {
         let typed = source_compiler::representations::source_state::TypedTrees::default();
@@ -428,10 +428,10 @@ mod tests {
             )
             .source_id;
         let sources = std::sync::Arc::new(sources);
-        let tokens = crate::frontend_fixture::Lexer::new(text)
+        let tokens = crate::build_execution::frontend_fixture::Lexer::new(text)
             .tokenize()
             .unwrap();
-        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+        let syntax = crate::build_execution::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
         let mut request = source_compiler::test_support::resolution::ResolutionRequest::new(syntax);
         request.sources = Some(sources);
         let resolved =

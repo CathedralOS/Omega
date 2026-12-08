@@ -36,7 +36,7 @@ impl TerminalBuildBindingAdapter {
         effect: &TerminalEffect,
         buffers: &[TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        crate::host::require_effect_owner(effect, &self.host.artifact)?;
+        crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)?;
         let refuse = TerminalEffectRejection::new;
         let TerminalEffect::BoundaryCall {
             arguments,
@@ -51,7 +51,7 @@ impl TerminalBuildBindingAdapter {
             .calls
             .iter()
             .find(|call| {
-                crate::host::is_call_at(effect, call.site)
+                crate::build_execution::host::is_call_at(effect, call.site)
                     && matches!(
                         call.action,
                         TerminalBuildBindingOperation::BindNative

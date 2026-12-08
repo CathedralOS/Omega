@@ -6,7 +6,7 @@
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 
-use build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::BuildDeclaration;
 use package_compilation::BuildSnapshotRequest;
 use package_compilation::build_execution::{
     BuildProgramInvocation, ProgramLaunchTable, RestrictedBuildGrants, RestrictedBuildOperation,
@@ -372,7 +372,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
         .unwrap();
     assert_eq!(
         staged.sealed_entry(b"receipt.txt").unwrap().kind(),
-        build_execution::BuildStagedOutputEntryKind::File {
+        project_build::build_execution::BuildStagedOutputEntryKind::File {
             bytes: b"packed",
             executable: false,
         }
@@ -392,8 +392,8 @@ fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_un
 
     let system_path = library_root().join("system");
     let system_lib = package_manager::project::BuildLibraryRequest {
-        alias: build_declarations::ProjectName::parse("system").unwrap(),
-        source: build_declarations::BuildDependencySource::Path(
+        alias: package_compilation::build_declarations::ProjectName::parse("system").unwrap(),
+        source: package_compilation::build_declarations::BuildDependencySource::Path(
             system_path.to_str().unwrap().to_owned(),
         ),
         max_reach: semantic_vocabulary::dependency_reach::DependencyReach::from_checked_services(
@@ -972,7 +972,7 @@ machine build(builder: @mutable BuildPlan) blocks? {
             Default::default(),
         )
     };
-    let build_execution::CompileFailure::BuildConsentRequired { requests, .. } =
+    let project_build::build_execution::CompileFailure::BuildConsentRequired { requests, .. } =
         prepare_with(make_programs(), None)
             .err()
             .expect("unreviewed v4 grant must stop at consent boundary")

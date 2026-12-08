@@ -1,7 +1,7 @@
 //! Select an exact package file under the requesting stage’s dependency grants.
 
 use crate::PackageCompilationInputs;
-use build_declarations::DependencyPurpose;
+use crate::build_declarations::DependencyPurpose;
 use diagnostics::Diagnostic;
 use source_provenance::DependencyScope;
 use std::path::{Path, PathBuf};

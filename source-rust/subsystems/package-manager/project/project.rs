@@ -16,7 +16,7 @@ use crate::resolution::source::{
 };
 use crate::{PackageBuildSession, PackageCommandError};
 use artifacts::compile_timings::{CompileTimings, StageMeta};
-use build_declarations::DependencyPurpose;
+use package_compilation::build_declarations::DependencyPurpose;
 use dependency_executions::{SettledRegistration, SettledSource, require_programs};
 use diagnostics::Diagnostic;
 use package_compilation::{BuildSnapshotRequest, PackageCompilationInputs};
@@ -50,7 +50,7 @@ impl PackageReviewBuilds {
     pub(crate) fn product(
         &self,
         inputs: &PackageCompilationInputs,
-    ) -> Result<project_build::PlannedProduct, build_evaluation_result::CompileFailure> {
+    ) -> Result<project_build::PlannedProduct, project_build::build_evaluation_result::CompileFailure> {
         let source = inputs.source_inputs();
         let mut matching = self.0.iter().filter(|settled| {
             settled.inputs().root() == inputs.root() && settled.inputs().source_inputs() == source
@@ -144,7 +144,7 @@ struct PreparedRequest {
 struct ExecutedBuild {
     receiving: AcquiredBuildSource,
     preparations: Vec<(
-        build_declarations::BuildEntryPath,
+        package_compilation::build_declarations::BuildEntryPath,
         Vec<successor_inputs::PreparedInput>,
     )>,
     stage: ReturnedPlanningStage,
@@ -255,7 +255,7 @@ impl SourceHost<'_, '_> {
         entry: &Path,
         acquired: &AcquiredBuildSource,
         snapshot: Option<BuildSnapshotRequest>,
-        dependency: Option<(DependencyPurpose, &build_execution::DependencyBacking)>,
+        dependency: Option<(DependencyPurpose, &project_build::build_execution::DependencyBacking)>,
         libraries: &[BuildLibraryRequest],
     ) -> Result<ExecutedBuild, PackageCommandError> {
         self.acquisitions
@@ -376,7 +376,7 @@ impl SourceHost<'_, '_> {
         &mut self,
         acquired: &AcquiredBuildSource,
         purpose: DependencyPurpose,
-        backing: &build_execution::DependencyBacking,
+        backing: &project_build::build_execution::DependencyBacking,
         alias: Option<&str>,
     ) -> Result<ExecutedBuild, PackageCommandError> {
         if backing.programs.is_empty()
@@ -483,7 +483,7 @@ impl ProjectProducts {
         inputs: Option<&PackageCompilationInputs>,
         alongside: bool,
         open_timings: CompileTimings,
-    ) -> Result<Self, build_evaluation_result::CompileFailure> {
+    ) -> Result<Self, project_build::build_evaluation_result::CompileFailure> {
         if !(alongside && project_build::rechecks_outlive_caller()) {
             return Ok(Self::shared(
                 profiles,
@@ -563,8 +563,8 @@ fn planning_timings(enabled: bool) -> CompileTimings {
 pub struct BuildLibraryRequest {
     /// Reach limit supplied directly by the invoker.
     pub max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
-    pub alias: build_declarations::ProjectName,
-    pub source: build_declarations::BuildDependencySource,
+    pub alias: package_compilation::build_declarations::ProjectName,
+    pub source: package_compilation::build_declarations::BuildDependencySource,
 }
 
 pub enum ProjectInput<'a> {
@@ -671,8 +671,8 @@ enum OpenPurpose<'a> {
 }
 
 enum OpenedRoot {
-    Product(ProjectProducts, Option<build_declarations::ProjectName>),
-    Catalog(build_execution::SourceBuildDeclaration),
+    Product(ProjectProducts, Option<package_compilation::build_declarations::ProjectName>),
+    Catalog(project_build::build_execution::SourceBuildDeclaration),
 }
 
 impl OpenedRoot {
@@ -822,7 +822,7 @@ fn open_products_with(
         let acquired = executed.receiving;
         let returned = executed.stage;
         let name = match returned.returned().declaration() {
-            Some(build_declarations::BuildDeclaration::Workspace(_)) => match purpose {
+            Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)) => match purpose {
                 OpenPurpose::Check(_) => {
                     preparation.require_unlocked_anonymous()?;
                     return Ok(OpenedRoot::Catalog(
@@ -842,13 +842,13 @@ fn open_products_with(
                     );
                 }
             },
-            Some(build_declarations::BuildDeclaration::Package(package)) => {
+            Some(package_compilation::build_declarations::BuildDeclaration::Package(package)) => {
                 Some(package.name.clone())
             }
-            Some(build_declarations::BuildDeclaration::Application(application)) => {
+            Some(package_compilation::build_declarations::BuildDeclaration::Application(application)) => {
                 Some(application.name.clone())
             }
-            Some(build_declarations::BuildDeclaration::SharedLibrary(library)) => {
+            Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(library)) => {
                 Some(library.name.clone())
             }
             None if matches!(purpose, OpenPurpose::Member(..)) => {
@@ -947,7 +947,7 @@ fn open_products_with(
                     let (planned, rechecks) = sources
                         .dependency_product(
                             &root,
-                            build_declarations::DependencyPurpose::Product,
+                            package_compilation::build_declarations::DependencyPurpose::Product,
                             target,
                             &mut dependencies,
                             project_build::DependencyCheck::DemandedClosure,

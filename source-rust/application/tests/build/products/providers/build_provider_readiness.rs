@@ -3,7 +3,7 @@
 
 use super::support;
 
-use build_declarations::{BuildDependencySource, ProjectName};
+use package_compilation::build_declarations::{BuildDependencySource, ProjectName};
 use diagnostics::Diagnostic;
 use package_manager::project::{BuildLibraryRequest, ProjectInput, open_products};
 use platform_custody::temporary_directory::TemporaryDirectory;

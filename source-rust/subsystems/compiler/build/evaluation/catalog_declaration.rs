@@ -1,6 +1,6 @@
 //! A Build declaration issued for the same captured source and returned activation.
 use super::{CompileFailure, PreparedBuildEvaluation};
-use build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::BuildDeclaration;
 use diagnostics::Diagnostic;
 use package_compilation::CapturedLocalSource;
 
@@ -26,7 +26,7 @@ impl SourceBuildDeclaration {
 impl PreparedBuildEvaluation {
     fn require_catalog_acquisition(
         &self,
-        returned: &crate::ReturnedBuild,
+        returned: &crate::build_execution::ReturnedBuild,
     ) -> Result<CapturedLocalSource, CompileFailure> {
         self.validate_return(returned)?;
         returned.original_acquisition().cloned().ok_or_else(|| {
@@ -42,7 +42,7 @@ impl PreparedBuildEvaluation {
     /// Observe the named declaration of the returned activation before source resolution.
     pub fn observe_source_declaration(
         &self,
-        returned: &crate::ReturnedBuild,
+        returned: &crate::build_execution::ReturnedBuild,
     ) -> Result<SourceBuildDeclaration, CompileFailure> {
         let capture = self.require_catalog_acquisition(returned)?;
         let declaration = returned.declaration().cloned().ok_or_else(|| {
@@ -64,7 +64,7 @@ impl PreparedBuildEvaluation {
     /// Finish the activation and its output obligations before issuing a workspace member roster.
     pub fn settle_workspace_declaration(
         self,
-        returned: crate::ReturnedBuild,
+        returned: crate::build_execution::ReturnedBuild,
     ) -> Result<SourceBuildDeclaration, CompileFailure> {
         let capture = self.require_catalog_acquisition(&returned)?;
         let evaluated = self.settle(returned, None, true)?;

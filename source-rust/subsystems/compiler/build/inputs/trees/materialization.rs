@@ -7,14 +7,14 @@
 // product owner. Non-Unix hosts reject executable file modes and symlink
 // entries cleanly rather than silently dropping mode bits or link semantics.
 
-use crate::portable_paths::canonical_symlink_target;
-use crate::portable_paths::{canonical_relative_path, validate_portable_component};
-use crate::staged_output_tree::{
+use crate::build_output::portable_paths::canonical_symlink_target;
+use crate::build_output::portable_paths::{canonical_relative_path, validate_portable_component};
+use crate::build_output::staged_output_tree::{
     MAX_STAGED_OUTPUT_ENTRIES, MAX_STAGED_OUTPUT_PATH_BYTES, MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES,
     commitment_for_retained_entries,
 };
-use crate::staged_output_tree::{RetainedStagedOutputEntry, RetainedStagedOutputEntryKind};
-use crate::{
+use crate::build_output::staged_output_tree::{RetainedStagedOutputEntry, RetainedStagedOutputEntryKind};
+use crate::build_output::{
     BuildStagedOutputMaterializationError, BuildStagedOutputTree, BuildStagedOutputTreeCommitment,
 };
 use diagnostics::Diagnostic;

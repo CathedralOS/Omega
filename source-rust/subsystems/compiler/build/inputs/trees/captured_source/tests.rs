@@ -5,7 +5,7 @@ use super::{
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRowKind, CapturedBuildSourceInput,
     CapturedSourceEntry, CapturedSourceEntryKind,
 };
-use filesystem_authority::CanonicalFilesystemMetadataRow;
+use crate::filesystem_authority::CanonicalFilesystemMetadataRow;
 
 fn index(rows: &[(&[u8], CanonicalFilesystemMetadataRowKind)]) -> CanonicalFilesystemMetadataIndex {
     CanonicalFilesystemMetadataIndex::version_1(

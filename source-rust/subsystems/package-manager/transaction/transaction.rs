@@ -40,7 +40,7 @@ use crate::resolution::graph::{
 use crate::resolution::source::{AcquiredBuildSource, BuildSourceAcquisitions};
 use crate::review::CompileResolvedPackageReviewsError;
 use crate::review::{PackageChangeReview, review_package_change_reusing};
-use build_evaluation_result::CompileFailure;
+use project_build::build_evaluation_result::CompileFailure;
 use package_compilation::build_execution::BuildSnapshotRequest;
 use platform_custody::record_file::{RecordFileRoot, RootRecordRead};
 use proposal::PendingPackageChange;

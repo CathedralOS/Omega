@@ -21,7 +21,7 @@ mod inventory;
 pub use inventory::{BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory};
 
 use diagnostics::Diagnostic;
-use filesystem_authority::{
+use crate::filesystem_authority::{
     CanonicalFilesystemMetadataIndex, CanonicalFilesystemMetadataRowKind,
     canonical_filesystem_metadata_path_is_canonical,
 };
@@ -46,7 +46,7 @@ impl CapturedSourceEntry {
     pub fn file(bytes: impl Into<Arc<[u8]>>, executable: bool) -> Self {
         let bytes = bytes.into();
         Self::File {
-            digest: crate::digest_encoder::content_identity(bytes.as_ref()),
+            digest: crate::build_output::digest_encoder::content_identity(bytes.as_ref()),
             bytes,
             executable,
         }
@@ -55,7 +55,7 @@ impl CapturedSourceEntry {
     pub fn symlink(target: impl Into<Arc<[u8]>>) -> Self {
         let target = target.into();
         Self::Symlink {
-            digest: crate::digest_encoder::content_identity(target.as_ref()),
+            digest: crate::build_output::digest_encoder::content_identity(target.as_ref()),
             target,
         }
     }
@@ -204,7 +204,7 @@ impl CapturedBuildSourceInput {
         if let Some(path) = self
             .entries
             .keys()
-            .find(|path| !filesystem_authority::source_snapshot_path_is_canonical(path, false))
+            .find(|path| !crate::filesystem_authority::source_snapshot_path_is_canonical(path, false))
         {
             return Err(diagnostics(format!(
                 "captured Build input contains an invalid snapshot path: {}",

@@ -1,7 +1,7 @@
 // `OptimizationRollback` constructors (`new`, `from_exact_names`) and input
 // validation errors (`OptimizationRollbackInputError`).
 
-use crate::{Optimization, OptimizationSelections};
+use crate::optimization_requests::{Optimization, OptimizationSelections};
 
 use super::OptimizationRollback;
 

@@ -7,8 +7,8 @@
 //! Product selection and host facets have separate admission rules.
 
 use build_model::values::BuildTimeValue;
-use normalized_build_settings::EvaluatedBuildSettings;
-use optimization_requests::OptimizationReportRequest;
+use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
+use package_compilation::optimization_requests::OptimizationReportRequest;
 use package_compilation::build_execution::SelectedBuildMachine;
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, IntegerValue, StructuralTypeId};
 use terminal_interpreter::{

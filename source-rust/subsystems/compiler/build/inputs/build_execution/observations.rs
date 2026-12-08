@@ -4,11 +4,11 @@
 // `BuildRequiredOutputSettlement`) produced when
 // a build evaluation settles its filesystem and output obligations.
 
-use build_output::BuildStagedOutputTree;
-pub use build_output::{BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory};
+use build_consent::build_output::BuildStagedOutputTree;
+pub use build_consent::build_output::{BuildCanonicalSourceMetadataIdentity, BuildCapturedSourceInventory};
 
 pub use build_model::contracts::BuildEvaluationUsage;
-pub use filesystem_authority::{
+pub use build_consent::filesystem_authority::{
     FilesystemGrantAccess as BuildFilesystemGrantAccess,
     FilesystemGrantRefusal as BuildFilesystemGrantRefusal,
     FilesystemGrantRefusalReason as BuildFilesystemGrantRefusalReason,
@@ -139,7 +139,7 @@ pub struct BuildObservationSummary {
     pub(crate) activation: BuildActivation,
     pub(crate) captured_source_inventory: Option<BuildCapturedSourceInventory>,
     pub(super) product_source_tree: Option<BuildStagedOutputTree>,
-    pub(super) generated_sources: Vec<build_output::PackageGeneratedSource>,
+    pub(super) generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>,
     pub(crate) required_output_settlements: Vec<BuildRequiredOutputSettlement>, // Completed `BuildOutput::require` obligations in issue order.
     pub(crate) staged_output_tree: Option<BuildStagedOutputTree>,
     pub(crate) build_log: Vec<u8>,
@@ -201,7 +201,7 @@ impl BuildObservationSummary {
         self.product_source_tree.as_ref()
     }
 
-    pub fn generated_sources(&self) -> &[build_output::PackageGeneratedSource] {
+    pub fn generated_sources(&self) -> &[build_consent::build_output::PackageGeneratedSource] {
         &self.generated_sources
     }
 
