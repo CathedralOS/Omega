@@ -733,8 +733,25 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
                 ir.insts[idx].imm = def.imm;
                 stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
             },
+            !is_er && (def.op == |fir|::OP_CMP_LT || def.op == |fir|::OP_CMP_LE) && def.arg0 > 0 && def.arg0 < |fir|::MAX_VALS && def.arg1 > 0 && def.arg1 < |fir|::MAX_VALS -> chk_not_ord(ir, stats, idx, def),
             _ -> {}
         }
+    }
+    machine chk_not_ord(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, def: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, def.arg0 < |fir|::MAX_VALS, def.arg1 < |fir|::MAX_VALS terminates? {
+        let aty: u16 = ir.vals[def.arg0].type_id;
+        let bty: u16 = ir.vals[def.arg1].type_id;
+        let int_ord: bool = aty == bty && (is_unsigned_scalar(aty) || |fir|::is_signed_type(aty));
+        match int_ord {
+            true -> {
+                ir.insts[idx].op = match def.op == |fir|::OP_CMP_LT { true -> |fir|::OP_CMP_LE, _ -> |fir|::OP_CMP_LT };
+                ir.insts[idx].arg0 = def.arg1;
+                ir.insts[idx].arg1 = def.arg0;
+                ir.insts[idx].imm = def.imm;
+                stats.sccp_folded = match stats.sccp_folded < 1000000 { true -> stats.sccp_folded + 1, _ -> stats.sccp_folded };
+            },
+            _ -> {}
+        };
     }
     machine chk_dbl_not(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, inner: u64)
     requires idx < |fir|::MAX_INSTS, inner < |fir|::MAX_VALS terminates? {
@@ -779,14 +796,32 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
     }
     machine try_int_bit_op(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
-        match ic[ins.arg0] != 0 {
-            true -> {
+        transition {
+            ic[ins.arg0] != 0 -> {
                 let v: u64 = cv[ins.arg0];
                 let res: u64 = |fir|::eval_int_bit_op(ins.type_id, ins.imm, v);
                 commit_fold(ir, ic, cv, stats, idx, ins.dst, res);
             },
+            ins.imm == |fir|::BITOP_BSWAP -> try_bswap_sym(ir, stats, idx, ins),
             _ -> {}
-        };
+        }
+    }
+    machine try_bswap_sym(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        let di: u64 = ir.vals[ins.arg0].def_inst;
+        transition di > 0 && di < |fir|::MAX_INSTS {
+            true -> chk_bswap_def(ir, stats, idx, ins, di),
+            _ -> {}
+        }
+    }
+    machine chk_bswap_def(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst, di: u64)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, di < |fir|::MAX_INSTS terminates? {
+        let def: |fir|::Inst = ir.insts[di];
+        let is_er: bool = (ir.inst_flags[di] & |fir|::INST_ERASED) != 0;
+        transition !is_er && def.op == |fir|::OP_INT_BIT_OP && def.imm == |fir|::BITOP_BSWAP && def.type_id == ins.type_id && def.arg0 > 0 && def.arg0 < |fir|::MAX_VALS {
+            true -> chk_dbl_bnot(ir, stats, idx, ins.dst, def.arg0),
+            _ -> {}
+        }
     }
     machine try_cast(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
