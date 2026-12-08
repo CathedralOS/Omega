@@ -482,3 +482,43 @@ reaches none
 public machine vpsubusw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
 reaches none
 ;
+
+// 8-bit signed lane-wise minimum (encoded in u8 bytes).
+public machine vpminsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 8-bit signed lane-wise maximum (encoded in u8 bytes).
+public machine vpmaxsb<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+;
+
+// 16-bit unsigned lane-wise minimum (encoded in i16 lanes).
+public machine vpminuw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 16-bit unsigned lane-wise maximum (encoded in i16 lanes).
+public machine vpmaxuw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+;
+
+// 32-bit signed lane-wise minimum.
+public machine vpminsd<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// 32-bit signed lane-wise maximum.
+public machine vpmaxsd<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+;
+
+// 32-bit unsigned lane-wise minimum.
+public machine vpminud<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;
+
+// 32-bit unsigned lane-wise maximum.
+public machine vpmaxud<'left, 'right>(left: @'left [u32; 4], right: @'right [u32; 4]) -> [u32; 4]
+reaches none
+;

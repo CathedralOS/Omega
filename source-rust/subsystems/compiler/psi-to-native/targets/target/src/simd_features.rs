@@ -159,12 +159,20 @@ pub const fn packed_primitive_features(
             }
         }
 
-        // SSE4.1: pmovzxbw / pmovsxwd / pmulld.
+        // SSE4.1: pmovzxbw / pmovsxwd / pmulld / pminsb / pmaxsb / pminuw / pmaxuw / pminsd / pmaxsd / pminud / pmaxud.
         P::WidenU8x8ToI16x8
         | P::WidenU8x4ToI16x8
         | P::WidenDupU8x4ToI16x8
         | P::WidenI16x4ToI32x4
-        | P::WrappingMulI32x4 => SimdTargetFeatureRequirement {
+        | P::WrappingMulI32x4
+        | P::MinI8x16
+        | P::MaxI8x16
+        | P::MinU16x8
+        | P::MaxU16x8
+        | P::MinI32x4
+        | P::MaxI32x4
+        | P::MinU32x4
+        | P::MaxU32x4 => SimdTargetFeatureRequirement {
             x86_64: sse4_1,
             aarch64: neon,
         },

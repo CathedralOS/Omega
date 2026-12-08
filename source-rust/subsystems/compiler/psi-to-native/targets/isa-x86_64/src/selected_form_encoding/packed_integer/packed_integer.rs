@@ -410,6 +410,14 @@ fn spec(
         | Kind::PackedSaturatingSubI16x8
         | Kind::PackedSaturatingAddU16x8
         | Kind::PackedSaturatingSubU16x8
+        | Kind::PackedMinI8x16
+        | Kind::PackedMaxI8x16
+        | Kind::PackedMinU16x8
+        | Kind::PackedMaxU16x8
+        | Kind::PackedMinI32x4
+        | Kind::PackedMaxI32x4
+        | Kind::PackedMinU32x4
+        | Kind::PackedMaxU32x4
         | Kind::PackedAddU8x16
         | Kind::PackedMinI16x8
         | Kind::PackedCmpGtI16x8
@@ -549,6 +557,62 @@ fn spec(
                 Kind::PackedSaturatingSubU16x8 => (
                     Family::PackedSaturatingSubU16x8,
                     Insn::SubWordsUnsignedSaturating {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMinI8x16 => (
+                    Family::PackedMinI8x16,
+                    Insn::MinBytesSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMaxI8x16 => (
+                    Family::PackedMaxI8x16,
+                    Insn::MaxBytesSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMinU16x8 => (
+                    Family::PackedMinU16x8,
+                    Insn::MinWordsUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMaxU16x8 => (
+                    Family::PackedMaxU16x8,
+                    Insn::MaxWordsUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMinI32x4 => (
+                    Family::PackedMinI32x4,
+                    Insn::MinDoublewordsSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMaxI32x4 => (
+                    Family::PackedMaxI32x4,
+                    Insn::MaxDoublewordsSigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMinU32x4 => (
+                    Family::PackedMinU32x4,
+                    Insn::MinDoublewordsUnsigned {
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    },
+                ),
+                Kind::PackedMaxU32x4 => (
+                    Family::PackedMaxU32x4,
+                    Insn::MaxDoublewordsUnsigned {
                         destination_xmm: 0,
                         source_xmm: 1,
                     },
@@ -1793,6 +1857,14 @@ fn spec(
         | Kind::PackedSaturatingSubI16x8Reg
         | Kind::PackedSaturatingAddU16x8Reg
         | Kind::PackedSaturatingSubU16x8Reg
+        | Kind::PackedMinI8x16Reg
+        | Kind::PackedMaxI8x16Reg
+        | Kind::PackedMinU16x8Reg
+        | Kind::PackedMaxU16x8Reg
+        | Kind::PackedMinI32x4Reg
+        | Kind::PackedMaxI32x4Reg
+        | Kind::PackedMinU32x4Reg
+        | Kind::PackedMaxU32x4Reg
         | Kind::PackedAddU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
@@ -1841,6 +1913,14 @@ fn spec(
                 Kind::PackedSaturatingSubI16x8Reg => Family::PackedSaturatingSubI16x8Reg,
                 Kind::PackedSaturatingAddU16x8Reg => Family::PackedSaturatingAddU16x8Reg,
                 Kind::PackedSaturatingSubU16x8Reg => Family::PackedSaturatingSubU16x8Reg,
+                Kind::PackedMinI8x16Reg => Family::PackedMinI8x16Reg,
+                Kind::PackedMaxI8x16Reg => Family::PackedMaxI8x16Reg,
+                Kind::PackedMinU16x8Reg => Family::PackedMinU16x8Reg,
+                Kind::PackedMaxU16x8Reg => Family::PackedMaxU16x8Reg,
+                Kind::PackedMinI32x4Reg => Family::PackedMinI32x4Reg,
+                Kind::PackedMaxI32x4Reg => Family::PackedMaxI32x4Reg,
+                Kind::PackedMinU32x4Reg => Family::PackedMinU32x4Reg,
+                Kind::PackedMaxU32x4Reg => Family::PackedMaxU32x4Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
@@ -1960,6 +2040,46 @@ fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedSaturatingSubU16x8Reg => Insn::Vpsubusw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinI8x16Reg => Insn::Vpminsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxI8x16Reg => Insn::Vpmaxsb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinU16x8Reg => Insn::Vpminuw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxU16x8Reg => Insn::Vpmaxuw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinI32x4Reg => Insn::Vpminsd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxI32x4Reg => Insn::Vpmaxsd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMinU32x4Reg => Insn::Vpminud {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedMaxU32x4Reg => Insn::Vpmaxud {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

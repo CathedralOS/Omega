@@ -316,16 +316,22 @@ public machine min(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    let m: |mask|::Mask<u16, 8> = cmp_lt(left, right);
-    |mask|::select_u16x8(@m, left, right)
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpminuw out, l, r }
+    from_i16_array(@out)
 }
 
 public machine max(
     left: @|simd|::Lanes<u16, 8>,
     right: @|simd|::Lanes<u16, 8>
 ) -> |simd|::Lanes<u16, 8> {
-    let m: |mask|::Mask<u16, 8> = cmp_gt(left, right);
-    |mask|::select_u16x8(@m, left, right)
+    let l: [i16; 8] = to_i16_array(left);
+    let r: [i16; 8] = to_i16_array(right);
+    mutable out: [i16; 8];
+    asm { vpmaxuw out, l, r }
+    from_i16_array(@out)
 }
 
 machine pick_u16_shl(values: @[u16; 8], lane: u64, count: u64) -> u16

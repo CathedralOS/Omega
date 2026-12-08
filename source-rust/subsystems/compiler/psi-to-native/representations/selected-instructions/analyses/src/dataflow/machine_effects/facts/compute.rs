@@ -681,6 +681,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSaturatingSubU16x8 => {
             MachineSemanticKind::PackedSaturatingSubU16x8
         }
+        SelectedInstructionKind::PackedMinI8x16 => MachineSemanticKind::PackedMinI8x16,
+        SelectedInstructionKind::PackedMaxI8x16 => MachineSemanticKind::PackedMaxI8x16,
+        SelectedInstructionKind::PackedMinU16x8 => MachineSemanticKind::PackedMinU16x8,
+        SelectedInstructionKind::PackedMaxU16x8 => MachineSemanticKind::PackedMaxU16x8,
+        SelectedInstructionKind::PackedMinI32x4 => MachineSemanticKind::PackedMinI32x4,
+        SelectedInstructionKind::PackedMaxI32x4 => MachineSemanticKind::PackedMaxI32x4,
+        SelectedInstructionKind::PackedMinU32x4 => MachineSemanticKind::PackedMinU32x4,
+        SelectedInstructionKind::PackedMaxU32x4 => MachineSemanticKind::PackedMaxU32x4,
         SelectedInstructionKind::PackedMulI32x4 => MachineSemanticKind::PackedMulI32x4,
         SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4
@@ -868,6 +876,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSaturatingSubU16x8Reg => {
             MachineSemanticKind::PackedSaturatingSubU16x8Reg
         }
+        SelectedInstructionKind::PackedMinI8x16Reg => MachineSemanticKind::PackedMinI8x16Reg,
+        SelectedInstructionKind::PackedMaxI8x16Reg => MachineSemanticKind::PackedMaxI8x16Reg,
+        SelectedInstructionKind::PackedMinU16x8Reg => MachineSemanticKind::PackedMinU16x8Reg,
+        SelectedInstructionKind::PackedMaxU16x8Reg => MachineSemanticKind::PackedMaxU16x8Reg,
+        SelectedInstructionKind::PackedMinI32x4Reg => MachineSemanticKind::PackedMinI32x4Reg,
+        SelectedInstructionKind::PackedMaxI32x4Reg => MachineSemanticKind::PackedMaxI32x4Reg,
+        SelectedInstructionKind::PackedMinU32x4Reg => MachineSemanticKind::PackedMinU32x4Reg,
+        SelectedInstructionKind::PackedMaxU32x4Reg => MachineSemanticKind::PackedMaxU32x4Reg,
         SelectedInstructionKind::PackedMulI32x4Reg => MachineSemanticKind::PackedMulI32x4Reg,
         SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg

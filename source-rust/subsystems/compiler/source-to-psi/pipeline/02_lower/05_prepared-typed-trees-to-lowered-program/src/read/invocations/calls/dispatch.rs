@@ -485,6 +485,30 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::SaturatingSubU16x8,
                 )
             }
+            PackedIntegerPrimitive::MinI8x16 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MinI8x16)
+            }
+            PackedIntegerPrimitive::MaxI8x16 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MaxI8x16)
+            }
+            PackedIntegerPrimitive::MinU16x8 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MinU16x8)
+            }
+            PackedIntegerPrimitive::MaxU16x8 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MaxU16x8)
+            }
+            PackedIntegerPrimitive::MinI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MinI32x4)
+            }
+            PackedIntegerPrimitive::MaxI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MaxI32x4)
+            }
+            PackedIntegerPrimitive::MinU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MinU32x4)
+            }
+            PackedIntegerPrimitive::MaxU32x4 => {
+                crate::body::PackedIntegerOperation::Binary(PackedIntegerBinaryOperation::MaxU32x4)
+            }
         };
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();

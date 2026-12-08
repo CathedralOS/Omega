@@ -267,10 +267,18 @@ pub enum PackedIntegerPrimitive {
     SaturatingSubI16x8,
     SaturatingAddU16x8,
     SaturatingSubU16x8,
+    MinI8x16,
+    MaxI8x16,
+    MinU16x8,
+    MaxU16x8,
+    MinI32x4,
+    MaxI32x4,
+    MinU32x4,
+    MaxU32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 96] = [
+    pub const ALL: [Self; 104] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -367,6 +375,14 @@ impl PackedIntegerPrimitive {
         Self::SaturatingSubI16x8,
         Self::SaturatingAddU16x8,
         Self::SaturatingSubU16x8,
+        Self::MinI8x16,
+        Self::MaxI8x16,
+        Self::MinU16x8,
+        Self::MaxU16x8,
+        Self::MinI32x4,
+        Self::MaxI32x4,
+        Self::MinU32x4,
+        Self::MaxU32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -472,6 +488,14 @@ impl PackedIntegerPrimitive {
             Self::SaturatingSubI16x8 => "vpsubsw",
             Self::SaturatingAddU16x8 => "vpaddusw",
             Self::SaturatingSubU16x8 => "vpsubusw",
+            Self::MinI8x16 => "vpminsb",
+            Self::MaxI8x16 => "vpmaxsb",
+            Self::MinU16x8 => "vpminuw",
+            Self::MaxU16x8 => "vpmaxuw",
+            Self::MinI32x4 => "vpminsd",
+            Self::MaxI32x4 => "vpmaxsd",
+            Self::MinU32x4 => "vpminud",
+            Self::MaxU32x4 => "vpmaxud",
         }
     }
 
@@ -551,7 +575,15 @@ impl PackedIntegerPrimitive {
             | Self::SaturatingAddI16x8
             | Self::SaturatingSubI16x8
             | Self::SaturatingAddU16x8
-            | Self::SaturatingSubU16x8 => 2,
+            | Self::SaturatingSubU16x8
+            | Self::MinI8x16
+            | Self::MaxI8x16
+            | Self::MinU16x8
+            | Self::MaxU16x8
+            | Self::MinI32x4
+            | Self::MaxI32x4
+            | Self::MinU32x4
+            | Self::MaxU32x4 => 2,
             Self::FmaF32x4 | Self::FmaF32x8 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -1721,6 +1753,70 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::SaturatingSubU16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpminsb",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MinI8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmaxsb",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MaxI8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpminuw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MinU16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmaxuw",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MaxU16x8,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpminsd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MinI32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmaxsd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MaxI32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpminud",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MinU32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpmaxud",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::MaxU32x4,
         )),
     ),
     row(

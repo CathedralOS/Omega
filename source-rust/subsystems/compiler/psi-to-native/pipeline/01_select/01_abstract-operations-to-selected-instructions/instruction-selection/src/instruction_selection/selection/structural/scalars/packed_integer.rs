@@ -272,6 +272,70 @@ pub(crate) fn emit(
                         .packed_saturating_sub_u16x8
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::MinI8x16 => (
+                    SelectedInstructionKind::PackedMinI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MaxI8x16 => (
+                    SelectedInstructionKind::PackedMaxI8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_i8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MinU16x8 => (
+                    SelectedInstructionKind::PackedMinU16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_u16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MaxU16x8 => (
+                    SelectedInstructionKind::PackedMaxU16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_u16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MinI32x4 => (
+                    SelectedInstructionKind::PackedMinI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MaxI32x4 => (
+                    SelectedInstructionKind::PackedMaxI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MinU32x4 => (
+                    SelectedInstructionKind::PackedMinU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_min_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::MaxU32x4 => (
+                    SelectedInstructionKind::PackedMaxU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_max_u32x4
+                        .ok_or_else(invalid)?,
+                ),
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
                     SelectedInstructionKind::PackedTblU8x16,
                     builder

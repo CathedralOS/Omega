@@ -272,16 +272,18 @@ public machine min(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    let m: |mask|::Mask<u32, 4> = cmp_lt(left, right);
-    |mask|::select_i32x4(@m, left, right)
+    mutable out: [i32; 4];
+    asm { vpminsd out, left.values, right.values }
+    |simd|::Lanes { values: out }
 }
 
 public machine max(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
 ) -> |simd|::Lanes<i32, 4> {
-    let m: |mask|::Mask<u32, 4> = cmp_gt(left, right);
-    |mask|::select_i32x4(@m, left, right)
+    mutable out: [i32; 4];
+    asm { vpmaxsd out, left.values, right.values }
+    |simd|::Lanes { values: out }
 }
 
 machine pick_i32_shl(values: @[i32; 4], lane: u64, count: u64) -> i32

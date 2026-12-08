@@ -1399,6 +1399,102 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &["q1", "q2", "q0"],
             &[0x6e62_2c20],
         ),
+        (
+            Kind::PackedMinI8x16,
+            Fam::PackedMinI8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_6c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxI8x16,
+            Fam::PackedMaxI8x16,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_6400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinU16x8,
+            Fam::PackedMinU16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_6c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxU16x8,
+            Fam::PackedMaxU16x8,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_6400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinI32x4,
+            Fam::PackedMinI32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_6c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxI32x4,
+            Fam::PackedMaxI32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_6400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinU32x4,
+            Fam::PackedMinU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea1_6c00, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxU32x4,
+            Fam::PackedMaxU32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x6ea1_6400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinI8x16Reg,
+            Fam::PackedMinI8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_6c20],
+        ),
+        (
+            Kind::PackedMaxI8x16Reg,
+            Fam::PackedMaxI8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_6420],
+        ),
+        (
+            Kind::PackedMinU16x8Reg,
+            Fam::PackedMinU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_6c20],
+        ),
+        (
+            Kind::PackedMaxU16x8Reg,
+            Fam::PackedMaxU16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_6420],
+        ),
+        (
+            Kind::PackedMinI32x4Reg,
+            Fam::PackedMinI32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ea2_6c20],
+        ),
+        (
+            Kind::PackedMaxI32x4Reg,
+            Fam::PackedMaxI32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ea2_6420],
+        ),
+        (
+            Kind::PackedMinU32x4Reg,
+            Fam::PackedMinU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x6ea2_6c20],
+        ),
+        (
+            Kind::PackedMaxU32x4Reg,
+            Fam::PackedMaxU32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x6ea2_6420],
+        ),
     ];
     for &(kind, family, names, expected_words) in cases {
         let ops = vs(p, names);

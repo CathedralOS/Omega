@@ -1690,6 +1690,14 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedSaturatingSubI16x8
             | SelectedInstructionKind::PackedSaturatingAddU16x8
             | SelectedInstructionKind::PackedSaturatingSubU16x8
+            | SelectedInstructionKind::PackedMinI8x16
+            | SelectedInstructionKind::PackedMaxI8x16
+            | SelectedInstructionKind::PackedMinU16x8
+            | SelectedInstructionKind::PackedMaxU16x8
+            | SelectedInstructionKind::PackedMinI32x4
+            | SelectedInstructionKind::PackedMaxI32x4
+            | SelectedInstructionKind::PackedMinU32x4
+            | SelectedInstructionKind::PackedMaxU32x4
             | SelectedInstructionKind::PackedMulI32x4
             | SelectedInstructionKind::PackedSubI32x4
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
@@ -1965,6 +1973,54 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedSaturatingSubU16x8Reg,
                         self.packed_keys
                             .saturating_sub_u16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMinI8x16 => (
+                        SelectedInstructionKind::PackedMinI8x16Reg,
+                        self.packed_keys
+                            .min_i8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxI8x16 => (
+                        SelectedInstructionKind::PackedMaxI8x16Reg,
+                        self.packed_keys
+                            .max_i8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMinU16x8 => (
+                        SelectedInstructionKind::PackedMinU16x8Reg,
+                        self.packed_keys
+                            .min_u16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxU16x8 => (
+                        SelectedInstructionKind::PackedMaxU16x8Reg,
+                        self.packed_keys
+                            .max_u16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMinI32x4 => (
+                        SelectedInstructionKind::PackedMinI32x4Reg,
+                        self.packed_keys
+                            .min_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxI32x4 => (
+                        SelectedInstructionKind::PackedMaxI32x4Reg,
+                        self.packed_keys
+                            .max_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMinU32x4 => (
+                        SelectedInstructionKind::PackedMinU32x4Reg,
+                        self.packed_keys
+                            .min_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMaxU32x4 => (
+                        SelectedInstructionKind::PackedMaxU32x4Reg,
+                        self.packed_keys
+                            .max_u32x4_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulI32x4 => (

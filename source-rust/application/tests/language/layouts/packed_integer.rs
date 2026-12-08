@@ -3554,3 +3554,156 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn hardware_minmax_128bit_integer_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/arch/x86_64.omg as x86;
+use {system}/arch/aarch64.omg as arm;
+
+public machine main() crashes? Trap {
+    // 1. i8x16 signed min/max (vpminsb / vpmaxsb) + chained reg promotion
+    let i8a: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
+        -128i8, 127i8, -1i8, 0i8, 50i8, -50i8, 10i8, -10i8,
+        127i8, -128i8, 1i8, -1i8, 42i8, -42i8, 0i8, 100i8
+    ]);
+    let i8b: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
+        127i8, -128i8, 1i8, -1i8, -50i8, 50i8, 20i8, -20i8,
+        0i8, 0i8, 1i8, -1i8, -42i8, 42i8, -100i8, -100i8
+    ]);
+    let i8_lo: |simd|::Lanes<i8, 16> = |i8x16|::min(@i8a, @i8b);
+    let i8_hi: |simd|::Lanes<i8, 16> = |i8x16|::max(@i8a, @i8b);
+    let i8_chain: |simd|::Lanes<i8, 16> = |i8x16|::min(@i8_hi, @i8a);
+    let ok_i8: bool =
+        i8_lo.values[0] == -128i8 && i8_lo.values[1] == -128i8
+        && i8_lo.values[2] == -1i8 && i8_lo.values[3] == -1i8
+        && i8_lo.values[4] == -50i8 && i8_lo.values[7] == -20i8
+        && i8_hi.values[0] == 127i8 && i8_hi.values[1] == 127i8
+        && i8_hi.values[8] == 127i8 && i8_hi.values[9] == 0i8
+        && i8_hi.values[15] == 100i8 && i8_chain.values[4] == 50i8;
+
+    // 2. u16x8 unsigned min/max (vpminuw / vpmaxuw) including values > 32767
+    let u16a: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        0u16, 65535u16, 32767u16, 32768u16, 50000u16, 100u16, 40000u16, 12345u16
+    ]);
+    let u16b: |simd|::Lanes<u16, 8> = |u16x8|::load(@[
+        65535u16, 0u16, 32768u16, 32767u16, 10000u16, 40000u16, 40000u16, 54321u16
+    ]);
+    let u16_lo: |simd|::Lanes<u16, 8> = |u16x8|::min(@u16a, @u16b);
+    let u16_hi: |simd|::Lanes<u16, 8> = |u16x8|::max(@u16a, @u16b);
+    let ok_u16: bool =
+        u16_lo.values[0] == 0u16 && u16_lo.values[1] == 0u16
+        && u16_lo.values[2] == 32767u16 && u16_lo.values[3] == 32767u16
+        && u16_lo.values[4] == 10000u16 && u16_hi.values[0] == 65535u16
+        && u16_hi.values[2] == 32768u16 && u16_hi.values[4] == 50000u16
+        && u16_hi.values[7] == 54321u16;
+
+    // 3. i32x4 signed min/max (vpminsd / vpmaxsd) + chained reg promotion
+    let i32a: |simd|::Lanes<i32, 4> = |i32x4|::load(@[-2147483648i32, 2147483647i32, -5i32, 1000i32]);
+    let i32b: |simd|::Lanes<i32, 4> = |i32x4|::load(@[2147483647i32, -2147483648i32, 5i32, -1000i32]);
+    let i32_lo: |simd|::Lanes<i32, 4> = |i32x4|::min(@i32a, @i32b);
+    let i32_hi: |simd|::Lanes<i32, 4> = |i32x4|::max(@i32a, @i32b);
+    let i32_chain: |simd|::Lanes<i32, 4> = |i32x4|::max(@i32_lo, @i32a);
+    let ok_i32: bool =
+        i32_lo.values[0] == -2147483648i32 && i32_lo.values[1] == -2147483648i32
+        && i32_lo.values[2] == -5i32 && i32_lo.values[3] == -1000i32
+        && i32_hi.values[0] == 2147483647i32 && i32_hi.values[1] == 2147483647i32
+        && i32_hi.values[2] == 5i32 && i32_hi.values[3] == 1000i32
+        && i32_chain.values[3] == 1000i32;
+
+    // 4. u32x4 unsigned min/max (vpminud / vpmaxud) including values > 2^31 - 1
+    let u32a: |simd|::Lanes<u32, 4> = |u32x4|::load(@[0u32, 4294967295u32, 2147483647u32, 3000000000u32]);
+    let u32b: |simd|::Lanes<u32, 4> = |u32x4|::load(@[4294967295u32, 1u32, 2147483648u32, 1000000000u32]);
+    let u32_lo: |simd|::Lanes<u32, 4> = |u32x4|::min(@u32a, @u32b);
+    let u32_hi: |simd|::Lanes<u32, 4> = |u32x4|::max(@u32a, @u32b);
+    let ok_u32: bool =
+        u32_lo.values[0] == 0u32 && u32_lo.values[1] == 1u32
+        && u32_lo.values[2] == 2147483647u32 && u32_lo.values[3] == 1000000000u32
+        && u32_hi.values[0] == 4294967295u32 && u32_hi.values[1] == 4294967295u32
+        && u32_hi.values[2] == 2147483648u32 && u32_hi.values[3] == 3000000000u32;
+
+    // 5. Per-architecture x86_64 SSE4.1 and aarch64 NEON min/max wrappers
+    let xb_a: |x86|::M128i = |x86|::mm_set1_epi8(-10i8);
+    let xb_b: |x86|::M128i = |x86|::mm_set1_epi8(5i8);
+    let x_min_i8: |x86|::M128i = |x86|::mm_min_epi8(@xb_a, @xb_b);
+    let x_max_i8: |x86|::M128i = |x86|::mm_max_epi8(@xb_a, @xb_b);
+
+    let xw_a: |x86|::M128i = |x86|::mm_set1_epi16(-1i16); // 65535u16
+    let xw_b: |x86|::M128i = |x86|::mm_set1_epi16(100i16);
+    let x_min_u16: |x86|::M128i = |x86|::mm_min_epu16(@xw_a, @xw_b);
+    let x_max_u16: |x86|::M128i = |x86|::mm_max_epu16(@xw_a, @xw_b);
+
+    let xd_a: |x86|::M128i = |x86|::mm_set1_epi32(-1i32); // 0xFFFF_FFFFu32
+    let xd_b: |x86|::M128i = |x86|::mm_set1_epi32(7i32);
+    let x_min_i32: |x86|::M128i = |x86|::mm_min_epi32(@xd_a, @xd_b);
+    let x_max_i32: |x86|::M128i = |x86|::mm_max_epi32(@xd_a, @xd_b);
+    let x_min_u32: |x86|::M128i = |x86|::mm_min_epu32(@xd_a, @xd_b);
+    let x_max_u32: |x86|::M128i = |x86|::mm_max_epu32(@xd_a, @xd_b);
+
+    let as8a: |arm|::Int8x16 = |arm|::vdupq_n_s8(-10i8);
+    let as8b: |arm|::Int8x16 = |arm|::vdupq_n_s8(5i8);
+    let a_min_s8: |arm|::Int8x16 = |arm|::vminq_s8(@as8a, @as8b);
+    let a_max_s8: |arm|::Int8x16 = |arm|::vmaxq_s8(@as8a, @as8b);
+
+    let au16a: |arm|::Uint16x8 = |arm|::vdupq_n_u16(65535u16);
+    let au16b: |arm|::Uint16x8 = |arm|::vdupq_n_u16(100u16);
+    let a_min_u16: |arm|::Uint16x8 = |arm|::vminq_u16(@au16a, @au16b);
+    let a_max_u16: |arm|::Uint16x8 = |arm|::vmaxq_u16(@au16a, @au16b);
+
+    let as32a: |arm|::Int32x4 = |arm|::vdupq_n_s32(-1i32);
+    let as32b: |arm|::Int32x4 = |arm|::vdupq_n_s32(7i32);
+    let a_min_s32: |arm|::Int32x4 = |arm|::vminq_s32(@as32a, @as32b);
+    let a_max_s32: |arm|::Int32x4 = |arm|::vmaxq_s32(@as32a, @as32b);
+
+    let au32a: |arm|::Uint32x4 = |arm|::vdupq_n_u32(4294967295u32);
+    let au32b: |arm|::Uint32x4 = |arm|::vdupq_n_u32(7u32);
+    let a_min_u32: |arm|::Uint32x4 = |arm|::vminq_u32(@au32a, @au32b);
+    let a_max_u32: |arm|::Uint32x4 = |arm|::vmaxq_u32(@au32a, @au32b);
+
+    let ok_arch: bool =
+        x_min_i8.bytes[0] == 246u8 && x_max_i8.bytes[0] == 5u8
+        && x_min_u16.bytes[0] == 100u8 && x_min_u16.bytes[1] == 0u8
+        && x_max_u16.bytes[0] == 255u8 && x_max_u16.bytes[1] == 255u8
+        && x_min_i32.bytes[0] == 255u8 && x_max_i32.bytes[0] == 7u8
+        && x_min_u32.bytes[0] == 7u8 && x_max_u32.bytes[0] == 255u8
+        && a_min_s8.lanes[0] == -10i8 && a_max_s8.lanes[0] == 5i8
+        && a_min_u16.lanes[0] == 100u16 && a_max_u16.lanes[0] == 65535u16
+        && a_min_s32.lanes[0] == -1i32 && a_max_s32.lanes[0] == 7i32
+        && a_min_u32.lanes[0] == 7u32 && a_max_u32.lanes[0] == 4294967295u32;
+
+    let ok: bool = ok_i8 && ok_u16 && ok_i32 && ok_u32 && ok_arch;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

@@ -167,6 +167,14 @@ struct PackedRegKeys {
     saturating_sub_i16x8_reg: Option<RegisterConstraintKey>,
     saturating_add_u16x8_reg: Option<RegisterConstraintKey>,
     saturating_sub_u16x8_reg: Option<RegisterConstraintKey>,
+    min_i8x16_reg: Option<RegisterConstraintKey>,
+    max_i8x16_reg: Option<RegisterConstraintKey>,
+    min_u16x8_reg: Option<RegisterConstraintKey>,
+    max_u16x8_reg: Option<RegisterConstraintKey>,
+    min_i32x4_reg: Option<RegisterConstraintKey>,
+    max_i32x4_reg: Option<RegisterConstraintKey>,
+    min_u32x4_reg: Option<RegisterConstraintKey>,
+    max_u32x4_reg: Option<RegisterConstraintKey>,
     mul_i32x4_reg: Option<RegisterConstraintKey>,
     shift_right_i32x4_reg: Option<RegisterConstraintKey>,
     widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
@@ -262,6 +270,14 @@ impl PackedRegKeys {
             saturating_sub_i16x8_reg: keys.packed_saturating_sub_i16x8_reg,
             saturating_add_u16x8_reg: keys.packed_saturating_add_u16x8_reg,
             saturating_sub_u16x8_reg: keys.packed_saturating_sub_u16x8_reg,
+            min_i8x16_reg: keys.packed_min_i8x16_reg,
+            max_i8x16_reg: keys.packed_max_i8x16_reg,
+            min_u16x8_reg: keys.packed_min_u16x8_reg,
+            max_u16x8_reg: keys.packed_max_u16x8_reg,
+            min_i32x4_reg: keys.packed_min_i32x4_reg,
+            max_i32x4_reg: keys.packed_max_i32x4_reg,
+            min_u32x4_reg: keys.packed_min_u32x4_reg,
+            max_u32x4_reg: keys.packed_max_u32x4_reg,
             mul_i32x4_reg: keys.packed_mul_i32x4_reg,
             shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
             widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
@@ -474,6 +490,14 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSaturatingSubI16x8
         | SelectedInstructionKind::PackedSaturatingAddU16x8
         | SelectedInstructionKind::PackedSaturatingSubU16x8
+        | SelectedInstructionKind::PackedMinI8x16
+        | SelectedInstructionKind::PackedMaxI8x16
+        | SelectedInstructionKind::PackedMinU16x8
+        | SelectedInstructionKind::PackedMaxU16x8
+        | SelectedInstructionKind::PackedMinI32x4
+        | SelectedInstructionKind::PackedMaxI32x4
+        | SelectedInstructionKind::PackedMinU32x4
+        | SelectedInstructionKind::PackedMaxU32x4
         | SelectedInstructionKind::PackedMulI32x4
         | SelectedInstructionKind::PackedSubI32x4
         | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating

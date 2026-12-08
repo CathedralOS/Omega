@@ -44,15 +44,21 @@ use crate::register_model::{
     X86_64_PACKED_INTERLEAVE4_U8X16, X86_64_PACKED_INTERLEAVE4_U8X16_REGS_TO_MEM,
     X86_64_PACKED_LOAD_32_ZERO_EXTEND, X86_64_PACKED_LOAD_64_ZERO_EXTEND, X86_64_PACKED_LOAD_128,
     X86_64_PACKED_LOAD_256, X86_64_PACKED_LOAD_I16X4_ZERO_EXTEND, X86_64_PACKED_MATERIALIZE_ZERO,
-    X86_64_PACKED_MAX_I16X8, X86_64_PACKED_MAX_I16X8_REG, X86_64_PACKED_MAX_U8X16,
-    X86_64_PACKED_MAX_U8X16_REG, X86_64_PACKED_MIN_I16X8, X86_64_PACKED_MIN_I16X8_REG,
-    X86_64_PACKED_MIN_U8X16, X86_64_PACKED_MIN_U8X16_REG, X86_64_PACKED_MOVEMASK_U8X16,
-    X86_64_PACKED_MUL_F32X4, X86_64_PACKED_MUL_F32X4_REG, X86_64_PACKED_MUL_F32X8_REG,
-    X86_64_PACKED_MUL_F64X2, X86_64_PACKED_MUL_F64X2_REG, X86_64_PACKED_MUL_HIGH_I16X8,
-    X86_64_PACKED_MUL_HIGH_I16X8_REG, X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8,
-    X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG, X86_64_PACKED_MUL_I16X8,
-    X86_64_PACKED_MUL_I16X8_REG, X86_64_PACKED_MUL_I32X4, X86_64_PACKED_MUL_I32X4_REG,
-    X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING, X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING,
+    X86_64_PACKED_MAX_I8X16, X86_64_PACKED_MAX_I8X16_REG, X86_64_PACKED_MAX_I16X8,
+    X86_64_PACKED_MAX_I16X8_REG, X86_64_PACKED_MAX_I32X4, X86_64_PACKED_MAX_I32X4_REG,
+    X86_64_PACKED_MAX_U8X16, X86_64_PACKED_MAX_U8X16_REG, X86_64_PACKED_MAX_U16X8,
+    X86_64_PACKED_MAX_U16X8_REG, X86_64_PACKED_MAX_U32X4, X86_64_PACKED_MAX_U32X4_REG,
+    X86_64_PACKED_MIN_I8X16, X86_64_PACKED_MIN_I8X16_REG, X86_64_PACKED_MIN_I16X8,
+    X86_64_PACKED_MIN_I16X8_REG, X86_64_PACKED_MIN_I32X4, X86_64_PACKED_MIN_I32X4_REG,
+    X86_64_PACKED_MIN_U8X16, X86_64_PACKED_MIN_U8X16_REG, X86_64_PACKED_MIN_U16X8,
+    X86_64_PACKED_MIN_U16X8_REG, X86_64_PACKED_MIN_U32X4, X86_64_PACKED_MIN_U32X4_REG,
+    X86_64_PACKED_MOVEMASK_U8X16, X86_64_PACKED_MUL_F32X4, X86_64_PACKED_MUL_F32X4_REG,
+    X86_64_PACKED_MUL_F32X8_REG, X86_64_PACKED_MUL_F64X2, X86_64_PACKED_MUL_F64X2_REG,
+    X86_64_PACKED_MUL_HIGH_I16X8, X86_64_PACKED_MUL_HIGH_I16X8_REG,
+    X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8, X86_64_PACKED_MUL_HIGH_ROUND_SCALE_I16X8_REG,
+    X86_64_PACKED_MUL_I16X8, X86_64_PACKED_MUL_I16X8_REG, X86_64_PACKED_MUL_I32X4,
+    X86_64_PACKED_MUL_I32X4_REG, X86_64_PACKED_NARROW_I16X8_TO_U8X4_SATURATING,
+    X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING,
     X86_64_PACKED_NARROW_I16X8_TO_U8X8_SATURATING_REG,
     X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING,
     X86_64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
@@ -1541,6 +1547,46 @@ pub fn x86_64_register_constraint_catalog(
             xmm0_xmm1.clone(),
         ),
         (
+            X86_64_PACKED_MIN_I8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MAX_I8X16,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MIN_U16X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MAX_U16X8,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MIN_I32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MAX_I32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MIN_U32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
+            X86_64_PACKED_MAX_U32X4,
+            super::operand_lane(3, 3),
+            xmm0_xmm1.clone(),
+        ),
+        (
             X86_64_PACKED_CMPGT_I8X16,
             super::operand_lane(3, 3),
             xmm0_xmm1.clone(),
@@ -2121,6 +2167,70 @@ pub fn x86_64_register_constraint_catalog(
         ),
         (
             X86_64_PACKED_SATURATING_SUB_U16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MIN_I8X16_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MAX_I8X16_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MIN_U16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MAX_U16X8_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MIN_I32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MAX_I32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MIN_U32X4_REG,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Use, VECTOR128),
+                allocatable(2, Access::Def, VECTOR128),
+            ],
+        ),
+        (
+            X86_64_PACKED_MAX_U32X4_REG,
             vec![
                 allocatable(0, Access::Use, VECTOR128),
                 allocatable(1, Access::Use, VECTOR128),

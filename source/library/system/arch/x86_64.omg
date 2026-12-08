@@ -650,6 +650,66 @@ public machine mm_mullo_epi32(a: @M128i, b: @M128i) -> M128i {
     i32x4_to_m128i(@out)
 }
 
+public machine mm_min_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpminsb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_max_epi8(a: @M128i, b: @M128i) -> M128i {
+    mutable out: [u8; 16];
+    asm { vpmaxsb out, a.bytes, b.bytes }
+    M128i { bytes: out }
+}
+
+public machine mm_min_epu16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpminuw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_max_epu16(a: @M128i, b: @M128i) -> M128i {
+    let la: [i16; 8] = m128i_to_i16x8(a);
+    let lb: [i16; 8] = m128i_to_i16x8(b);
+    mutable out: [i16; 8];
+    asm { vpmaxuw out, la, lb }
+    i16x8_to_m128i(@out)
+}
+
+public machine mm_min_epi32(a: @M128i, b: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    let lb: [i32; 4] = m128i_to_i32x4(b);
+    mutable out: [i32; 4];
+    asm { vpminsd out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+public machine mm_max_epi32(a: @M128i, b: @M128i) -> M128i {
+    let la: [i32; 4] = m128i_to_i32x4(a);
+    let lb: [i32; 4] = m128i_to_i32x4(b);
+    mutable out: [i32; 4];
+    asm { vpmaxsd out, la, lb }
+    i32x4_to_m128i(@out)
+}
+
+public machine mm_min_epu32(a: @M128i, b: @M128i) -> M128i {
+    let la: [u32; 4] = m128i_to_u32x4(a);
+    let lb: [u32; 4] = m128i_to_u32x4(b);
+    mutable out: [u32; 4];
+    asm { vpminud out, la, lb }
+    u32x4_to_m128i(@out)
+}
+
+public machine mm_max_epu32(a: @M128i, b: @M128i) -> M128i {
+    let la: [u32; 4] = m128i_to_u32x4(a);
+    let lb: [u32; 4] = m128i_to_u32x4(b);
+    mutable out: [u32; 4];
+    asm { vpmaxud out, la, lb }
+    u32x4_to_m128i(@out)
+}
+
 // --- SSE / FMA3 / AVX 128-bit & 256-bit float ---
 
 public machine mm_add_ps(a: @M128, b: @M128) -> M128 {

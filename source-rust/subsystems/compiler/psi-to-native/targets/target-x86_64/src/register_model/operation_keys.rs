@@ -222,6 +222,22 @@ pub const X86_64_PACKED_SATURATING_ADD_I16X8_REG: Key = Key::instruction(1116);
 pub const X86_64_PACKED_SATURATING_SUB_I16X8_REG: Key = Key::instruction(1117);
 pub const X86_64_PACKED_SATURATING_ADD_U16X8_REG: Key = Key::instruction(1118);
 pub const X86_64_PACKED_SATURATING_SUB_U16X8_REG: Key = Key::instruction(1119);
+pub const X86_64_PACKED_MIN_I8X16: Key = Key::instruction(1120);
+pub const X86_64_PACKED_MAX_I8X16: Key = Key::instruction(1121);
+pub const X86_64_PACKED_MIN_U16X8: Key = Key::instruction(1122);
+pub const X86_64_PACKED_MAX_U16X8: Key = Key::instruction(1123);
+pub const X86_64_PACKED_MIN_I32X4: Key = Key::instruction(1124);
+pub const X86_64_PACKED_MAX_I32X4: Key = Key::instruction(1125);
+pub const X86_64_PACKED_MIN_U32X4: Key = Key::instruction(1126);
+pub const X86_64_PACKED_MAX_U32X4: Key = Key::instruction(1127);
+pub const X86_64_PACKED_MIN_I8X16_REG: Key = Key::instruction(1128);
+pub const X86_64_PACKED_MAX_I8X16_REG: Key = Key::instruction(1129);
+pub const X86_64_PACKED_MIN_U16X8_REG: Key = Key::instruction(1130);
+pub const X86_64_PACKED_MAX_U16X8_REG: Key = Key::instruction(1131);
+pub const X86_64_PACKED_MIN_I32X4_REG: Key = Key::instruction(1132);
+pub const X86_64_PACKED_MAX_I32X4_REG: Key = Key::instruction(1133);
+pub const X86_64_PACKED_MIN_U32X4_REG: Key = Key::instruction(1134);
+pub const X86_64_PACKED_MAX_U32X4_REG: Key = Key::instruction(1135);
 pub const X86_64_PACKED_BIT_XOR_U32X4: Key = Key::instruction(980);
 pub const X86_64_PACKED_BIT_OR_U32X4: Key = Key::instruction(981);
 pub const X86_64_PACKED_SHIFT_LEFT_U32X4_REG: Key = Key::instruction(982);
@@ -347,7 +363,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 293] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 309] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -529,6 +545,22 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 293] = [
     X86_64_PACKED_SATURATING_SUB_I16X8_REG,
     X86_64_PACKED_SATURATING_ADD_U16X8_REG,
     X86_64_PACKED_SATURATING_SUB_U16X8_REG,
+    X86_64_PACKED_MIN_I8X16,
+    X86_64_PACKED_MAX_I8X16,
+    X86_64_PACKED_MIN_U16X8,
+    X86_64_PACKED_MAX_U16X8,
+    X86_64_PACKED_MIN_I32X4,
+    X86_64_PACKED_MAX_I32X4,
+    X86_64_PACKED_MIN_U32X4,
+    X86_64_PACKED_MAX_U32X4,
+    X86_64_PACKED_MIN_I8X16_REG,
+    X86_64_PACKED_MAX_I8X16_REG,
+    X86_64_PACKED_MIN_U16X8_REG,
+    X86_64_PACKED_MAX_U16X8_REG,
+    X86_64_PACKED_MIN_I32X4_REG,
+    X86_64_PACKED_MAX_I32X4_REG,
+    X86_64_PACKED_MIN_U32X4_REG,
+    X86_64_PACKED_MAX_U32X4_REG,
     X86_64_SYSTEM_V_CALL,
     X86_64_MICROSOFT_CALL,
     X86_64_SYSTEM_V_RETURN,

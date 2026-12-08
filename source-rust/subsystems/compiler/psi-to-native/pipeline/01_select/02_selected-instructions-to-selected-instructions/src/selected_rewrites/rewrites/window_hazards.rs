@@ -158,6 +158,14 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSaturatingSubI16x8Reg
         | PackedSaturatingAddU16x8Reg
         | PackedSaturatingSubU16x8Reg
+        | PackedMinI8x16Reg
+        | PackedMaxI8x16Reg
+        | PackedMinU16x8Reg
+        | PackedMaxU16x8Reg
+        | PackedMinI32x4Reg
+        | PackedMaxI32x4Reg
+        | PackedMinU32x4Reg
+        | PackedMaxU32x4Reg
         | PackedMulI32x4Reg
         | PackedShiftRightArithmeticI32x4Reg { .. }
         | PackedRoundingShiftRightArithmeticI32x4Reg { .. }
@@ -238,6 +246,14 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSaturatingSubI16x8
         | PackedSaturatingAddU16x8
         | PackedSaturatingSubU16x8
+        | PackedMinI8x16
+        | PackedMaxI8x16
+        | PackedMinU16x8
+        | PackedMaxU16x8
+        | PackedMinI32x4
+        | PackedMaxI32x4
+        | PackedMinU32x4
+        | PackedMaxU32x4
         | PackedMulI32x4
         | PackedShiftRightArithmeticI32x4 { .. }
         | PackedWidenI16x4ToI32x4

@@ -20,7 +20,7 @@ pub fn packed_integer_array_type<'types>(
             WrappingAddU8x16 | WrappingSubU8x16 | MinU8x16 | MaxU8x16 | BitXorU64x2
             | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16 | CmpEqU8x16 | CmpGtI8x16
             | BitAndU8x16 | SaturatingAddU8x16 | SaturatingSubU8x16 | SaturatingAddI8x16
-            | SaturatingSubI8x16,
+            | SaturatingSubI8x16 | MinI8x16 | MaxI8x16,
             _,
         )
         | (UdotU8x16ToU32x4, PackedArrayRole::Input | PackedArrayRole::RightInput)
@@ -41,12 +41,18 @@ pub fn packed_integer_array_type<'types>(
             | UnpackLowQuadwordsU32x4
             | UnpackHighQuadwordsU32x4
             | CmpEqU32x4
-            | WrappingSubU32x4,
+            | WrappingSubU32x4
+            | MinU32x4
+            | MaxU32x4,
             _,
         )
         | (UdotU8x16ToU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
         (WrappingAddU64x2 | WrappingSubU64x2, _) => (IntegerSign::Unsigned, 64, 2),
-        (WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4 | CmpGtI32x4, _)
+        (
+            WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4 | CmpGtI32x4 | MinI32x4
+            | MaxI32x4,
+            _,
+        )
         | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 32, 4)
         }
@@ -66,7 +72,9 @@ pub fn packed_integer_array_type<'types>(
             | SaturatingAddI16x8
             | SaturatingSubI16x8
             | SaturatingAddU16x8
-            | SaturatingSubU16x8,
+            | SaturatingSubU16x8
+            | MinU16x8
+            | MaxU16x8,
             _,
         )
         | (
