@@ -154,24 +154,24 @@ impl<'a> Prover<'a> {
         else {
             return None;
         };
-        let translated_left =
-            IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone()));
-        let translated_right =
-            IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
-        let translated_conclusion =
-            Proposition::IntegerMathLessOrEqual(translated_left.clone(), translated_right.clone());
         // Translation already has a proved order and a chosen addend. The kernel
         // checks that rewriting its endpoints preserves that same order.
-        let endpoint_equality = |translated, endpoint: &IntegerMathTerm| {
-            let equality = sorted_math_equal(translated, endpoint.clone());
+        let endpoint_equality = |translated: &IntegerMathTerm, endpoint: &IntegerMathTerm| {
+            let equality = sorted_math_equal(translated.clone(), endpoint.clone());
             let judgment = PrimitiveJudgment::ClosedIntegerRelation;
             decide_primitive(self.context, &equality, judgment).ok()?;
             Some(primitive(equality, judgment))
         };
-        let left_equality = endpoint_equality(translated_left, goal_left)?;
+        let translated_left =
+            IntegerMathTerm::Add(Box::new(left.clone()), Box::new(addend.clone()));
+        let left_equality = endpoint_equality(&translated_left, goal_left)?;
+        let translated_right =
+            IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
+        let right_equality = endpoint_equality(&translated_right, goal_right)?;
+        let translated_conclusion =
+            Proposition::IntegerMathLessOrEqual(translated_left, translated_right.clone());
         let left_substituted_conclusion =
-            Proposition::IntegerMathLessOrEqual(goal_left.clone(), translated_right.clone());
-        let right_equality = endpoint_equality(translated_right, goal_right)?;
+            Proposition::IntegerMathLessOrEqual(goal_left.clone(), translated_right);
         Some(MathematicalOrderTranslation {
             addend,
             translated_conclusion,
@@ -893,47 +893,48 @@ impl<'a> Prover<'a> {
         let zero = IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(0));
         let first = std::mem::replace(first, zero.clone());
         let second = std::mem::replace(second, zero);
-        let equations: Vec<usize> = (0..self.facts.len())
-            .filter(|&index| {
-                matches!(
-                    self.facts[index].proposition(),
-                    Proposition::IntegerMathEqual(..)
-                )
-            })
-            .collect();
+        fn other<'p>(
+            proposition: &'p Proposition,
+            term: &IntegerMathTerm,
+        ) -> Option<&'p IntegerMathTerm> {
+            match proposition {
+                Proposition::IntegerMathEqual(left, right) if left == term && right != term => {
+                    Some(right)
+                }
+                Proposition::IntegerMathEqual(left, right) if right == term && left != term => {
+                    Some(left)
+                }
+                _ => None,
+            }
+        }
+        let mut starts: Vec<usize> = Vec::new();
+        let mut ends: Vec<usize> = Vec::new();
+        for (index, fact) in self.facts.iter().enumerate() {
+            let prop = fact.proposition();
+            if matches!(prop, Proposition::IntegerMathEqual(..)) {
+                if other(prop, &first).is_some() {
+                    starts.push(index);
+                }
+                if other(prop, &second).is_some() {
+                    ends.push(index);
+                }
+            }
+        }
+        if starts.is_empty() || ends.is_empty() {
+            return None;
+        }
         // Keep the first definition per subject, matching
         // `ValueEqualities::from_semantic_axioms`, and only cite the
         // definitions transitively reachable from `end_fact` and `wanted`.
         // Passing every equality in `self.facts` expands unrelated derived
         // transport trees and duplicates them across both order directions.
-        let mut subject_index: std::collections::HashMap<ScalarTerm, usize, CandidateHash> =
-            std::collections::HashMap::with_hasher(CandidateHash::default());
-        let mut values: Vec<usize> = Vec::new();
-        for (index, fact) in self.facts.iter().enumerate() {
-            if let Proposition::Equal(
-                subject @ (ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }),
-                other,
-            ) = fact.proposition()
-                && subject != other
-                && subject.scalar_type().as_integer().is_some()
-                && !subject_index.contains_key(subject)
-            {
-                subject_index.insert(subject.clone(), values.len());
-                values.push(index);
-            }
-        }
-        let mut used = vec![false; values.len()];
-        let mut selected: Vec<usize> = Vec::new();
-        let mut pending: Vec<ScalarTerm> = Vec::new();
-        let other = |proposition: &Proposition, term: &IntegerMathTerm| match proposition {
-            Proposition::IntegerMathEqual(left, right) if left == term && right != term => {
-                Some(right.clone())
-            }
-            Proposition::IntegerMathEqual(left, right) if right == term && left != term => {
-                Some(left.clone())
-            }
-            _ => None,
-        };
+        let mut value_index: Option<(
+            std::collections::HashMap<ScalarTerm, usize, CandidateHash>,
+            Vec<usize>,
+            Vec<bool>,
+            Vec<usize>,
+            Vec<ScalarTerm>,
+        )> = None;
         let sorted = |left: &IntegerMathTerm, right: &IntegerMathTerm| {
             if left <= right {
                 Proposition::IntegerMathEqual(left.clone(), right.clone())
@@ -941,30 +942,55 @@ impl<'a> Prover<'a> {
                 Proposition::IntegerMathEqual(right.clone(), left.clone())
             }
         };
-        for &start in &equations {
-            let Some(middle) = other(self.facts[start].proposition(), &first) else {
+        for &start in &starts {
+            let Some(middle) = other(self.facts[start].proposition(), &first).cloned() else {
                 continue;
             };
-            for &end in &equations {
+            for &end in &ends {
                 if end == start {
                     continue;
                 }
-                let end_fact = self.facts[end].proposition().clone();
-                let Some(reached) = other(&end_fact, &second) else {
+                let Some(reached) = other(self.facts[end].proposition(), &second) else {
                     continue;
                 };
-                let joined = if reached == middle {
+                let joined = if reached == &middle {
                     self.compound_order_fact(end)
                 } else {
+                    let (subject_index, values, used, selected, pending) = value_index
+                        .get_or_insert_with(|| {
+                            let mut subject_index: std::collections::HashMap<
+                                ScalarTerm,
+                                usize,
+                                CandidateHash,
+                            > = std::collections::HashMap::with_hasher(CandidateHash::default());
+                            let mut values: Vec<usize> = Vec::new();
+                            for (index, fact) in self.facts.iter().enumerate() {
+                                if let Proposition::Equal(
+                                    subject @ (ScalarTerm::Value { .. }
+                                    | ScalarTerm::StructuralRead { .. }),
+                                    other_term,
+                                ) = fact.proposition()
+                                    && subject != other_term
+                                    && subject.scalar_type().as_integer().is_some()
+                                    && !subject_index.contains_key(subject)
+                                {
+                                    subject_index.insert(subject.clone(), values.len());
+                                    values.push(index);
+                                }
+                            }
+                            let used = vec![false; values.len()];
+                            (subject_index, values, used, Vec::new(), Vec::new())
+                        });
                     if values.is_empty() {
                         continue;
                     }
+                    let end_fact = self.facts[end].proposition();
                     let wanted = sorted(&middle, &second);
                     for pos in selected.drain(..) {
                         used[pos] = false;
                     }
                     pending.clear();
-                    for proposition in [&end_fact, &wanted] {
+                    for proposition in [end_fact, &wanted] {
                         proposition.visit_scalar_terms(|term| {
                             if matches!(
                                 term,
@@ -1010,7 +1036,7 @@ impl<'a> Prover<'a> {
                         continue;
                     };
                     let (Ok(actual), Ok(needed)) =
-                        (checked.denotation(&end_fact), checked.denotation(&wanted))
+                        (checked.denotation(end_fact), checked.denotation(&wanted))
                     else {
                         continue;
                     };

@@ -193,6 +193,9 @@ impl<'a> Prover<'a> {
             return None;
         }
         self.select_denotation_inputs(goal, arrivals);
+        if self.transport.selected.is_empty() {
+            return None;
+        }
         if arrivals
             && !self.equations.is_empty()
             && !self
@@ -280,6 +283,9 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         arrivals: bool,
     ) -> Option<(Proposition, Vec<usize>)> {
+        if self.transport.selected.is_empty() {
+            return None;
+        }
         let equations = if arrivals {
             &self.arrival_equations
         } else {
@@ -311,6 +317,9 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
     ) -> Option<Proposition> {
         self.select_transport_inputs(goal);
+        if self.transport.selected.is_empty() {
+            return None;
+        }
         check_value_equality_denotation(
             self.context,
             goal,
