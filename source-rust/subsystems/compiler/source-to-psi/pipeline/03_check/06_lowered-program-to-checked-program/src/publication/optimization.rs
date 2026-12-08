@@ -46,7 +46,7 @@ pub(super) fn apply(
             | PsiOptimization::LoopInvariantScalarMotion => {
                 let scalar_qualifications = &closure.module.types.scalar_qualifications;
                 for machine in &mut closure.module.machines {
-                    let tables = closure.tables.machines.get(machine.id).ok_or_else(|| {
+                    let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
                         vec![
                             Diagnostic::error(
                                 "compiler defect: checked machine lost its value table",
@@ -653,7 +653,7 @@ fn block_index(id: BlockId) -> usize {
 /// Simplifies conditionals with negated conditions (swapping arms), constant
 /// conditions, or identical arms when any dropped edge has no proof check and
 /// its target stays reachable elsewhere.
-fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
+fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut MachineTables) {
     let mut boolean_constants: IdTable<ValueId, Option<bool>> = tables.values.map(|_, _| None);
     let mut boolean_unwraps: IdTable<ValueId, Option<(ValueId, bool)>> =
         tables.values.map(|_, _| None);
@@ -698,6 +698,7 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
         }
     }
     let owed_edges = obligation_edges(machine, tables);
+    let mut swapped_pairs: Vec<(EdgeId, EdgeId)> = Vec::new();
     for block in &mut machine.blocks {
         if let Terminator::Conditional {
             condition,
@@ -719,6 +720,7 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
             if unwrapped != *condition {
                 *condition = unwrapped;
                 if flipped {
+                    swapped_pairs.push((when_true.edge, when_false.edge));
                     std::mem::swap(when_true, when_false);
                 }
             }
@@ -779,6 +781,40 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &MachineTables) {
             unreachable!()
         };
         block.terminator = jump_from_successor(if take_true { when_true } else { when_false });
+    }
+    if !swapped_pairs.is_empty()
+        && let Some(mut ranked_scc) = machine.ranked_scc.take()
+    {
+        let terminal_psi::TerminalRankedScc::Natural(cycles) = &mut ranked_scc;
+        for cycle in cycles {
+            let old_id = terminal_semantics::control_graph::control_cycle_identity(machine, cycle);
+            let mut changed = false;
+            for &(first, second) in &swapped_pairs {
+                if let (Some(i), Some(j)) = (
+                    cycle.edges.iter().position(|edge| edge.edge == first),
+                    cycle.edges.iter().position(|edge| edge.edge == second),
+                ) {
+                    cycle.edges.swap(i, j);
+                    changed = true;
+                }
+            }
+            if changed {
+                let new_id =
+                    terminal_semantics::control_graph::control_cycle_identity(machine, cycle);
+                for (_, row) in tables.obligations.iter_mut() {
+                    match &mut row.kind {
+                        ObligationKind::WellFoundedness { component }
+                        | ObligationKind::RankComparison { component, .. }
+                            if *component == old_id =>
+                        {
+                            *component = new_id;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        machine.ranked_scc = Some(ranked_scc);
     }
 }
 
