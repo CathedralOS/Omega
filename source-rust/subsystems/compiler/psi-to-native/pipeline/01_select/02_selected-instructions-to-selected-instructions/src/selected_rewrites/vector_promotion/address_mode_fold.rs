@@ -61,6 +61,19 @@ pub(super) fn fold_load_store_addressing_modes(
     protected_address_ops.sort_unstable();
     protected_address_ops.dedup();
 
+    // Protect `StructuralObservation` loads: `liveness::edge_values::case_payload`
+    // requires signed case-payload observation loads in `EdgeTransfer` blocks to
+    // remain 2-operand `Load8`/`Load16`/`Load32` instructions rather than
+    // `Load*Frame` or `Load*Indexed`.
+    let protected_structural_obs_insts: HashSet<SelectedInstructionId> = function
+        .virtual_registers
+        .iter()
+        .filter_map(|r| match r.origin {
+            VirtualRegisterOrigin::StructuralObservation { instruction, .. } => Some(instruction),
+            _ => None,
+        })
+        .collect();
+
     let mut next_vreg_id = function
         .virtual_registers
         .iter()
@@ -234,7 +247,10 @@ pub(super) fn fold_load_store_addressing_modes(
                     .iter()
                     .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
 
-                if !is_protected_foreign && !has_fixed_or_tied {
+                if !is_protected_foreign
+                    && !has_fixed_or_tied
+                    && !protected_structural_obs_insts.contains(&inst.id)
+                {
                     // 1. FrameAddress(Local(slot), off1) + AddressOffset(off2)
                     //    -> FrameAddress(Local(slot), off1 + off2)
                     if let SelectedInstructionKind::AddressOffset { byte_offset: off2 } = inst.kind

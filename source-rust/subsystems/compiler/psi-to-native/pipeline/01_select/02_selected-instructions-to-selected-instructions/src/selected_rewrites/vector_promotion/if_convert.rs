@@ -199,17 +199,62 @@ fn collect_arm_mdefs(
     out
 }
 
+fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
+    match origin {
+        VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+        | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+        | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+        | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+        | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => None,
+    }
+}
+
+fn rehome_origin_instruction(
+    origin: &mut VirtualRegisterOrigin,
+    new_instruction: SelectedInstructionId,
+    new_operand: u16,
+) {
+    match origin {
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand,
+        } => {
+            *instruction = new_instruction;
+            *operand = new_operand;
+        }
+        VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+        | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+        | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+        | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+        | VirtualRegisterOrigin::InstructionResult { instruction, .. } => {
+            *instruction = new_instruction;
+        }
+        VirtualRegisterOrigin::ActivationOwner
+        | VirtualRegisterOrigin::EntryParameter { .. }
+        | VirtualRegisterOrigin::StructuralParameter { .. }
+        | VirtualRegisterOrigin::BlockParameter { .. } => {}
+    }
+}
+
 /// Rewrites an arm's instructions so that any definition of a shared multi-def
 /// destination `d` in `shared_mdefs` writes into a fresh temporary vreg instead
 /// (or elides a pure `CopyI64(src -> d)` directly to `src`), returning the
 /// rewritten instructions and a map `d -> final_arm_vreg`.
+#[allow(clippy::too_many_arguments)]
 fn lower_arm_shared_defs(
     insts: Vec<SelectedInstruction>,
     shared_mdefs: &BTreeSet<VirtualRegisterId>,
     vreg_info: &HashMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    origin_vregs_by_inst: &HashMap<SelectedInstructionId, Vec<VirtualRegisterId>>,
     gpr64_class: RegisterClassId,
     next_vreg_id: &mut u32,
     new_vregs: &mut Vec<VirtualRegister>,
+    elided_inst_ids: &mut HashSet<SelectedInstructionId>,
     merged_prov: &mut SelectedInstructionProvenance,
 ) -> (
     Vec<SelectedInstruction>,
@@ -234,12 +279,21 @@ fn lower_arm_shared_defs(
         if let Some(dp) = def_pos {
             let def_vreg = inst.operands[dp].virtual_register;
             if shared_mdefs.contains(&def_vreg) {
-                // Pure `CopyI64(src -> def_vreg)` just binds `def_vreg -> src` with 0 instructions!
+                // Pure `CopyI64(src -> def_vreg)` just binds `def_vreg -> src` with 0 instructions,
+                // provided `src != def_vreg` (so the caller is guaranteed to emit a surviving
+                // defining instruction for `def_vreg`) and no other virtual register's origin
+                // depends on this instruction id.
+                let other_origin_depends = origin_vregs_by_inst
+                    .get(&inst.id)
+                    .is_some_and(|regs| regs.iter().any(|&r| r != def_vreg));
                 if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
                     && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[0].virtual_register != def_vreg
+                    && !other_origin_depends
                 {
                     let src = inst.operands[0].virtual_register;
+                    elided_inst_ids.insert(inst.id);
                     merge_provenance_data(merged_prov, inst.provenance);
                     remap.insert(def_vreg, src);
                     continue;
@@ -386,6 +440,7 @@ fn extract_conditional_branch(
 fn replace_vreg_uses(
     function: &mut SelectedFunction,
     subst: &HashMap<VirtualRegisterId, VirtualRegisterId>,
+    next_value_id: &mut u64,
 ) {
     if subst.is_empty() {
         return;
@@ -400,10 +455,72 @@ fn replace_vreg_uses(
         }
         v
     };
+    let mut sv_by_vreg: HashMap<VirtualRegisterId, ValueId> = HashMap::new();
+    for r in &mut function.virtual_registers {
+        match r.origin {
+            VirtualRegisterOrigin::EntryParameter { source_value, .. }
+            | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+            | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
+                sv_by_vreg.insert(r.id, source_value);
+            }
+            VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+                if subst.values().any(|&v| resolve(v) == r.id) =>
+            {
+                let sv = alloc_value_id(next_value_id);
+                r.origin = VirtualRegisterOrigin::InstructionResult {
+                    instruction,
+                    source_value: sv,
+                };
+                sv_by_vreg.insert(r.id, sv);
+            }
+            _ => {}
+        }
+    }
     let rewrite_succ = |succ: &mut selected_instructions::SelectedSuccessor| {
         for binding in &mut succ.bindings {
             if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport {
-                *argument = resolve(*argument);
+                let resolved = resolve(*argument);
+                if resolved != *argument {
+                    *argument = resolved;
+                    if let Some(&sv) = sv_by_vreg.get(&resolved) {
+                        binding.semantic.argument = sv;
+                    }
+                }
+            }
+        }
+        for sb in &mut succ.structural_bindings {
+            match &mut sb.transport {
+                selected_instructions::SelectedStructuralTransport::Address {
+                    base: selected_instructions::SelectedAddressBase::Register(r),
+                    ..
+                }
+                | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                    base: selected_instructions::SelectedAddressBase::Register(r),
+                    ..
+                }
+                | selected_instructions::SelectedStructuralTransport::WholeValue {
+                    argument: r,
+                    ..
+                } => {
+                    *r = resolve(*r);
+                }
+                _ => {}
+            }
+        }
+        if let Some(case) = &mut succ.structural_case {
+            if let selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } =
+                &mut case.source
+            {
+                *pointer = resolve(*pointer);
+            }
+            for payload in &mut case.payloads {
+                if let selected_instructions::SelectedCasePayloadTransport::Registers {
+                    argument,
+                    ..
+                } = &mut payload.transport
+                {
+                    *argument = resolve(*argument);
+                }
             }
         }
     };
@@ -597,9 +714,14 @@ pub(super) fn if_convert_diamonds(
         .map(|r| (r.id, (r.class, r.scalar_type)))
         .collect();
     let mut block_has_params: HashSet<SelectedBlockId> = HashSet::new();
+    let mut origin_vregs_by_inst: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
+        HashMap::new();
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
             block_has_params.insert(block);
+        }
+        if let Some(inst_id) = origin_instruction(r.origin) {
+            origin_vregs_by_inst.entry(inst_id).or_default().push(r.id);
         }
     }
     let mem_access_insts: HashSet<SelectedInstructionId> = function
@@ -628,6 +750,7 @@ pub(super) fn if_convert_diamonds(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
+    let mut next_value_id = max_used_value_id(function).saturating_add(1);
 
     let mut removed = vec![false; function.blocks.len()];
     let mut touched = vec![false; function.blocks.len()];
@@ -691,6 +814,35 @@ pub(super) fn if_convert_diamonds(
         }
 
         let join_id = function.blocks[join_idx].id;
+        let join_psi_edge = then_join_succ
+            .psi_edge
+            .or(else_join_succ.psi_edge)
+            .or(taken.psi_edge)
+            .or(fallthrough.psi_edge);
+        let join_origin_ok = match function.blocks[join_idx].origin {
+            SelectedBlockOrigin::Source(_) => join_psi_edge.is_some(),
+            SelectedBlockOrigin::EdgeTransfer {
+                edge: owner,
+                target,
+            } => {
+                join_psi_edge == Some(owner)
+                    && target == then_join_succ.source_target
+                    && then_join_succ
+                        .bindings
+                        .iter()
+                        .all(|b| b.transport == SelectedValueTransport::Unused)
+                    && else_join_succ
+                        .bindings
+                        .iter()
+                        .all(|b| b.transport == SelectedValueTransport::Unused)
+            }
+            SelectedBlockOrigin::Operation { .. } | SelectedBlockOrigin::CaseDispatch { .. } => {
+                false
+            }
+        };
+        if !join_origin_ok {
+            continue;
+        }
 
         let total_non_copy: usize = then_blocks
             .iter()
@@ -846,9 +998,12 @@ pub(super) fn if_convert_diamonds(
         }
 
         // All checks passed! Perform the rewrite.
+        // The header had a `ConditionalBranch`, so its origin is `Source`, `CaseDispatch`, or
+        // `Operation` (never `EdgeTransfer`). Its replacement `Jump` must therefore carry
+        // `SelectedSuccessorRole::Semantic` rather than inheriting `EdgeTransferContinuation`
+        // from an absorbed `EdgeTransfer` arm block.
         let mut new_bindings = then_join_succ.bindings.clone();
-        let join_role = then_join_succ.role;
-        let join_psi_edge = then_join_succ.psi_edge.or(else_join_succ.psi_edge);
+        let join_role = SelectedSuccessorRole::Semantic;
         let join_source_target = then_join_succ.source_target;
         let join_structural_bindings = then_join_succ.structural_bindings.clone();
 
@@ -872,26 +1027,33 @@ pub(super) fn if_convert_diamonds(
         }
 
         let mut new_vregs = Vec::new();
+        let mut elided_inst_ids: HashSet<SelectedInstructionId> = HashSet::new();
         let (moved_then, then_remap) = lower_arm_shared_defs(
             raw_then,
             &shared_mdefs,
             &vreg_info,
+            &origin_vregs_by_inst,
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
+            &mut elided_inst_ids,
             &mut merged_prov,
         );
         let (moved_else, else_remap) = lower_arm_shared_defs(
             raw_else,
             &shared_mdefs,
             &vreg_info,
+            &origin_vregs_by_inst,
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
+            &mut elided_inst_ids,
             &mut merged_prov,
         );
 
         let mut select_insts = Vec::with_capacity(binding_selects.len() + shared_mdefs.len());
+        let mut rehomed_origins: HashMap<VirtualRegisterId, (SelectedInstructionId, u16)> =
+            HashMap::new();
 
         // 1. Emit `SelectI64` for shared multi-def destinations (writing directly to `dst`).
         for &dst in &shared_mdefs {
@@ -902,6 +1064,7 @@ pub(super) fn if_convert_diamonds(
                 if true_arg != dst {
                     let sel_inst_id = SelectedInstructionId(next_inst_id);
                     next_inst_id += 1;
+                    rehomed_origins.insert(dst, (sel_inst_id, 1));
                     select_insts.push(SelectedInstruction {
                         id: sel_inst_id,
                         kind: SelectedInstructionKind::CopyI64,
@@ -936,6 +1099,7 @@ pub(super) fn if_convert_diamonds(
             }
             let sel_inst_id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
+            rehomed_origins.insert(dst, (sel_inst_id, 2));
             select_insts.push(SelectedInstruction {
                 id: sel_inst_id,
                 kind: SelectedInstructionKind::SelectI64 { condition: cond },
@@ -987,23 +1151,91 @@ pub(super) fn if_convert_diamonds(
                 .copied()
                 .unwrap_or(raw_false_arg);
             if true_arg == false_arg {
-                new_bindings[bi].transport = SelectedValueTransport::Registers {
-                    argument: true_arg,
-                    parameter: param,
-                };
+                let existing_sv = function
+                    .virtual_registers
+                    .iter()
+                    .chain(new_vregs.iter())
+                    .find(|r| r.id == true_arg && r.scalar_type == scalar_type)
+                    .and_then(|r| match r.origin {
+                        VirtualRegisterOrigin::EntryParameter { source_value, .. }
+                        | VirtualRegisterOrigin::BlockParameter { source_value, .. }
+                        | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
+                            Some(source_value)
+                        }
+                        _ => None,
+                    });
+                if let Some(sv) = existing_sv {
+                    new_bindings[bi].semantic.argument = sv;
+                    new_bindings[bi].transport = SelectedValueTransport::Registers {
+                        argument: true_arg,
+                        parameter: param,
+                    };
+                } else {
+                    let copy_inst_id = SelectedInstructionId(next_inst_id);
+                    next_inst_id += 1;
+                    let sel_vreg = VirtualRegisterId(next_vreg_id);
+                    next_vreg_id += 1;
+                    let sv = alloc_value_id(&mut next_value_id);
+                    new_vregs.push(VirtualRegister {
+                        id: sel_vreg,
+                        scalar_type,
+                        class: gpr64_class,
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: copy_inst_id,
+                            source_value: sv,
+                        },
+                        entry_fixed_view: None,
+                        definition_site: None,
+                    });
+                    select_insts.push(SelectedInstruction {
+                        id: copy_inst_id,
+                        kind: SelectedInstructionKind::CopyI64,
+                        constraint: keys.copy_i64,
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: true_arg,
+                                access: RegisterOperandAccess::Use,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: sel_vreg,
+                                access: RegisterOperandAccess::Def,
+                                class: gpr64_class,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: Vec::new(),
+                        implicit_defs: Vec::new(),
+                        clobbers: Vec::new(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                    new_bindings[bi].semantic.argument = sv;
+                    new_bindings[bi].transport = SelectedValueTransport::Registers {
+                        argument: sel_vreg,
+                        parameter: param,
+                    };
+                }
                 continue;
             }
             let sel_inst_id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
             let sel_vreg = VirtualRegisterId(next_vreg_id);
             next_vreg_id += 1;
+            let sv = alloc_value_id(&mut next_value_id);
             new_vregs.push(VirtualRegister {
                 id: sel_vreg,
                 scalar_type,
                 class: gpr64_class,
-                origin: VirtualRegisterOrigin::InstructionScratch {
+                origin: VirtualRegisterOrigin::InstructionResult {
                     instruction: sel_inst_id,
-                    operand: 2,
+                    source_value: sv,
                 },
                 entry_fixed_view: None,
                 definition_site: None,
@@ -1046,6 +1278,7 @@ pub(super) fn if_convert_diamonds(
                 clobbers: Vec::new(),
                 provenance: SelectedInstructionProvenance::default(),
             });
+            new_bindings[bi].semantic.argument = sv;
             new_bindings[bi].transport = SelectedValueTransport::Registers {
                 argument: sel_vreg,
                 parameter: param,
@@ -1057,11 +1290,28 @@ pub(super) fn if_convert_diamonds(
         // so `merge_single_predecessor_blocks` immediately fuses `join_idx` into `header_idx`.
         let join_now_single_pred = pred_counts[join_idx] == 2;
         if join_now_single_pred && join_idx != entry_idx {
+            let can_supply_edge_sv = |arg: VirtualRegisterId| -> bool {
+                function
+                    .virtual_registers
+                    .iter()
+                    .chain(new_vregs.iter())
+                    .find(|r| r.id == arg)
+                    .is_some_and(|r| {
+                        matches!(
+                            r.origin,
+                            VirtualRegisterOrigin::EntryParameter { .. }
+                                | VirtualRegisterOrigin::BlockParameter { .. }
+                                | VirtualRegisterOrigin::InstructionResult { .. }
+                                | VirtualRegisterOrigin::InstructionScratch { .. }
+                        )
+                    })
+            };
             let all_subst_safe = new_bindings.iter().all(|b| match b.transport {
                 SelectedValueTransport::Unused => true,
-                SelectedValueTransport::Registers { parameter, .. } => {
-                    !multi_def_vregs.contains(&parameter)
-                }
+                SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } => !multi_def_vregs.contains(&parameter) && can_supply_edge_sv(argument),
             });
             if all_subst_safe {
                 for b in &mut new_bindings {
@@ -1077,6 +1327,15 @@ pub(super) fn if_convert_diamonds(
             }
         }
 
+        if !elided_inst_ids.is_empty() {
+            for reg in &mut function.virtual_registers {
+                if origin_instruction(reg.origin).is_some_and(|id| elided_inst_ids.contains(&id))
+                    && let Some(&(new_inst_id, new_operand)) = rehomed_origins.get(&reg.id)
+                {
+                    rehome_origin_instruction(&mut reg.origin, new_inst_id, new_operand);
+                }
+            }
+        }
         function.virtual_registers.extend(new_vregs);
 
         let header = &mut function.blocks[header_idx];
@@ -1130,7 +1389,7 @@ pub(super) fn if_convert_diamonds(
     }
 
     if !param_subst.is_empty() {
-        replace_vreg_uses(function, &param_subst);
+        replace_vreg_uses(function, &param_subst, &mut next_value_id);
         function
             .virtual_registers
             .retain(|r| !param_subst.contains_key(&r.id));
@@ -1305,6 +1564,13 @@ pub(super) fn fold_select_flag_reuse(
         .iter()
         .map(|a| a.instruction)
         .collect();
+    let mut origin_vregs_by_inst: HashMap<SelectedInstructionId, Vec<VirtualRegisterId>> =
+        HashMap::new();
+    for r in &function.virtual_registers {
+        if let Some(inst_id) = origin_instruction(r.origin) {
+            origin_vregs_by_inst.entry(inst_id).or_default().push(r.id);
+        }
+    }
     let multi_def_vregs = collect_multi_def_vregs(function);
     let mut use_counts = count_function_vreg_uses(function);
     let mut changed = false;
@@ -1517,7 +1783,13 @@ pub(super) fn fold_select_flag_reuse(
                 let Some(def_op) = defs.next() else {
                     continue;
                 };
+                let other_origin_depends = origin_vregs_by_inst.get(&inst.id).is_some_and(|regs| {
+                    regs.iter().any(|&r| {
+                        r != def_op.virtual_register && use_counts.get(&r).copied().unwrap_or(0) > 0
+                    })
+                });
                 if defs.next().is_some()
+                    || other_origin_depends
                     || multi_def_vregs.contains(&def_op.virtual_register)
                     || use_counts
                         .get(&def_op.virtual_register)
