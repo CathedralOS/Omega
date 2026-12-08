@@ -7,9 +7,11 @@ use super::{
 };
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstructionKind, SelectedMemoryAccessRole, SelectedTerminator, SelectedValueTransport,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBoundarySettlementPayload,
+    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
+    SelectedInstructionKind, SelectedMemoryAccessRole, SelectedStructuralTransport,
+    SelectedTerminator, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerValue, ScalarType};
 
@@ -801,6 +803,654 @@ pub(super) fn forward_local_slot_loads(function: &mut SelectedFunction) -> bool 
     true
 }
 
+fn is_range_covered(
+    written: &[(LocalStorageSlotId, u32, u32)],
+    slot: LocalStorageSlotId,
+    start: u32,
+    end: u32,
+) -> bool {
+    let width = end.saturating_sub(start);
+    if width == 0 || width > 8 {
+        return false;
+    }
+    let target_mask: u8 = if width == 8 {
+        u8::MAX
+    } else {
+        (1u8 << width) - 1
+    };
+    let mut covered_mask: u8 = 0;
+    for &(s, w_start, w_end) in written {
+        if s != slot || w_end <= start || w_start >= end {
+            continue;
+        }
+        let lo = w_start.max(start) - start;
+        let hi = w_end.min(end) - start;
+        for bit in lo..hi {
+            covered_mask |= 1u8 << bit;
+        }
+        if covered_mask == target_mask {
+            return true;
+        }
+    }
+    false
+}
+
+/// Eliminate dead stores (`Store64` and 1/2/4/8-byte `Store`) to strictly
+/// non-escaping `LocalStorageSlotId::Structural` slots when either:
+/// 1. No load anywhere in the function overlaps the stored byte range (such as
+///    local aggregate fields whose reads were forwarded into registers), or
+/// 2. Later stores in the same block overwrite every byte of the stored range
+///    before any overlapping load executes.
+///
+/// Also cleans up pure SSA `MaterializeI64` / `CopyI64` / `AddressOffset`
+/// instructions that lose their last use as a result (leaving `FrameAddress`
+/// and `AddressLocal` evidence rows intact for Stage 07/09).
+pub(super) fn eliminate_dead_local_slot_stores(function: &mut SelectedFunction) -> bool {
+    let vreg_count = function.virtual_registers.len();
+    if vreg_count == 0 {
+        return false;
+    }
+    let mut candidate_slots: Vec<LocalStorageSlotId> = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            let slot = match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Structural { .. }),
+                    ..
+                }
+                | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Structural { .. }),
+                    ..
+                } => Some(slot),
+                _ => None,
+            };
+            if let Some(slot) = slot
+                && !candidate_slots.contains(&slot)
+            {
+                candidate_slots.push(slot);
+            }
+        }
+    }
+    if candidate_slots.is_empty() {
+        return false;
+    }
+
+    let inst_accesses = InstructionAccessIndex::new(function);
+    let usage = RegisterUsage::new(function);
+    let edge_transported = collect_edge_transported_registers(function);
+
+    let mut escaped = vec![false; candidate_slots.len()];
+    let slot_index = |slots: &[LocalStorageSlotId], slot: LocalStorageSlotId| -> Option<usize> {
+        slots.iter().position(|&s| s == slot)
+    };
+    let mark_escaped =
+        |escaped: &mut [bool], slots: &[LocalStorageSlotId], slot: LocalStorageSlotId| {
+            if let Some(idx) = slot_index(slots, slot) {
+                escaped[idx] = true;
+            }
+        };
+
+    // Slots named in boundary settlements (e.g. HostedReadByte) are observable.
+    for settlement in &function.boundary_settlements {
+        if let SelectedBoundarySettlementPayload::HostedReadByte {
+            operation, result, ..
+        } = &settlement.settlement
+        {
+            mark_escaped(
+                &mut escaped,
+                &candidate_slots,
+                LocalStorageSlotId::Structural {
+                    operation: *operation,
+                    place: result.place,
+                },
+            );
+        }
+    }
+
+    // Propagate SSA `FrameAddress(Local(slot), off)` through `CopyI64` and
+    // `AddressOffset` chains; any malformed/non-SSA/overflowing derivation
+    // marks its slot escaped.
+    let mut local_addr: Vec<Option<(usize, u32)>> = vec![None; vreg_count];
+    let mut addr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } => {
+                    if let Some(s_idx) = slot_index(&candidate_slots, slot) {
+                        if inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def
+                            && inst.operands[0].fixed_view.is_none()
+                            && inst.operands[0].tied_to.is_none()
+                            && inst.implicit_defs.is_empty()
+                        {
+                            let dst = inst.operands[0].virtual_register;
+                            if usage.is_ssa_value(dst)
+                                && !is_entry_fixed(function, dst)
+                                && (dst.0 as usize) < vreg_count
+                            {
+                                local_addr[dst.0 as usize] = Some((s_idx, byte_offset));
+                            } else {
+                                escaped[s_idx] = true;
+                            }
+                        } else {
+                            escaped[s_idx] = true;
+                        }
+                    }
+                }
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(_),
+                    ..
+                } => {}
+                SelectedInstructionKind::HostedReadByte { slot }
+                | SelectedInstructionKind::HostedWriteByteI32 { slot }
+                | SelectedInstructionKind::SaveFloatingControl { slot }
+                | SelectedInstructionKind::RestoreFloatingControl { slot } => {
+                    mark_escaped(&mut escaped, &candidate_slots, slot);
+                }
+                SelectedInstructionKind::CopyI64
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    addr_edges.push((
+                        inst.operands[0].virtual_register,
+                        inst.operands[1].virtual_register,
+                        0,
+                    ));
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    addr_edges.push((
+                        inst.operands[0].virtual_register,
+                        inst.operands[1].virtual_register,
+                        byte_offset,
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for &(src, dst, delta) in &addr_edges {
+            if let Some((s_idx, base_off)) = local_addr.get(src.0 as usize).copied().flatten() {
+                let dst_idx = dst.0 as usize;
+                if !usage.is_ssa_value(dst)
+                    || is_entry_fixed(function, dst)
+                    || dst_idx >= vreg_count
+                {
+                    escaped[s_idx] = true;
+                    continue;
+                }
+                let Some(total_off) = base_off.checked_add(delta) else {
+                    escaped[s_idx] = true;
+                    continue;
+                };
+                if local_addr[dst_idx].is_none() {
+                    local_addr[dst_idx] = Some((s_idx, total_off));
+                    changed = true;
+                } else if local_addr[dst_idx] != Some((s_idx, total_off)) {
+                    escaped[s_idx] = true;
+                    if let Some((other_idx, _)) = local_addr[dst_idx] {
+                        escaped[other_idx] = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Any spill-address metadata pointing to a derived local address escapes it.
+    for vreg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
+            if let Some((s_idx, _)) = local_addr.get(register.0 as usize).copied().flatten() {
+                escaped[s_idx] = true;
+            }
+            if let Some((s_idx, _)) = local_addr.get(vreg.id.0 as usize).copied().flatten() {
+                escaped[s_idx] = true;
+            }
+        }
+    }
+
+    // Inspect every use of every `local_addr` register and every terminator
+    // structural binding/case to determine which slots stay strictly non-escaping,
+    // and collect all read ranges `(start, end)` per slot.
+    let max_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| b.instructions.iter())
+        .map(|i| i.id.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut recognized_slot_inst = vec![false; max_inst_id];
+    let mut slot_reads: Vec<Vec<(u32, u32)>> = vec![Vec::new(); candidate_slots.len()];
+
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                }
+                | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    ..
+                } if slot_index(&candidate_slots, slot).is_some() => {
+                    recognized_slot_inst[inst.id.0 as usize] = true;
+                    // For Store64, make sure we are not storing a local address itself.
+                    if matches!(inst.kind, SelectedInstructionKind::Store64 { .. }) {
+                        for op in &inst.operands {
+                            if op.access != RegisterOperandAccess::Def
+                                && let Some((s_idx, _)) = local_addr
+                                    .get(op.virtual_register.0 as usize)
+                                    .copied()
+                                    .flatten()
+                            {
+                                escaped[s_idx] = true;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::AddressOffset { .. }
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none()
+                        && inst.clobbers.is_empty()
+                        && inst.implicit_defs.is_empty()
+                        && inst.implicit_uses.is_empty() =>
+                {
+                    continue;
+                }
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } if matches!(byte_size, 1 | 2 | 4 | 8)
+                    && inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == RegisterOperandAccess::Use
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && inst.clobbers.is_empty()
+                    && inst.implicit_defs.is_empty() =>
+                {
+                    // Operand 1 (value stored) must never leak a local address!
+                    if let Some((val_slot, _)) = local_addr
+                        .get(inst.operands[1].virtual_register.0 as usize)
+                        .copied()
+                        .flatten()
+                    {
+                        escaped[val_slot] = true;
+                    }
+                    if let Some((s_idx, addr_off)) = local_addr
+                        .get(inst.operands[0].virtual_register.0 as usize)
+                        .copied()
+                        .flatten()
+                    {
+                        if addr_off
+                            .checked_add(byte_offset)
+                            .and_then(|o| o.checked_add(u32::from(byte_size)))
+                            .is_some()
+                        {
+                            recognized_slot_inst[inst.id.0 as usize] = true;
+                        } else {
+                            escaped[s_idx] = true;
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+
+            if let Some((load_size, load_off)) = load_byte_size_and_offset(inst.kind)
+                && inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Def
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[0].tied_to.is_none()
+                && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+            {
+                if let Some((s_idx, addr_off)) = local_addr
+                    .get(inst.operands[0].virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+                {
+                    if let Some(total_off) = addr_off.checked_add(load_off)
+                        && let Some(end) = total_off.checked_add(load_size)
+                    {
+                        recognized_slot_inst[inst.id.0 as usize] = true;
+                        slot_reads[s_idx].push((total_off, end));
+                    } else {
+                        escaped[s_idx] = true;
+                    }
+                }
+                continue;
+            }
+
+            // Any other instruction touching a `local_addr` register escapes its slot.
+            for op in &inst.operands {
+                if let Some((s_idx, _)) = local_addr
+                    .get(op.virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+                {
+                    escaped[s_idx] = true;
+                }
+            }
+        }
+
+        // Terminator operands and successor edges escape any local slot or address they touch.
+        for op in &terminator_instruction(&block.terminator).operands {
+            if let Some((s_idx, _)) = local_addr
+                .get(op.virtual_register.0 as usize)
+                .copied()
+                .flatten()
+            {
+                escaped[s_idx] = true;
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers {
+                    argument,
+                    parameter,
+                } = binding.transport
+                {
+                    for reg in [argument, parameter] {
+                        if let Some((s_idx, _)) = local_addr.get(reg.0 as usize).copied().flatten()
+                        {
+                            escaped[s_idx] = true;
+                        }
+                    }
+                }
+            }
+            for binding in &succ.structural_bindings {
+                match binding.transport {
+                    SelectedStructuralTransport::Unused => {}
+                    SelectedStructuralTransport::WholeValue {
+                        argument,
+                        destination,
+                        ..
+                    } => {
+                        if let Some((s_idx, _)) =
+                            local_addr.get(argument.0 as usize).copied().flatten()
+                        {
+                            escaped[s_idx] = true;
+                        }
+                        mark_escaped(&mut escaped, &candidate_slots, destination);
+                    }
+                    SelectedStructuralTransport::Address {
+                        base, destination, ..
+                    }
+                    | SelectedStructuralTransport::ScalarReference {
+                        base, destination, ..
+                    } => {
+                        match base {
+                            SelectedAddressBase::Register(reg) => {
+                                if let Some((s_idx, _)) =
+                                    local_addr.get(reg.0 as usize).copied().flatten()
+                                {
+                                    escaped[s_idx] = true;
+                                }
+                            }
+                            SelectedAddressBase::Local(slot) => {
+                                mark_escaped(&mut escaped, &candidate_slots, slot);
+                            }
+                        }
+                        mark_escaped(&mut escaped, &candidate_slots, destination);
+                    }
+                }
+            }
+            if let Some(case) = &succ.structural_case {
+                match case.source {
+                    SelectedCaseDispatchSource::Local { slot } => {
+                        mark_escaped(&mut escaped, &candidate_slots, slot);
+                    }
+                    SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                        if let Some((s_idx, _)) =
+                            local_addr.get(pointer.0 as usize).copied().flatten()
+                        {
+                            escaped[s_idx] = true;
+                        }
+                    }
+                }
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers {
+                        argument,
+                        parameter,
+                    } = payload.transport
+                    {
+                        for reg in [argument, parameter] {
+                            if let Some((s_idx, _)) =
+                                local_addr.get(reg.0 as usize).copied().flatten()
+                            {
+                                escaped[s_idx] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Any unrecognized memory access referencing a candidate slot escapes it.
+    for access in &function.memory_accesses {
+        let slot = match access.role {
+            SelectedMemoryAccessRole::ReadLocal { slot }
+            | SelectedMemoryAccessRole::WriteLocal { slot } => Some(slot),
+            _ => None,
+        };
+        if let Some(slot) = slot
+            && let Some(s_idx) = slot_index(&candidate_slots, slot)
+            && !recognized_slot_inst
+                .get(access.instruction.0 as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            escaped[s_idx] = true;
+        }
+    }
+
+    if escaped.iter().all(|&e| e) {
+        return false;
+    }
+
+    let mut deleted = vec![false; max_inst_id];
+    let mut merged_term_prov: Vec<
+        Option<selected_instructions::SelectedInstructionProvenanceData>,
+    > = vec![None; function.blocks.len()];
+    let mut any_deleted = false;
+
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        let mut written_after: Vec<(LocalStorageSlotId, u32, u32)> = Vec::new();
+        for inst in block.instructions.iter().rev() {
+            if let Some((load_size, load_off)) = load_byte_size_and_offset(inst.kind)
+                && inst.operands.len() == 2
+                && let Some((s_idx, addr_off)) = local_addr
+                    .get(inst.operands[0].virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+                && !escaped[s_idx]
+                && let Some(total_off) = addr_off.checked_add(load_off)
+            {
+                let slot = candidate_slots[s_idx];
+                let load_end = total_off.saturating_add(load_size);
+                written_after.retain(|&(s, w_start, w_end)| {
+                    !(s == slot && w_start < load_end && total_off < w_end)
+                });
+                continue;
+            }
+
+            let store_target = match inst.kind {
+                SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset,
+                } => slot_index(&candidate_slots, slot)
+                    .filter(|&s_idx| !escaped[s_idx])
+                    .and_then(|s_idx| {
+                        byte_offset
+                            .checked_add(8)
+                            .map(|end| (s_idx, byte_offset, end))
+                    }),
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } if matches!(byte_size, 1 | 2 | 4 | 8) && inst.operands.len() == 2 => local_addr
+                    .get(inst.operands[0].virtual_register.0 as usize)
+                    .copied()
+                    .flatten()
+                    .filter(|&(s_idx, _)| !escaped[s_idx])
+                    .and_then(|(s_idx, addr_off)| {
+                        let start = addr_off.checked_add(byte_offset)?;
+                        let end = start.checked_add(u32::from(byte_size))?;
+                        Some((s_idx, start, end))
+                    }),
+                _ => None,
+            };
+
+            let Some((s_idx, start, end)) = store_target else {
+                continue;
+            };
+            let slot = candidate_slots[s_idx];
+            let dead_unread = !slot_reads[s_idx]
+                .iter()
+                .any(|&(r_start, r_end)| r_start < end && start < r_end);
+            let dead_overwritten = is_range_covered(&written_after, slot, start, end);
+            let can_delete = (dead_unread || dead_overwritten)
+                && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.implicit_uses.is_empty()
+                && inst.provenance.edges.is_empty()
+                && (term_accepts_prov
+                    || (inst.provenance.operations.is_empty()
+                        && inst.provenance.values.is_empty()
+                        && inst.provenance.work.is_empty()
+                        && inst.provenance.obligations.is_empty()));
+            if can_delete {
+                deleted[inst.id.0 as usize] = true;
+                any_deleted = true;
+                if term_accepts_prov {
+                    append_merged_provenance(&mut merged_term_prov[block_idx], inst);
+                }
+            } else {
+                written_after.push((slot, start, end));
+            }
+        }
+    }
+
+    if !any_deleted {
+        return false;
+    }
+
+    // Clean up pure SSA producers (`MaterializeI64`, `CopyI64`, `AddressOffset`)
+    // whose last uses were only the deleted dead stores. Leave `FrameAddress`
+    // and its `AddressLocal` rows untouched for Stage 07/09.
+    let mut live_usage = usage;
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            if deleted[inst.id.0 as usize] {
+                for op in &inst.operands {
+                    if op.access == RegisterOperandAccess::Use {
+                        live_usage.decrement_use(op.virtual_register);
+                    }
+                }
+            }
+        }
+    }
+    for (block_idx, block) in function.blocks.iter().enumerate() {
+        let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
+        for inst in block.instructions.iter().rev() {
+            if deleted[inst.id.0 as usize] {
+                continue;
+            }
+            let def_reg = match inst.kind {
+                SelectedInstructionKind::MaterializeI64 { .. }
+                    if inst.operands.len() == 1
+                        && inst.operands[0].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none() =>
+                {
+                    inst.operands[0].virtual_register
+                }
+                SelectedInstructionKind::CopyI64
+                | SelectedInstructionKind::AddressOffset { .. }
+                    if inst.operands.len() == 2
+                        && inst.operands[0].access == RegisterOperandAccess::Use
+                        && inst.operands[1].access == RegisterOperandAccess::Def
+                        && inst.operands[0].fixed_view.is_none()
+                        && inst.operands[1].fixed_view.is_none()
+                        && inst.operands[0].tied_to.is_none()
+                        && inst.operands[1].tied_to.is_none() =>
+                {
+                    inst.operands[1].virtual_register
+                }
+                _ => continue,
+            };
+            if live_usage.uses_of(def_reg) == 0
+                && live_usage.is_ssa_value(def_reg)
+                && !is_entry_fixed(function, def_reg)
+                && !edge_transported
+                    .get(def_reg.0 as usize)
+                    .copied()
+                    .unwrap_or(true)
+                && inst.clobbers.is_empty()
+                && inst.implicit_defs.is_empty()
+                && inst.implicit_uses.is_empty()
+                && inst_accesses.of(inst.id).is_empty()
+                && inst.provenance.edges.is_empty()
+                && (term_accepts_prov
+                    || (inst.provenance.operations.is_empty()
+                        && inst.provenance.values.is_empty()
+                        && inst.provenance.work.is_empty()
+                        && inst.provenance.obligations.is_empty()))
+            {
+                deleted[inst.id.0 as usize] = true;
+                if term_accepts_prov {
+                    append_merged_provenance(&mut merged_term_prov[block_idx], inst);
+                }
+                for op in &inst.operands {
+                    if op.access == RegisterOperandAccess::Use {
+                        live_usage.decrement_use(op.virtual_register);
+                    }
+                }
+            }
+        }
+    }
+
+    flush_merged_terminator_provenance(function, merged_term_prov);
+    remove_deleted_instructions(function, &deleted);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::cleanup;
@@ -1220,5 +1870,234 @@ mod tests {
             VirtualRegisterId(0)
         );
         assert_eq!(instruction.operands[0].fixed_view, Some(RegisterViewId(0)));
+        // Dead Store to the non-escaping slot after forwarding must also be eliminated:
+        let store_count = func.blocks[0]
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.kind, SelectedInstructionKind::Store { .. }))
+            .count();
+        assert_eq!(
+            store_count, 0,
+            "unread stores to non-escaping slot must be eliminated after forwarding"
+        );
+    }
+
+    #[test]
+    fn eliminates_overwritten_and_unread_stores_while_preserving_partial_overwrite_and_escaping_slots()
+     {
+        let slot_local = LocalStorageSlotId::Structural {
+            operation: OperationId::new(10).unwrap(),
+            place: PlaceId::new(10).unwrap(),
+        };
+        let slot_escaped = LocalStorageSlotId::Structural {
+            operation: OperationId::new(11).unwrap(),
+            place: PlaceId::new(11).unwrap(),
+        };
+        let instructions = vec![
+            // v0 = 0 (only used by dead zero-init at offset 0..8 -> must become dead)
+            inst(
+                0,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                vec![op(0, 0, RegisterOperandAccess::Def)],
+            ),
+            // v1 = 1, v2 = 2, v3 = 3, v4 = 0 (used by partial-overwrite zero-init at offset 16..24)
+            inst(
+                1,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(1),
+                },
+                vec![op(0, 1, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                2,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(2),
+                },
+                vec![op(0, 2, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                3,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(3),
+                },
+                vec![op(0, 3, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                4,
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0),
+                },
+                vec![op(0, 4, RegisterOperandAccess::Def)],
+            ),
+            // v5 = FrameAddress(slot_local), v6 = FrameAddress(slot_escaped)
+            inst(
+                5,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_local),
+                    byte_offset: 0,
+                },
+                vec![op(0, 5, RegisterOperandAccess::Def)],
+            ),
+            inst(
+                6,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot_escaped),
+                    byte_offset: 0,
+                },
+                vec![op(0, 6, RegisterOperandAccess::Def)],
+            ),
+            // Dead overwritten 8-byte zero-init at [0..8), overwritten by [0..4) + [4..8):
+            inst(
+                7,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 0, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                8,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 4,
+                },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                9,
+                SelectedInstructionKind::Store {
+                    byte_offset: 4,
+                    byte_size: 4,
+                },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 2, RegisterOperandAccess::Use),
+                ],
+            ),
+            // Dead unread store at [8..16) (no Load overlaps [8..16)):
+            inst(
+                10,
+                SelectedInstructionKind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                ],
+            ),
+            // Live partial overwrite at [16..24): 8-byte zero + 1-byte tag, read as 8 bytes:
+            inst(
+                11,
+                SelectedInstructionKind::Store {
+                    byte_offset: 16,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 4, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                12,
+                SelectedInstructionKind::Store {
+                    byte_offset: 16,
+                    byte_size: 1,
+                },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 1, RegisterOperandAccess::Use),
+                ],
+            ),
+            // Read [0..8) and [16..24) from slot_local:
+            inst(
+                13,
+                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 7, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                14,
+                SelectedInstructionKind::Load64 { byte_offset: 16 },
+                vec![
+                    op(0, 5, RegisterOperandAccess::Use),
+                    op(1, 8, RegisterOperandAccess::Def),
+                ],
+            ),
+            // Store to slot_escaped whose address escapes via WrappingAddI64:
+            inst(
+                15,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                vec![
+                    op(0, 6, RegisterOperandAccess::Use),
+                    op(1, 3, RegisterOperandAccess::Use),
+                ],
+            ),
+            inst(
+                16,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 7, RegisterOperandAccess::Use),
+                    op(1, 8, RegisterOperandAccess::Use),
+                    op(2, 9, RegisterOperandAccess::Def),
+                ],
+            ),
+            inst(
+                17,
+                SelectedInstructionKind::WrappingAddI64,
+                vec![
+                    op(0, 9, RegisterOperandAccess::Use),
+                    op(1, 6, RegisterOperandAccess::Use),
+                    op(2, 10, RegisterOperandAccess::Def),
+                ],
+            ),
+        ];
+        let vregs = vec![
+            vreg(0, 0, u64_ty()),
+            vreg(1, 1, u64_ty()),
+            vreg(2, 2, u64_ty()),
+            vreg(3, 3, u64_ty()),
+            vreg(4, 4, u64_ty()),
+            vreg(5, 5, u64_ty()),
+            vreg(6, 6, u64_ty()),
+            vreg(7, 13, u64_ty()),
+            vreg(8, 14, u64_ty()),
+            vreg(9, 16, u64_ty()),
+            vreg(10, 17, u64_ty()),
+        ];
+        let mut func = make_view_function(instructions, vregs, Vec::new(), 10);
+        cleanup(&mut func);
+
+        let surviving_stores: Vec<(u32, u8)> = func.blocks[0]
+            .instructions
+            .iter()
+            .filter_map(|i| match i.kind {
+                SelectedInstructionKind::Store {
+                    byte_offset,
+                    byte_size,
+                } => Some((byte_offset, byte_size)),
+                _ => None,
+            })
+            .collect();
+        // Expect: (0,4), (4,4) [for Load64(0)], (16,8), (16,1) [partial overwrite for Load64(16)],
+        // and (0,8) on slot_escaped [escaping slot preserved].
+        // Deleted: (0,8) overwritten on slot_local and (8,8) unread on slot_local!
+        assert_eq!(
+            surviving_stores,
+            vec![(0, 4), (4, 4), (16, 8), (16, 1), (0, 8)]
+        );
     }
 }

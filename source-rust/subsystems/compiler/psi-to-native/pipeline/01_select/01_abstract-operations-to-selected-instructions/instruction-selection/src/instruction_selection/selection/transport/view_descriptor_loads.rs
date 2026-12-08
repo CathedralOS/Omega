@@ -45,7 +45,7 @@ SSA subexpressions right after `tail_call::promote`:
 #[path = "local_slot_forwarding.rs"]
 mod local_slot_forwarding;
 
-use local_slot_forwarding::forward_local_slot_loads;
+use local_slot_forwarding::{eliminate_dead_local_slot_stores, forward_local_slot_loads};
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockId,
@@ -214,9 +214,12 @@ pub(crate) fn cleanup(function: &mut SelectedFunction) {
         }
     }
 
-    // 4. Same-block 64-bit local-slot store-to-load forwarding (breaks
-    //    store-to-load forwarding stalls on local reference/address slots).
+    // 4. Local-slot store-to-load / load-to-load forwarding followed by
+    //    dead-store elimination for strictly non-escaping local structural slots.
     if forward_local_slot_loads(function) {
+        any_changed = true;
+    }
+    if eliminate_dead_local_slot_stores(function) {
         any_changed = true;
     }
 
