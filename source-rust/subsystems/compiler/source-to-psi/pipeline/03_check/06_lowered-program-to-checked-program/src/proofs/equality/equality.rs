@@ -474,7 +474,7 @@ pub(crate) fn discharge(
                         value.carrier,
                         ClauseCarrier::Structural(leaf)
                             if terminal_semantics::indexed_borrowed_scalar_declaration(
-                                module.types.structural_types.iter(),
+                                declarations.type_index(),
                                 formal.structural_type,
                                 &subject.path,
                             ) == Some(leaf)

@@ -384,6 +384,15 @@ impl Discharge {
             }
         }
 
+        let type_index = work
+            .iter()
+            .any(|item| matches!(item, SealWork::CollectionRequirement { .. }))
+            .then(|| {
+                terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                    &elaboration.module.types.structural_types,
+                )
+            });
+
         let build_seal = |item: SealWork<'_>| -> Checked<ObligationEvidenceSeal> {
             let (machine, tables, obligation, evidence, sealed_goal, mut sealed_certificate) =
                 match item {
@@ -414,6 +423,9 @@ impl Discharge {
                         }
                         let canonical = canonical_collection_bound(
                             &elaboration.module,
+                            type_index
+                                .as_ref()
+                                .expect("collection requirement builds type index"),
                             lowered,
                             &types,
                             machine,
@@ -549,6 +561,7 @@ fn project_proof(
 /// `CollectionRequirement` seal.
 fn canonical_collection_bound(
     module: &TerminalModule,
+    type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
     lowered: &TerminalMachine,
     types: &IdTable<ValueId, semantic_vocabulary::ScalarType>,
     machine: MachineId,
@@ -600,7 +613,7 @@ fn canonical_collection_bound(
             return Err(foreign("runtime index projection lost its root type"));
         };
         terminal_semantics::visit_runtime_index_goals(
-            module.types.structural_types.iter(),
+            type_index,
             |id| module.structural_type(id),
             root,
             projection.path,
@@ -617,12 +630,8 @@ fn canonical_collection_bound(
                     preceding,
                     projection.root,
                     prefix,
-                    terminal_semantics::runtime_structural_field(
-                        module.types.structural_types.iter(),
-                        root,
-                        prefix,
-                    )
-                    .map(|field| field.id),
+                    terminal_semantics::runtime_structural_field(type_index, root, prefix)
+                        .map(|field| field.id),
                 )
             },
             |owned, goal| {

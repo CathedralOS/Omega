@@ -33,6 +33,19 @@ pub(crate) fn contract(
     contract: &MachineContract,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    contract_indexed(module, &type_index, diagnostic, contract, activity)
+}
+
+pub(super) fn contract_indexed<'a>(
+    module: &'a TerminalModule,
+    type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+    diagnostic: MachineId,
+    contract: &MachineContract,
+    activity: &mut crate::ProofSearchActivity,
+) -> Checked<()> {
     content_guarantees::contract(module, contract).map_err(|detail| {
         crate::refusal(
             RefusalReason::ForeignIdentity,
@@ -67,6 +80,7 @@ pub(crate) fn contract(
     }
     let mut scope = Scope::for_signature(
         module,
+        type_index,
         diagnostic,
         contract
             .parameters
@@ -150,9 +164,13 @@ mod refusal_tests {
     fn formation_scope_distinguishes_malformed_violation_and_unsupported() {
         let m1 = MachineId::new(1).unwrap();
         let module = TerminalModule::for_entry(m1);
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
         let mut activity = crate::ProofSearchActivity::default();
         let scope = Scope::for_signature(
             &module,
+            &type_index,
             m1,
             Vec::new(),
             &[],
@@ -207,11 +225,15 @@ mod refusal_tests {
         };
         let elaboration = prepared.closure.expect("fixture closure must elaborate");
         let module = &elaboration.module;
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
         let m1 = module.machines[0].id;
         let ty_id = module.machines[0].structural_parameters[0].structural_type;
         let mut activity = crate::ProofSearchActivity::default();
         let mut scope = Scope::for_signature(
             module,
+            &type_index,
             m1,
             Vec::new(),
             &[terminal_psi::StructuralParameterDeclaration {
@@ -259,6 +281,9 @@ mod refusal_tests {
 
         let m1 = MachineId::new(1).unwrap();
         let module = TerminalModule::for_entry(m1);
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
         let var =
             |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(u64_ty));
@@ -294,6 +319,7 @@ mod refusal_tests {
         let mut activity = crate::ProofSearchActivity::default();
         let mut negative = Scope::for_signature(
             &module,
+            &type_index,
             m1,
             vec![decl(1), decl(2), decl(3)],
             &[],
@@ -315,6 +341,7 @@ mod refusal_tests {
         let b_ge_1 = Proposition::LessOrEqual(lit(1), b);
         let mut positive = Scope::for_signature(
             &module,
+            &type_index,
             m1,
             vec![decl(1), decl(2), decl(3)],
             &[],

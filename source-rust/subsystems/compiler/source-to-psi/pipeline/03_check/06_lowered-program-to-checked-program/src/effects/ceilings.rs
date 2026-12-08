@@ -391,13 +391,22 @@ impl Contributions {
 
 struct Calls<'a> {
     module: &'a TerminalModule,
+    type_index:
+        &'a std::cell::OnceCell<terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>>,
     values: Option<&'a CallableValueProgram<'a>>,
     caller: &'a TerminalMachine,
     ceiling: Envelope<'a>,
     axes: &'a [Axis],
     at: Construct,
 }
-impl Calls<'_> {
+impl<'a> Calls<'a> {
+    fn type_index(&self) -> &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a> {
+        self.type_index.get_or_init(|| {
+            terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+                &self.module.types.structural_types,
+            )
+        })
+    }
     fn operational(&self, envelope: Envelope<'_>, reached: &mut Contributions) -> Checked<()> {
         if self
             .axes
@@ -710,7 +719,7 @@ impl Calls<'_> {
                         (actual_type == formal.structural_type
                             && terminal_psi::structural_access_covers(actual_access, formal.access))
                             || terminal_semantics::descriptor_reborrow_matches(
-                                self.module.types.structural_types.iter(),
+                                self.type_index(),
                                 actual_type,
                                 actual_access,
                                 Some(actual_access),
@@ -818,27 +827,22 @@ impl Calls<'_> {
                     .ok_or_else(|| {
                         self.foreign("tail callable actual has no source declaration")
                     })?;
-                let projected = terminal_semantics::runtime_structural_path_tip(
-                    self.module.types.structural_types.iter(),
-                    root,
-                    &actual.path,
-                )
-                .ok_or_else(|| self.foreign("tail callable actual has no exact structural type"))?;
+                let type_index = self.type_index();
+                let projected =
+                    terminal_semantics::runtime_structural_path_tip(type_index, root, &actual.path)
+                        .ok_or_else(|| {
+                            self.foreign("tail callable actual has no exact structural type")
+                        })?;
                 if projected.id != formal.structural_type
                     || !terminal_psi::structural_access_covers(actual.access, formal.access)
                 {
                     return Err(self.foreign("tail callable actual differs from its formal"));
                 }
-                let mut location = terminal_semantics::descriptor_lifetimes::descriptor_location(
-                    &self.module.types.structural_types,
-                    actual.place,
-                    root,
-                    &actual.path,
-                    None,
-                )
-                .ok_or_else(|| {
-                    self.foreign("tail callable actual has no exact descriptor coordinate")
-                })?;
+                let mut location = type_index
+                    .descriptor_location(actual.place, root, &actual.path, None)
+                    .ok_or_else(|| {
+                        self.foreign("tail callable actual has no exact descriptor coordinate")
+                    })?;
                 location.path.extend(suffix);
                 let position = (
                     call.block.id,
@@ -1406,6 +1410,7 @@ fn judge_axes(
         .then(|| terminal_callable_values(module))
         .transpose()
         .map_err(|reason| fault(first, &reason))?;
+    let type_index = std::cell::OnceCell::new();
     for caller in &module.machines {
         let rows = tables
             .machines
@@ -1424,6 +1429,7 @@ fn judge_axes(
             let envelope = envelope_for(elaboration, caller.id, call.inputs)?;
             let context = Calls {
                 module,
+                type_index: &type_index,
                 values: values.as_ref(),
                 caller,
                 ceiling,
@@ -1503,6 +1509,7 @@ fn judge_axes(
                     elaboration,
                     Calls {
                         module,
+                        type_index: &type_index,
                         values: values.as_ref(),
                         caller,
                         ceiling,
@@ -1926,6 +1933,7 @@ fn direct_reach_excluding_parameters(
     let mut pending = vec![root];
     let mut visited = tables.machines.map(|_, _| false);
     let mut services = Vec::new();
+    let type_index = std::cell::OnceCell::new();
     while let Some(id) = pending.pop() {
         let seen = visited
             .get_mut(id)
@@ -2023,6 +2031,7 @@ fn direct_reach_excluding_parameters(
             let call = sites.invocation(module, body, rows, row)?;
             let ctx = Calls {
                 module,
+                type_index: &type_index,
                 values,
                 caller: body,
                 ceiling: body_envelope,
@@ -2106,6 +2115,7 @@ fn direct_reach_excluding_parameters(
                     )?;
                     let ctx = Calls {
                         module,
+                        type_index: &type_index,
                         values,
                         caller: body,
                         ceiling: body_envelope,

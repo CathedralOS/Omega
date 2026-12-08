@@ -12,9 +12,16 @@ pub(super) fn check(
     declarations: &[ClauseApplications],
     activity: &mut ProofSearchActivity,
 ) -> Checked<()> {
+    if declarations.is_empty() {
+        return Ok(());
+    }
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     for declaration in declarations {
         let mut scope = Scope::for_signature(
             module,
+            &type_index,
             declaration.diagnostic,
             declaration.inputs.clone(),
             &declaration.places,

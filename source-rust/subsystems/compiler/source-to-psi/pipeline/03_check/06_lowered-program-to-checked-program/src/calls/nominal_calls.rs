@@ -75,6 +75,9 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             ));
         }
     }
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
     let mut observed = 0;
     for caller in &module.machines {
         for operation in caller.operations() {
@@ -102,7 +105,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 structural: call.structural_arguments,
                 result,
             }
-            .validate(elaboration)?;
+            .validate(elaboration, &type_index)?;
         }
         let tails = super::call_contracts::TailCallSites::new(caller);
         for formation in &caller.call_formations {
@@ -131,7 +134,7 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
                 structural: call.structural_arguments,
                 result,
             }
-            .validate(elaboration)?;
+            .validate(elaboration, &type_index)?;
         }
     }
     if observed != rows.len() {
@@ -168,7 +171,11 @@ struct NominalSite<'a> {
 }
 
 impl NominalSite<'_> {
-    fn validate(&self, elaboration: &Elaboration) -> Checked<usize> {
+    fn validate(
+        &self,
+        elaboration: &Elaboration,
+        type_index: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    ) -> Checked<usize> {
         let module = &elaboration.module;
         let failure = |detail| fault(self.caller.id, self.site, detail);
         let parameters =
@@ -181,7 +188,7 @@ impl NominalSite<'_> {
                     let ty = actual.and_then(|argument| {
                         let root = self.caller.structural_place_type(argument.place)?;
                         terminal_semantics::runtime_structural_path_tip(
-                            module.types.structural_types.iter(),
+                            type_index,
                             root,
                             &argument.path,
                         )
