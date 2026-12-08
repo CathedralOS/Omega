@@ -1621,6 +1621,7 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         150 -> emit_m18_foreign_a64(inst.arg1, out),      // OP_FOREIGN_CALL (FPCR envelope on DLL, omitted on svc #0)
         156 -> emit_word(out, 3573751935u32),             // OP_ASM_HALT: WFI (0xD503207F)
         177 -> emit_byte_obs_a64(ir, plan, pc, inst, out),// OP_BYTE_OBS
+        179 -> emit_int_bit_op_a64(ir, plan, pc, inst, out), // OP_INT_BIT_OP
         _  -> true
     }
     machine emit_borrow_address(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
@@ -2055,6 +2056,33 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
             && match mask_u { true -> emit_word(out, enc_ubfm(rd, rd, 0, (bw - 1) as u32)), _ -> true }
             && match mask_s { true -> emit_word(out, enc_sbfm(rd, rd, 0, (bw - 1) as u32)), _ -> true }
             && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+    }
+    machine emit_int_bit_op_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let is_64: bool = inst.type_id == |fir|::TY_U64;
+        let is_32: bool = inst.type_id == |fir|::TY_U32;
+        transition (is_64 || is_32) && inst.imm <= |fir|::BITOP_BSWAP {
+            true -> do_a64(ir, plan, pc, inst, is_64, out),
+            _ -> false
+        }
+        machine enc_rr(op: u32, rd: u32, rn: u32) -> u32 terminates? {
+            op | ((rn & 31) << 5) | (rd & 31)
+        }
+        machine do_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, is_64: bool, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+            let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
+            let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
+            let rn: u32 = match r0 != |ra|::REG_NONE { true -> (r0 as u32), _ -> REG_X16 };
+            let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
+            let rbit_op: u32 = match is_64 { true -> 3670016000u32, _ -> 1522532352u32 }; // 0xdac0_0000 / 0x5ac0_0000
+            let clz_op: u32  = match is_64 { true -> 3670020096u32, _ -> 1522536448u32 }; // 0xdac0_1000 / 0x5ac0_1000
+            let rev_op: u32  = match is_64 { true -> 3670019072u32, _ -> 1522534400u32 }; // 0xdac0_0c00 / 0x5ac0_0800
+            let ok_op: bool = ok0 && match inst.imm {
+                0 -> (emit_word(out, enc_rr(rbit_op, rd, rn)) && emit_word(out, enc_rr(clz_op, rd, rd))),
+                1 -> emit_word(out, enc_rr(clz_op, rd, rn)),
+                _ -> emit_word(out, enc_rr(rev_op, rd, rn))
+            };
+            ok_op && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        }
     }
     machine emit_log_not(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
         transition |ra|::is_fused_cmp(plan, inst.dst) {

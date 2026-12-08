@@ -447,6 +447,7 @@ machine op_defines_val(op: u8) -> bool terminates? {
         117 -> true, // OP_CODE_LAYOUT
         120 -> true, // OP_FIXED_ARR_LEN
         177 -> true, // OP_BYTE_OBS
+        179 -> true, // OP_INT_BIT_OP
         _ -> false
     }
 }
@@ -504,6 +505,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             97 -> true, // OP_FCLASS
             98 -> true, // OP_SIMD_SPLAT
             105 -> true, // OP_SIMD_PACKED
+            179 -> (ins.imm <= |fir|::BITOP_BSWAP && (ins.type_id == |fir|::TY_U64 || ins.type_id == |fir|::TY_U32)), // OP_INT_BIT_OP
             _ -> false
         },
         _ -> match op {
@@ -552,6 +554,7 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
             95 -> true, // OP_FCMP
             96 -> true, // OP_FCVT
             97 -> true, // OP_FCLASS
+            179 -> (ins.imm <= |fir|::BITOP_BSWAP && (ins.type_id == |fir|::TY_U64 || ins.type_id == |fir|::TY_U32)), // OP_INT_BIT_OP
             _ -> false
         }
     }
@@ -1137,6 +1140,7 @@ public machine plan_regalloc(
             115 -> use_place_addr(ins.arg0, idx, plan),                                   // OP_STORAGE_ADDR
             120 -> use_place_addr(ins.arg0, idx, plan),                                   // OP_FIXED_ARR_LEN
             177 -> use_v1(ins.arg0, idx, false, plan),                                    // OP_BYTE_OBS
+            179 -> use_v1(ins.arg0, idx, reg_ok, plan),                                   // OP_INT_BIT_OP
             _ -> use_v2_gen(op, ins.arg0, ins.arg1, idx, reg_ok, plan)
         }
     }

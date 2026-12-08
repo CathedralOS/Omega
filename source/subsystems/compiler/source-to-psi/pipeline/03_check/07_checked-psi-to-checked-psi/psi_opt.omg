@@ -155,6 +155,7 @@ machine is_pure_dce_op(op: u8) -> bool terminates? {
         105 -> true, // OP_SIMD_PACKED
         40 -> true, // OP_BIT_NOT
         41 -> true, // OP_BIT_XOR
+        179 -> true, // OP_INT_BIT_OP
         _  -> false
     }
 }
@@ -176,6 +177,7 @@ machine is_gvn_pure_op(op: u8) -> bool terminates? {
         34 -> true, // OP_SUB_WRAP
         105 -> true, // OP_SIMD_PACKED
         41 -> true, // OP_BIT_XOR
+        179 -> true, // OP_INT_BIT_OP
         _  -> false
     }
 }
@@ -238,7 +240,7 @@ machine rewrite_inst_uses(ir: @mutable |fir|::FlatIR, alias: @[u16; 1024], start
             || op == |fir|::OP_DEREF_WRITE || op == |fir|::OP_IO_CALL || op == |fir|::OP_PROCESS_EXIT
             || op == |fir|::OP_ADMIT_DOMAIN || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_DOMAIN_ASSERT
             || op == |fir|::OP_ASSUME || op == |fir|::OP_ASSERT_REQ || op == |fir|::OP_ASSERT_ENS
-            || op == |fir|::OP_BYTE_OBS;
+            || op == |fir|::OP_BYTE_OBS || op == |fir|::OP_INT_BIT_OP;
         let a1_is_val: bool = op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP
             || op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ
             || op == |fir|::OP_CMP_NEQ || op == |fir|::OP_MUL_TRAP || op == |fir|::OP_DIV_TRAP
@@ -697,6 +699,7 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
             ins.op == |fir|::OP_CONST_INT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> record_c(ic, cv, ins.dst, ins.imm),
             ins.op == |fir|::OP_LOG_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_un_not(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_BIT_NOT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && shift_width_for_ty(ins.type_id) > 0 -> try_un_bnot(ir, ic, cv, stats, idx, ins),
+            ins.op == |fir|::OP_INT_BIT_OP && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.imm <= |fir|::BITOP_BSWAP && (ins.type_id == |fir|::TY_U64 || ins.type_id == |fir|::TY_U32) -> try_int_bit_op(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_CAST && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && is_unsigned_scalar(ins.type_id) -> try_cast(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_SELECT && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_sel(ir, ic, cv, stats, idx, ins),
             ins.op == |fir|::OP_BRANCH && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> try_br(ir, ic, cv, stats, idx, ins),
@@ -724,6 +727,17 @@ machine opt_pass_sccp_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStat
         match ic[ins.arg0] != 0 {
             true -> {
                 let res: u64 = mask_u64_for_ty(ins.type_id, ~cv[ins.arg0]);
+                commit_fold(ir, ic, cv, stats, idx, ins.dst, res);
+            },
+            _ -> {}
+        };
+    }
+    machine try_int_bit_op(ir: @mutable |fir|::FlatIR, ic: @mutable [u8; 1024], cv: @mutable [u64; 1024], stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
+    requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS, ins.arg0 < |fir|::MAX_VALS terminates? {
+        match ic[ins.arg0] != 0 {
+            true -> {
+                let v: u64 = cv[ins.arg0];
+                let res: u64 = |fir|::eval_int_bit_op(ins.type_id, ins.imm, v);
                 commit_fold(ir, ic, cv, stats, idx, ins.dst, res);
             },
             _ -> {}
@@ -1030,7 +1044,7 @@ machine opt_pass_gvn_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOptStats
     machine handle_gvn(ir: @mutable |fir|::FlatIR, alias: @mutable [u16; 1024], tbl: @mutable GvnTable, any_e: @mutable bool, stats: @mutable PsiOptStats, idx: u64, ins: |fir|::Inst)
     requires idx < |fir|::MAX_INSTS, ins.dst < |fir|::MAX_VALS terminates? {
         let r0: u64 = resolve_alias(alias, ins.arg0);
-        let r1: u64 = resolve_alias(alias, ins.arg1);
+        let r1: u64 = match ins.op == |fir|::OP_INT_BIT_OP { true -> ins.imm, _ -> resolve_alias(alias, ins.arg1) };
         let comm: bool = is_commutative_op(ins.op);
         let c0: u16 = (match comm && r1 < r0 { true -> r1, _ -> r0 } & 65535) as u16;
         let c1: u16 = (match comm && r1 < r0 { true -> r0, _ -> r1 } & 65535) as u16;
@@ -1201,7 +1215,7 @@ machine opt_pass_dead_pure_buf(ir: @mutable |fir|::FlatIR, stats: @mutable PsiOp
                     true -> dec_u(uses, ins.arg0),
                     _ -> {}
                 };
-                match ins.op != |fir|::OP_CONST_INT && ins.op != |fir|::OP_READ && ins.op != |fir|::OP_LOG_NOT && ins.op != |fir|::OP_BIT_NOT {
+                match ins.op != |fir|::OP_CONST_INT && ins.op != |fir|::OP_READ && ins.op != |fir|::OP_LOG_NOT && ins.op != |fir|::OP_BIT_NOT && ins.op != |fir|::OP_INT_BIT_OP {
                     true -> dec_u(uses, ins.arg1),
                     _ -> {}
                 };

@@ -4542,6 +4542,72 @@ machine emit_bit_not_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @m
     }
 }
 
+// Register-aware scalar bit-count and byte-swap (OP_INT_BIT_OP: 0=ctz, 1=clz, 2=bswap) on u64/u32.
+// Baseline x86-64 ISA (`bsf` / `bsr` / `bswap`), zero scratch GPRs, safe for `dst == src` and zero inputs.
+machine emit_int_bit_op_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, ty: u16, bop: u64) -> bool terminates? {
+    let is_64: bool = ty == |fir|::TY_U64;
+    let is_32: bool = ty == |fir|::TY_U32;
+    transition (is_64 || is_32) && bop <= |fir|::BITOP_BSWAP {
+        true -> do_emit(ir, plan, out, vb, dst_v, a0, is_64, bop),
+        _ -> false
+    }
+    machine rex32(reg_f: u8, rm_f: u8) -> u8 terminates? {
+        64 | (((reg_f >> 3) & 1) << 2) | ((rm_f >> 3) & 1)
+    }
+    machine emit_rex32_opt(out: @mutable OutputBuffer, reg_f: u8, rm_f: u8) -> bool terminates? {
+        let r: u8 = rex32(reg_f, rm_f);
+        match r != 64 { true -> push_u8(out, r), _ -> true }
+    }
+    machine emit_mov_r32_imm(out: @mutable OutputBuffer, dst: u8, imm32: u32) -> bool terminates? {
+        match dst >= 8 { true -> push_u8(out, 65), _ -> true }
+            && push_u8(out, 184 + (dst & 7))
+            && push_u32_le(out, imm32)
+    }
+    machine do_emit(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, a0: u64, is_64: bool, bop: u64) -> bool terminates? {
+        let dr: u8 = |ra|::get_val_reg(plan, dst_v);
+        let r0: u8 = |ra|::get_val_reg(plan, a0);
+        let dst_r: u8 = match dr != |ra|::REG_NONE { true -> dr, _ -> 0 };
+        let src_r: u8 = match r0 != |ra|::REG_NONE { true -> r0, _ -> 0 };
+        let ok0: bool = match r0 != |ra|::REG_NONE { true -> true, _ -> x64_load_val_gpr(ir, plan, out, vb, a0, 0) };
+        let mov_len: u8 = match dst_r >= 8 { true -> 6, _ -> 5 };
+        let ok_op: bool = ok0 && match bop {
+            0 -> {
+                // bsf dst, src; jnz +mov_len; mov dst32, 64/32
+                let ok_p: bool = match is_64 { true -> push_u8(out, x64_rex_w(dst_r, src_r)), _ -> emit_rex32_opt(out, dst_r, src_r) };
+                ok_p && push_u8(out, 15) && push_u8(out, 188) && push_u8(out, x64_modrm_rr(dst_r, src_r))
+                    && push_u8(out, 117) && push_u8(out, mov_len)
+                    && emit_mov_r32_imm(out, dst_r, match is_64 { true -> 64u32, _ -> 32u32 })
+            },
+            1 -> {
+                // bsr dst, src; jnz +mov_len; mov dst32, 127/63; xor dst32, 63/31
+                let ok_p: bool = match is_64 { true -> push_u8(out, x64_rex_w(dst_r, src_r)), _ -> emit_rex32_opt(out, dst_r, src_r) };
+                ok_p && push_u8(out, 15) && push_u8(out, 189) && push_u8(out, x64_modrm_rr(dst_r, src_r))
+                    && push_u8(out, 117) && push_u8(out, mov_len)
+                    && emit_mov_r32_imm(out, dst_r, match is_64 { true -> 127u32, _ -> 63u32 })
+                    && match dst_r >= 8 { true -> push_u8(out, 65), _ -> true }
+                    && push_u8(out, 131) && push_u8(out, x64_modrm_rr(6, dst_r))
+                    && push_u8(out, match is_64 { true -> 63, _ -> 31 })
+            },
+            _ -> {
+                // [mov dst, src]; bswap dst (64-bit REX.W or 32-bit zero-extending)
+                let ok_m: bool = match dst_r == src_r {
+                    true -> true,
+                    _ -> match is_64 {
+                        true -> x64_mov_rr(out, dst_r, src_r),
+                        _ -> (emit_rex32_opt(out, src_r, dst_r) && push_u8(out, 137) && push_u8(out, x64_modrm_rr(src_r, dst_r)))
+                    }
+                };
+                let ok_b: bool = match is_64 {
+                    true -> push_u8(out, x64_rex_w(0, dst_r)),
+                    _ -> match dst_r >= 8 { true -> push_u8(out, 65), _ -> true }
+                };
+                ok_m && ok_b && push_u8(out, 15) && push_u8(out, 200 + (dst_r & 7))
+            }
+        };
+        ok_op && match dr != |ra|::REG_NONE { true -> true, _ -> x64_store_gpr_val(plan, out, vb, 0, dst_v) }
+    }
+}
+
 // Register-aware branchless SELECT (`cond != 0 ? v1 : v2`), loading all operands before `test` so `xor r32, r32` cannot clobber ZF.
 machine emit_select_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, cond_v: u64, v1: u64, v2: u64) -> bool terminates? {
     let dr: u8 = |ra|::get_val_reg(plan, dst_v);
@@ -6963,6 +7029,7 @@ machine emit_simd_packed_mem(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb:
             157 -> emit_m18_op(out, vb, ins),                     // OP_PTR_MARSHAL
             177 -> emit_byte_obs(out, vb, ins),                   // OP_BYTE_OBS
             178 -> true,                                          // OP_MATH_APP (INST_ERASED)
+            179 -> emit_int_bit_op_plan(ir, plan, out, vb, ins.dst, ins.arg0, bty, ins.imm), // OP_INT_BIT_OP
             _  -> false
         }
         }

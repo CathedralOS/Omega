@@ -185,6 +185,7 @@ public const P_OP_PACK_SOME: u8         = 180;
 public const P_OP_OPEN_SOME: u8         = 181;
 public const P_OP_TASK_START: u8        = 182;
 public const P_OP_TASK_CONTROL: u8      = 183;
+public const P_OP_INT_BIT_OP: u8        = 184; // IntegerBitOp (imm: 0=ctz, 1=clz, 2=bswap on u64/u32)
 public const P_OP_BYTE_SEQ_PRED: u8     = 104;
 
 // Disjoint high-bit interpreter address namespaces (counts_and_addresses.md):
@@ -435,6 +436,7 @@ public machine is_valid_psi_op_tag(tag: u8) -> bool terminates? {
         181 -> true,  // OpenSome
         182 -> true,  // TaskStart
         183 -> true,  // TaskControl
+        184 -> true,  // IntegerBitOp (ctz/clz/bswap)
         // Explicitly rejects retired tags 51, 55, 57, 61, 67, 71..74, 76, 80, 82, 87, 109, 110 and all unknown tags:
         _   -> false
     }
@@ -869,6 +871,7 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 terminates? {
         150 -> P_OP_FOREIGN_CALL,   // OP_FOREIGN_CALL (M18)
         156 -> P_OP_ASM_HALT,       // OP_ASM_HALT (M18 -> PSI_OUTCOME_HALTED = 5)
         177 -> P_OP_BYTE_SEQ_PRED,  // OP_BYTE_OBS
+        179 -> P_OP_INT_BIT_OP,     // OP_INT_BIT_OP
         _  -> 0
     }
 }
@@ -2378,9 +2381,10 @@ machine decode_op_row(buf: @mutable PsiBuffer, m: @mutable PsiModule) -> bool te
         let susp: ReadU8 = r_u8(buf);
         let bad_act_tag: bool = tag == P_OP_OWNED_ACT && (((imm.val >> 8) & 255) == 1 || ((imm.val >> 8) & 255) > 5);
         let bad_bobs: bool = tag == P_OP_BYTE_SEQ_PRED && imm.val != 1 && imm.val != 2 && imm.val != 4 && imm.val != 8;
+        let bad_bitop: bool = tag == P_OP_INT_BIT_OP && (imm.val > |fir|::BITOP_BSWAP || (rty != |fir|::TY_U64 && rty != |fir|::TY_U32));
         transition {
             !(a0.ok && a1.ok && imm.ok && susp.ok) -> false,
-            bad_act_tag || bad_bobs -> fail_tag(buf),
+            bad_act_tag || bad_bobs || bad_bitop -> fail_tag(buf),
             _ -> store_op(buf, m, dst, rty, tag, a0.val, a1.val, imm.val, 2, susp.val)
         }
     }
@@ -3874,6 +3878,10 @@ requires f < PSI_MAX_FRAMES, oidx < PSI_MAX_OPS terminates? {
         181 -> do_open_some(m, st, f, dst, rty, a0),
         182 -> do_task_start(st, f, dst, a0),
         183 -> do_task_control(st, f, dst, a0, imm),
+        184 -> match imm <= |fir|::BITOP_BSWAP && (rty == |fir|::TY_U64 || rty == |fir|::TY_U32) {
+            true -> do_set(st, f, dst, |fir|::eval_int_bit_op(rty, imm, v0)),
+            _ -> false
+        },
         119 -> { (imm & 255) <= 4 },
         145 -> { v0 >= 64 && v0 < PSI_MAX_MEM && do_set_ptr(st, f, dst, v0, 1) },
         146 -> { let pf: u8 = get_place_ptr(st, f, a0); do_set_ptr(st, f, dst, pv, pf) },
