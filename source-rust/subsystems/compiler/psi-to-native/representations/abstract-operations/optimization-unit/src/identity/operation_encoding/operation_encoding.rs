@@ -245,6 +245,10 @@ field!(
             bytes.u8(30);
             bytes.u8(*count);
         }
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShuffleU32x4 { control } => {
+            bytes.u8(31);
+            bytes.u8(*control);
+        }
     }
 );
 field!(

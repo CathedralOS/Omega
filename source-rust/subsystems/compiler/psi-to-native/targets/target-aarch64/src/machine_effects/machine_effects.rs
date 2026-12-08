@@ -352,6 +352,7 @@ fn declaration(
                 | MachineSemanticKind::PackedShiftRightLogicalU64x2
                 | MachineSemanticKind::PackedShiftLeftBytesU8x16
                 | MachineSemanticKind::PackedShiftRightBytesU8x16
+                | MachineSemanticKind::PackedShuffleU32x4
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -516,6 +517,7 @@ fn declaration(
                 | MachineSemanticKind::PackedShiftRightLogicalU64x2
                 | MachineSemanticKind::PackedShiftLeftBytesU8x16
                 | MachineSemanticKind::PackedShiftRightBytesU8x16
+                | MachineSemanticKind::PackedShuffleU32x4
                 | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
                 | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
                 | MachineSemanticKind::PackedDeinterleave3U8x16
@@ -1076,7 +1078,7 @@ fn encoded_effects(
             )
         }
         S::PackedMaterializeZero | S::MaterializeScalarFloatImmediate => plain(vec![], vec![0]),
-        S::PackedCopy128Reg => plain(vec![0], vec![1]),
+        S::PackedCopy128Reg | S::PackedShuffleU32x4Reg => plain(vec![0], vec![1]),
         S::PackedConcatU8x8Reg | S::PackedShuffleGeneralI16x8Reg => plain(vec![0, 1], vec![2]),
         S::PackedDeinterleave3U8x16MemToRegs | S::PackedDeinterleave4U8x16MemToRegs => {
             let (writes, byte_count, names): (Vec<u16>, u16, &[&str]) =
@@ -1275,7 +1277,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("q31")?;
             effects
         }
-        S::PackedShiftLeftBytesU8x16 | S::PackedShiftRightBytesU8x16 => {
+        S::PackedShiftLeftBytesU8x16 | S::PackedShiftRightBytesU8x16 | S::PackedShuffleU32x4 => {
             let mut effects = memory(
                 vec![0, 1],
                 vec![],
@@ -1634,6 +1636,14 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         MachineSemanticKind::PackedShuffleI16x8 => MachineSizeKnowledge::EncoderResolved {
             minimum_bytes: 16,
             maximum_bytes: Some(20),
+        },
+        MachineSemanticKind::PackedShuffleU32x4 => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 12,
+            maximum_bytes: Some(24),
+        },
+        MachineSemanticKind::PackedShuffleU32x4Reg => MachineSizeKnowledge::EncoderResolved {
+            minimum_bytes: 4,
+            maximum_bytes: Some(16),
         },
         MachineSemanticKind::PackedShuffleGeneralI16x8 => MachineSizeKnowledge::ExactBytes(44),
         MachineSemanticKind::PackedMovemaskU8x16 => MachineSizeKnowledge::ExactBytes(52),

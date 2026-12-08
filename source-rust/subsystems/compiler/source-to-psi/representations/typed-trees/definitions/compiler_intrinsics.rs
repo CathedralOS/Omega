@@ -964,6 +964,7 @@ fn packed_integer_header(
             PackedIntegerPrimitive::WrappingAddU32x4
             | PackedIntegerPrimitive::ShiftLeftU32x4
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+            | PackedIntegerPrimitive::ShuffleU32x4
             | PackedIntegerPrimitive::BitAndU32x4
             | PackedIntegerPrimitive::BitAndNotU32x4
             | PackedIntegerPrimitive::BitXorU32x4
@@ -1063,6 +1064,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::LoadLeU32x4
             | PackedIntegerPrimitive::ShiftLeftU32x4
             | PackedIntegerPrimitive::ShiftRightLogicalU32x4
+            | PackedIntegerPrimitive::ShuffleU32x4
             | PackedIntegerPrimitive::BitAndU32x4
             | PackedIntegerPrimitive::BitAndNotU32x4
             | PackedIntegerPrimitive::BitXorU32x4
@@ -1173,7 +1175,9 @@ fn packed_immediate_contracts(
 ) -> bool {
     use crate::source_state::expression::{BinaryOperator, ExpressionNode};
     use crate::source_state::types::TypeReferenceNode;
-    let expected_limit = if matches!(
+    let expected_limit = if matches!(primitive, PackedIntegerPrimitive::ShuffleU32x4) {
+        256
+    } else if matches!(
         primitive,
         PackedIntegerPrimitive::ShiftLeftU64x2 | PackedIntegerPrimitive::ShiftRightLogicalU64x2
     ) {

@@ -227,6 +227,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(AbsI32x4),
         unary(ShiftLeftBytesU8x16 { count: 15 }),
         unary(ShiftRightBytesU8x16 { count: 15 }),
+        unary(ShuffleU32x4 { control: 0x1b }),
+        unary(ShuffleU32x4 { control: 0xff }),
         binary(AlignRightBytesU8x16 { count: 15 }),
         OperationKind::PackedFloatTernary {
             operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,

@@ -2584,6 +2584,7 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             127 -> |xops|::emit_sse_ps_rr(out, 91, 192),                       // vcvtdq2ps: cvtdq2ps xmm0, xmm0 (0F 5B C0)
             128 -> emit_pk_x64_cvttps2dq(out),                                 // vcvttps2dq: saturating f32x4 -> i32x4
             129 -> (|xops|::push_u8(out, 102) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 58) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 193) && |xops|::push_u8(out, (aux & 15) as u8)), // vpalignr: palignr xmm0, xmm1, imm8 (66 0F 3A 0F C1 ib)
+            130 -> |xops|::emit_sse2_sh_imm(out, 112, 192, (aux & 255) as u8), // vpshufd: pshufd xmm0, xmm0, imm8 (66 0F 70 C0 ib)
             _ -> false
         }
     }

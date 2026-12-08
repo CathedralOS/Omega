@@ -1033,6 +1033,7 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
             | SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
             | SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
+            | SelectedInstructionKind::PackedShuffleU32x4 { .. }
             | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | SelectedInstructionKind::PackedAbsI16x8
@@ -1608,6 +1609,7 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
                 | SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
                 | SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
+                | SelectedInstructionKind::PackedShuffleU32x4 { .. }
                 | SelectedInstructionKind::PackedWidenI16x4ToI32x4
                 | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
                 | SelectedInstructionKind::PackedSubI32x4

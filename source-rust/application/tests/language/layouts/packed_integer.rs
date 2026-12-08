@@ -5601,3 +5601,130 @@ public machine main() {}
         "vpalignr with count 16 must be refused, but succeeded:\n{report}"
     );
 }
+
+#[test]
+fn packed_vpshufd_lane_shuffle_and_arch_wrappers_match_psi_and_native() {
+    let source = r#"
+use {system}/arch/aarch64.omg as aarch64;
+use {system}/arch/x86_64.omg as x86_64;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u32x4.omg as u32x4;
+
+public machine main() crashes? Trap {
+    let u_arr: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    let u: |simd|::Lanes<u32, 4> = |u32x4|::load(@u_arr);
+
+    // Portable u32x4 shuffles exercising all NEON fast paths (dup, mov, rev64, ext, rev64+ext) and general ins.
+    let u_rev: |simd|::Lanes<u32, 4> = |u32x4|::reverse(@u);
+    let u_splat2: |simd|::Lanes<u32, 4> = |u32x4|::splat_lane::<2u64>(@u);
+    let u_id: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<228u64>(@u);
+    let u_pair: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<177u64>(@u);
+    let u_halves: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<78u64>(@u);
+    let u_gen: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<114u64>(@u);
+    let u_rl1: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_left_const::<1u64>(@u);
+    let u_rt: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_right_const::<1u64>(@u_rl1);
+
+    // Portable i32x4 and f32x4 shuffles.
+    let s_arr: [i32; 4] = [-10i32, 20i32, -30i32, 40i32];
+    let s: |simd|::Lanes<i32, 4> = |i32x4|::load(@s_arr);
+    let s_rev: |simd|::Lanes<i32, 4> = |i32x4|::reverse(@s);
+    let s_splat1: |simd|::Lanes<i32, 4> = |i32x4|::splat_lane::<1u64>(@s);
+    let s_rl2: |simd|::Lanes<i32, 4> = |i32x4|::rotate_elements_left_const::<2u64>(@s);
+
+    let f_arr: [f32; 4] = [1.5f32, -2.5f32, 3.25f32, 4.75f32];
+    let f: |simd|::Lanes<f32, 4> = |f32x4|::load(@f_arr);
+    let f_rev: |simd|::Lanes<f32, 4> = |f32x4|::reverse(@f);
+    let f_splat3: |simd|::Lanes<f32, 4> = |f32x4|::splat_lane::<3u64>(@f);
+    let f_rr1: |simd|::Lanes<f32, 4> = |f32x4|::rotate_elements_right_const::<1u64>(@f);
+
+    // Per-arch x86_64 wrappers.
+    let xi: |x86_64|::M128i = |x86_64|::mm_setr_epi32(10i32, 20i32, 30i32, 40i32);
+    let xi_rev: |x86_64|::M128i = |x86_64|::mm_shuffle_epi32::<27u64>(@xi);
+    let xf: |x86_64|::M128 = |x86_64|::M128 { lanes: f_arr };
+    let xf_perm: |x86_64|::M128 = |x86_64|::mm_permute_ps::<114u64>(@xf);
+
+    // Per-arch aarch64 wrappers.
+    let au: |aarch64|::Uint32x4 = |aarch64|::Uint32x4 { lanes: u_arr };
+    let as_: |aarch64|::Int32x4 = |aarch64|::Int32x4 { lanes: s_arr };
+    let af: |aarch64|::Float32x4 = |aarch64|::Float32x4 { lanes: f_arr };
+    let au_rev64: |aarch64|::Uint32x4 = |aarch64|::vrev64q_u32(@au);
+    let as_rev64: |aarch64|::Int32x4 = |aarch64|::vrev64q_s32(@as_);
+    let af_rev64: |aarch64|::Float32x4 = |aarch64|::vrev64q_f32(@af);
+    let au_dup0: |aarch64|::Uint32x4 = |aarch64|::vdupq_laneq_u32::<0u64>(@au);
+    let as_dup2: |aarch64|::Int32x4 = |aarch64|::vdupq_laneq_s32::<2u64>(@as_);
+    let af_dup1: |aarch64|::Float32x4 = |aarch64|::vdupq_laneq_f32::<1u64>(@af);
+
+    let ok: bool =
+        u_rev.values[0] == 40u32 && u_rev.values[1] == 30u32 && u_rev.values[2] == 20u32 && u_rev.values[3] == 10u32
+        && u_splat2.values[0] == 30u32 && u_splat2.values[1] == 30u32 && u_splat2.values[2] == 30u32 && u_splat2.values[3] == 30u32
+        && u_id.values[0] == 10u32 && u_id.values[3] == 40u32
+        && u_pair.values[0] == 20u32 && u_pair.values[1] == 10u32 && u_pair.values[2] == 40u32 && u_pair.values[3] == 30u32
+        && u_halves.values[0] == 30u32 && u_halves.values[1] == 40u32 && u_halves.values[2] == 10u32 && u_halves.values[3] == 20u32
+        && u_gen.values[0] == 30u32 && u_gen.values[1] == 10u32 && u_gen.values[2] == 40u32 && u_gen.values[3] == 20u32
+        && u_rl1.values[0] == 20u32 && u_rl1.values[3] == 10u32
+        && u_rt.values[0] == 10u32 && u_rt.values[1] == 20u32 && u_rt.values[2] == 30u32 && u_rt.values[3] == 40u32
+        && s_rev.values[0] == 40i32 && s_rev.values[3] == -10i32
+        && s_splat1.values[0] == 20i32 && s_splat1.values[3] == 20i32
+        && s_rl2.values[0] == -30i32 && s_rl2.values[1] == 40i32 && s_rl2.values[2] == -10i32 && s_rl2.values[3] == 20i32
+        && f_rev.values[0] == 4.75f32 && f_rev.values[3] == 1.5f32
+        && f_splat3.values[0] == 4.75f32 && f_splat3.values[2] == 4.75f32
+        && f_rr1.values[0] == 4.75f32 && f_rr1.values[1] == 1.5f32 && f_rr1.values[2] == -2.5f32 && f_rr1.values[3] == 3.25f32
+        && xi_rev.bytes[0] == 40u8 && xi_rev.bytes[12] == 10u8
+        && xf_perm.lanes[0] == 3.25f32 && xf_perm.lanes[1] == 1.5f32 && xf_perm.lanes[2] == 4.75f32 && xf_perm.lanes[3] == -2.5f32
+        && au_rev64.lanes[0] == 20u32 && au_rev64.lanes[1] == 10u32 && au_rev64.lanes[2] == 40u32 && au_rev64.lanes[3] == 30u32
+        && as_rev64.lanes[0] == 20i32 && as_rev64.lanes[1] == -10i32 && as_rev64.lanes[2] == 40i32 && as_rev64.lanes[3] == -30i32
+        && af_rev64.lanes[0] == -2.5f32 && af_rev64.lanes[1] == 1.5f32 && af_rev64.lanes[2] == 4.75f32 && af_rev64.lanes[3] == 3.25f32
+        && au_dup0.lanes[0] == 10u32 && au_dup0.lanes[3] == 10u32
+        && as_dup2.lanes[0] == -30i32 && as_dup2.lanes[3] == -30i32
+        && af_dup1.lanes[0] == -2.5f32 && af_dup1.lanes[3] == -2.5f32;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packed_vpshufd_rejects_out_of_range_control() {
+    let source = r#"
+public machine bad(src: @[u32; 4]) -> [u32; 4] {
+    mutable dst: [u32; 4];
+    asm { vpshufd dst, src, 256 }
+    dst
+}
+public machine main() {}
+"#;
+    let scratch = project_source(source);
+    let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+    assert!(
+        !output.status.success(),
+        "vpshufd with control 256 must be refused, but succeeded:\n{report}"
+    );
+}

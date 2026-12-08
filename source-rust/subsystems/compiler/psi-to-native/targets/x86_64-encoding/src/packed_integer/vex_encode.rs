@@ -996,6 +996,21 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(count),
             }),
+            Self::Vpshufd {
+                destination_xmm,
+                source_xmm,
+                control,
+            } => Some(VexSpec {
+                map: 1,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x70,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: Some(control),
+            }),
             Self::Vfmadd231ps {
                 destination_xmm,
                 a_xmm,

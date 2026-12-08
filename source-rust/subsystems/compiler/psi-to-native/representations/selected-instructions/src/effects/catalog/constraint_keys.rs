@@ -347,6 +347,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedShiftRightBytesU8x16 => {
                 return self.rows.packed_shift_right_bytes_u8x16;
             }
+            MachineSemanticKind::PackedShuffleU32x4 => {
+                return self.rows.packed_shuffle_u32x4;
+            }
             MachineSemanticKind::PackedAddU32x4 => return self.rows.packed_add_u32x4,
             MachineSemanticKind::PackedUdotU8x16ToU32x4 => {
                 return self.rows.packed_udot_u8x16_to_u32x4;
@@ -573,6 +576,9 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedShiftRightBytesU8x16Reg => {
                 return self.rows.packed_shift_right_bytes_u8x16_reg;
+            }
+            MachineSemanticKind::PackedShuffleU32x4Reg => {
+                return self.rows.packed_shuffle_u32x4_reg;
             }
             MachineSemanticKind::PackedAddU32x4Reg => return self.rows.packed_add_u32x4_reg,
             MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => {

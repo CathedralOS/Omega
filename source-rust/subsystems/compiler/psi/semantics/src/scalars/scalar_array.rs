@@ -165,7 +165,9 @@ pub fn packed_integer_unary_array_type<'types>(
         (MovemaskU8x16, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 1),
         (LoadLeU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
         (
-            ShiftLeftU32x4 { count: 0..=31 } | ShiftRightLogicalU32x4 { count: 0..=31 },
+            ShiftLeftU32x4 { count: 0..=31 }
+            | ShiftRightLogicalU32x4 { count: 0..=31 }
+            | ShuffleU32x4 { .. },
             PackedArrayRole::Input | PackedArrayRole::Result,
         ) => (IntegerSign::Unsigned, 32, 4),
         (

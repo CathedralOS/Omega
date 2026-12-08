@@ -812,6 +812,11 @@ pub enum Instruction {
         right_xmm: u8,
         count: u8,
     },
+    Vpshufd {
+        destination_xmm: u8,
+        source_xmm: u8,
+        control: u8,
+    },
     Vfmadd231ps {
         destination_xmm: u8,
         a_xmm: u8,

@@ -1782,6 +1782,20 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
+            SelectedInstructionKind::PackedShuffleU32x4 { control } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShuffleU32x4Reg { control: *control },
+                    self.packed_keys
+                        .shuffle_u32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
             SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { count } => {
                 let (id, v) = self.emit_def_inst(
                     out,

@@ -175,6 +175,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_shift_right_logical_u64x2: Some(crate::X86_64_PACKED_SHIFT_RIGHT_LOGICAL_U64X2),
             packed_shift_left_bytes_u8x16: Some(crate::X86_64_PACKED_SHIFT_LEFT_BYTES_U8X16),
             packed_shift_right_bytes_u8x16: Some(crate::X86_64_PACKED_SHIFT_RIGHT_BYTES_U8X16),
+            packed_shuffle_u32x4: Some(crate::X86_64_PACKED_SHUFFLE_U32X4),
             packed_add_u32x4: Some(crate::X86_64_PACKED_ADD_U32X4),
             packed_udot_u8x16_to_u32x4: Some(crate::X86_64_PACKED_UDOT_U8X16_TO_U32X4),
             packed_bit_xor_u64x2: Some(crate::X86_64_PACKED_BIT_XOR_U64X2),
@@ -300,6 +301,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_shift_right_bytes_u8x16_reg: Some(
                 crate::X86_64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG,
             ),
+            packed_shuffle_u32x4_reg: Some(crate::X86_64_PACKED_SHUFFLE_U32X4_REG),
             packed_add_u32x4_reg: Some(crate::X86_64_PACKED_ADD_U32X4_REG),
             packed_udot_u8x16_to_u32x4_reg: Some(crate::X86_64_PACKED_UDOT_U8X16_TO_U32X4_REG),
             packed_bit_xor_u64x2_reg: Some(crate::X86_64_PACKED_BIT_XOR_U64X2_REG),

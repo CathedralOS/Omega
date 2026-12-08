@@ -479,3 +479,46 @@ public machine reduce_max(input: @|simd|::Lanes<i32, 4>) -> i32 {
         max_i32(input.values[2], input.values[3])
     )
 }
+
+// Permute four signed 32-bit lanes with a compile-time 8-bit control (`out[i] = input[(Control >> (2 * i)) & 3]`).
+public machine shuffle_const<const Control: u64>(
+    input: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4>
+requires Control < 256u64 {
+    let bits: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let shuffled: |simd|::Lanes<u32, 4> = |u32x4|::shuffle_const::<Control>(@bits);
+    from_u32x4(@shuffled)
+}
+
+// Reverse lane order (`[3, 2, 1, 0]`).
+public machine reverse(input: @|simd|::Lanes<i32, 4>) -> |simd|::Lanes<i32, 4> {
+    shuffle_const::<27u64>(input)
+}
+
+// Broadcast one compile-time lane index across all four lanes (`Lane < 4`).
+public machine splat_lane<const Lane: u64>(
+    input: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4>
+requires Lane < 4u64 {
+    let bits: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let splatted: |simd|::Lanes<u32, 4> = |u32x4|::splat_lane::<Lane>(@bits);
+    from_u32x4(@splatted)
+}
+
+// Rotate lanes left toward lower indices by a compile-time count (`out[i] = input[(i + Count) & 3]`).
+public machine rotate_elements_left_const<const Count: u64>(
+    input: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    let bits: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let rotated: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_left_const::<Count>(@bits);
+    from_u32x4(@rotated)
+}
+
+// Rotate lanes right toward higher indices by a compile-time count (`out[i] = input[(i + 4 - (Count & 3)) & 3]`).
+public machine rotate_elements_right_const<const Count: u64>(
+    input: @|simd|::Lanes<i32, 4>
+) -> |simd|::Lanes<i32, 4> {
+    let bits: |simd|::Lanes<u32, 4> = to_u32x4(input);
+    let rotated: |simd|::Lanes<u32, 4> = |u32x4|::rotate_elements_right_const::<Count>(@bits);
+    from_u32x4(@rotated)
+}

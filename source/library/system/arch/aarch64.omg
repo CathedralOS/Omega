@@ -1176,3 +1176,58 @@ requires Count < 16u64 {
     let res: Uint8x16 = vextq_u8::<Count>(@ua, @ub);
     vreinterpretq_s8_u8(@res)
 }
+
+// Reverse 32-bit lanes within each 64-bit half (`REV64 Vd.4S, Va.4S`: `[a1, a0, a3, a2]`).
+public machine vrev64q_u32(a: @Uint32x4) -> Uint32x4 {
+    mutable out: [u32; 4];
+    asm { vpshufd out, a.lanes, 177u64 }
+    Uint32x4 { lanes: out }
+}
+
+// Reverse signed 32-bit lanes within each 64-bit half (`REV64 Vd.4S, Va.4S`).
+public machine vrev64q_s32(a: @Int32x4) -> Int32x4 {
+    let ua: Uint32x4 = vreinterpretq_u32_s32(a);
+    let rev: Uint32x4 = vrev64q_u32(@ua);
+    vreinterpretq_s32_u32(@rev)
+}
+
+// Reverse binary32 lanes within each 64-bit half (`REV64 Vd.4S, Va.4S`).
+public machine vrev64q_f32(a: @Float32x4) -> Float32x4 {
+    let ua: Uint32x4 = vreinterpretq_u32_f32(a);
+    let rev: Uint32x4 = vrev64q_u32(@ua);
+    vreinterpretq_f32_u32(@rev)
+}
+
+machine shuffle_u32x4<const Control: u64>(a: @Uint32x4) -> Uint32x4
+requires Control < 256u64 {
+    mutable out: [u32; 4];
+    asm { vpshufd out, a.lanes, Control }
+    Uint32x4 { lanes: out }
+}
+
+// Broadcast lane `Lane` (`Lane < 4`) of a 4x32-bit vector across all lanes (`DUP Vd.4S, Va.S[Lane]`).
+public machine vdupq_laneq_u32<const Lane: u64>(a: @Uint32x4) -> Uint32x4
+requires Lane < 4u64 {
+    transition Lane {
+        0u64 -> shuffle_u32x4::<0u64>(a),
+        1u64 -> shuffle_u32x4::<85u64>(a),
+        2u64 -> shuffle_u32x4::<170u64>(a),
+        _ -> shuffle_u32x4::<255u64>(a)
+    }
+}
+
+// Broadcast lane `Lane` (`Lane < 4`) of a signed 4x32-bit vector across all lanes (`DUP Vd.4S, Va.S[Lane]`).
+public machine vdupq_laneq_s32<const Lane: u64>(a: @Int32x4) -> Int32x4
+requires Lane < 4u64 {
+    let ua: Uint32x4 = vreinterpretq_u32_s32(a);
+    let dup: Uint32x4 = vdupq_laneq_u32::<Lane>(@ua);
+    vreinterpretq_s32_u32(@dup)
+}
+
+// Broadcast lane `Lane` (`Lane < 4`) of a binary32 vector across all lanes (`DUP Vd.4S, Va.S[Lane]`).
+public machine vdupq_laneq_f32<const Lane: u64>(a: @Float32x4) -> Float32x4
+requires Lane < 4u64 {
+    let ua: Uint32x4 = vreinterpretq_u32_f32(a);
+    let dup: Uint32x4 = vdupq_laneq_u32::<Lane>(@ua);
+    vreinterpretq_f32_u32(@dup)
+}

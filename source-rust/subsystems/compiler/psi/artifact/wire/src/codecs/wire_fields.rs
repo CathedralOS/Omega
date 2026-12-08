@@ -471,6 +471,10 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(30);
                 writer.u8(*count);
             }
+            ShuffleU32x4 { control } => {
+                writer.u8(31);
+                writer.u8(*control);
+            }
         }
         Ok(())
     }
@@ -598,6 +602,9 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 }
                 ShiftRightBytesU8x16 { count }
             }
+            31 => ShuffleU32x4 {
+                control: reader.u8()?,
+            },
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

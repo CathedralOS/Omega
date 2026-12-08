@@ -55,6 +55,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedShiftRightLogicalU64x2 { .. }
             | Kind::PackedShiftLeftBytesU8x16 { .. }
             | Kind::PackedShiftRightBytesU8x16 { .. }
+            | Kind::PackedShuffleU32x4 { .. }
             | Kind::PackedAddU32x4
             | Kind::PackedUdotU8x16ToU32x4
             | Kind::PackedBitXorU64x2
@@ -179,6 +180,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedShiftRightLogicalU64x2Reg { .. }
             | Kind::PackedShiftLeftBytesU8x16Reg { .. }
             | Kind::PackedShiftRightBytesU8x16Reg { .. }
+            | Kind::PackedShuffleU32x4Reg { .. }
             | Kind::PackedAddU32x4Reg
             | Kind::PackedUdotU8x16ToU32x4Reg
             | Kind::PackedBitXorU64x2Reg
@@ -1429,6 +1431,32 @@ fn encode(
                 Trap::MayArchitecturalFaultV1,
             ))
         }
+        Kind::PackedShuffleU32x4 { control } => {
+            check_alt(physical, alternative, Fam::PackedShuffleU32x4)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let r = [
+                resolve_gpr(physical, src_id)?,
+                resolve_gpr(physical, dst_id)?,
+            ];
+            let mut words = Vec::with_capacity(6);
+            words.push(0x3dc0_0000 | (u32::from(r[0]) << 5)); // ldr q0, [x(r0)]
+            append_shuffle_u32x4(&mut words, 1, 0, control);
+            words.push(0x3d80_0001 | (u32::from(r[1]) << 5)); // str q1, [x(r1)]
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1],
+                Vec::new(),
+                &["q0", "q1"],
+                MemEff::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+                Trap::MayArchitecturalFaultV1,
+            ))
+        }
         Kind::PackedLoad128 { byte_offset }
         | Kind::PackedLoad64ZeroExtend { byte_offset }
         | Kind::PackedLoad32ZeroExtend { byte_offset }
@@ -2307,6 +2335,28 @@ fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedShuffleU32x4Reg { control } => {
+            check_alt(physical, alternative, Fam::PackedShuffleU32x4Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_vec(physical, src_id)?;
+            let d = resolve_vec(physical, dst_id)?;
+            if d == s {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let mut words = Vec::with_capacity(4);
+            append_shuffle_u32x4(&mut words, d, s, control);
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &[],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedWidenDupU8x4ToI16x8Reg => {
             check_alt(physical, alternative, Fam::PackedWidenDupU8x4ToI16x8Reg)?;
             let &[src_id, dst_id] = operands else {
@@ -2763,5 +2813,44 @@ fn encode(
             ))
         }
         _ => Err(Error::EncodedFormMismatch),
+    }
+}
+
+fn append_shuffle_u32x4(words: &mut Vec<u32>, d: u8, s: u8, control: u8) {
+    let lanes = [
+        control & 3,
+        (control >> 2) & 3,
+        (control >> 4) & 3,
+        (control >> 6) & 3,
+    ];
+    let d32 = u32::from(d);
+    let s32 = u32::from(s);
+    if lanes[0] == lanes[1] && lanes[1] == lanes[2] && lanes[2] == lanes[3] {
+        // dup vd.4s, vs.s[lane]
+        words.push(0x4e04_0400 | (u32::from(lanes[0]) << 19) | (s32 << 5) | d32);
+    } else if control == 0xe4 {
+        // mov vd.16b, vs.16b
+        words.push(neon_rrr(0x4ea0_1c00, d, s, s));
+    } else if control == 0xb1 {
+        // rev64 vd.4s, vs.4s
+        words.push(0x4ea0_0800 | (s32 << 5) | d32);
+    } else if control == 0x4e {
+        // ext vd.16b, vs.16b, vs.16b, #8
+        words.push(0x6e00_4000 | (s32 << 16) | (s32 << 5) | d32);
+    } else if control == 0x1b {
+        // rev64 vd.4s, vs.4s; ext vd.16b, vd.16b, vd.16b, #8
+        words.push(0x4ea0_0800 | (s32 << 5) | d32);
+        words.push(0x6e00_4000 | (d32 << 16) | (d32 << 5) | d32);
+    } else {
+        for (dst_idx, &src_idx) in lanes.iter().enumerate() {
+            // ins vd.s[dst_idx], vs.s[src_idx]
+            words.push(
+                0x6e04_0400
+                    | ((dst_idx as u32) << 19)
+                    | (u32::from(src_idx) << 13)
+                    | (s32 << 5)
+                    | d32,
+            );
+        }
     }
 }

@@ -224,7 +224,30 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         127 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1310840832u32, vd, vn)),      // vcvtdq2ps: scvtf.4s (0x4e21d800)
         128 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1319221248u32, vd, vn)),      // vcvttps2dq: fcvtzs.4s (0x4ea1b800)
         129 -> match aux < 16 { true -> |enc|::emit_word(out, 1845493760u32 | ((vn & 31) << 16) | (((aux & 15) as u32) << 11) | ((vm & 31) << 5) | (vd & 31)), _ -> false }, // vpalignr: ext.16b vd, vm (low), vn (high), #aux
+        130 -> emit_pk_shufd(aux, vd, vn, out),                                       // vpshufd: dup/mov/rev64/ext or 4x ins.s
         _ -> false
+    }
+}
+machine emit_pk_shufd(aux: u64, vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+    let c: u64 = aux & 255;
+    let l0: u32 = (c & 3) as u32;
+    let l1: u32 = ((c >> 2) & 3) as u32;
+    let l2: u32 = ((c >> 4) & 3) as u32;
+    let l3: u32 = ((c >> 6) & 3) as u32;
+    let d: u32 = vd & 31;
+    let s: u32 = vn & 31;
+    transition {
+        aux >= 256 -> false,
+        l0 == l1 && l1 == l2 && l2 == l3 -> |enc|::emit_word(out, 1308886016u32 | (l0 << 19) | (s << 5) | d), // dup vd.4s, vs.s[l0]
+        c == 228 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1319115776u32, d, s, s)),                         // mov vd.16b, vs.16b
+        c == 177 -> |enc|::emit_word(out, 1319110656u32 | (s << 5) | d),                                       // rev64 vd.4s, vs.4s
+        c == 78 -> |enc|::emit_word(out, 1845510144u32 | (s << 16) | (s << 5) | d),                            // ext vd.16b, vs.16b, vs.16b, #8
+        c == 27 -> |enc|::emit_word(out, 1319110656u32 | (s << 5) | d) && |enc|::emit_word(out, 1845510144u32 | (d << 16) | (d << 5) | d), // rev64 + ext #8
+        _ -> |enc|::emit_word(out, 1845756928u32 | (l0 << 13) | (s << 5) | |enc|::REG_V30)
+            && |enc|::emit_word(out, 1845756928u32 | (1u32 << 19) | (l1 << 13) | (s << 5) | |enc|::REG_V30)
+            && |enc|::emit_word(out, 1845756928u32 | (2u32 << 19) | (l2 << 13) | (s << 5) | |enc|::REG_V30)
+            && |enc|::emit_word(out, 1845756928u32 | (3u32 << 19) | (l3 << 13) | (s << 5) | |enc|::REG_V30)
+            && |enc|::a64_mov_v16b(vd, |enc|::REG_V30, out)
     }
 }
 machine emit_pk_movmskb(vd: u32, vn: u32, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {

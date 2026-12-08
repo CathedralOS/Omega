@@ -259,6 +259,22 @@ fn vex_encodes_ffmpeg_matching_bytes_and_round_trips_all_registers_and_displacem
             },
             &[0xc5, 0xf9, 0x7e, 0x29],
         ),
+        (
+            Vpshufd {
+                destination_xmm: 0,
+                source_xmm: 1,
+                control: 0x1b,
+            },
+            &[0xc5, 0xf9, 0x70, 0xc1, 0x1b],
+        ),
+        (
+            Vpshufd {
+                destination_xmm: 9,
+                source_xmm: 10,
+                control: 0xe4,
+            },
+            &[0xc4, 0x41, 0x79, 0x70, 0xca, 0xe4],
+        ),
     ] {
         let mut bytes = Vec::new();
         instruction.encode(&mut bytes).unwrap();
@@ -1150,6 +1166,11 @@ fn byte_unpack_byte_shifts_word_extract_insert_and_movabs_round_trip() {
                         destination_xmm: r0,
                         source_xmm: r1,
                         count: 11,
+                    },
+                    Vpshufd {
+                        destination_xmm: r0,
+                        source_xmm: r1,
+                        control: 0x1b,
                     },
                     Vpextrw {
                         destination_gpr: r0,

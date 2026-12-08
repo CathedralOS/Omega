@@ -422,3 +422,55 @@ public machine reduce_or(input: @|simd|::Lanes<u32, 4>) -> u32 {
 public machine reduce_xor(input: @|simd|::Lanes<u32, 4>) -> u32 {
     (input.values[0] ^ input.values[1]) ^ (input.values[2] ^ input.values[3])
 }
+
+// Permute four 32-bit lanes with a compile-time 8-bit control (`out[i] = input[(Control >> (2 * i)) & 3]`).
+public machine shuffle_const<const Control: u64>(
+    input: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4>
+requires Control < 256u64 {
+    mutable out: [u32; 4];
+    asm { vpshufd out, input.values, Control }
+    |simd|::Lanes { values: out }
+}
+
+// Reverse lane order (`[3, 2, 1, 0]`).
+public machine reverse(input: @|simd|::Lanes<u32, 4>) -> |simd|::Lanes<u32, 4> {
+    shuffle_const::<27u64>(input)
+}
+
+// Broadcast one compile-time lane index across all four lanes (`Lane < 4`).
+public machine splat_lane<const Lane: u64>(
+    input: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4>
+requires Lane < 4u64 {
+    transition Lane {
+        0u64 -> shuffle_const::<0u64>(input),
+        1u64 -> shuffle_const::<85u64>(input),
+        2u64 -> shuffle_const::<170u64>(input),
+        _ -> shuffle_const::<255u64>(input)
+    }
+}
+
+// Rotate lanes left toward lower indices by a compile-time count (`out[i] = input[(i + Count) & 3]`).
+public machine rotate_elements_left_const<const Count: u64>(
+    input: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4> {
+    transition Count & 3u64 {
+        0u64 -> shuffle_const::<228u64>(input),
+        1u64 -> shuffle_const::<57u64>(input),
+        2u64 -> shuffle_const::<78u64>(input),
+        _ -> shuffle_const::<147u64>(input)
+    }
+}
+
+// Rotate lanes right toward higher indices by a compile-time count (`out[i] = input[(i + 4 - (Count & 3)) & 3]`).
+public machine rotate_elements_right_const<const Count: u64>(
+    input: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4> {
+    transition Count & 3u64 {
+        0u64 -> shuffle_const::<228u64>(input),
+        1u64 -> shuffle_const::<147u64>(input),
+        2u64 -> shuffle_const::<78u64>(input),
+        _ -> shuffle_const::<57u64>(input)
+    }
+}

@@ -314,10 +314,11 @@ pub enum PackedIntegerPrimitive {
     ConvertI32x4ToF32x4,
     ConvertF32x4ToI32x4Saturating,
     AlignRightBytesU8x16,
+    ShuffleU32x4,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 130] = [
+    pub const ALL: [Self; 131] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -448,6 +449,7 @@ impl PackedIntegerPrimitive {
         Self::ConvertI32x4ToF32x4,
         Self::ConvertF32x4ToI32x4Saturating,
         Self::AlignRightBytesU8x16,
+        Self::ShuffleU32x4,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -587,6 +589,7 @@ impl PackedIntegerPrimitive {
             Self::ConvertI32x4ToF32x4 => "vcvtdq2ps",
             Self::ConvertF32x4ToI32x4Saturating => "vcvttps2dq",
             Self::AlignRightBytesU8x16 => "vpalignr",
+            Self::ShuffleU32x4 => "vpshufd",
         }
     }
 
@@ -725,7 +728,8 @@ impl PackedIntegerPrimitive {
             | Self::ShiftLeftBytesU8x16
             | Self::ShiftRightBytesU8x16
             | Self::ConvertI32x4ToF32x4
-            | Self::ConvertF32x4ToI32x4Saturating => 1,
+            | Self::ConvertF32x4ToI32x4Saturating
+            | Self::ShuffleU32x4 => 1,
         }
     }
 
@@ -743,7 +747,8 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightLogicalU64x2
             | Self::ShiftLeftBytesU8x16
             | Self::ShiftRightBytesU8x16
-            | Self::AlignRightBytesU8x16 => 1,
+            | Self::AlignRightBytesU8x16
+            | Self::ShuffleU32x4 => 1,
             _ => 0,
         }
     }
@@ -1933,6 +1938,14 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::AlignRightBytesU8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpshufd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShuffleU32x4,
         )),
     ),
     row(

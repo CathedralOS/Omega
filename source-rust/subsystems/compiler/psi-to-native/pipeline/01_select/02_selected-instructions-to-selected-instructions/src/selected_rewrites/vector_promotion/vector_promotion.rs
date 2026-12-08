@@ -173,6 +173,7 @@ struct PackedRegKeys {
     shift_right_logical_u64x2_reg: Option<RegisterConstraintKey>,
     shift_left_bytes_u8x16_reg: Option<RegisterConstraintKey>,
     shift_right_bytes_u8x16_reg: Option<RegisterConstraintKey>,
+    shuffle_u32x4_reg: Option<RegisterConstraintKey>,
     mul_high_i16x8_reg: Option<RegisterConstraintKey>,
     mul_high_round_scale_i16x8_reg: Option<RegisterConstraintKey>,
     add_u64x2_reg: Option<RegisterConstraintKey>,
@@ -303,6 +304,7 @@ impl PackedRegKeys {
             shift_right_logical_u64x2_reg: keys.packed_shift_right_logical_u64x2_reg,
             shift_left_bytes_u8x16_reg: keys.packed_shift_left_bytes_u8x16_reg,
             shift_right_bytes_u8x16_reg: keys.packed_shift_right_bytes_u8x16_reg,
+            shuffle_u32x4_reg: keys.packed_shuffle_u32x4_reg,
             mul_high_i16x8_reg: keys.packed_mul_high_i16x8_reg,
             mul_high_round_scale_i16x8_reg: keys.packed_mul_high_round_scale_i16x8_reg,
             add_u64x2_reg: keys.packed_add_u64x2_reg,
@@ -590,6 +592,7 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedShiftRightLogicalU64x2 { .. }
         | SelectedInstructionKind::PackedShiftLeftBytesU8x16 { .. }
         | SelectedInstructionKind::PackedShiftRightBytesU8x16 { .. }
+        | SelectedInstructionKind::PackedShuffleU32x4 { .. }
         | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
         | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
         | SelectedInstructionKind::PackedAbsI16x8
