@@ -32,4 +32,5 @@ pub(crate) mod reference_storage_geometry;
 pub(crate) mod reference_views;
 pub(crate) mod resident_references;
 
+mod fixed_index_symmetry;
 pub mod reference_ends;
