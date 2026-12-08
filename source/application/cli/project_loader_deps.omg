@@ -40,42 +40,42 @@ public machine pool_append(pool: @mutable |pl_pool|::ProjectPool, src: @[u8]) ->
 }
 
 // Normalize a slash-separated path in-place (collapses `.`, `//`, and `seg/..` where seg != `..`).
-public machine normalize_path_buf(raw: @[u8], raw_len: u64, out: @mutable [u8; 512]) -> u64
+public machine normalize_path_buf(raw: @[u8], raw_len: u64, out: @mutable [u8]) -> u64
 requires raw_len <= raw.length terminates? {
     walk(raw, raw_len, 0, out, 0)
 
-    machine walk(raw: @[u8], raw_len: u64, pos: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine walk(raw: @[u8], raw_len: u64, pos: u64, out: @mutable [u8], olen: u64) -> u64
+    requires raw_len <= raw.length, olen <= out.length terminates? {
         transition pos < raw_len {
             true -> find_seg(raw, raw_len, pos, out, olen),
             _ -> olen
         }
     }
-    machine find_seg(raw: @[u8], raw_len: u64, pos: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires pos < raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine find_seg(raw: @[u8], raw_len: u64, pos: u64, out: @mutable [u8], olen: u64) -> u64
+    requires pos < raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         let b: u8 = raw[pos];
         transition b == 47 || b == 92 {
             true -> walk(raw, raw_len, pos + 1, out, olen),
             _ -> scan_end(raw, raw_len, pos, pos, out, olen)
         }
     }
-    machine scan_end(raw: @[u8], raw_len: u64, seg_s: u64, cur: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires seg_s <= cur, cur <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine scan_end(raw: @[u8], raw_len: u64, seg_s: u64, cur: u64, out: @mutable [u8], olen: u64) -> u64
+    requires seg_s <= cur, cur <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         transition cur < raw_len {
             true -> check_sep(raw, raw_len, seg_s, cur, out, olen),
             _ -> apply_seg(raw, raw_len, seg_s, cur, out, olen)
         }
     }
-    machine check_sep(raw: @[u8], raw_len: u64, seg_s: u64, cur: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires seg_s <= cur, cur < raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine check_sep(raw: @[u8], raw_len: u64, seg_s: u64, cur: u64, out: @mutable [u8], olen: u64) -> u64
+    requires seg_s <= cur, cur < raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         let b: u8 = raw[cur];
         transition b == 47 || b == 92 {
             true -> apply_seg(raw, raw_len, seg_s, cur, out, olen),
             _ -> scan_end(raw, raw_len, seg_s, cur + 1, out, olen)
         }
     }
-    machine apply_seg(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine apply_seg(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8], olen: u64) -> u64
+    requires seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         let slen: u64 = seg_e - seg_s;
         transition {
             slen == 1 && seg_s < raw.length -> check_dot(raw, raw_len, seg_s, seg_e, out, olen),
@@ -83,40 +83,40 @@ requires raw_len <= raw.length terminates? {
             _ -> append_seg(raw, raw_len, seg_s, seg_e, out, olen)
         }
     }
-    machine check_dot(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires seg_s < raw.length, seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine check_dot(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8], olen: u64) -> u64
+    requires seg_s < raw.length, seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         transition raw[seg_s] == 46 {
             true -> walk(raw, raw_len, seg_e, out, olen),
             _ -> append_seg(raw, raw_len, seg_s, seg_e, out, olen)
         }
     }
-    machine check_dotdot(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires seg_s < raw_len, raw_len >= 2, seg_s <= raw_len - 2, seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine check_dotdot(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8], olen: u64) -> u64
+    requires seg_s < raw_len, raw_len >= 2, seg_s <= raw_len - 2, seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         transition raw[seg_s] == 46 && raw[seg_s + 1] == 46 {
             true -> handle_dotdot(raw, raw_len, seg_e, out, olen),
             _ -> append_seg(raw, raw_len, seg_s, seg_e, out, olen)
         }
     }
-    machine handle_dotdot(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires next_pos <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine handle_dotdot(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8], olen: u64) -> u64
+    requires next_pos <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         let can_pop: bool = olen > 0 && !ends_with_dotdot(out, olen);
         transition can_pop {
             true -> pop_seg(raw, raw_len, next_pos, out, olen),
             _ -> append_dotdot(raw, raw_len, next_pos, out, olen)
         }
     }
-    machine append_dotdot(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires next_pos <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine append_dotdot(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8], olen: u64) -> u64
+    requires next_pos <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         let need_slash: bool = olen > 0;
-        let base: u64 = match need_slash { true -> olen + 1, _ -> olen };
-        transition base <= |pl_pool|::PATH_BUF_CAP - 2 {
+        let base: u64 = match need_slash && olen < out.length { true -> olen + 1, _ -> olen };
+        transition out.length >= 2 && (!need_slash || olen < out.length) && base <= out.length - 2 {
             true -> do_dd(raw, raw_len, next_pos, out, olen, need_slash, base),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine do_dd(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8; 512], olen: u64, need_slash: bool, base: u64) -> u64
-    requires next_pos <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP, base <= |pl_pool|::PATH_BUF_CAP - 2 terminates? {
-        match need_slash && olen < |pl_pool|::PATH_BUF_CAP {
+    machine do_dd(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8], olen: u64, need_slash: bool, base: u64) -> u64
+    requires next_pos <= raw_len, raw_len <= raw.length, olen <= out.length, out.length >= 2, base <= out.length - 2 terminates? {
+        match need_slash && olen < out.length {
             true -> { out[olen] = 47; },
             _ -> {}
         };
@@ -124,53 +124,53 @@ requires raw_len <= raw.length terminates? {
         out[base + 1] = 46;
         transition { _ -> walk(raw, raw_len, next_pos, out, base + 2) }
     }
-    machine ends_with_dotdot(out: @[u8; 512], olen: u64) -> bool
-    requires olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine ends_with_dotdot(out: @[u8], olen: u64) -> bool
+    requires olen <= out.length terminates? {
         transition {
             olen == 2 -> (out[0] == 46 && out[1] == 46),
             olen >= 3 -> (out[olen - 3] == 47 && out[olen - 2] == 46 && out[olen - 1] == 46),
             _ -> false
         }
     }
-    machine pop_seg(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires next_pos <= raw_len, raw_len <= raw.length, olen > 0, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine pop_seg(raw: @[u8], raw_len: u64, next_pos: u64, out: @mutable [u8], olen: u64) -> u64
+    requires next_pos <= raw_len, raw_len <= raw.length, olen > 0, olen <= out.length terminates? {
         let new_len: u64 = find_prev_slash(out, olen);
         walk(raw, raw_len, next_pos, out, new_len)
     }
-    machine find_prev_slash(out: @[u8; 512], n: u64) -> u64
-    requires n <= |pl_pool|::PATH_BUF_CAP
-    ensures result <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine find_prev_slash(out: @[u8], n: u64) -> u64
+    requires n <= out.length
+    ensures result <= out.length terminates? {
         transition n > 0 {
             true -> chk_sl(out, n - 1),
             _ -> 0
         }
     }
-    machine chk_sl(out: @[u8; 512], idx: u64) -> u64
-    requires idx < |pl_pool|::PATH_BUF_CAP
-    ensures result <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine chk_sl(out: @[u8], idx: u64) -> u64
+    requires idx < out.length
+    ensures result <= out.length terminates? {
         transition out[idx] == 47 {
             true -> idx,
             _ -> find_prev_slash(out, idx)
         }
     }
-    machine append_seg(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8; 512], olen: u64) -> u64
-    requires seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine append_seg(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8], olen: u64) -> u64
+    requires seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= out.length terminates? {
         let need_slash: bool = olen > 0;
-        let base: u64 = match need_slash { true -> olen + 1, _ -> olen };
+        let base: u64 = match need_slash && olen < out.length { true -> olen + 1, _ -> olen };
         let slen: u64 = seg_e - seg_s;
-        transition base <= |pl_pool|::PATH_BUF_CAP && slen <= |pl_pool|::PATH_BUF_CAP - base {
+        transition (!need_slash || olen < out.length) && base <= out.length && slen <= out.length - base {
             true -> do_app(raw, raw_len, seg_s, seg_e, out, olen, need_slash, base),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine do_app(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8; 512], olen: u64, need_slash: bool, base: u64) -> u64
-    requires seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= |pl_pool|::PATH_BUF_CAP, base <= |pl_pool|::PATH_BUF_CAP, seg_e - seg_s <= |pl_pool|::PATH_BUF_CAP - base terminates? {
-        match need_slash && olen < |pl_pool|::PATH_BUF_CAP {
+    machine do_app(raw: @[u8], raw_len: u64, seg_s: u64, seg_e: u64, out: @mutable [u8], olen: u64, need_slash: bool, base: u64) -> u64
+    requires seg_s <= seg_e, seg_e <= raw_len, raw_len <= raw.length, olen <= out.length, base <= out.length, seg_e - seg_s <= out.length - base terminates? {
+        match need_slash && olen < out.length {
             true -> { out[olen] = 47; },
             _ -> {}
         };
         let next_olen: u64 = |pl_pool|::pathbuf_append(out, base, @raw[seg_s..seg_e]);
-        transition next_olen <= |pl_pool|::PATH_BUF_CAP {
+        transition next_olen <= out.length {
             true -> walk(raw, raw_len, seg_e, out, next_olen),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
@@ -178,14 +178,14 @@ requires raw_len <= raw.length terminates? {
 }
 
 // `omega --check` with no path argument: search CWD and up to 8 ancestors for `build.omg`.
-public machine find_enclosing_build(out_path: @mutable [u8; 512]) -> u64
+public machine find_enclosing_build(out_path: @mutable [u8]) -> u64
 blocks?
 reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     blocks? walk(0, out_path)
-    machine walk(depth: u64, out_path: @mutable [u8; 512]) -> u64
+    machine walk(depth: u64, out_path: @mutable [u8]) -> u64
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -196,7 +196,7 @@ reaches |fsauth|::FilesystemContentRead
             _ -> 0
         }
     }
-    machine try_depth(depth: u64, out_path: @mutable [u8; 512]) -> u64
+    machine try_depth(depth: u64, out_path: @mutable [u8]) -> u64
     requires depth <= 8
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -206,21 +206,21 @@ reaches |fsauth|::FilesystemContentRead
         let pfx_len: u64 = |pl_pool|::build_up_prefix(depth, out_path);
         blocks? check_cand(depth, out_path, pfx_len)
     }
-    machine check_cand(depth: u64, out_path: @mutable [u8; 512], pfx_len: u64) -> u64
-    requires depth <= 8, pfx_len <= |pl_pool|::PATH_BUF_CAP
+    machine check_cand(depth: u64, out_path: @mutable [u8], pfx_len: u64) -> u64
+    requires depth <= 8, pfx_len <= out_path.length
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let total: u64 = |pl_pool|::pathbuf_append(out_path, pfx_len, "build.omg");
-        transition total <= |pl_pool|::PATH_BUF_CAP {
+        transition total <= out_path.length {
             true -> blocks? test_it(depth, out_path, total),
             _ -> 0
         }
     }
-    machine test_it(depth: u64, out_path: @mutable [u8; 512], total: u64) -> u64
-    requires depth <= 8, total <= |pl_pool|::PATH_BUF_CAP
+    machine test_it(depth: u64, out_path: @mutable [u8], total: u64) -> u64
+    requires depth <= 8, total <= out_path.length
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -235,7 +235,7 @@ reaches |fsauth|::FilesystemContentRead
 }
 
 public machine inspect_build_tokens(
-    buf: @[u8; 262144],
+    buf: @[u8],
     ts: @|lex|::TokenStream,
     uses: @mutable |pl_pool|::BuildUseMap,
     info: @mutable |pl_pool|::BuildParseInfo
@@ -279,13 +279,13 @@ public machine inspect_build_tokens(
         }
     }
 
-    machine walk(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+    machine walk(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
         transition i <= ts.count && i < 4090 {
             true -> step(buf, ts, i, uses, info),
             _ -> {}
         }
     }
-    machine step(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine step(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090 terminates? {
         let t: |lex|::Token = ts.tokens[i];
         transition {
@@ -295,14 +295,14 @@ public machine inspect_build_tokens(
             _ -> walk(buf, ts, i + 1, uses, info)
         }
     }
-    machine parse_buse(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine parse_buse(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4091 terminates? {
         transition ts.tokens[i].kind == |lex|::TOK_LBRACE {
             true -> check_buse_pkg(buf, ts, i + 1, uses, info),
             _ -> scan_brel_pkg(buf, ts, i, 0, 0, ts.tokens[i].start, i, uses, info)
         }
     }
-    machine check_buse_pkg(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine check_buse_pkg(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4092 terminates? {
         let shape_ok: bool = i < 4086 && i + 3 <= ts.count
             && ts.tokens[i].kind == |lex|::TOK_IDENT
@@ -320,26 +320,26 @@ public machine inspect_build_tokens(
             }
         }
     }
-    machine skip_semi(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+    machine skip_semi(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
         transition i <= ts.count && i < 4090 {
             true -> step_ss(buf, ts, i, uses, info),
             _ -> walk(buf, ts, i, uses, info)
         }
     }
-    machine step_ss(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine step_ss(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090 terminates? {
         transition ts.tokens[i].kind == |lex|::TOK_SEMI {
             true -> walk(buf, ts, i + 1, uses, info),
             _ -> skip_semi(buf, ts, i + 1, uses, info)
         }
     }
-    machine scan_brel_pkg(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+    machine scan_brel_pkg(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
         transition cur <= ts.count && cur < 4090 {
             true -> step_br(buf, ts, cur, pkg_s, pkg_l, rel_s, last_i, uses, info),
             _ -> walk(buf, ts, cur, uses, info)
         }
     }
-    machine step_br(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine step_br(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires cur < 4090 terminates? {
         let k: u16 = ts.tokens[cur].kind;
         transition {
@@ -349,14 +349,14 @@ public machine inspect_build_tokens(
             _ -> scan_brel_pkg(buf, ts, cur + 1, pkg_s, pkg_l, rel_s, cur, uses, info)
         }
     }
-    machine rec_buse(buf: @[u8; 262144], ts: @|lex|::TokenStream, next_i: u64, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, as_s: u64, as_l: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+    machine rec_buse(buf: @[u8], ts: @|lex|::TokenStream, next_i: u64, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, as_s: u64, as_l: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
         match last_i < 4096 && uses.count < 16 {
             true -> push_bu(buf, ts, pkg_s, pkg_l, rel_s, last_i, as_s, as_l, uses),
             _ -> {}
         };
         transition { _ -> walk(buf, ts, next_i, uses, info) }
     }
-    machine push_bu(buf: @[u8; 262144], ts: @|lex|::TokenStream, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, as_s: u64, as_l: u64, uses: @mutable |pl_pool|::BuildUseMap)
+    machine push_bu(buf: @[u8], ts: @|lex|::TokenStream, pkg_s: u64, pkg_l: u64, rel_s: u64, last_i: u64, as_s: u64, as_l: u64, uses: @mutable |pl_pool|::BuildUseMap)
     requires last_i < 4096, uses.count < 16 terminates? {
         let lt: |lex|::Token = ts.tokens[last_i];
         let rel_e: u64 = match lt.start <= |pl_pool|::POOL_CAP && lt.len <= |pl_pool|::POOL_CAP - lt.start { true -> lt.start + lt.len, _ -> rel_s };
@@ -381,7 +381,7 @@ public machine inspect_build_tokens(
         };
     }
     // Build::bind / Build::artifact_only / Build::bind_native / Build::select_provider / Build::await_provider
-    machine check_bind(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine check_bind(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090 terminates? {
         let has_op: bool = i < 4080 && i + 2 <= ts.count
             && ts.tokens[i + 1].kind == |lex|::TOK_COLON2
@@ -412,14 +412,14 @@ public machine inspect_build_tokens(
             _ -> walk(buf, ts, i + 1, uses, info)
         }
     }
-    machine find_bind_comma(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, j: u64, depth: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine find_bind_comma(buf: @[u8], ts: @|lex|::TokenStream, i: u64, j: u64, depth: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090 terminates? {
         transition j < 4080 && j <= ts.count {
             true -> step_bind_comma(buf, ts, i, j, depth, uses, info),
             _ -> walk(buf, ts, i + 1, uses, info)
         }
     }
-    machine step_bind_comma(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, j: u64, depth: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine step_bind_comma(buf: @[u8], ts: @|lex|::TokenStream, i: u64, j: u64, depth: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090, j < 4080 terminates? {
         let k: u16 = ts.tokens[j].kind;
         let is_open: bool = k == |lex|::TOK_LPAREN || k == |lex|::TOK_LBRACKET || k == |lex|::TOK_LBRACE;
@@ -435,7 +435,7 @@ public machine inspect_build_tokens(
             _ -> find_bind_comma(buf, ts, i, j + 1, nd, uses, info)
         }
     }
-    machine check_bind_after_recv(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, c1: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine check_bind_after_recv(buf: @[u8], ts: @|lex|::TokenStream, i: u64, c1: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090, c1 < 4080 terminates? {
         let ok_bind: bool = c1 + 6 <= ts.count
             && ts.tokens[c1 + 1].kind == |lex|::TOK_IDENT
@@ -452,10 +452,10 @@ public machine inspect_build_tokens(
             _ -> walk(buf, ts, i + 1, uses, info)
         }
     }
-    machine parse_bind_target(buf: @[u8; 262144], ts: @|lex|::TokenStream, c1: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine parse_bind_target(buf: @[u8], ts: @|lex|::TokenStream, c1: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires c1 < 4080 terminates? {
         let ttok: |lex|::Token = ts.tokens[c1 + 1];
-        let tgt: u8 = |cli|::parse_target_name(@buf[..], ttok.start, ttok.len);
+        let tgt: u8 = |cli|::parse_target_name(buf, ttok.start, ttok.len);
         let tgt_idx: u64 = tgt as u64;
         let is_win: bool = tgt == |cli|::TGT_WINDOWS_X86_64 || tgt == |cli|::TGT_WINDOWS_ARM64;
         info.bound_targets = info.bound_targets | |cli|::target_bit(tgt);
@@ -501,7 +501,7 @@ public machine inspect_build_tokens(
         };
         transition { _ -> walk(buf, ts, c1 + 6, uses, info) }
     }
-    machine parse_select_provider(buf: @[u8; 262144], ts: @|lex|::TokenStream, k: u64, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+    machine parse_select_provider(buf: @[u8], ts: @|lex|::TokenStream, k: u64, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
         let has_gen: bool = k < 4084 && k + 4 <= ts.count
             && ts.tokens[k].kind == |lex|::TOK_COLON2
             && ts.tokens[k + 1].kind == |lex|::TOK_LT
@@ -517,13 +517,13 @@ public machine inspect_build_tokens(
             let end_p: u64 = match et.start <= |pl_pool|::POOL_CAP && et.len <= |pl_pool|::POOL_CAP - et.start { true -> et.start + et.len, _ -> st.start };
             match end_p >= st.start { true -> end_p - st.start, _ -> 0 }
         }
-        machine scan_gen_comma(buf: @[u8; 262144], ts: @|lex|::TokenStream, t0: u64, cur: u64, depth: u64, comma_pos: u64, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+        machine scan_gen_comma(buf: @[u8], ts: @|lex|::TokenStream, t0: u64, cur: u64, depth: u64, comma_pos: u64, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
             transition cur <= ts.count && cur < 4088 {
                 true -> step_gc(buf, ts, t0, cur, depth, comma_pos, info),
                 _ -> {}
             }
         }
-        machine step_gc(buf: @[u8; 262144], ts: @|lex|::TokenStream, t0: u64, cur: u64, depth: u64, comma_pos: u64, info: @mutable |pl_pool|::BuildParseInfo)
+        machine step_gc(buf: @[u8], ts: @|lex|::TokenStream, t0: u64, cur: u64, depth: u64, comma_pos: u64, info: @mutable |pl_pool|::BuildParseInfo)
         requires cur < 4088 terminates? {
             let tk: u16 = ts.tokens[cur].kind;
             let is_open: bool = tk == |lex|::TOK_LT || tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET;
@@ -542,7 +542,7 @@ public machine inspect_build_tokens(
                 _ -> scan_gen_comma(buf, ts, t0, cur + 1, nd, ncp, info)
             }
         }
-        machine parse_sp_args(buf: @[u8; 262144], ts: @|lex|::TokenStream, t0: u64, comma_pos: u64, gt_pos: u64, info: @mutable |pl_pool|::BuildParseInfo)
+        machine parse_sp_args(buf: @[u8], ts: @|lex|::TokenStream, t0: u64, comma_pos: u64, gt_pos: u64, info: @mutable |pl_pool|::BuildParseInfo)
         requires t0 < comma_pos, comma_pos < 4088, gt_pos < 4088, comma_pos + 1 < gt_pos terminates? {
             let slot_s: u64 = ts.tokens[t0].start;
             let slot_l: u64 = tok_span_len(ts, t0, comma_pos - 1);
@@ -554,13 +554,13 @@ public machine inspect_build_tokens(
                 _ -> {}
             };
         }
-        machine scan_sp_arg_comma(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, depth: u64, ss: u64, sl: u64, ps: u64, pl: u64, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
+        machine scan_sp_arg_comma(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, depth: u64, ss: u64, sl: u64, ps: u64, pl: u64, info: @mutable |pl_pool|::BuildParseInfo) terminates? {
             transition cur <= ts.count && cur < 4090 {
                 true -> step_sac(buf, ts, cur, depth, ss, sl, ps, pl, info),
                 _ -> {}
             }
         }
-        machine step_sac(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, depth: u64, ss: u64, sl: u64, ps: u64, pl: u64, info: @mutable |pl_pool|::BuildParseInfo)
+        machine step_sac(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, depth: u64, ss: u64, sl: u64, ps: u64, pl: u64, info: @mutable |pl_pool|::BuildParseInfo)
         requires cur < 4090 terminates? {
             let tk: u16 = ts.tokens[cur].kind;
             let is_open: bool = tk == |lex|::TOK_LPAREN || tk == |lex|::TOK_LBRACKET || tk == |lex|::TOK_LBRACE;
@@ -575,10 +575,10 @@ public machine inspect_build_tokens(
                 _ -> scan_sp_arg_comma(buf, ts, cur + 1, nd, ss, sl, ps, pl, info)
             }
         }
-        machine record_sp(buf: @[u8; 262144], ts: @|lex|::TokenStream, arg1_i: u64, ss: u64, sl: u64, ps: u64, pl: u64, info: @mutable |pl_pool|::BuildParseInfo)
+        machine record_sp(buf: @[u8], ts: @|lex|::TokenStream, arg1_i: u64, ss: u64, sl: u64, ps: u64, pl: u64, info: @mutable |pl_pool|::BuildParseInfo)
         requires arg1_i < 4096 terminates? {
             let atok: |lex|::Token = ts.tokens[arg1_i];
-            let tgt: u8 = |cli|::parse_target_name(@buf[..], atok.start, atok.len);
+            let tgt: u8 = |cli|::parse_target_name(buf, atok.start, atok.len);
             let mode: u8 = match tgt == 0 {
                 true -> match |pl_pool|::buf_span_eq_lit(buf, atok.start, atok.len, "alpha_bootstrap") {
                     true -> 1,
@@ -605,7 +605,7 @@ public machine inspect_build_tokens(
         }
     }
     // BuildProduct::InterpretedBuild / Package / Application / SharedLibrary / Workspace
-    machine check_product(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine check_product(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4090 terminates? {
         let ok_shape: bool = i < 4082
             && i + 4 <= ts.count
@@ -617,7 +617,7 @@ public machine inspect_build_tokens(
             _ -> walk(buf, ts, i + 1, uses, info)
         }
     }
-    machine rec_prod(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
+    machine rec_prod(buf: @[u8], ts: @|lex|::TokenStream, i: u64, uses: @mutable |pl_pool|::BuildUseMap, info: @mutable |pl_pool|::BuildParseInfo)
     requires i < 4082 terminates? {
         let vtok: |lex|::Token = ts.tokens[i + 2];
         let is_interp: bool = |pl_pool|::buf_span_eq_lit(buf, vtok.start, vtok.len, "InterpretedBuild");
@@ -640,7 +640,7 @@ public machine inspect_build_tokens(
         scan_prod_fields(buf, ts, i, i + 4, 1, is_interp, is_pkg, uses, info)
     }
     machine scan_prod_fields(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         prod_i: u64,
         j: u64,
@@ -656,7 +656,7 @@ public machine inspect_build_tokens(
         }
     }
     machine step_pf(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         prod_i: u64,
         j: u64,
@@ -684,7 +684,7 @@ public machine inspect_build_tokens(
         transition { _ -> scan_prod_fields(buf, ts, prod_i, j + 1, nd, is_interp, is_pkg, uses, info) }
     }
     machine apply_pf(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         prod_i: u64,
         j: u64,
@@ -730,7 +730,7 @@ public machine inspect_build_tokens(
 // Parse `Source::Path { ... }`, `Source::Bundled { ... }`, `Source::Git { ... }`,
 // `with_alias(...)`, `|dependency|::add(...)`, and `|dependency|::input(...)` in any field order.
 public machine parse_build_deps_loader(
-    buf: @[u8; 262144],
+    buf: @[u8],
     ts: @|lex|::TokenStream,
     out: @mutable |sa_cor|::BuildDepList
 ) -> bool terminates? {
@@ -744,7 +744,7 @@ public machine parse_build_deps_loader(
         _ -> false
     }
 
-    machine walk(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool terminates? {
+    machine walk(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool terminates? {
         transition i <= ts.count && i < 4090 {
             true -> step(buf, ts, i, out, dvs),
             _ -> mark_ok(out)
@@ -781,19 +781,19 @@ public machine parse_build_deps_loader(
             }
         }
     }
-    machine lookup_dep_var(buf: @[u8; 262144], dvs: @|pl_pool|::DepVarBindState, s: u64, l: u64) -> u64 terminates? {
+    machine lookup_dep_var(buf: @[u8], dvs: @|pl_pool|::DepVarBindState, s: u64, l: u64) -> u64 terminates? {
         find(buf, dvs, s, l, 0)
-        machine find(buf: @[u8; 262144], dvs: @|pl_pool|::DepVarBindState, s: u64, l: u64, k: u64) -> u64 terminates? {
+        machine find(buf: @[u8], dvs: @|pl_pool|::DepVarBindState, s: u64, l: u64, k: u64) -> u64 terminates? {
             transition k < dvs.var_count && k < 16 {
                 true -> step_f(buf, dvs, s, l, k),
                 _ -> 99
             }
         }
-        machine step_f(buf: @[u8; 262144], dvs: @|pl_pool|::DepVarBindState, s: u64, l: u64, k: u64) -> u64
+        machine step_f(buf: @[u8], dvs: @|pl_pool|::DepVarBindState, s: u64, l: u64, k: u64) -> u64
         requires k < 16 terminates? {
             let match_v: bool = dvs.var_l[k] == l
-                && dvs.var_s[k] <= |pl_pool|::POOL_CAP && l <= |pl_pool|::POOL_CAP - dvs.var_s[k]
-                && s <= |pl_pool|::POOL_CAP && l <= |pl_pool|::POOL_CAP - s
+                && dvs.var_s[k] <= buf.length && l <= buf.length - dvs.var_s[k]
+                && s <= buf.length && l <= buf.length - s
                 && |pl_pool|::slice_eq_lit(@buf[s .. s + l], @buf[dvs.var_s[k] .. dvs.var_s[k] + l]);
             transition match_v {
                 true -> dvs.var_dep_idx[k],
@@ -801,7 +801,7 @@ public machine parse_build_deps_loader(
             }
         }
     }
-    machine step(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
+    machine step(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
     requires i < 4090 terminates? {
         let tok: |lex|::Token = ts.tokens[i];
         let starts_bind: bool = (tok.kind == |lex|::TOK_LET || tok.kind == |lex|::TOK_MUTABLE)
@@ -886,17 +886,17 @@ public machine parse_build_deps_loader(
             _ -> walk(buf, ts, i + 1, out, dvs)
         }
 
-        machine bind_dep_arg_or_last(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, def_idx: u64, dvs: @mutable |pl_pool|::DepVarBindState)
+        machine bind_dep_arg_or_last(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, def_idx: u64, dvs: @mutable |pl_pool|::DepVarBindState)
         requires cur < 4092 terminates? {
             scan(buf, ts, cur, cur, def_idx, dvs);
-            machine scan(buf: @[u8; 262144], ts: @|lex|::TokenStream, base: u64, k: u64, def_idx: u64, dvs: @mutable |pl_pool|::DepVarBindState)
+            machine scan(buf: @[u8], ts: @|lex|::TokenStream, base: u64, k: u64, def_idx: u64, dvs: @mutable |pl_pool|::DepVarBindState)
             requires base < 4092 terminates? {
                 transition k <= ts.count && k < 4090 && k <= base + 12 {
                     true -> scan_step(buf, ts, base, k, def_idx, dvs),
                     _ -> {}
                 }
             }
-            machine scan_step(buf: @[u8; 262144], ts: @|lex|::TokenStream, base: u64, k: u64, def_idx: u64, dvs: @mutable |pl_pool|::DepVarBindState)
+            machine scan_step(buf: @[u8], ts: @|lex|::TokenStream, base: u64, k: u64, def_idx: u64, dvs: @mutable |pl_pool|::DepVarBindState)
             requires base < 4092, k < 4090 terminates? {
                 let tk: |lex|::Token = ts.tokens[k];
                 let matched: u64 = match tk.kind == |lex|::TOK_IDENT {
@@ -912,7 +912,7 @@ public machine parse_build_deps_loader(
         }
     }
     machine eval_str_tok(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         limit_i: u64,
         val_tok_i: u64,
@@ -931,13 +931,13 @@ public machine parse_build_deps_loader(
             _ -> false
         }
     }
-    machine scan_alias_arg(buf: @[u8; 262144], ts: @|lex|::TokenStream, base_i: u64, cur: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
+    machine scan_alias_arg(buf: @[u8], ts: @|lex|::TokenStream, base_i: u64, cur: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
     requires base_i < 4092, out.count > 0, out.count <= 16 terminates? {
         transition cur <= ts.count && cur < 4092 && cur <= base_i + 12 {
             true -> step_aa(buf, ts, base_i, cur, out, dvs),
             _ -> walk(buf, ts, cur, out, dvs)
         }
-        machine step_aa(buf: @[u8; 262144], ts: @|lex|::TokenStream, base_i: u64, cur: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
+        machine step_aa(buf: @[u8], ts: @|lex|::TokenStream, base_i: u64, cur: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
         requires base_i < 4092, cur < 4092, out.count > 0, out.count <= 16 terminates? {
             let t: |lex|::Token = ts.tokens[cur];
             mutable as_s: u64 = 0;
@@ -959,13 +959,13 @@ public machine parse_build_deps_loader(
             }
         }
     }
-    machine scan_input_arg(buf: @[u8; 262144], ts: @|lex|::TokenStream, base_i: u64, cur: u64, target_idx: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
+    machine scan_input_arg(buf: @[u8], ts: @|lex|::TokenStream, base_i: u64, cur: u64, target_idx: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
     requires base_i < 4092, target_idx < out.count, out.count <= 16 terminates? {
         transition cur <= ts.count && cur < 4092 && cur <= base_i + 12 {
             true -> step_ia(buf, ts, base_i, cur, target_idx, out, dvs),
             _ -> walk(buf, ts, cur, out, dvs)
         }
-        machine step_ia(buf: @[u8; 262144], ts: @|lex|::TokenStream, base_i: u64, cur: u64, idx: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
+        machine step_ia(buf: @[u8], ts: @|lex|::TokenStream, base_i: u64, cur: u64, idx: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
         requires base_i < 4092, cur < 4092, idx < out.count, out.count <= 16 terminates? {
             let t: |lex|::Token = ts.tokens[cur];
             mutable as_s: u64 = 0;
@@ -1008,7 +1008,7 @@ public machine parse_build_deps_loader(
             }
         }
     }
-    machine check_src_variant(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
+    machine check_src_variant(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable |sa_cor|::BuildDepList, dvs: @mutable |pl_pool|::DepVarBindState) -> bool
     requires i < 4090, i + 3 <= ts.count terminates? {
         let vtok: |lex|::Token = ts.tokens[i + 2];
         let is_path: bool = |pl_pool|::buf_span_eq_lit(buf, vtok.start, vtok.len, "Path");
@@ -1024,7 +1024,7 @@ public machine parse_build_deps_loader(
         }
     }
     machine scan_path_or_bund_fields(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         src_i: u64,
         j: u64,
@@ -1044,7 +1044,7 @@ public machine parse_build_deps_loader(
         }
     }
     machine step_pb(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         src_i: u64,
         j: u64,
@@ -1095,7 +1095,7 @@ public machine parse_build_deps_loader(
         scan_path_or_bund_fields(buf, ts, src_i, j + 1, nd, is_path, nls, nll, nas, nal, out, dvs)
     }
     machine commit_pb(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         next_i: u64,
         is_path: bool,
@@ -1126,7 +1126,7 @@ public machine parse_build_deps_loader(
         }
     }
     machine scan_git_fields(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         src_i: u64,
         j: u64,
@@ -1146,7 +1146,7 @@ public machine parse_build_deps_loader(
         }
     }
     machine step_git(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         src_i: u64,
         j: u64,
@@ -1229,7 +1229,7 @@ public machine materialize_stream_stubs_for_file_ex(
                 mutable covered: [u8; 4096];
                 mutable seen_local: [u64; 128];
                 mutable seen_qual: [u64; 64];
-                scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, 1, @mutable bloom, @mutable covered, @mutable seen_local, @mutable seen_qual);
+                scan_decl_bodies(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, orig_decls, 1, @mutable bloom, @mutable covered[..], @mutable seen_local[..], @mutable seen_qual);
             },
             _ -> {}
         };
@@ -2250,7 +2250,7 @@ public machine materialize_stream_stubs_for_file_ex(
     machine scan_decl_bodies(
         src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, lim: u64, did: u64,
-        bloom: @mutable |pl_pool|::DotBloom, covered: @mutable [u8; 4096], seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+        bloom: @mutable |pl_pool|::DotBloom, covered: @mutable [u8], seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
     ) terminates? {
         transition did <= lim && did < |arena|::MAX_DECLS {
             true -> step_b(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, lim, did, bloom, covered, seen_local, seen_qual),
@@ -2259,10 +2259,10 @@ public machine materialize_stream_stubs_for_file_ex(
         machine step_b(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @mutable |lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, lim: u64, did: u64,
-            bloom: @mutable |pl_pool|::DotBloom, covered: @mutable [u8; 4096], seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, covered: @mutable [u8], seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) requires did < |arena|::MAX_DECLS terminates? {
             let d: |ptab|::Decl = prog.decls[did];
-            let par_cov: bool = d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && covered[d.parent_decl] != 0;
+            let par_cov: bool = d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && d.parent_decl < covered.length && covered[d.parent_decl] != 0;
             let has_b: bool = !par_cov && d.kind == |arena|::DECL_MACHINE
                 && (d.flags & |arena|::FLAG_HAS_BODY) != 0
                 && d.body_len > 0
@@ -2276,7 +2276,7 @@ public machine materialize_stream_stubs_for_file_ex(
                     _ -> false
                 }
             };
-            match full_cov {
+            match full_cov && did < covered.length {
                 true -> { covered[did] = 1; },
                 _ -> {}
             };
@@ -2289,7 +2289,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine scan_decl_contracts(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @mutable |lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32,
-            first_c: u64, ccnt: u64, k: u64, bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            first_c: u64, ccnt: u64, k: u64, bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) terminates? {
             transition k < ccnt && first_c < |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && first_c + k < |arena|::MAX_CONTRACTS {
                 true -> step_c(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, first_c, ccnt, k, first_c + k, bloom, seen_local, seen_qual),
@@ -2298,7 +2298,7 @@ public machine materialize_stream_stubs_for_file_ex(
             machine step_c(
                 src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
                 ts: @mutable |lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32,
-                first_c: u64, ccnt: u64, k: u64, cslot: u64, bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+                first_c: u64, ccnt: u64, k: u64, cslot: u64, bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
             ) requires k < |arena|::MAX_CONTRACTS, cslot < |arena|::MAX_CONTRACTS terminates? {
                 let c: |ptab|::ContractSpan = prog.contracts[cslot];
                 match c.len > 0 && c.start < 1000000000 && c.len < 1000000000 && c.start + c.len <= src.length {
@@ -2311,7 +2311,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine lex_and_scan(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @mutable |lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, base: u64, blen: u64,
-            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) -> bool
         requires base < 1000000000, blen < 1000000000, base + blen <= src.length terminates? {
             |lex|::reset_tokens(ts);
@@ -2326,7 +2326,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine walk_toks(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @|lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, base: u64, i: u64,
-            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) requires base < 1000000000 terminates? {
             transition i <= ts.count && i < 4095 {
                 true -> step_t(src, prog, sidx, ts, cur_fid, cur_pkg, cur_fhash, base, i, bloom, seen_local, seen_qual),
@@ -2336,7 +2336,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine step_t(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @|lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, base: u64, i: u64,
-            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) requires base < 1000000000, i < 4095 terminates? {
             let k0: u16 = ts.tokens[i].kind;
             let is_q: bool = i < 4090 && k0 == |lex|::TOK_PIPE
@@ -2360,7 +2360,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine do_dot(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @|lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, base: u64, i: u64,
-            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) requires base < 1000000000, i < 4095 terminates? {
             let nt: |lex|::Token = ts.tokens[i];
             match nt.start < 1000000000 {
@@ -2372,7 +2372,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine do_q(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @|lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, base: u64, i: u64,
-            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) requires base < 1000000000, i < 4090 terminates? {
             let at: |lex|::Token = ts.tokens[i + 1];
             let nt: |lex|::Token = ts.tokens[i + 4];
@@ -2397,7 +2397,7 @@ public machine materialize_stream_stubs_for_file_ex(
         machine do_id(
             src: @[u8], prog: @mutable |pops|::ProgramArena, sidx: @|pops|::StreamDeclIndex,
             ts: @|lex|::TokenStream, cur_fid: u64, cur_pkg: u16, cur_fhash: u32, base: u64, i: u64,
-            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64; 128], seen_qual: @mutable [u64; 64]
+            bloom: @mutable |pl_pool|::DotBloom, seen_local: @mutable [u64], seen_qual: @mutable [u64; 64]
         ) requires base < 1000000000, i < 4095 terminates? {
             let nt: |lex|::Token = ts.tokens[i];
             match nt.start < 1000000000 && nt.len > 0 {
@@ -2405,10 +2405,10 @@ public machine materialize_stream_stubs_for_file_ex(
                     let ns: u64 = base + nt.start;
                     let nh: u64 = |arena|::fnv1a_span(src, ns, nt.len);
                     let idx: u64 = nh & 127;
-                    match seen_local[idx] == nh {
+                    match idx < seen_local.length && seen_local[idx] == nh {
                         true -> {},
                         _ -> {
-                            seen_local[idx] = nh;
+                            match idx < seen_local.length { true -> { seen_local[idx] = nh; }, _ -> {} };
                             ensure_local_stub_hashed(src, prog, sidx, cur_fid, cur_pkg, cur_fhash, ns, nt.len, nh, false);
                         }
                     };

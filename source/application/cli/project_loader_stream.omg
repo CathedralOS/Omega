@@ -35,7 +35,7 @@ public machine build_chain_record_visit(pool: @mutable |pl_pool|::ProjectPool, r
     };
     mutable norm_bpath: [u8; 512];
     let nlen: u64 = match raw_path.length <= |pl_pool|::PATH_BUF_CAP {
-        true -> |pl_deps|::normalize_path_buf(raw_path, raw_path.length, @mutable norm_bpath),
+        true -> |pl_deps|::normalize_path_buf(raw_path, raw_path.length, @mutable norm_bpath[..]),
         _ -> 0
     };
     let path_h: u64 = match nlen > 0 && nlen <= |pl_pool|::PATH_BUF_CAP {
@@ -118,30 +118,30 @@ requires win_len <= |pl_pool|::STREAM_WIN_CAP, item_s < item_e, item_e <= |pl_po
     }
 }
 
-public machine join_paths(dir: @[u8], rel: @[u8], out: @mutable [u8; 512]) -> u64 terminates? {
+public machine join_paths(dir: @[u8], rel: @[u8], out: @mutable [u8]) -> u64 terminates? {
     mutable tmp: [u8; 512];
-    let n1: u64 = |pl_pool|::pathbuf_append(@mutable tmp, 0, dir);
+    let n1: u64 = |pl_pool|::pathbuf_append(@mutable tmp[..], 0, dir);
     transition n1 <= |pl_pool|::PATH_BUF_CAP {
-        true -> add_sep(dir, rel, @mutable tmp, n1, out),
+        true -> add_sep(dir, rel, @mutable tmp[..], n1, out),
         _ -> |pl_pool|::PATH_BUF_ERR
     }
-    machine add_sep(dir: @[u8], rel: @[u8], tmp: @mutable [u8; 512], n1: u64, out: @mutable [u8; 512]) -> u64
-    requires n1 <= |pl_pool|::PATH_BUF_CAP terminates? {
-        let need_sl: bool = n1 > 0 && n1 < |pl_pool|::PATH_BUF_CAP && tmp[n1 - 1] != 47;
-        match need_sl && n1 < |pl_pool|::PATH_BUF_CAP {
+    machine add_sep(dir: @[u8], rel: @[u8], tmp: @mutable [u8], n1: u64, out: @mutable [u8]) -> u64
+    requires n1 <= tmp.length, n1 <= |pl_pool|::PATH_BUF_CAP terminates? {
+        let need_sl: bool = n1 > 0 && n1 < tmp.length && n1 < |pl_pool|::PATH_BUF_CAP && tmp[n1 - 1] != 47;
+        match need_sl && n1 < tmp.length && n1 < |pl_pool|::PATH_BUF_CAP {
             true -> { tmp[n1] = 47; },
             _ -> {}
         };
-        let n2: u64 = match need_sl && n1 < |pl_pool|::PATH_BUF_CAP { true -> n1 + 1, _ -> n1 };
-        transition n2 <= |pl_pool|::PATH_BUF_CAP {
+        let n2: u64 = match need_sl && n1 < tmp.length && n1 < |pl_pool|::PATH_BUF_CAP { true -> n1 + 1, _ -> n1 };
+        transition n2 <= tmp.length && n2 <= |pl_pool|::PATH_BUF_CAP {
             true -> add_rel(rel, tmp, n2, out),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine add_rel(rel: @[u8], tmp: @mutable [u8; 512], n2: u64, out: @mutable [u8; 512]) -> u64
-    requires n2 <= |pl_pool|::PATH_BUF_CAP terminates? {
+    machine add_rel(rel: @[u8], tmp: @mutable [u8], n2: u64, out: @mutable [u8]) -> u64
+    requires n2 <= tmp.length, n2 <= |pl_pool|::PATH_BUF_CAP terminates? {
         let n3: u64 = |pl_pool|::pathbuf_append(tmp, n2, rel);
-        transition n3 <= |pl_pool|::PATH_BUF_CAP {
+        transition n3 <= tmp.length && n3 <= |pl_pool|::PATH_BUF_CAP {
             true -> |pl_deps|::normalize_path_buf(@tmp[..], n3, out),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
@@ -157,9 +157,9 @@ reaches |fsauth|::FilesystemContentRead
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
     mutable probe: [u8; 512];
-    blocks? walk(pool, 0, @mutable probe);
+    blocks? walk(pool, 0, @mutable probe[..]);
 
-    machine walk(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512])
+    machine walk(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8])
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -170,7 +170,7 @@ reaches |fsauth|::FilesystemContentRead
             _ -> {}
         }
     }
-    machine try_depth(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512])
+    machine try_depth(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8])
     requires depth <= 6
     blocks?
     reaches |fsauth|::FilesystemContentRead
@@ -178,23 +178,26 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let pfx_len: u64 = |pl_pool|::build_up_prefix(depth, probe);
-        blocks? check_cand(pool, depth, probe, pfx_len)
+        transition pfx_len <= probe.length && pfx_len <= |pl_pool|::PATH_BUF_CAP {
+            true -> blocks? check_cand(pool, depth, probe, pfx_len),
+            _ -> {}
+        }
     }
-    machine check_cand(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512], pfx_len: u64)
-    requires depth <= 6, pfx_len <= |pl_pool|::PATH_BUF_CAP
+    machine check_cand(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8], pfx_len: u64)
+    requires depth <= 6, pfx_len <= probe.length, pfx_len <= |pl_pool|::PATH_BUF_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let total: u64 = |pl_pool|::pathbuf_append(probe, pfx_len, "source/library/core/process/process_exit.omg");
-        transition total <= |pl_pool|::PATH_BUF_CAP {
+        transition total <= probe.length && total <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? test_it(pool, depth, probe, pfx_len, total),
             _ -> {}
         }
     }
-    machine test_it(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512], pfx_len: u64, total: u64)
-    requires depth <= 6, pfx_len <= |pl_pool|::PATH_BUF_CAP, total <= |pl_pool|::PATH_BUF_CAP
+    machine test_it(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8], pfx_len: u64, total: u64)
+    requires depth <= 6, pfx_len <= probe.length, pfx_len <= |pl_pool|::PATH_BUF_CAP, total <= probe.length, total <= |pl_pool|::PATH_BUF_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -206,34 +209,34 @@ reaches |fsauth|::FilesystemContentRead
             _ -> blocks? test_sibling_omega(pool, depth, probe, pfx_len)
         }
     }
-    machine test_sibling_omega(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512], pfx_len: u64)
-    requires depth <= 6, pfx_len <= |pl_pool|::PATH_BUF_CAP
+    machine test_sibling_omega(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8], pfx_len: u64)
+    requires depth <= 6, pfx_len <= probe.length, pfx_len <= |pl_pool|::PATH_BUF_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let sib_pfx: u64 = |pl_pool|::pathbuf_append(probe, pfx_len, "Omega/");
-        transition sib_pfx <= |pl_pool|::PATH_BUF_CAP {
+        transition sib_pfx <= probe.length && sib_pfx <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? test_sib_probe(pool, depth, probe, sib_pfx),
             _ -> blocks? walk(pool, depth + 1, probe)
         }
     }
-    machine test_sib_probe(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512], sib_pfx: u64)
-    requires depth <= 6, sib_pfx <= |pl_pool|::PATH_BUF_CAP
+    machine test_sib_probe(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8], sib_pfx: u64)
+    requires depth <= 6, sib_pfx <= probe.length, sib_pfx <= |pl_pool|::PATH_BUF_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let total: u64 = |pl_pool|::pathbuf_append(probe, sib_pfx, "source/library/core/process/process_exit.omg");
-        transition total <= |pl_pool|::PATH_BUF_CAP {
+        transition total <= probe.length && total <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? check_sib(pool, depth, probe, sib_pfx, total),
             _ -> blocks? walk(pool, depth + 1, probe)
         }
     }
-    machine check_sib(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8; 512], sib_pfx: u64, total: u64)
-    requires depth <= 6, sib_pfx <= |pl_pool|::PATH_BUF_CAP, total <= |pl_pool|::PATH_BUF_CAP
+    machine check_sib(pool: @mutable |pl_pool|::ProjectPool, depth: u64, probe: @mutable [u8], sib_pfx: u64, total: u64)
+    requires depth <= 6, sib_pfx <= probe.length, sib_pfx <= |pl_pool|::PATH_BUF_CAP, total <= probe.length, total <= |pl_pool|::PATH_BUF_CAP
     blocks?
     reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemContentWrite
@@ -263,7 +266,7 @@ public machine resolve_child_rel_path(
     is_rel: bool,
     us: u64,
     ul: u64,
-    norm: @mutable [u8; 512]
+    norm: @mutable [u8]
 ) -> u64
 requires cur < |pl_pool|::MAX_LOADED_FILES terminates? {
     let u_ok: bool = us <= |pl_pool|::POOL_CAP && ul <= |pl_pool|::POOL_CAP - us;
@@ -271,13 +274,13 @@ requires cur < |pl_pool|::MAX_LOADED_FILES terminates? {
     let cp_l: u64 = pool.file_path_len[cur];
     let cp_ok: bool = cp_s <= |pl_pool|::POOL_CAP && cp_l <= |pl_pool|::POOL_CAP - cp_s;
     let is_omega_rel: bool = is_rel && child_pkg == |arena|::PKG_OMEGA;
-    let omega_sys: bool = is_omega_rel && pkg_id == |arena|::PKG_OMEGA && cp_ok && |pl_pool|::buf_starts_with(@pool.buf, cp_s, cp_l, "system/");
-    let omega_bld: bool = is_omega_rel && pkg_id == |arena|::PKG_OMEGA && cp_ok && |pl_pool|::buf_starts_with(@pool.buf, cp_s, cp_l, "build/");
+    let omega_sys: bool = is_omega_rel && pkg_id == |arena|::PKG_OMEGA && cp_ok && |pl_pool|::buf_starts_with(@pool.buf[..], cp_s, cp_l, "system/");
+    let omega_bld: bool = is_omega_rel && pkg_id == |arena|::PKG_OMEGA && cp_ok && |pl_pool|::buf_starts_with(@pool.buf[..], cp_s, cp_l, "build/");
     transition us <= |pl_pool|::POOL_CAP && ul <= |pl_pool|::POOL_CAP - us {
         true -> do_join(pool, us, ul, omega_sys, omega_bld, is_omega_rel, norm),
         _ -> 513
     }
-    machine do_join(pool: @|pl_pool|::ProjectPool, us: u64, ul: u64, omega_sys: bool, omega_bld: bool, is_omega_rel: bool, norm: @mutable [u8; 512]) -> u64
+    machine do_join(pool: @|pl_pool|::ProjectPool, us: u64, ul: u64, omega_sys: bool, omega_bld: bool, is_omega_rel: bool, norm: @mutable [u8]) -> u64
     requires us <= |pl_pool|::POOL_CAP, ul <= |pl_pool|::POOL_CAP - us terminates? {
         transition {
             omega_sys -> join_paths("system/", @pool.buf[us .. us + ul], norm),
@@ -293,13 +296,13 @@ public machine resolve_file_disk_path(
     pkg_id: u16,
     rel_s: u64,
     rel_l: u64,
-    out: @mutable [u8; 512]
+    out: @mutable [u8]
 ) -> u64 terminates? {
     transition rel_s <= |pl_pool|::POOL_CAP && rel_l <= |pl_pool|::POOL_CAP - rel_s {
         true -> dispatch_pkg(pool, pkg_id, rel_s, rel_l, out),
         _ -> |pl_pool|::PATH_BUF_ERR
     }
-    machine dispatch_pkg(pool: @|pl_pool|::ProjectPool, pkg_id: u16, rel_s: u64, rel_l: u64, out: @mutable [u8; 512]) -> u64
+    machine dispatch_pkg(pool: @|pl_pool|::ProjectPool, pkg_id: u16, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
     requires rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s terminates? {
         transition {
             pkg_id == |arena|::PKG_OMEGA -> resolve_omega(pool, rel_s, rel_l, out),
@@ -307,7 +310,7 @@ public machine resolve_file_disk_path(
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine resolve_omega(pool: @|pl_pool|::ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8; 512]) -> u64
+    machine resolve_omega(pool: @|pl_pool|::ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
     requires rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s terminates? {
         let pfx_ok: bool = pool.has_lib_root && pool.lib_prefix_start <= |pl_pool|::POOL_CAP && pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start;
         transition pfx_ok {
@@ -315,19 +318,19 @@ public machine resolve_file_disk_path(
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine build_omega_path(pool: @|pl_pool|::ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8; 512]) -> u64
+    machine build_omega_path(pool: @|pl_pool|::ProjectPool, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
     requires rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s, pool.lib_prefix_start <= |pl_pool|::POOL_CAP, pool.lib_prefix_len <= |pl_pool|::POOL_CAP - pool.lib_prefix_start terminates? {
         mutable base: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable base, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
-        let is_core: bool = |pl_pool|::buf_starts_with(@pool.buf, rel_s, rel_l, "language/core/");
-        let is_bld: bool = |pl_pool|::buf_starts_with(@pool.buf, rel_s, rel_l, "build/");
+        let p0: u64 = |pl_pool|::pathbuf_append(@mutable base[..], 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
+        let is_core: bool = |pl_pool|::buf_starts_with(@pool.buf[..], rel_s, rel_l, "language/core/");
+        let is_bld: bool = |pl_pool|::buf_starts_with(@pool.buf[..], rel_s, rel_l, "build/");
         transition p0 <= |pl_pool|::PATH_BUF_CAP {
-            true -> finish_omega(pool, @mutable base, p0, is_core, is_bld, rel_s, rel_l, out),
+            true -> finish_omega(pool, @mutable base[..], p0, is_core, is_bld, rel_s, rel_l, out),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine finish_omega(pool: @|pl_pool|::ProjectPool, base: @mutable [u8; 512], p0: u64, is_core: bool, is_bld: bool, rel_s: u64, rel_l: u64, out: @mutable [u8; 512]) -> u64
-    requires p0 <= |pl_pool|::PATH_BUF_CAP, rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s terminates? {
+    machine finish_omega(pool: @|pl_pool|::ProjectPool, base: @mutable [u8], p0: u64, is_core: bool, is_bld: bool, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
+    requires p0 <= base.length, p0 <= |pl_pool|::PATH_BUF_CAP, rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s terminates? {
         let p1: u64 = match is_core {
             true -> |pl_pool|::pathbuf_append(base, p0, "source/library/core/"),
             _ -> match is_bld {
@@ -338,12 +341,12 @@ public machine resolve_file_disk_path(
         let strip: u64 = match is_core && rel_l >= 14 { true -> 14, _ -> match is_bld && rel_l >= 6 { true -> 6, _ -> 0 } };
         let sub_s: u64 = rel_s + strip;
         let sub_e: u64 = rel_s + rel_l;
-        transition p1 <= |pl_pool|::PATH_BUF_CAP && sub_s <= sub_e && sub_e <= |pl_pool|::POOL_CAP {
+        transition p1 <= base.length && p1 <= |pl_pool|::PATH_BUF_CAP && sub_s <= sub_e && sub_e <= |pl_pool|::POOL_CAP {
             true -> join_paths(@base[0..p1], @pool.buf[sub_s .. sub_e], out),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
-    machine resolve_user_pkg(pool: @|pl_pool|::ProjectPool, pidx: u64, rel_s: u64, rel_l: u64, out: @mutable [u8; 512]) -> u64
+    machine resolve_user_pkg(pool: @|pl_pool|::ProjectPool, pidx: u64, rel_s: u64, rel_l: u64, out: @mutable [u8]) -> u64
     requires pidx < |pl_pool|::MAX_PKG_ROOTS, rel_s <= |pl_pool|::POOL_CAP, rel_l <= |pl_pool|::POOL_CAP - rel_s terminates? {
         let ds: u64 = pool.pkg_dir_start[pidx];
         let dl: u64 = pool.pkg_dir_len[pidx];
@@ -531,9 +534,9 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable dbuf: [u8; 512];
-        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf, 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
-        let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_pool|::pathbuf_append(@mutable dbuf, p0, "source/library/"), _ -> |pl_pool|::PATH_BUF_ERR };
-        let p2: u64 = match p1 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_pool|::pathbuf_append(@mutable dbuf, p1, @pool.buf[ns .. ns + nl]), _ -> |pl_pool|::PATH_BUF_ERR };
+        let p0: u64 = |pl_pool|::pathbuf_append(@mutable dbuf[..], 0, @pool.buf[pool.lib_prefix_start .. pool.lib_prefix_start + pool.lib_prefix_len]);
+        let p1: u64 = match p0 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p0, "source/library/"), _ -> |pl_pool|::PATH_BUF_ERR };
+        let p2: u64 = match p1 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_pool|::pathbuf_append(@mutable dbuf[..], p1, @pool.buf[ns .. ns + nl]), _ -> |pl_pool|::PATH_BUF_ERR };
         let ds: u64 = match p2 <= |pl_pool|::PATH_BUF_CAP { true -> |pl_deps|::pool_append(pool, @dbuf[0..p2]), _ -> |pl_pool|::POOL_CAP };
         let e_al_s: u64 = deps.entries[i].alias_start;
         let e_al_l: u64 = deps.entries[i].alias_len;
@@ -592,7 +595,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable dep_dir: [u8; 512];
-        let dlen: u64 = join_paths(@pool.buf[rds .. rds + rdl], @pool.buf[ls .. ls + ll], @mutable dep_dir);
+        let dlen: u64 = join_paths(@pool.buf[rds .. rds + rdl], @pool.buf[ls .. ls + ll], @mutable dep_dir[..]);
         let ds: u64 = match dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP { true -> |pl_deps|::pool_append(pool, @dep_dir[0..dlen]), _ -> |pl_pool|::POOL_CAP };
         transition dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP && ds < |pl_pool|::POOL_CAP && dlen <= |pl_pool|::POOL_CAP - ds {
             true -> blocks? check_existing_dep(pool, parent_pid, rds, rdl, deps, depth, i, ds, dlen, ts, prog),
@@ -682,7 +685,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable bpath: [u8; 512];
-        let blen: u64 = join_paths(@pool.buf[ds .. ds + dl], "build.omg", @mutable bpath);
+        let blen: u64 = join_paths(@pool.buf[ds .. ds + dl], "build.omg", @mutable bpath[..]);
         mutable bsrc_s: u64 = 0;
         mutable bsrc_l: u64 = 0;
         let has_b: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_build_scratch(pool, @bpath[0..blen], depth + 1, @mutable bsrc_s, @mutable bsrc_l);
@@ -700,8 +703,8 @@ reaches |fsauth|::FilesystemContentRead
                 match lx_ok {
                     true -> {
                         |pl_pool|::shift_toks(ts, bsrc_s);
-                        |pl_deps|::inspect_build_tokens(@pool.buf, ts, @mutable buses, @mutable pinfo);
-                        dep_parse_ok = |pl_deps|::parse_build_deps_loader(@pool.buf, ts, @mutable sub_deps);
+                        |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable buses, @mutable pinfo);
+                        dep_parse_ok = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable sub_deps);
                     },
                     _ -> { dep_parse_ok = false; }
                 };
@@ -870,7 +873,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         mutable bpath: [u8; 512];
-        let blen: u64 = join_paths(@pool.buf[ds .. ds + dl], "build.omg", @mutable bpath);
+        let blen: u64 = join_paths(@pool.buf[ds .. ds + dl], "build.omg", @mutable bpath[..]);
         mutable bsrc_s: u64 = 0;
         mutable bsrc_l: u64 = 0;
         let has_b: bool = blen > 0 && blen <= |pl_pool|::PATH_BUF_CAP && blocks? |pl_pool|::pool_read_build_scratch(pool, @bpath[0..blen], 1, @mutable bsrc_s, @mutable bsrc_l);
@@ -883,7 +886,7 @@ reaches |fsauth|::FilesystemContentRead
                 match lx_ok {
                     true -> {
                         |pl_pool|::shift_toks(ts, bsrc_s);
-                        sub_ok = |pl_deps|::parse_build_deps_loader(@pool.buf, ts, @mutable sub_deps);
+                        sub_ok = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable sub_deps);
                     },
                     _ -> { sub_ok = false; }
                 };
@@ -925,7 +928,7 @@ requires owner < |pl_pool|::MAX_LOADED_FILES, size <= |pl_pool|::STREAM_WIN_CAP 
                 let rel: u64 = program.mods.imp_rel_start[i];
                 let len: u64 = program.mods.imp_rel_len[i];
                 mutable path: [u8; 512];
-                let n: u64 = resolve_child_rel_path(pool, owner, pkg, child, root == 0, rel, len, @mutable path);
+                let n: u64 = resolve_child_rel_path(pool, owner, pkg, child, root == 0, rel, len, @mutable path[..]);
                 targets.files[i] = match child != |arena|::PKG_INVALID && n > 0 && n <= 512 {
                     true -> |pl_pool|::find_loaded_file_slice(pool, child, @path[0..n]), false -> 0
                 };
@@ -1371,7 +1374,7 @@ reaches |fsauth|::FilesystemContentRead
         pool.saved_import_count = 0;
         |arena|::stream_decl_begin_file(sidx, pkg_id, fhash);
         mutable dpath: [u8; 512];
-        let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath);
+        let dlen: u64 = resolve_file_disk_path(pool, pkg_id, rel_s, rel_l, @mutable dpath[..]);
         let ok: bool = match dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP {
             true -> blocks? open_file_p2(pool, sidx, fidx, pkg_id, fhash, @dpath[0..dlen], mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, fix_kind, fix_pos, fix_target),
             _ -> fail_p2(stats, fidx, |pl_pool|::STREAM_FAIL_IO, 0, 0)
@@ -2139,7 +2142,7 @@ reaches |fsauth|::FilesystemContentRead
         let is_m: bool = d.kind == |arena|::DECL_MACHINE
             && (d.flags & |arena|::FLAG_HAS_BODY) != 0
             && !is_gen_tpl(prog, did)
-            && (pkg_id != |arena|::PKG_OMEGA || |pl_pool|::is_emittable_bundled_rel(@pool.buf, pool.file_path_start[fidx], pool.file_path_len[fidx]))
+            && (pkg_id != |arena|::PKG_OMEGA || |pl_pool|::is_emittable_bundled_rel(@pool.buf[..], pool.file_path_start[fidx], pool.file_path_len[fidx]))
             && (round == 0 || retry.pending[did] != 0);
         let ok: bool = match is_m {
             true -> blocks? run_one_machine(pool, src, sidx, fidx, pkg_id, fhash, did, round, mode, target, disable_opt, ts, prog, mt, ir, cs, out, stats, link, retry, fix_kind, fix_pos, fix_target),

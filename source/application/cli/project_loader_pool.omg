@@ -618,20 +618,20 @@ reaches |fsauth|::FilesystemContentRead
 
 // --- Span & Path Helpers ---
 
-public machine buf_span_eq_lit(buf: @[u8; 262144], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
-    transition l == lit.length && s <= POOL_CAP && l <= POOL_CAP - s {
+public machine buf_span_eq_lit(buf: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminates? {
+    transition l == lit.length && s <= buf.length && l <= buf.length - s {
         true -> walk(buf, s, lit, 0),
         _ -> false
     }
-    machine walk(buf: @[u8; 262144], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= POOL_CAP, lit.length <= POOL_CAP - s terminates? {
+    machine walk(buf: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= buf.length, lit.length <= buf.length - s terminates? {
         transition i < lit.length {
             true -> step(buf, s, lit, i),
             _ -> true
         }
     }
-    machine step(buf: @[u8; 262144], s: u64, lit: @[u8], i: u64) -> bool
-    requires s <= POOL_CAP, lit.length <= POOL_CAP - s, i < lit.length terminates? {
+    machine step(buf: @[u8], s: u64, lit: @[u8], i: u64) -> bool
+    requires s <= buf.length, lit.length <= buf.length - s, i < lit.length terminates? {
         transition buf[s + i] == lit[i] {
             true -> walk(buf, s, lit, i + 1),
             _ -> false
@@ -639,20 +639,20 @@ public machine buf_span_eq_lit(buf: @[u8; 262144], s: u64, l: u64, lit: @[u8]) -
     }
 }
 
-machine buf_spans_eq(buf: @[u8; 262144], s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
-    transition l1 == l2 && s1 <= POOL_CAP && l1 <= POOL_CAP - s1 && s2 <= POOL_CAP && l2 <= POOL_CAP - s2 {
+machine buf_spans_eq(buf: @[u8], s1: u64, l1: u64, s2: u64, l2: u64) -> bool terminates? {
+    transition l1 == l2 && s1 <= buf.length && l1 <= buf.length - s1 && s2 <= buf.length && l2 <= buf.length - s2 {
         true -> walk(buf, s1, s2, l1, 0),
         _ -> false
     }
-    machine walk(buf: @[u8; 262144], s1: u64, s2: u64, l: u64, i: u64) -> bool
-    requires s1 <= POOL_CAP, l <= POOL_CAP - s1, s2 <= POOL_CAP, l <= POOL_CAP - s2 terminates? {
+    machine walk(buf: @[u8], s1: u64, s2: u64, l: u64, i: u64) -> bool
+    requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2 terminates? {
         transition i < l {
             true -> step(buf, s1, s2, l, i),
             _ -> true
         }
     }
-    machine step(buf: @[u8; 262144], s1: u64, s2: u64, l: u64, i: u64) -> bool
-    requires s1 <= POOL_CAP, l <= POOL_CAP - s1, s2 <= POOL_CAP, l <= POOL_CAP - s2, i < l terminates? {
+    machine step(buf: @[u8], s1: u64, s2: u64, l: u64, i: u64) -> bool
+    requires s1 <= buf.length, l <= buf.length - s1, s2 <= buf.length, l <= buf.length - s2, i < l terminates? {
         transition buf[s1 + i] == buf[s2 + i] {
             true -> walk(buf, s1, s2, l, i + 1),
             _ -> false
@@ -660,8 +660,8 @@ machine buf_spans_eq(buf: @[u8; 262144], s1: u64, l1: u64, s2: u64, l2: u64) -> 
     }
 }
 
-public machine buf_starts_with(buf: @[u8; 262144], s: u64, l: u64, pfx: @[u8]) -> bool terminates? {
-    transition l >= pfx.length && s <= POOL_CAP && pfx.length <= POOL_CAP - s {
+public machine buf_starts_with(buf: @[u8], s: u64, l: u64, pfx: @[u8]) -> bool terminates? {
+    transition l >= pfx.length && s <= buf.length && pfx.length <= buf.length - s {
         true -> buf_span_eq_lit(buf, s, pfx.length, pfx),
         _ -> false
     }
@@ -698,22 +698,22 @@ public machine path_dir_len(path: @[u8]) -> u64 terminates? {
     }
 }
 
-// Append bytes into a 512-byte path scratch buffer, converting `\` to `/`.
-public machine pathbuf_append(dst: @mutable [u8; 512], cur: u64, src: @[u8]) -> u64
-requires cur <= PATH_BUF_CAP terminates? {
-    transition src.length <= PATH_BUF_CAP - cur {
+// Append bytes into a path scratch buffer, converting `\` to `/`.
+public machine pathbuf_append(dst: @mutable [u8], cur: u64, src: @[u8]) -> u64
+requires cur <= dst.length terminates? {
+    transition src.length <= dst.length - cur {
         true -> copy_loop(dst, cur, src, 0),
-        _ -> PATH_BUF_ERR
+        _ -> match dst.length < 18446744073709551615 { true -> dst.length + 1, _ -> PATH_BUF_ERR }
     }
-    machine copy_loop(dst: @mutable [u8; 512], base: u64, src: @[u8], i: u64) -> u64
-    requires base <= PATH_BUF_CAP, src.length <= PATH_BUF_CAP - base terminates? {
+    machine copy_loop(dst: @mutable [u8], base: u64, src: @[u8], i: u64) -> u64
+    requires base <= dst.length, src.length <= dst.length - base terminates? {
         transition i < src.length {
             true -> step(dst, base, src, i),
             _ -> (base + src.length)
         }
     }
-    machine step(dst: @mutable [u8; 512], base: u64, src: @[u8], i: u64) -> u64
-    requires base <= PATH_BUF_CAP, src.length <= PATH_BUF_CAP - base, i < src.length terminates? {
+    machine step(dst: @mutable [u8], base: u64, src: @[u8], i: u64) -> u64
+    requires base <= dst.length, src.length <= dst.length - base, i < src.length terminates? {
         let b: u8 = src[i];
         dst[base + i] = match b == 92 { true -> 47, _ -> b };
         transition { _ -> copy_loop(dst, base, src, i + 1) }
@@ -746,20 +746,20 @@ reaches |fsauth|::FilesystemContentRead
     }
 }
 
-public machine build_up_prefix(depth: u64, out: @mutable [u8; 512]) -> u64
-ensures result <= PATH_BUF_CAP terminates? {
+public machine build_up_prefix(depth: u64, out: @mutable [u8]) -> u64
+ensures result <= out.length terminates? {
     walk(depth, 0, out, 0)
-    machine walk(depth: u64, d: u64, out: @mutable [u8; 512], pos: u64) -> u64
-    requires pos <= PATH_BUF_CAP
-    ensures result <= PATH_BUF_CAP terminates? {
-        transition d < depth && d < 64 && pos <= PATH_BUF_CAP - 3 {
+    machine walk(depth: u64, d: u64, out: @mutable [u8], pos: u64) -> u64
+    requires pos <= out.length
+    ensures result <= out.length terminates? {
+        transition d < depth && d < 64 && out.length >= 3 && pos <= out.length - 3 {
             true -> step(depth, d, out, pos),
             _ -> pos
         }
     }
-    machine step(depth: u64, d: u64, out: @mutable [u8; 512], pos: u64) -> u64
-    requires d < 64, pos <= PATH_BUF_CAP - 3
-    ensures result <= PATH_BUF_CAP terminates? {
+    machine step(depth: u64, d: u64, out: @mutable [u8], pos: u64) -> u64
+    requires d < 64, out.length >= 3, pos <= out.length - 3
+    ensures result <= out.length terminates? {
         out[pos] = 46;
         out[pos + 1] = 46;
         out[pos + 2] = 47;
@@ -802,7 +802,7 @@ public machine find_pkg_by_dir(pool: @ProjectPool, dir_s: u64, dir_l: u64) -> u1
     }
     machine step(pool: @ProjectPool, ds: u64, dl: u64, i: u64) -> u16
     requires i < MAX_PKG_ROOTS terminates? {
-        transition buf_spans_eq(@pool.buf, pool.pkg_dir_start[i], pool.pkg_dir_len[i], ds, dl) {
+        transition buf_spans_eq(@pool.buf[..], pool.pkg_dir_start[i], pool.pkg_dir_len[i], ds, dl) {
             true -> i as u16,
             _ -> walk(pool, ds, dl, i + 1)
         }
@@ -819,7 +819,7 @@ public machine find_loaded_file(pool: @ProjectPool, pkg_id: u16, rel_s: u64, rel
     }
     machine step(pool: @ProjectPool, pkg_id: u16, rs: u64, rl: u64, i: u64) -> u64
     requires i < MAX_LOADED_FILES terminates? {
-        transition pool.file_pkg[i] == pkg_id && buf_spans_eq(@pool.buf, pool.file_path_start[i], pool.file_path_len[i], rs, rl) {
+        transition pool.file_pkg[i] == pkg_id && buf_spans_eq(@pool.buf[..], pool.file_path_start[i], pool.file_path_len[i], rs, rl) {
             true -> (i + 1),
             _ -> walk(pool, pkg_id, rs, rl, i + 1)
         }
@@ -863,7 +863,7 @@ requires i < 4092 terminates? {
 }
 
 public machine resolve_local_str_let(
-    buf: @[u8; 262144],
+    buf: @[u8],
     ts: @|lex|::TokenStream,
     limit_i: u64,
     ns: u64,
@@ -924,7 +924,7 @@ public machine resolve_local_str_let(
     }
 
     machine walk_back(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         limit_i: u64,
         floor_i: u64,
@@ -941,7 +941,7 @@ public machine resolve_local_str_let(
         }
     }
     machine step_back(
-        buf: @[u8; 262144],
+        buf: @[u8],
         ts: @|lex|::TokenStream,
         limit_i: u64,
         floor_i: u64,
@@ -1028,20 +1028,20 @@ public machine resolve_local_str_let(
 }
 
 public machine extract_uses_from_tokens(
-    buf: @[u8; 262144],
+    buf: @[u8],
     ts: @|lex|::TokenStream,
     out: @mutable ParsedUseList
 ) terminates? {
     out.count = 0;
     walk(buf, ts, 1, out);
 
-    machine walk(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList) terminates? {
+    machine walk(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList) terminates? {
         transition i <= ts.count && i < 4092 {
             true -> step(buf, ts, i, out),
             _ -> {}
         }
     }
-    machine step(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList)
+    machine step(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList)
     requires i < 4092 terminates? {
         let k: u16 = ts.tokens[i].kind;
         transition {
@@ -1052,13 +1052,13 @@ public machine extract_uses_from_tokens(
             _ -> walk(buf, ts, i + 1, out)
         }
     }
-    machine skip_braces(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, depth: u64, out: @mutable ParsedUseList) terminates? {
+    machine skip_braces(buf: @[u8], ts: @|lex|::TokenStream, i: u64, depth: u64, out: @mutable ParsedUseList) terminates? {
         transition i <= ts.count && i < 4092 && depth > 0 {
             true -> step_br(buf, ts, i, depth, out),
             _ -> walk(buf, ts, i, out)
         }
     }
-    machine step_br(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, depth: u64, out: @mutable ParsedUseList)
+    machine step_br(buf: @[u8], ts: @|lex|::TokenStream, i: u64, depth: u64, out: @mutable ParsedUseList)
     requires i < 4092, depth > 0 terminates? {
         let k: u16 = ts.tokens[i].kind;
         let nd: u64 = match k == |lex|::TOK_LBRACE && depth < 1000 {
@@ -1067,7 +1067,7 @@ public machine extract_uses_from_tokens(
         };
         transition { _ -> skip_braces(buf, ts, i + 1, nd, out) }
     }
-    machine parse_one(buf: @[u8; 262144], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList)
+    machine parse_one(buf: @[u8], ts: @|lex|::TokenStream, i: u64, out: @mutable ParsedUseList)
     requires i < 4093 terminates? {
         let has_root: bool = i < 4088
             && ts.tokens[i].kind == |lex|::TOK_LBRACE
@@ -1079,13 +1079,13 @@ public machine extract_uses_from_tokens(
             _ -> scan_rel(buf, ts, i, 0, 0, ts.tokens[i].start, i, out)
         }
     }
-    machine scan_rel(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList) terminates? {
+    machine scan_rel(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList) terminates? {
         transition cur <= ts.count && cur < 4092 {
             true -> step_rel(buf, ts, cur, rs, rl, rel_s, last_i, out),
             _ -> walk(buf, ts, cur, out)
         }
     }
-    machine step_rel(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
+    machine step_rel(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
     requires cur < 4092 terminates? {
         let k: u16 = ts.tokens[cur].kind;
         transition {
@@ -1094,7 +1094,7 @@ public machine extract_uses_from_tokens(
             _ -> scan_rel(buf, ts, cur + 1, rs, rl, rel_s, cur, out)
         }
     }
-    machine skip_alias(buf: @[u8; 262144], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
+    machine skip_alias(buf: @[u8], ts: @|lex|::TokenStream, cur: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList)
     requires cur < 4093 terminates? {
         let next_i: u64 = match cur < 4090 && ts.tokens[cur + 1].kind == |lex|::TOK_SEMI {
             true -> cur + 2,
@@ -1102,7 +1102,7 @@ public machine extract_uses_from_tokens(
         };
         transition { _ -> emit_u(buf, ts, next_i, rs, rl, rel_s, last_i, out) }
     }
-    machine emit_u(buf: @[u8; 262144], ts: @|lex|::TokenStream, next_i: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList) terminates? {
+    machine emit_u(buf: @[u8], ts: @|lex|::TokenStream, next_i: u64, rs: u64, rl: u64, rel_s: u64, last_i: u64, out: @mutable ParsedUseList) terminates? {
         let ok_l: bool = last_i < 4096 && out.count < 64;
         match ok_l {
             true -> push_u(ts, rs, rl, rel_s, last_i, out),
@@ -1132,34 +1132,34 @@ public machine extract_uses_from_tokens(
 
 // --- `build.omg` Inspector (use map, InterpretedBuild, Build::bind, Package name) ---
 
-public machine filename_stem_in_buf(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> u64 terminates? {
-    transition rel_l >= 5 && rel_s <= POOL_CAP && rel_l <= POOL_CAP - rel_s {
+public machine filename_stem_in_buf(buf: @[u8], rel_s: u64, rel_l: u64) -> u64 terminates? {
+    transition rel_l >= 5 && rel_s <= buf.length && rel_l <= buf.length - rel_s {
         true -> walk(buf, rel_s, rel_s + rel_l - 4, rel_s),
         _ -> rel_s
     }
-    machine walk(buf: @[u8; 262144], i: u64, end: u64, last_s: u64) -> u64
-    requires end <= POOL_CAP terminates? {
+    machine walk(buf: @[u8], i: u64, end: u64, last_s: u64) -> u64
+    requires end <= buf.length terminates? {
         transition i < end {
             true -> step(buf, i, end, last_s),
             _ -> last_s
         }
     }
-    machine step(buf: @[u8; 262144], i: u64, end: u64, last_s: u64) -> u64
-    requires i < end, end <= POOL_CAP terminates? {
+    machine step(buf: @[u8], i: u64, end: u64, last_s: u64) -> u64
+    requires i < end, end <= buf.length terminates? {
         let ns: u64 = match buf[i] == 47 { true -> i + 1, _ -> last_s };
         transition { _ -> walk(buf, i + 1, end, ns) }
     }
 }
 
-public machine lookup_build_use(buf: @[u8; 262144], uses: @BuildUseMap, alias_s: u64, alias_l: u64) -> u64 terminates? {
+public machine lookup_build_use(buf: @[u8], uses: @BuildUseMap, alias_s: u64, alias_l: u64) -> u64 terminates? {
     walk(buf, uses, alias_s, alias_l, 0)
-    machine walk(buf: @[u8; 262144], uses: @BuildUseMap, as_s: u64, as_l: u64, i: u64) -> u64 terminates? {
+    machine walk(buf: @[u8], uses: @BuildUseMap, as_s: u64, as_l: u64, i: u64) -> u64 terminates? {
         transition i < uses.count && i < 16 {
             true -> step(buf, uses, as_s, as_l, i),
             _ -> 16
         }
     }
-    machine step(buf: @[u8; 262144], uses: @BuildUseMap, as_s: u64, as_l: u64, i: u64) -> u64
+    machine step(buf: @[u8], uses: @BuildUseMap, as_s: u64, as_l: u64, i: u64) -> u64
     requires i < 16 terminates? {
         transition buf_spans_eq(buf, uses.alias_s[i], uses.alias_l[i], as_s, as_l) {
             true -> i,
@@ -1170,14 +1170,14 @@ public machine lookup_build_use(buf: @[u8; 262144], uses: @BuildUseMap, alias_s:
 
 // --- Bundled `{omega}` File Scannability Check ---
 
-public machine is_scannable_omega_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
-    rel_l >= 5 && rel_s <= POOL_CAP && rel_l <= POOL_CAP - rel_s
+public machine is_scannable_omega_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> bool terminates? {
+    rel_l >= 5 && rel_s <= buf.length && rel_l <= buf.length - rel_s
         && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_policy.omg")
         && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/math/nat.omg")
         && !buf_span_eq_lit(buf, rel_s, rel_l, "language/core/proof/foundation.omg")
 }
 
-public machine is_emittable_bundled_rel(buf: @[u8; 262144], rel_s: u64, rel_l: u64) -> bool terminates? {
+public machine is_emittable_bundled_rel(buf: @[u8], rel_s: u64, rel_l: u64) -> bool terminates? {
     buf_span_eq_lit(buf, rel_s, rel_l, "language/core/crypto/blake3.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/numeric/numeric_conversion.omg")
         || buf_span_eq_lit(buf, rel_s, rel_l, "language/core/collections/byte_observation.omg")
@@ -1259,7 +1259,7 @@ public machine find_loaded_file_slice(pool: @ProjectPool, pkg_id: u16, rel: @[u8
     }
     machine step(pool: @ProjectPool, pkg_id: u16, rel: @[u8], i: u64) -> u64
     requires i < MAX_LOADED_FILES terminates? {
-        transition pool.file_pkg[i] == pkg_id && buf_span_eq_lit(@pool.buf, pool.file_path_start[i], pool.file_path_len[i], rel) {
+        transition pool.file_pkg[i] == pkg_id && buf_span_eq_lit(@pool.buf[..], pool.file_path_start[i], pool.file_path_len[i], rel) {
             true -> (i + 1),
             _ -> walk(pool, pkg_id, rel, i + 1)
         }
