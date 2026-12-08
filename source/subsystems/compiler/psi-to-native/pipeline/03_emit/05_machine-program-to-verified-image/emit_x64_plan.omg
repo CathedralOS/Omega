@@ -2587,10 +2587,10 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             132 -> (aux >= 1 && aux <= 8
                 && |xops|::emit_sse2_sh_imm(out, 113, 224, aux as u8)          // psraw xmm0, aux
                 && |xops|::emit_sse2_rr(out, 103, 192)),                       // packuswb xmm0, xmm0
-            133 -> |xops|::emit_sse_ps_rr(out, 93, 193),                       // vminps: minps xmm0, xmm1 (0F 5D C1)
-            134 -> |xops|::emit_sse_ps_rr(out, 95, 193),                       // vmaxps: maxps xmm0, xmm1 (0F 5F C1)
-            135 -> |xops|::emit_sse2_rr(out, 93, 193),                         // vminpd: minpd xmm0, xmm1 (66 0F 5D C1)
-            136 -> |xops|::emit_sse2_rr(out, 95, 193),                         // vmaxpd: maxpd xmm0, xmm1 (66 0F 5F C1)
+            133 -> emit_pk_x64_float_minmax(out, false, false),               // vminps: IEEE-754 minNum f32x4
+            134 -> emit_pk_x64_float_minmax(out, true, false),                // vmaxps: IEEE-754 maxNum f32x4
+            135 -> emit_pk_x64_float_minmax(out, false, true),                // vminpd: IEEE-754 minNum f64x2
+            136 -> emit_pk_x64_float_minmax(out, true, true),                 // vmaxpd: IEEE-754 maxNum f64x2
             _ -> false
         }
     }
@@ -2669,3 +2669,45 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
     }
 }
 
+// Branchless baseline SSE2 IEEE-754 minNum / maxNum with deterministic signed-zero ordering
+// (-0.0 < +0.0) and non-NaN preference, matching NEON fminnm/fmaxnm, Rust isa-x86_64, and Psi.
+// Inputs: xmm0 = a, xmm1 = b. Output: xmm0. Clobbers xmm0..=xmm3.
+machine emit_pk_x64_float_minmax(out: @mutable |obuf|::OutputBuffer, is_max: bool, is_f64: bool) -> bool terminates? {
+    let mm_op: u8 = match is_max { true -> 95, _ -> 93 };
+    let ok_prep: bool = |xops|::emit_sse_ps_rr(out, 40, 208)                   // movaps xmm2, xmm0
+        && emit_mm(out, is_f64, mm_op, 209)                                   // min/max xmm2, xmm1 (m0)
+        && |xops|::emit_sse_ps_rr(out, 40, 217)                               // movaps xmm3, xmm1
+        && emit_mm(out, is_f64, mm_op, 216)                                   // min/max xmm3, xmm0 (m1)
+        && |xops|::emit_sse_ps_rr(out, 40, 194)                               // movaps xmm0, xmm2
+        && emit_cmpeq(out, is_f64, 194)                                       // cmpeq xmm0, xmm2 (ok0)
+        && |xops|::emit_sse_ps_rr(out, 40, 203)                               // movaps xmm1, xmm3
+        && emit_cmpeq(out, is_f64, 203);                                      // cmpeq xmm1, xmm3 (ok1)
+    ok_prep && match is_max {
+        true -> (|xops|::emit_sse2_rr(out, 223, 195)                          // pandn xmm0, xmm3 (~ok0 & m1)
+            && |xops|::emit_sse2_rr(out, 219, 218)                            // pand xmm3, xmm2 (m1 & m0)
+            && |xops|::emit_sse2_rr(out, 235, 216)                            // por xmm3, xmm0 ((m1&m0)|(~ok0&m1))
+            && |xops|::emit_sse2_rr(out, 219, 217)                            // pand xmm3, xmm1 (r & ok1)
+            && |xops|::emit_sse_ps_rr(out, 40, 193)                           // movaps xmm0, xmm1
+            && |xops|::emit_sse2_rr(out, 223, 194)                            // pandn xmm0, xmm2 (~ok1 & m0)
+            && |xops|::emit_sse2_rr(out, 235, 195)),                          // por xmm0, xmm3
+        _ -> (|xops|::emit_sse2_rr(out, 219, 217)                             // pand xmm3, xmm1 (m1 & ok1)
+            && |xops|::emit_sse2_rr(out, 235, 200)                            // por xmm1, xmm0 (ok1 | ok0)
+            && |xops|::emit_sse2_rr(out, 223, 202)                            // pandn xmm1, xmm2 (~(ok1|ok0) & m0)
+            && |xops|::emit_sse2_rr(out, 219, 208)                            // pand xmm2, xmm0 (m0 & ok0)
+            && |xops|::emit_sse2_rr(out, 235, 211)                            // por xmm2, xmm3 ((m0&ok0)|(m1&ok1))
+            && |xops|::emit_sse_ps_rr(out, 40, 194)                           // movaps xmm0, xmm2
+            && |xops|::emit_sse2_rr(out, 235, 193))                           // por xmm0, xmm1
+    }
+    machine emit_mm(out: @mutable |obuf|::OutputBuffer, is_f64: bool, op: u8, modrm: u8) -> bool terminates? {
+        transition is_f64 {
+            true -> |xops|::emit_sse2_rr(out, op, modrm),
+            _ -> |xops|::emit_sse_ps_rr(out, op, modrm)
+        }
+    }
+    machine emit_cmpeq(out: @mutable |obuf|::OutputBuffer, is_f64: bool, modrm: u8) -> bool terminates? {
+        transition is_f64 {
+            true -> |xops|::emit_sse2_sh_imm(out, 194, modrm, 0),
+            _ -> (|xops|::emit_sse_ps_rr(out, 194, modrm) && |xops|::push_u8(out, 0))
+        }
+    }
+}
