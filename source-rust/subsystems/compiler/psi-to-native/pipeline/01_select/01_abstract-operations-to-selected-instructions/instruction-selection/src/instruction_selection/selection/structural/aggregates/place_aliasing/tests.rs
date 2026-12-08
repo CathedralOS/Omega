@@ -991,7 +991,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
             parameters: Vec::new(),
             result: Some(return_shape),
         };
-        let target = NativeTarget::host();
+        let target = NativeTarget::macos_arm64();
         let call_plan =
             evaluate_call_plan(CallingPolicy::native_for_target(target), &signature).unwrap();
         let mut structural_places = vec![
@@ -1071,12 +1071,10 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
     };
 
     // Positive: 16B aggregate returned in two 64-bit GPRs through a deferred local.
+    let target = NativeTarget::macos_arm64();
     let positive = make_fn(shape, false);
-    let geometries = NativeGeometries::new(
-        std::iter::once(positive.native_layout_inputs()),
-        NativeTarget::host(),
-    )
-    .unwrap();
+    let geometries =
+        NativeGeometries::new(std::iter::once(positive.native_layout_inputs()), target).unwrap();
     let (decl, inputs) = positive.native_layout_inputs();
     let src = NativeFunction::new(&positive, geometries.get(decl, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&src);
@@ -1084,11 +1082,8 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
 
     // Negative: extra non-return borrow of `packed` requires a real stack slot.
     let extra = make_fn(shape, true);
-    let geometries = NativeGeometries::new(
-        std::iter::once(extra.native_layout_inputs()),
-        NativeTarget::host(),
-    )
-    .unwrap();
+    let geometries =
+        NativeGeometries::new(std::iter::once(extra.native_layout_inputs()), target).unwrap();
     let (decl, inputs) = extra.native_layout_inputs();
     let src = NativeFunction::new(&extra, geometries.get(decl, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&src);
@@ -1103,11 +1098,8 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
         },
         false,
     );
-    let geometries = NativeGeometries::new(
-        std::iter::once(hfa.native_layout_inputs()),
-        NativeTarget::host(),
-    )
-    .unwrap();
+    let geometries =
+        NativeGeometries::new(std::iter::once(hfa.native_layout_inputs()), target).unwrap();
     let (decl, inputs) = hfa.native_layout_inputs();
     let src = NativeFunction::new(&hfa, geometries.get(decl, inputs).unwrap());
     let facts = PlaceAliasingFacts::analyze(&src);
@@ -1552,7 +1544,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
  {
     let elem_ty = StructuralTypeId::new(1).unwrap();
     let arr_ty = StructuralTypeId::new(2).unwrap();
-    let shape = test_shape();
+    let shape = ValueShape::integer(16, 4);
     let b1 = BlockId::new(1).unwrap();
     let b2 = BlockId::new(2).unwrap();
     let src_place = PlaceId::new(1).unwrap();
