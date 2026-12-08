@@ -11,8 +11,8 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
-public const PKT_CAP: u64 = 131072;
-public const OUT_CAP: u64 = 360448;
+public const PKT_CAP: u64 = 196608;
+public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 160;
 public const MAX_DATAS: u64 = 16;
 public const MAX_FIELDS: u64 = 128;
@@ -121,7 +121,7 @@ public const REG_FP: u8 = 254;
 public const REG_SP: u8 = 253;
 
 public data CompilerState {
-    pkt: [u8; 131072];
+    pkt: [u8; 196608];
     pkt_len: u64;
     src_start: u64;
     src_end: u64;
@@ -137,7 +137,7 @@ public data CompilerState {
     used_stdin: u64;
     used_stdout: u64;
     used_exit: u64;
-    out: [u8; 360448];
+    out: [u8; 393216];
     out_len: u64;
     pos: u64;
     err: u64;
@@ -289,14 +289,14 @@ public machine emit_u64(st: @mutable CompilerState, v: u64) {
 }
 
 public machine patch_u64(st: @mutable CompilerState, at: u64, v: u64) {
-    transition at <= 360440 {
+    transition at <= 393208 {
         true -> patch_u64_ok(st, at, v),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
 
 machine patch_u64_ok(st: @mutable CompilerState, at: u64, v: u64)
-requires at <= 360440
+requires at <= 393208
 {
     let v0: u64 = v;
     st.out[at] = (v0 % 256) as u8;
