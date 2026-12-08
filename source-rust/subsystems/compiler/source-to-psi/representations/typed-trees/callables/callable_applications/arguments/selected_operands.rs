@@ -47,7 +47,18 @@ impl TypedTrees {
         selected: &expression::StaticMachineArgument,
         lexical_owner: symbols::SymbolHandle,
     ) -> Result<symbols::SymbolHandle, &'static str> {
-        use crate::source_state::type_identity::{IndexIdentityArgument, applied_index_identity};
+        self.static_operand_region_supplier_with_records(selected, lexical_owner, None)
+    }
+
+    pub fn static_operand_region_supplier_with_records(
+        &self,
+        selected: &expression::StaticMachineArgument,
+        lexical_owner: symbols::SymbolHandle,
+        operation_records: Option<&crate::source_state::type_identity::OperationRecordTable>,
+    ) -> Result<symbols::SymbolHandle, &'static str> {
+        use crate::source_state::type_identity::{
+            IndexIdentityArgument, OperationRecordTable, applied_index_identity_with_records,
+        };
 
         let reference = selected.type_reference;
         if !reference.is_valid() {
@@ -75,19 +86,29 @@ impl TypedTrees {
         // A copied call can use lifetimes from the declaration that supplied
         // its selected implementation. Check that the retained selection
         // still matches before resolving those lifetimes there.
+        let local_records;
+        let records = match operation_records {
+            Some(records) => records,
+            None => {
+                local_records = OperationRecordTable::new();
+                &local_records
+            }
+        };
         let mut explicit = selected.clone();
         explicit.type_reference = Default::default();
-        let retained = applied_index_identity(
+        let retained = applied_index_identity_with_records(
             self,
             IndexIdentityArgument::StaticArgument(selected),
             supplier,
             &[],
+            Some(records),
         );
-        let supplied = applied_index_identity(
+        let supplied = applied_index_identity_with_records(
             self,
             IndexIdentityArgument::StaticArgument(&explicit),
             supplier,
             &[],
+            Some(records),
         );
         if retained.is_none() || retained != supplied {
             return Err("static operand changed its retained selected application");

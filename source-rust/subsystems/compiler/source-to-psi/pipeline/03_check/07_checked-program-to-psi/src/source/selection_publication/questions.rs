@@ -31,6 +31,7 @@ pub(super) struct Questions<'source> {
     declarations: Declarations<'source>,
     exact_toolchain_sources:
         std::cell::OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>,
+    operation_records: crate::source_state::type_identity::OperationRecordTable,
     pub(super) output: SelectionQuestions,
     /// The source correspondence of every emitted invocation, ordered by its
     /// `(machine, site)` so each lookup is a binary search over the calls
@@ -77,6 +78,7 @@ impl<'source> Questions<'source> {
             module,
             declarations: Declarations::new(source, module)?,
             exact_toolchain_sources: Default::default(),
+            operation_records: Default::default(),
             output: SelectionQuestions::default(),
             calls_by_site,
             build_sites: HashMap::default(),
@@ -581,7 +583,7 @@ impl<'source> Questions<'source> {
             ));
         }
         let (mut operand, mut supplier) = typed
-            .source_call_selected_operand(owner, call)
+            .source_call_selected_operand_with_records(owner, call, Some(&self.operation_records))
             .map_err(refused)?;
         let retained = selection
             .source_operand
@@ -591,12 +593,13 @@ impl<'source> Questions<'source> {
         // application supplied the record value. Rejoin that same argument
         // before comparing the supplier retained during source checking.
         let record = typed
-            .source_call_record_operand(
+            .source_call_record_operand_with_records(
                 source.owner,
                 call,
                 &operand,
                 supplier,
                 self.toolchain_sources()?,
+                Some(&self.operation_records),
             )
             .map_err(refused)?;
         match (record, retained.static_record.as_ref()) {
@@ -616,7 +619,7 @@ impl<'source> Questions<'source> {
             }
         }
         let identity = typed
-            .declared_static_operand_identity(
+            .declared_static_operand_identity_with_records(
                 crate::source_state::type_identity::DeclaredStaticOperandIdentityRequest {
                     operand:
                         crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
@@ -627,6 +630,7 @@ impl<'source> Questions<'source> {
                     lifetime_binders: &[],
                     exact_toolchain_sources: self.toolchain_sources()?,
                 },
+                Some(&self.operation_records),
             )
             .and_then(|identity| typed.type_identity_text(identity))
             .filter(|identity| !identity.is_empty())

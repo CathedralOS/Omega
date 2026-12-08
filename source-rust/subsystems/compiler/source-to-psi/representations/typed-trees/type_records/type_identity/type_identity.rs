@@ -45,10 +45,10 @@ pub use applied_identities::{
     portable_applied_type_identity,
 };
 pub(crate) use applied_identities::{
-    local_trait_application_identity, local_trait_contract_identity,
-    normalized_const_index_expression_identity, normalized_domain_index,
-    portable_bound_type_argument_identity, portable_trait_application_identity,
-    scoped_index_identity, scoped_scalar_argument_matches,
+    applied_index_identity_with_records, local_trait_application_identity,
+    local_trait_contract_identity, normalized_const_index_expression_identity,
+    normalized_domain_index, portable_bound_type_argument_identity,
+    portable_trait_application_identity, scoped_index_identity, scoped_scalar_argument_matches,
 };
 pub use callable_identity::{
     CallableIdentityId, CallableIdentityTable, CallableParametersId, CallablePathId,
@@ -64,7 +64,9 @@ pub use normalized_identities::{
     NormalizedDomainTerm, NormalizedResultDispatchSet, NormalizedTypeIdentity, TypeIdentityId,
     TypeIdentityTable,
 };
-pub use portable_machine_applications::portable_machine_selection_identity;
+pub use portable_machine_applications::{
+    OperationRecordTable, portable_machine_selection_identity,
+};
 pub(crate) use portable_machine_applications::{
     portable_machine_selection_identity_in_context, portable_record_schema_identity_in_context,
 };
