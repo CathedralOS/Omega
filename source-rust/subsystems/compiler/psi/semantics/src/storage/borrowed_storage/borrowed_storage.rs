@@ -55,13 +55,23 @@ pub fn carried_writable_referents(
     access: terminal_psi::StructuralAccess,
     upgrade: bool,
 ) -> Option<CarriedWritableReferents> {
+    let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(types);
+    carried_writable_referents_indexed(&type_index, structural_type, access, upgrade)
+}
+
+pub fn carried_writable_referents_indexed(
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    access: terminal_psi::StructuralAccess,
+    upgrade: bool,
+) -> Option<CarriedWritableReferents> {
     use terminal_psi::{
         ResolvedStructuralPathSegment as Segment, StructuralAccess, StructuralFieldType,
         StructuralTypeShape,
     };
 
     fn walk(
-        types: &[terminal_psi::StructuralTypeDeclaration],
+        types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
         structural_type: semantic_vocabulary::StructuralTypeId,
         active: &mut Vec<semantic_vocabulary::StructuralTypeId>,
         upgrade: bool,
@@ -69,9 +79,7 @@ pub fn carried_writable_referents(
         if active.contains(&structural_type) || active.len() > 64 {
             return None;
         }
-        let declaration = crate::exactly_one::exactly_one(types.iter(), |declaration| {
-            declaration.id == structural_type
-        })?;
+        let declaration = types.find(structural_type)?;
         active.push(structural_type);
         let mut found = CarriedWritableReferents::default();
         let beneath = |prefix: &[Segment],
@@ -185,30 +193,46 @@ pub fn call_write_regions(
     caller: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
 ) -> Result<Option<Vec<CallWriteRegion>>, String> {
+    let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    call_write_regions_indexed(module, caller, operation, &type_index)
+}
+
+pub fn call_write_regions_indexed(
+    module: &terminal_psi::TerminalModule,
+    caller: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+) -> Result<Option<Vec<CallWriteRegion>>, String> {
     use semantic_vocabulary::CanonicalStructuralPathSegment;
 
     let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {
         return Ok(None);
     };
-    let mut callees = module
-        .machines
-        .iter()
-        .filter(|callee| callee.id == call.callee);
-    let callee = callees.next().ok_or("write-frame call has no callee")?;
-    if callees.next().is_some() {
-        return Err("write-frame call has an ambiguous callee".to_owned());
-    }
+    let callee = if let Some(fast) = usize::try_from(call.callee.get() - 1)
+        .ok()
+        .and_then(|pos| module.machines.get(pos))
+        .filter(|m| m.id == call.callee)
+    {
+        fast
+    } else {
+        let mut callees = module
+            .machines
+            .iter()
+            .filter(|callee| callee.id == call.callee);
+        let callee = callees.next().ok_or("write-frame call has no callee")?;
+        if callees.next().is_some() {
+            return Err("write-frame call has an ambiguous callee".to_owned());
+        }
+        callee
+    };
     let Some(frame) = &callee.contract.published_writes else {
         return Ok(None);
     };
     if call.structural_arguments.len() != callee.structural_parameters.len() {
         return Err("write-frame actuals do not match the structural telescope".to_owned());
     }
-    let type_index = std::cell::LazyCell::new(|| {
-        crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
-            &module.types.structural_types,
-        )
-    });
     let mut regions = Vec::with_capacity(frame.len());
     for (ordinal, fields) in frame {
         let (kind, parameter) = callee
@@ -257,7 +281,6 @@ pub fn call_write_regions(
         let root = caller
             .structural_place_type(actual.place)
             .ok_or("write-frame actual has no declared root")?;
-        let types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_> = &type_index;
         let selected = crate::runtime_structural_path_tip(types, root, &actual.path)
             .map(|declaration| declaration.id)
             .or_else(|| {
@@ -348,6 +371,105 @@ pub fn call_write_regions(
     Ok(Some(regions))
 }
 
+fn type_may_reach_sum(
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    root: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+    let mut visited = Vec::new();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if visited.contains(&id) {
+            continue;
+        }
+        if visited.len() >= 128 {
+            return true;
+        }
+        visited.push(id);
+        let Some(decl) = types.find(id) else {
+            return true;
+        };
+        match &decl.shape {
+            StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::TypeParameter => return true,
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::AtomicCell(_) => {}
+            StructuralTypeShape::Reference { referent, .. } => stack.push(*referent),
+            StructuralTypeShape::ElementView { element, .. }
+            | StructuralTypeShape::FixedArray { element, .. } => stack.push(*element),
+            StructuralTypeShape::Record { fields, .. } => {
+                for field in fields {
+                    if !field.relevance.is_erased()
+                        && let StructuralFieldType::Structural(child) = field.field_type
+                    {
+                        stack.push(child);
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `false` when no entry of `callee.contract.published_writes` can
+/// possibly contain a sum-case payload write (`DescriptorPathSegment::Case`),
+/// allowing `precise_call_write_regions` to skip computing the transitive
+/// precise write frame and use `call_write_regions_indexed` directly.
+fn published_writes_may_reach_sum(
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    callee: &terminal_psi::TerminalMachine,
+) -> bool {
+    use terminal_psi::{StructuralFieldType, StructuralTypeShape};
+    let Some(frame) = &callee.contract.published_writes else {
+        return false;
+    };
+    for (ordinal, fields) in frame {
+        let Some((kind, parameter)) = callee.contract.write_formal(*ordinal) else {
+            return true;
+        };
+        if kind == terminal_psi::BoundaryParameterKind::Scalar {
+            continue;
+        }
+        let Some(formal) = callee.structural_parameters.get(parameter) else {
+            return true;
+        };
+        let mut current = formal.structural_type;
+        let mut reached_scalar = false;
+        for &field_id in fields {
+            let Some(decl) = types.find(current) else {
+                return true;
+            };
+            let record_fields = match &decl.shape {
+                StructuralTypeShape::Record { fields, .. } => fields,
+                StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::TypeParameter => return true,
+                _ => return true,
+            };
+            let Some(field) = record_fields.iter().find(|f| f.id == field_id) else {
+                return true;
+            };
+            match field.field_type {
+                StructuralFieldType::Structural(next) => current = next,
+                _ => {
+                    reached_scalar = true;
+                    break;
+                }
+            }
+        }
+        if !reached_scalar && type_may_reach_sum(types, current) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Like [`call_write_regions`], but for direct calls whose callee body lives in
 /// `module` and has a checked `published_writes` frame, retains sum-case
 /// payload subpaths from the internal transitive write frame. Writes beneath a
@@ -369,28 +491,38 @@ pub fn precise_call_write_regions(
     let Some(call) = terminal_psi::direct_call_parts(&operation.kind) else {
         return Ok(None);
     };
-    let mut callees = module
-        .machines
-        .iter()
-        .filter(|callee| callee.id == call.callee);
-    let callee = callees.next().ok_or("write-frame call has no callee")?;
-    if callees.next().is_some() {
-        return Err("write-frame call has an ambiguous callee".to_owned());
-    }
+    let callee = if let Some(fast) = usize::try_from(call.callee.get() - 1)
+        .ok()
+        .and_then(|pos| module.machines.get(pos))
+        .filter(|m| m.id == call.callee)
+    {
+        fast
+    } else {
+        let mut callees = module
+            .machines
+            .iter()
+            .filter(|callee| callee.id == call.callee);
+        let callee = callees.next().ok_or("write-frame call has no callee")?;
+        if callees.next().is_some() {
+            return Err("write-frame call has an ambiguous callee".to_owned());
+        }
+        callee
+    };
     if callee
         .contract
         .published_writes
         .as_ref()
         .is_none_or(Vec::is_empty)
         || callee.blocks.is_empty()
+        || !published_writes_may_reach_sum(analysis.type_index(), callee)
     {
-        return call_write_regions(module, caller, operation);
+        return call_write_regions_indexed(module, caller, operation, analysis.type_index());
     }
     let targets = analysis
         .precise_write_frame(callee.id)
         .map_err(str::to_owned)?;
     let Some(targets) = targets.as_deref().and_then(Option::as_deref) else {
-        return call_write_regions(module, caller, operation);
+        return call_write_regions_indexed(module, caller, operation, analysis.type_index());
     };
     let has_case_write = targets.iter().any(|target| {
         matches!(
@@ -403,7 +535,7 @@ pub fn precise_call_write_regions(
         )
     });
     if !has_case_write {
-        return call_write_regions(module, caller, operation);
+        return call_write_regions_indexed(module, caller, operation, analysis.type_index());
     }
     if call.structural_arguments.len() != callee.structural_parameters.len() {
         return Err("write-frame actuals do not match the structural telescope".to_owned());

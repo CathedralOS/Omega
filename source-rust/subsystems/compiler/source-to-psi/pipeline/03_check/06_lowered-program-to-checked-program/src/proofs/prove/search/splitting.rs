@@ -363,7 +363,7 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         local_only: bool,
     ) -> Option<ProofNode> {
-        let index = self.split_candidate(goal, local_only)?;
+        let (index, pre_refuted) = self.split_candidate(goal, local_only)?;
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
             unreachable!("a split candidate is a disjunctive fact");
         };
@@ -380,7 +380,8 @@ impl<'a> Prover<'a> {
             proposition: self.facts[index].proposition().clone(),
             origin: self.facts[index].disjunction_origin(&self.facts),
         });
-        let branches = self.prove_alternatives(&parts, goal, before);
+        let branches =
+            self.prove_alternatives_with_refutations(&parts, goal, before, pre_refuted);
         self.active_cuts.pop();
         let branches = branches?;
         // Failed cuts need no owned derivation of the disjunction. Facts
@@ -406,9 +407,31 @@ impl<'a> Prover<'a> {
         goal: &Proposition,
         before: usize,
     ) -> Option<Vec<Arc<ProofNode>>> {
+        self.prove_alternatives_with_refutations(parts, goal, before, None)
+    }
+
+    fn prove_alternatives_with_refutations(
+        &mut self,
+        parts: &[Proposition],
+        goal: &Proposition,
+        before: usize,
+        mut pre_refuted: Option<Vec<Option<ProofNode>>>,
+    ) -> Option<Vec<Arc<ProofNode>>> {
         let mut branches = Vec::with_capacity(parts.len());
-        for part in parts {
-            let Some(branch) = self.branch(part, goal) else {
+        for (i, part) in parts.iter().enumerate() {
+            let branch = if let Some(absurd) = pre_refuted
+                .as_mut()
+                .and_then(|v| v.get_mut(i))
+                .and_then(Option::take)
+            {
+                if *goal == Proposition::Falsehood {
+                    absurd
+                } else {
+                    ex_falso(absurd, goal)
+                }
+            } else if let Some(branch) = self.branch(part, goal) {
+                branch
+            } else {
                 break;
             };
             branches.push(Arc::new(branch));
@@ -563,7 +586,7 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
         local_only: bool,
-    ) -> Option<usize> {
+    ) -> Option<(usize, Option<Vec<Option<ProofNode>>>)> {
         let mut connected_values: Option<Vec<ValueId>> = None;
         // `None` for `Falsehood`: every disjunction is a candidate.
         let subjects = (!matches!(goal, Proposition::Falsehood)).then(|| {
@@ -681,9 +704,9 @@ impl<'a> Prover<'a> {
                     .count()
                     + 1
                     >= parts.len()
-                && self.is_unit_disjunction_fact(index)
+                && let Some(refuted) = self.unit_disjunction_fact_refutations(index)
             {
-                return Some(index);
+                return Some((index, Some(refuted)));
             }
             match relevance {
                 0 => {
@@ -707,51 +730,61 @@ impl<'a> Prover<'a> {
             if self.steps_exhausted {
                 break;
             }
-            if self.is_unit_disjunction_fact(index) {
-                return Some(index);
+            if let Some(refuted) = self.unit_disjunction_fact_refutations(index) {
+                return Some((index, Some(refuted)));
             }
         }
-        direct_branch.or(through_definitions).or(through_cut)
+        direct_branch
+            .or(through_definitions)
+            .or(through_cut)
+            .map(|idx| (idx, None))
     }
 
-    fn is_unit_disjunction_fact(&mut self, index: usize) -> bool {
-        if let Some(&state) = self.unit_disjunction_state.get(index)
-            && state != 0
-        {
-            return state == 1;
+    fn unit_disjunction_fact_refutations(
+        &mut self,
+        index: usize,
+    ) -> Option<Vec<Option<ProofNode>>> {
+        if self.unit_disjunction_state.get(index) == Some(&2) {
+            return None;
         }
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
-            return false;
+            return None;
         };
         let parts = parts.clone();
-        let unit = self.is_unit_disjunction(&parts);
+        let refuted = self.unit_disjunction_refutations(&parts);
         if !self.steps_exhausted {
             if self.unit_disjunction_state.len() <= index {
                 self.unit_disjunction_state.resize(index + 1, 0);
             }
-            self.unit_disjunction_state[index] = if unit { 1 } else { 2 };
+            self.unit_disjunction_state[index] = if refuted.is_some() { 1 } else { 2 };
         }
-        unit
+        refuted
     }
 
-    fn is_unit_disjunction(&mut self, parts: &[Proposition]) -> bool {
+    fn unit_disjunction_refutations(
+        &mut self,
+        parts: &[Proposition],
+    ) -> Option<Vec<Option<ProofNode>>> {
         let was_refuting = std::mem::replace(&mut self.refuting, true);
         let mut surviving = 0usize;
+        let mut refuted = Vec::with_capacity(parts.len());
         let mut unit = true;
         for part in parts {
             if self.steps_exhausted {
                 unit = false;
                 break;
             }
-            // The returned proof node is discarded; testing refutability at the
-            // current `scoped_depth` directly reuses `self.bounds`.
+            // Testing refutability at the current `scoped_depth` directly reuses
+            // `self.bounds`, and returning the resulting `Falsehood` proofs avoids
+            // re-refuting each refuted arm in `prove_alternatives_with_refutations`.
             if can_refute_assumption(part)
-                && self
-                    .refute_branch_assumption_with_scope(part, &Proposition::Falsehood, false)
-                    .is_some()
+                && let Some(absurd) =
+                    self.refute_branch_assumption_with_scope(part, &Proposition::Falsehood, false)
             {
+                refuted.push(Some(absurd));
                 continue;
             }
+            refuted.push(None);
             surviving += 1;
             if surviving > 1 {
                 unit = false;
@@ -759,7 +792,7 @@ impl<'a> Prover<'a> {
             }
         }
         self.refuting = was_refuting;
-        unit
+        unit.then_some(refuted)
     }
 
     /// `subjects` and, transitively, the subjects of each value's exact

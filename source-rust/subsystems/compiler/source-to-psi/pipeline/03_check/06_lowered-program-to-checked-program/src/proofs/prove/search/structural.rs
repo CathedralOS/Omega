@@ -355,12 +355,23 @@ impl<'a> Prover<'a> {
                     // Failed partial conjunction proofs are discarded; return any
                     // combinations spent by earlier conjuncts so an outer split
                     // can share one case tree across the whole conjunction.
+                    // If the very first conjunct exhausted the entire `before`
+                    // budget on its own, no shared split over the full
+                    // conjunction can succeed either — keep `case_combinations_exhausted`
+                    // only when an earlier conjunct actually spent combinations.
                     let before = self.remaining_case_combinations;
+                    let mut any_spent = false;
+                    self.conjunction_spent_combinations = false;
                     for (index, _) in unproved {
+                        let before_part = self.remaining_case_combinations;
                         match self.prove(&parts[index]) {
-                            Ok(proof) => proofs[index] = Some(proof),
+                            Ok(proof) => {
+                                any_spent |= self.remaining_case_combinations < before_part;
+                                proofs[index] = Some(proof);
+                            }
                             Err(reason) => {
                                 self.remaining_case_combinations = before;
+                                self.conjunction_spent_combinations = any_spent;
                                 return Err(reason);
                             }
                         }

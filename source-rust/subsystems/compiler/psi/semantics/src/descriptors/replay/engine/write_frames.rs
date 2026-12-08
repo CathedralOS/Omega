@@ -695,15 +695,15 @@ impl<'a> Replay<'a> {
         &mut self,
         identity: MachineId,
         active: &mut Vec<MachineId>,
-    ) -> Result<bool, &'static str> {
-        if active.contains(&identity) {
-            return Ok(true);
+    ) -> Result<usize, &'static str> {
+        if let Some(pos) = active.iter().position(|&m| m == identity) {
+            return Ok(pos);
         }
         let Some(machine) = self.machine(identity) else {
-            return Ok(false);
+            return Ok(usize::MAX);
         };
         if self.summary(identity, 0).is_none() {
-            return Ok(false);
+            return Ok(usize::MAX);
         }
         if self
             .summaries
@@ -714,9 +714,16 @@ impl<'a> Replay<'a> {
             // A local-only frame not present in `shared` may have observed a
             // cycle sentinel earlier in this analysis or come from a non-precise
             // preparation, so treat it conservatively as cycle-dependent.
-            return Ok(self
-                .shared
-                .is_some_and(|shared| shared.precise_write_frame(identity).is_none()));
+            return Ok(
+                if self
+                    .shared
+                    .is_some_and(|shared| shared.precise_write_frame(identity).is_none())
+                {
+                    0
+                } else {
+                    usize::MAX
+                },
+            );
         }
         if let Some(cached) = self
             .shared
@@ -729,7 +736,7 @@ impl<'a> Replay<'a> {
                 .ok_or("write frame has no prepared body summary")?
                 .storage_frame
                 .writes = Some(cached);
-            return Ok(false);
+            return Ok(usize::MAX);
         }
         let mut callees = Vec::new();
         for calls in machine.calls.values().flatten() {
@@ -765,10 +772,12 @@ impl<'a> Replay<'a> {
         // A recursive dependency sees an unknown frame. It cannot turn
         // incomplete inference into an empty set of writes.
         summary.storage_frame.writes = Some(Arc::new(None));
+        let my_depth = active.len();
         active.push(identity);
-        let mut saw_cycle = false;
+        let mut min_cycle_depth = usize::MAX;
         for callee in callees {
-            saw_cycle |= self.prepare_precise_write_frame_inner(callee, active)?;
+            min_cycle_depth =
+                min_cycle_depth.min(self.prepare_precise_write_frame_inner(callee, active)?);
         }
         active.pop();
         let writes = Arc::new(self.infer_write_frame(identity)?);
@@ -779,10 +788,18 @@ impl<'a> Replay<'a> {
             .ok_or("write frame body summary disappeared")?
             .storage_frame
             .writes = Some(Arc::clone(&writes));
-        if !saw_cycle && let Some(shared) = self.shared {
-            shared.publish_precise_write_frame(identity, writes);
+        // If every cycle reached from `identity` stayed within `identity`'s own
+        // subgraph (`min_cycle_depth >= my_depth`), `writes` never observed any
+        // ancestor's sentinel and is identical to computing `identity` from
+        // scratch, so it is safe to publish to `shared`.
+        if min_cycle_depth >= my_depth {
+            if let Some(shared) = self.shared {
+                shared.publish_precise_write_frame(identity, writes);
+            }
+            Ok(usize::MAX)
+        } else {
+            Ok(min_cycle_depth)
         }
-        Ok(saw_cycle)
     }
 
     pub(crate) fn prepare_access_frame(&mut self, identity: MachineId) -> Result<(), &'static str> {

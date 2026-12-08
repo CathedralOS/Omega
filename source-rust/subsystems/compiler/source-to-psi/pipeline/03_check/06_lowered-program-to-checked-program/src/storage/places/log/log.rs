@@ -1303,12 +1303,13 @@ impl<'a> Storage<'a> {
                     let Shape::Typed(structural_type) = self.shape(&lent, concerns)? else {
                         continue;
                     };
-                    let referents = terminal_semantics::borrowed_storage::carried_writable_referents(
-                        self.types,
-                        structural_type,
-                        argument.access,
-                        upgrade,
-                    )
+                    let referents =
+                        terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
+                            self.type_index,
+                            structural_type,
+                            argument.access,
+                            upgrade,
+                        )
                     .ok_or_else(|| {
                         if self.type_index.find(structural_type).is_none() {
                             self.foreign(concerns, "call argument type is absent")
