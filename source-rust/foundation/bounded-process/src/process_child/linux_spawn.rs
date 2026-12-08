@@ -1,0 +1,671 @@
+// Linux low-RSS spawn via a sealed `memfd` trampoline helper.
+//
+// On Linux, `fork()`+`execve()` and `posix_spawn` (`CLONE_VM | CLONE_VFORK`)
+// both record the parent's `mm->hiwater_rss` into `signal->maxrss` during
+// `exec_mmap`. To measure the child's own peak RSS without inheriting the
+// parent's high-water mark, we `posix_spawn` a tiny sealed trampoline from a
+// shared `memfd`, pass the launch spec and descriptors over a control socket,
+// and let the trampoline `fork()` the target child, apply limits/descriptors/
+// private-root, `execve` the target, and report `wait4` status and `rusage`.
+
+use crate::private_root::{LinuxPrivateRoot, PrivateFilesystemPurpose};
+use crate::process_child::ProcessResourceUsage;
+use crate::process_child::resource_usage;
+use rustix::fs::{Mode, OFlags, open};
+use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+use std::collections::BTreeMap;
+use std::ffi::{CString, OsString};
+use std::io::{self, IoSlice, Read, Write};
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
+use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+use std::sync::OnceLock;
+
+const MAGIC: u32 = 0x4F4D_4250; // "OMBP"
+const FLAG_CREATE_PRIVATE_FILES: u32 = 1 << 0;
+const FLAG_HAS_CURRENT_DIR: u32 = 1 << 1;
+const FLAG_HAS_PRIVATE_ROOT: u32 = 1 << 2;
+
+static TRAMPOLINE_ELF: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/bounded-process-trampoline"));
+
+static TRAMPOLINE_FD: OnceLock<Result<OwnedFd, i32>> = OnceLock::new();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinuxStreamDisposition {
+    Null,
+    Piped,
+}
+
+pub(crate) struct LinuxLaunchSpec {
+    pub(crate) stdin: LinuxStreamDisposition,
+    pub(crate) stdout: LinuxStreamDisposition,
+    pub(crate) stderr: LinuxStreamDisposition,
+    pub(crate) create_private_files: bool,
+    pub(crate) limits: [(libc::c_int, u64, u64); 5],
+    pub(crate) program_candidates: Vec<CString>,
+    pub(crate) argv: Vec<CString>,
+    pub(crate) envp: Vec<CString>,
+    pub(crate) current_dir: Option<CString>,
+    pub(crate) retained_descriptors: Vec<(RawFd, OwnedFd)>,
+    pub(crate) private_root: Option<LinuxPrivateRoot>,
+}
+
+impl LinuxLaunchSpec {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build(
+        program: &std::ffi::OsStr,
+        args: Vec<OsString>,
+        env_entries: Vec<(OsString, Option<OsString>)>,
+        env_cleared: bool,
+        current_dir: Option<&std::path::Path>,
+        stdin: LinuxStreamDisposition,
+        stdout: LinuxStreamDisposition,
+        stderr: LinuxStreamDisposition,
+        create_private_files: bool,
+        limits: [(libc::c_int, u64, u64); 5],
+        retained_descriptors: Vec<(RawFd, OwnedFd)>,
+        private_root: Option<(LinuxPrivateRoot, OsString)>,
+    ) -> io::Result<Self> {
+        let mut env_map = BTreeMap::<OsString, OsString>::new();
+        if !env_cleared {
+            for (k, v) in std::env::vars_os() {
+                env_map.insert(k, v);
+            }
+        }
+        for (k, v) in env_entries {
+            match v {
+                Some(val) => {
+                    env_map.insert(k, val);
+                }
+                None => {
+                    env_map.remove(&k);
+                }
+            }
+        }
+        let path_value = env_map
+            .get(std::ffi::OsStr::new("PATH"))
+            .cloned()
+            .or_else(|| std::env::var_os("PATH"));
+
+        let mut envp = Vec::with_capacity(env_map.len());
+        for (k, v) in env_map {
+            let mut entry = k.as_bytes().to_vec();
+            entry.push(b'=');
+            entry.extend_from_slice(v.as_bytes());
+            envp.push(CString::new(entry)?);
+        }
+
+        let (private_root, argv0) = match private_root {
+            Some((root, argv0)) => (Some(root), argv0),
+            None => (None, program.to_owned()),
+        };
+
+        let mut argv = Vec::with_capacity(1 + args.len());
+        argv.push(CString::new(argv0.as_bytes())?);
+        for arg in args {
+            argv.push(CString::new(arg.as_bytes())?);
+        }
+
+        let program_candidates = if private_root.is_some() {
+            Vec::new()
+        } else {
+            resolve_program_candidates(program, path_value.as_deref())?
+        };
+
+        let current_dir = current_dir
+            .map(|dir| CString::new(dir.as_os_str().as_bytes()).map_err(io::Error::from))
+            .transpose()?;
+
+        Ok(Self {
+            stdin,
+            stdout,
+            stderr,
+            create_private_files,
+            limits,
+            program_candidates,
+            argv,
+            envp,
+            current_dir,
+            retained_descriptors,
+            private_root,
+        })
+    }
+}
+
+fn resolve_program_candidates(
+    program: &std::ffi::OsStr,
+    path_value: Option<&std::ffi::OsStr>,
+) -> io::Result<Vec<CString>> {
+    let prog_bytes = program.as_bytes();
+    if prog_bytes.contains(&b'/') {
+        return Ok(vec![CString::new(prog_bytes)?]);
+    }
+    if prog_bytes.is_empty() {
+        return Ok(vec![CString::new(prog_bytes)?]);
+    }
+    let mut candidates = Vec::new();
+    if let Some(path) = path_value {
+        for dir in path.as_bytes().split(|&b| b == b':') {
+            let mut full = if dir.is_empty() {
+                b".".to_vec()
+            } else {
+                dir.to_vec()
+            };
+            if !full.ends_with(b"/") {
+                full.push(b'/');
+            }
+            full.extend_from_slice(prog_bytes);
+            if let Ok(cstr) = CString::new(full) {
+                candidates.push(cstr);
+            }
+        }
+    }
+    if candidates.is_empty() {
+        candidates.push(CString::new(prog_bytes)?);
+    }
+    Ok(candidates)
+}
+
+fn trampoline_memfd() -> io::Result<RawFd> {
+    let result = TRAMPOLINE_FD.get_or_init(|| {
+        // SAFETY: `memfd_create` receives a valid static NUL-terminated name.
+        let raw = unsafe {
+            libc::memfd_create(
+                c"bounded-process-trampoline".as_ptr(),
+                libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+            )
+        };
+        if raw < 0 {
+            return Err(io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EINVAL));
+        }
+        // SAFETY: `raw` is a newly created owned descriptor from `memfd_create`.
+        let owned = unsafe { OwnedFd::from_raw_fd(raw) };
+        // Guarantee `mfd >= 4` so `posix_spawn_file_actions_adddup2(..., 0..=3)`
+        // cannot clobber `/proc/self/fd/{mfd}` before `execve` opens it.
+        let owned = rustix::io::fcntl_dupfd_cloexec(&owned, 4).map_err(|err| err.raw_os_error())?;
+        let mut offset = 0usize;
+        while offset < TRAMPOLINE_ELF.len() {
+            match rustix::io::write(&owned, &TRAMPOLINE_ELF[offset..]) {
+                Ok(0) => return Err(libc::EIO),
+                Ok(n) => offset += n,
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(err) => return Err(err.raw_os_error()),
+            }
+        }
+        let seals =
+            libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE | libc::F_SEAL_SEAL;
+        // SAFETY: `owned` is a valid `memfd` created with `MFD_ALLOW_SEALING`.
+        if unsafe { libc::fcntl(owned.as_raw_fd(), libc::F_ADD_SEALS, seals) } < 0 {
+            return Err(io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EINVAL));
+        }
+        Ok(owned)
+    });
+    match result {
+        Ok(fd) => Ok(fd.as_raw_fd()),
+        Err(errno) => Err(io::Error::from_raw_os_error(*errno)),
+    }
+}
+
+struct FileActionsGuard(libc::posix_spawn_file_actions_t);
+
+impl FileActionsGuard {
+    fn new() -> io::Result<Self> {
+        let mut fa = MaybeUninit::<libc::posix_spawn_file_actions_t>::uninit();
+        // SAFETY: `fa` points to writable aligned storage.
+        let rc = unsafe { libc::posix_spawn_file_actions_init(fa.as_mut_ptr()) };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        // SAFETY: `posix_spawn_file_actions_init` succeeded and initialized `fa`.
+        Ok(Self(unsafe { fa.assume_init() }))
+    }
+
+    fn add_dup2(&mut self, fd: RawFd, newfd: RawFd) -> io::Result<()> {
+        // SAFETY: `self.0` was initialized by `posix_spawn_file_actions_init`.
+        let rc = unsafe { libc::posix_spawn_file_actions_adddup2(&raw mut self.0, fd, newfd) };
+        if rc != 0 {
+            Err(io::Error::from_raw_os_error(rc))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for FileActionsGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an initialized `posix_spawn_file_actions_t`.
+        unsafe {
+            let _ = libc::posix_spawn_file_actions_destroy(&raw mut self.0);
+        }
+    }
+}
+
+struct SpawnAttrGuard(libc::posix_spawnattr_t);
+
+impl SpawnAttrGuard {
+    fn new() -> io::Result<Self> {
+        let mut attr = MaybeUninit::<libc::posix_spawnattr_t>::uninit();
+        // SAFETY: `attr` points to writable aligned storage.
+        let rc = unsafe { libc::posix_spawnattr_init(attr.as_mut_ptr()) };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        // SAFETY: `posix_spawnattr_init` succeeded and initialized `attr`.
+        let mut guard = Self(unsafe { attr.assume_init() });
+        // SAFETY: `guard.0` is initialized.
+        let rc = unsafe {
+            libc::posix_spawnattr_setflags(&raw mut guard.0, libc::POSIX_SPAWN_SETPGROUP as i16)
+        };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        // SAFETY: `guard.0` is initialized.
+        let rc = unsafe { libc::posix_spawnattr_setpgroup(&raw mut guard.0, 0) };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for SpawnAttrGuard {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is an initialized `posix_spawnattr_t`.
+        unsafe {
+            let _ = libc::posix_spawnattr_destroy(&raw mut self.0);
+        }
+    }
+}
+
+pub(crate) struct LinuxTrampolineChild {
+    helper_pid: libc::pid_t,
+    target_pid: libc::pid_t,
+    ctrl: Option<UnixStream>,
+    stdin: Option<ChildStdin>,
+    stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
+    helper_reaped: bool,
+    completion_buf: [u8; 152],
+    completion_len: usize,
+    resource_usage: Option<ProcessResourceUsage>,
+}
+
+fn cloexec_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [-1 as libc::c_int; 2];
+    // SAFETY: `fds` is a valid 2-element array.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `pipe2` returned two newly created owned descriptors.
+    unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
+}
+
+impl LinuxTrampolineChild {
+    pub(crate) fn spawn(spec: LinuxLaunchSpec) -> io::Result<Self> {
+        let mfd = trampoline_memfd()?;
+        let memfd_path = CString::new(format!("/proc/self/fd/{mfd}"))?;
+
+        let (child_stdin, parent_stdin) = match spec.stdin {
+            LinuxStreamDisposition::Null => {
+                let fd = open(
+                    c"/dev/null",
+                    OFlags::RDONLY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?;
+                (fd, None)
+            }
+            LinuxStreamDisposition::Piped => {
+                let (read_end, write_end) = cloexec_pipe()?;
+                (read_end, Some(ChildStdin::from(write_end)))
+            }
+        };
+        let (child_stdout, parent_stdout) = match spec.stdout {
+            LinuxStreamDisposition::Null => {
+                let fd = open(
+                    c"/dev/null",
+                    OFlags::WRONLY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?;
+                (fd, None)
+            }
+            LinuxStreamDisposition::Piped => {
+                let (read_end, write_end) = cloexec_pipe()?;
+                (write_end, Some(ChildStdout::from(read_end)))
+            }
+        };
+        let (child_stderr, parent_stderr) = match spec.stderr {
+            LinuxStreamDisposition::Null => {
+                let fd = open(
+                    c"/dev/null",
+                    OFlags::WRONLY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )?;
+                (fd, None)
+            }
+            LinuxStreamDisposition::Piped => {
+                let (read_end, write_end) = cloexec_pipe()?;
+                (write_end, Some(ChildStderr::from(read_end)))
+            }
+        };
+
+        let (mut ctrl_parent, ctrl_child) = UnixStream::pair()?;
+
+        // Relocate all four child descriptors to `>= 4` so `adddup2(src, 0..=3)`
+        // never overwrites an unconsumed source descriptor and clears CLOEXEC on 0..=3.
+        let child_stdin = rustix::io::fcntl_dupfd_cloexec(&child_stdin, 4)?;
+        let child_stdout = rustix::io::fcntl_dupfd_cloexec(&child_stdout, 4)?;
+        let child_stderr = rustix::io::fcntl_dupfd_cloexec(&child_stderr, 4)?;
+        let ctrl_child = rustix::io::fcntl_dupfd_cloexec(&ctrl_child, 4)?;
+
+        let mut fa = FileActionsGuard::new()?;
+        fa.add_dup2(child_stdin.as_raw_fd(), 0)?;
+        fa.add_dup2(child_stdout.as_raw_fd(), 1)?;
+        fa.add_dup2(child_stderr.as_raw_fd(), 2)?;
+        fa.add_dup2(ctrl_child.as_raw_fd(), 3)?;
+        let attr = SpawnAttrGuard::new()?;
+
+        let argv_ptrs: [*mut libc::c_char; 2] = [
+            c"bounded-process-trampoline".as_ptr().cast_mut(),
+            std::ptr::null_mut(),
+        ];
+        let envp_ptrs: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
+        let mut helper_pid: libc::pid_t = 0;
+
+        // SAFETY: `memfd_path`, `fa.0`, `attr.0`, `argv_ptrs`, and `envp_ptrs`
+        // are valid NUL-terminated/initialized arguments for `posix_spawn`.
+        let rc = unsafe {
+            libc::posix_spawn(
+                &raw mut helper_pid,
+                memfd_path.as_ptr(),
+                &raw const fa.0,
+                &raw const attr.0,
+                argv_ptrs.as_ptr(),
+                envp_ptrs.as_ptr(),
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+
+        drop(child_stdin);
+        drop(child_stdout);
+        drop(child_stderr);
+        drop(ctrl_child);
+
+        if let Err(err) = send_launch_spec(&mut ctrl_parent, &spec) {
+            drop(ctrl_parent);
+            reap_pid(helper_pid);
+            return Err(err);
+        }
+
+        let mut reply = [0u8; 8];
+        if let Err(err) = ctrl_parent.read_exact(&mut reply) {
+            drop(ctrl_parent);
+            reap_pid(helper_pid);
+            return Err(err);
+        }
+        let kind = i32::from_le_bytes(reply[0..4].try_into().unwrap());
+        let val = i32::from_le_bytes(reply[4..8].try_into().unwrap());
+        if kind != 0 {
+            drop(ctrl_parent);
+            reap_pid(helper_pid);
+            return Err(io::Error::from_raw_os_error(val));
+        }
+
+        ctrl_parent.set_nonblocking(true)?;
+
+        Ok(Self {
+            helper_pid,
+            target_pid: val,
+            ctrl: Some(ctrl_parent),
+            stdin: parent_stdin,
+            stdout: parent_stdout,
+            stderr: parent_stderr,
+            helper_reaped: false,
+            completion_buf: [0u8; 152],
+            completion_len: 0,
+            resource_usage: None,
+        })
+    }
+
+    pub(crate) fn id(&self) -> u32 {
+        self.target_pid as u32
+    }
+
+    pub(crate) fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.stdin.take()
+    }
+
+    pub(crate) fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.stdout.take()
+    }
+
+    pub(crate) fn take_stderr(&mut self) -> Option<ChildStderr> {
+        self.stderr.take()
+    }
+
+    pub(crate) fn kill_group(&self) -> io::Result<()> {
+        // SAFETY: `self.target_pid` is the target child's process-group leader PID.
+        let res = unsafe { libc::killpg(self.target_pid, libc::SIGKILL) };
+        if res == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    pub(crate) fn try_wait(&mut self, observe_resources: bool) -> io::Result<Option<ExitStatus>> {
+        let Some(ctrl) = self.ctrl.as_mut() else {
+            return Ok(None);
+        };
+        while self.completion_len < 152 {
+            match ctrl.read(&mut self.completion_buf[self.completion_len..]) {
+                Ok(0) => {
+                    self.ctrl = None;
+                    self.reap_helper();
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Linux spawn trampoline exited before reporting child status",
+                    ));
+                }
+                Ok(n) => {
+                    self.completion_len += n;
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+                Err(err) => return Err(err),
+            }
+        }
+        let raw_status = i32::from_le_bytes(self.completion_buf[0..4].try_into().unwrap());
+        let raw_rusage: [u8; 144] = self.completion_buf[8..152].try_into().unwrap();
+        if observe_resources {
+            self.resource_usage = Some(resource_usage::from_raw_rusage_bytes(&raw_rusage));
+        }
+        self.ctrl = None;
+        self.reap_helper();
+        Ok(Some(ExitStatus::from_raw(raw_status)))
+    }
+
+    pub(crate) fn take_resource_usage(&mut self) -> Option<ProcessResourceUsage> {
+        self.resource_usage.take()
+    }
+
+    pub(crate) fn terminate_and_reap_on_drop(&mut self) {
+        if self.helper_reaped {
+            return;
+        }
+        let _ = self.kill_group();
+        self.ctrl = None;
+        self.reap_helper();
+    }
+
+    fn reap_helper(&mut self) {
+        if !self.helper_reaped {
+            reap_pid(self.helper_pid);
+            self.helper_reaped = true;
+        }
+    }
+}
+
+impl Drop for LinuxTrampolineChild {
+    fn drop(&mut self) {
+        self.terminate_and_reap_on_drop();
+    }
+}
+
+fn reap_pid(pid: libc::pid_t) {
+    let mut status = 0;
+    loop {
+        // SAFETY: `pid` is our direct child process and `status` is writable.
+        let waited = unsafe { libc::waitpid(pid, &raw mut status, 0) };
+        if waited < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        break;
+    }
+}
+
+fn write_u8(buf: &mut Vec<u8>, v: u8) {
+    buf.push(v);
+}
+
+fn write_u32(buf: &mut Vec<u8>, v: u32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn write_i32(buf: &mut Vec<u8>, v: i32) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn write_u64(buf: &mut Vec<u8>, v: u64) {
+    buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn write_bytes(buf: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {
+    let len = u32::try_from(bytes.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "launch payload too large"))?;
+    write_u32(buf, len);
+    buf.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn write_cstrings(buf: &mut Vec<u8>, items: &[CString]) -> io::Result<()> {
+    let count = u32::try_from(items.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "launch list too large"))?;
+    write_u32(buf, count);
+    for item in items {
+        write_bytes(buf, item.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn send_launch_spec(ctrl: &mut UnixStream, spec: &LinuxLaunchSpec) -> io::Result<()> {
+    let mut buf = Vec::with_capacity(4096);
+    write_u32(&mut buf, MAGIC);
+
+    let mut flags = 0u32;
+    if spec.create_private_files {
+        flags |= FLAG_CREATE_PRIVATE_FILES;
+    }
+    if spec.current_dir.is_some() {
+        flags |= FLAG_HAS_CURRENT_DIR;
+    }
+    if spec.private_root.is_some() {
+        flags |= FLAG_HAS_PRIVATE_ROOT;
+    }
+    write_u32(&mut buf, flags);
+
+    write_u32(&mut buf, spec.limits.len() as u32);
+    for &(resource, cur, max) in &spec.limits {
+        write_i32(&mut buf, resource);
+        write_u64(&mut buf, cur);
+        write_u64(&mut buf, max);
+    }
+
+    write_cstrings(&mut buf, &spec.program_candidates)?;
+    write_cstrings(&mut buf, &spec.argv)?;
+    write_cstrings(&mut buf, &spec.envp)?;
+    if let Some(dir) = &spec.current_dir {
+        write_bytes(&mut buf, dir.as_bytes())?;
+    }
+
+    write_u32(&mut buf, spec.retained_descriptors.len() as u32);
+    let mut fds: Vec<BorrowedFd<'_>> = Vec::with_capacity(spec.retained_descriptors.len() + 2);
+    for (target_fd, owned_fd) in &spec.retained_descriptors {
+        write_i32(&mut buf, *target_fd);
+        fds.push(owned_fd.as_fd());
+    }
+
+    if let Some(root) = &spec.private_root {
+        let purpose = match root.purpose {
+            PrivateFilesystemPurpose::NativeTest => 0_u8,
+            PrivateFilesystemPurpose::ReviewedProgram => 1_u8,
+            PrivateFilesystemPurpose::ProgramAdmissionProbe => 2_u8,
+        };
+        write_u8(&mut buf, purpose);
+        write_u8(&mut buf, u8::from(root.sender.is_some()));
+        write_i32(&mut buf, libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC);
+        write_i32(&mut buf, libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC);
+        write_bytes(&mut buf, root.mount_point.as_bytes())?;
+        write_bytes(&mut buf, root.uid_map.as_bytes())?;
+        write_bytes(&mut buf, root.gid_map.as_bytes())?;
+        write_cstrings(&mut buf, &root.directories)?;
+        write_u32(&mut buf, root.files.len() as u32);
+        for (path, content, read_only) in &root.files {
+            write_bytes(&mut buf, path.as_bytes())?;
+            write_u8(&mut buf, u8::from(*read_only));
+            write_bytes(&mut buf, content)?;
+        }
+        let filter_bytes: &[u8] = if root.seccomp_filter.is_empty() {
+            &[]
+        } else {
+            // SAFETY: `libc::sock_filter` is `#[repr(C)]` plain data of 8 bytes.
+            unsafe {
+                std::slice::from_raw_parts(
+                    root.seccomp_filter.as_ptr().cast::<u8>(),
+                    root.seccomp_filter.len() * size_of::<libc::sock_filter>(),
+                )
+            }
+        };
+        write_bytes(&mut buf, filter_bytes)?;
+        fds.push(root.image.as_fd());
+        if let Some(sender) = &root.sender {
+            fds.push(sender.as_fd());
+        }
+    }
+
+    ctrl.write_all(&buf)?;
+
+    for chunk in fds.chunks(64) {
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(64))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        if !control.push(SendAncillaryMessage::ScmRights(chunk)) {
+            return Err(io::Error::other(
+                "control buffer overflow sending descriptors",
+            ));
+        }
+        loop {
+            match sendmsg(
+                &*ctrl,
+                &[IoSlice::new(b"F")],
+                &mut control,
+                SendFlags::NOSIGNAL,
+            ) {
+                Ok(1) => break,
+                Ok(_) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+                Err(rustix::io::Errno::INTR) => continue,
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+
+    Ok(())
+}

@@ -3,10 +3,14 @@
 //! bounds process and signal targets. Devices, socket creation, keyrings,
 //! namespace management, privileged kernel interfaces and async I/O have no
 //! grant. Unknown ABIs and operations receive no access.
+#[cfg(all(
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    not(target_os = "linux")
+))]
 use std::io;
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(super) fn install() -> io::Result<()> {
+pub(crate) fn filter() -> Vec<libc::sock_filter> {
     const LOAD_WORD: u16 = 0x20;
     const EQUAL: u16 = 0x15;
     const RETURN: u16 = 0x06;
@@ -81,6 +85,20 @@ pub(super) fn install() -> io::Result<()> {
     );
     #[cfg(target_arch = "aarch64")]
     let filter = common!();
+    filter.to_vec()
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub(crate) fn filter() -> Vec<libc::sock_filter> {
+    Vec::new()
+}
+
+#[cfg(all(
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    not(target_os = "linux")
+))]
+pub(super) fn install() -> io::Result<()> {
+    let filter = filter();
     let program = libc::sock_fprog {
         len: filter.len() as u16,
         filter: filter.as_ptr().cast_mut(),

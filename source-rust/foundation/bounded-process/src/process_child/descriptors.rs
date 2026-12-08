@@ -59,6 +59,7 @@ pub fn mark_ambient_close_on_exec(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn retain_descriptors(
     command: &mut Command,
     retained: Vec<std::os::fd::RawFd>,

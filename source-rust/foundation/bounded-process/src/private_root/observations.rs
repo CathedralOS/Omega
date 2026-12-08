@@ -164,12 +164,9 @@ impl Setup {
 #[cfg(target_os = "linux")]
 pub(super) mod linux {
     use super::*;
-    use rustix::{
-        fs::{Mode, OFlags},
-        net::{
-            RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
-            SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
-        },
+    use rustix::net::{
+        RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
+        SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
     };
     use std::{
         collections::BTreeSet,
@@ -184,9 +181,9 @@ pub(super) mod linux {
 
     #[derive(Debug)]
     pub(in super::super) struct Contents {
-        directories: Vec<CString>,
-        files: Vec<(CString, Arc<[u8]>, bool)>,
-        sender: Option<UnixDatagram>,
+        pub(in super::super) directories: Vec<CString>,
+        pub(in super::super) files: Vec<(CString, Arc<[u8]>, bool)>,
+        pub(in super::super) sender: Option<UnixDatagram>,
     }
 
     impl Contents {
@@ -254,57 +251,6 @@ pub(super) mod linux {
                 },
                 receiver,
             ))
-        }
-
-        /// All paths and message storage exist before fork. Only trusted setup
-        /// code has run since entering the empty root.
-        pub(in super::super) fn install(&self) -> io::Result<()> {
-            for directory in &self.directories {
-                rustix::fs::mkdir(directory.as_c_str(), Mode::from_raw_mode(0o755))?;
-            }
-            for (path, contents, read_only) in &self.files {
-                let file = rustix::fs::open(
-                    path.as_c_str(),
-                    OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
-                    Mode::from_raw_mode(0o644),
-                )?;
-                let mut bytes = contents.as_ref();
-                while !bytes.is_empty() {
-                    match rustix::io::write(&file, bytes) {
-                        Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                        Ok(count) => bytes = &bytes[count..],
-                        Err(rustix::io::Errno::INTR) => continue,
-                        Err(error) => return Err(error.into()),
-                    }
-                }
-                if *read_only {
-                    // Binding the captured file read-only also prevents the
-                    // private-root owner from reopening it after a chmod.
-                    let file = path.as_ptr();
-                    unsafe {
-                        super::super::check_mount(file, file, libc::MS_BIND)?;
-                        super::super::check_mount(
-                            std::ptr::null(),
-                            file,
-                            libc::MS_BIND
-                                | libc::MS_REMOUNT
-                                | libc::MS_RDONLY
-                                | libc::MS_NOSUID
-                                | libc::MS_NODEV
-                                | libc::MS_NOEXEC,
-                        )?;
-                    }
-                }
-            }
-            if let Some(sender) = &self.sender {
-                let root = rustix::fs::open(
-                    c"/",
-                    OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )?;
-                send_root(sender, &root)?;
-            }
-            Ok(())
         }
     }
 

@@ -1,14 +1,39 @@
 // Configures Unix `setrlimit` ceilings (`Core = 0`, `Cpu`, `As` on Linux,
-// `Fsize`, `Nofile`) inside `pre_exec`, intersecting each requested ceiling
-// with the parent's inherited soft/hard `Rlimit` so a child never loosens an
-// already-stricter host limit.
+// `Fsize`, `Nofile`), intersecting each requested ceiling with the parent's
+// inherited soft/hard `Rlimit` so a child never loosens an already-stricter
+// host limit.
 
+#[cfg(not(target_os = "linux"))]
 use std::io;
+#[cfg(not(target_os = "linux"))]
 use std::process::Command;
 
 use crate::BoundedProcessLimits;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_rlimits(limits: BoundedProcessLimits) -> [(libc::c_int, u64, u64); 5] {
+    let pair = |resource: rustix::process::Resource, ceiling: u64| {
+        let limit = intersect_limit(rustix::process::getrlimit(resource), ceiling);
+        (
+            limit.current.unwrap_or(ceiling),
+            limit.maximum.unwrap_or(ceiling),
+        )
+    };
+    let (core_cur, core_max) = pair(rustix::process::Resource::Core, 0);
+    let (cpu_cur, cpu_max) = pair(rustix::process::Resource::Cpu, limits.cpu_seconds);
+    let (as_cur, as_max) = pair(rustix::process::Resource::As, limits.address_space_bytes);
+    let (fsize_cur, fsize_max) = pair(rustix::process::Resource::Fsize, limits.file_size_bytes);
+    let (nofile_cur, nofile_max) = pair(rustix::process::Resource::Nofile, limits.open_files);
+    [
+        (libc::RLIMIT_CORE as libc::c_int, core_cur, core_max),
+        (libc::RLIMIT_CPU as libc::c_int, cpu_cur, cpu_max),
+        (libc::RLIMIT_AS as libc::c_int, as_cur, as_max),
+        (libc::RLIMIT_FSIZE as libc::c_int, fsize_cur, fsize_max),
+        (libc::RLIMIT_NOFILE as libc::c_int, nofile_cur, nofile_max),
+    ]
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn configure_child_resource_limits(
     command: &mut Command,
     limits: BoundedProcessLimits,
@@ -22,8 +47,6 @@ pub(crate) fn configure_child_resource_limits(
         command.pre_exec(move || {
             set_limit(rustix::process::Resource::Core, 0)?;
             set_limit(rustix::process::Resource::Cpu, limits.cpu_seconds)?;
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            set_limit(rustix::process::Resource::As, limits.address_space_bytes)?;
             set_limit(rustix::process::Resource::Fsize, limits.file_size_bytes)?;
             set_limit(rustix::process::Resource::Nofile, limits.open_files)
         });
@@ -39,7 +62,7 @@ pub(crate) fn configure_child_resource_limits(
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn set_limit(resource: rustix::process::Resource, value: u64) -> io::Result<()> {
     let limit = intersect_limit(rustix::process::getrlimit(resource), value);
     rustix::process::setrlimit(resource, limit).map_err(io::Error::from)

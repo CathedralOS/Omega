@@ -38,7 +38,7 @@ impl ProcessResourceUsage {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 pub(super) fn try_wait_with_usage(
     pid: u32,
 ) -> std::io::Result<Option<(std::process::ExitStatus, ProcessResourceUsage)>> {
@@ -61,6 +61,25 @@ pub(super) fn try_wait_with_usage(
     }
     // SAFETY: successful wait4 initialized the complete resource structure.
     let usage = unsafe { usage.assume_init() };
+    Ok(Some((
+        std::process::ExitStatus::from_raw(status),
+        from_rusage(usage),
+    )))
+}
+
+#[cfg(target_os = "linux")]
+const _: () = assert!(std::mem::size_of::<libc::rusage>() == 144);
+
+#[cfg(target_os = "linux")]
+pub(super) fn from_raw_rusage_bytes(bytes: &[u8; 144]) -> ProcessResourceUsage {
+    // SAFETY: `[u8; 144]` matches `libc::rusage`'s exact size (asserted above)
+    // and was written directly by `wait4` in the Linux spawn trampoline.
+    let usage = unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<libc::rusage>()) };
+    from_rusage(usage)
+}
+
+#[cfg(unix)]
+pub(super) fn from_rusage(usage: libc::rusage) -> ProcessResourceUsage {
     let nanoseconds = |time: libc::timeval| {
         u64::try_from(time.tv_sec)
             .ok()?
@@ -71,23 +90,20 @@ pub(super) fn try_wait_with_usage(
     let rss_multiplier = 1;
     #[cfg(not(target_os = "macos"))]
     let rss_multiplier = 1024;
-    Ok(Some((
-        std::process::ExitStatus::from_raw(status),
-        ProcessResourceUsage {
-            provider: "wait4_rusage",
-            scope: "exact child; includes reaped descendant usage as defined by the OS",
-            user_cpu_ns: nanoseconds(usage.ru_utime),
-            system_cpu_ns: nanoseconds(usage.ru_stime),
-            peak_resident_bytes: u64::try_from(usage.ru_maxrss)
-                .ok()
-                .and_then(|rss| rss.checked_mul(rss_multiplier)),
-            minor_page_faults: u64::try_from(usage.ru_minflt).ok(),
-            major_page_faults: u64::try_from(usage.ru_majflt).ok(),
-            total_page_faults: None,
-            cpu_cycles: None,
-            error: None,
-        },
-    )))
+    ProcessResourceUsage {
+        provider: "wait4_rusage",
+        scope: "exact child; includes reaped descendant usage as defined by the OS",
+        user_cpu_ns: nanoseconds(usage.ru_utime),
+        system_cpu_ns: nanoseconds(usage.ru_stime),
+        peak_resident_bytes: u64::try_from(usage.ru_maxrss)
+            .ok()
+            .and_then(|rss| rss.checked_mul(rss_multiplier)),
+        minor_page_faults: u64::try_from(usage.ru_minflt).ok(),
+        major_page_faults: u64::try_from(usage.ru_majflt).ok(),
+        total_page_faults: None,
+        cpu_cycles: None,
+        error: None,
+    }
 }
 
 #[cfg(windows)]
