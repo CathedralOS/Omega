@@ -289,10 +289,16 @@ pub enum PackedIntegerPrimitive {
     ShiftRightLogicalI16x8,
     ShiftLeftU64x2,
     ShiftRightLogicalU64x2,
+    CmpEqF32x4,
+    CmpLtF32x4,
+    CmpLeF32x4,
+    CmpEqF64x2,
+    CmpLtF64x2,
+    CmpLeF64x2,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 116] = [
+    pub const ALL: [Self; 122] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -409,6 +415,12 @@ impl PackedIntegerPrimitive {
         Self::ShiftRightLogicalI16x8,
         Self::ShiftLeftU64x2,
         Self::ShiftRightLogicalU64x2,
+        Self::CmpEqF32x4,
+        Self::CmpLtF32x4,
+        Self::CmpLeF32x4,
+        Self::CmpEqF64x2,
+        Self::CmpLtF64x2,
+        Self::CmpLeF64x2,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -534,6 +546,12 @@ impl PackedIntegerPrimitive {
             Self::ShiftRightLogicalI16x8 => "vpsrlw",
             Self::ShiftLeftU64x2 => "vpsllq",
             Self::ShiftRightLogicalU64x2 => "vpsrlq",
+            Self::CmpEqF32x4 => "vcmpeqps",
+            Self::CmpLtF32x4 => "vcmpltps",
+            Self::CmpLeF32x4 => "vcmpleps",
+            Self::CmpEqF64x2 => "vcmpeqpd",
+            Self::CmpLtF64x2 => "vcmpltpd",
+            Self::CmpLeF64x2 => "vcmplepd",
         }
     }
 
@@ -627,7 +645,13 @@ impl PackedIntegerPrimitive {
             | Self::MulHighU16x8
             | Self::MulAddWordsToI32x4
             | Self::CmpEqU64x2
-            | Self::CmpGtI64x2 => 2,
+            | Self::CmpGtI64x2
+            | Self::CmpEqF32x4
+            | Self::CmpLtF32x4
+            | Self::CmpLeF32x4
+            | Self::CmpEqF64x2
+            | Self::CmpLtF64x2
+            | Self::CmpLeF64x2 => 2,
             Self::FmaF32x4 | Self::FmaF32x8 => 3,
             Self::ShiftRightI16x8
             | Self::WidenU8x8ToI16x8
@@ -1752,6 +1776,54 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::ShiftRightLogicalU64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcmpeqps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpEqF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcmpltps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpLtF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcmpleps",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpLeF32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcmpeqpd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpEqF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcmpltpd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpLtF64x2,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vcmplepd",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::CmpLeF64x2,
         )),
     ),
     row(

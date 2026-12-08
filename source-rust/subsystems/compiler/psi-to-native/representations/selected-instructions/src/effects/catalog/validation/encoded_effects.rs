@@ -302,6 +302,12 @@ pub(super) fn validate_encoded_effects(
             | MachineSemanticKind::PackedSubF64x2
             | MachineSemanticKind::PackedMulF64x2
             | MachineSemanticKind::PackedDivF64x2
+            | MachineSemanticKind::PackedCmpEqF32x4
+            | MachineSemanticKind::PackedCmpLtF32x4
+            | MachineSemanticKind::PackedCmpLeF32x4
+            | MachineSemanticKind::PackedCmpEqF64x2
+            | MachineSemanticKind::PackedCmpLtF64x2
+            | MachineSemanticKind::PackedCmpLeF64x2
             | MachineSemanticKind::PackedMulHighI16x8
             | MachineSemanticKind::PackedMulHighRoundScaleI16x8
             | MachineSemanticKind::PackedAddU64x2

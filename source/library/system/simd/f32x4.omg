@@ -41,13 +41,6 @@ public machine fma(
 
 // --- Portable SIMD operations (std::simd parity) ---
 
-machine bool_to_u32_mask(flag: bool) -> u32 {
-    transition flag {
-        true -> (4294967295u32),
-        false -> (0u32)
-    }
-}
-
 machine read_le_u32(bytes: @[u8], offset: u64) -> u32
 requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
     (bytes[offset] as u32)
@@ -150,112 +143,65 @@ public machine min(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    |simd|::Lanes {
-        values: [
-            min_f32(left.values[0], right.values[0]),
-            min_f32(left.values[1], right.values[1]),
-            min_f32(left.values[2], right.values[2]),
-            min_f32(left.values[3], right.values[3])
-        ]
-    }
+    let lt: |mask|::Mask<u32, 4> = cmp_lt(left, right);
+    select(@lt, left, right)
 }
 
 public machine max(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4> {
-    |simd|::Lanes {
-        values: [
-            max_f32(left.values[0], right.values[0]),
-            max_f32(left.values[1], right.values[1]),
-            max_f32(left.values[2], right.values[2]),
-            max_f32(left.values[3], right.values[3])
-        ]
-    }
+    let gt: |mask|::Mask<u32, 4> = cmp_gt(left, right);
+    select(@gt, left, right)
 }
 
 public machine cmp_eq(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] == right.values[0]),
-            bool_to_u32_mask(left.values[1] == right.values[1]),
-            bool_to_u32_mask(left.values[2] == right.values[2]),
-            bool_to_u32_mask(left.values[3] == right.values[3])
-        ]
-    }
+    mutable lanes: [u32; 4];
+    asm { vcmpeqps lanes, left.values, right.values }
+    |mask|::Mask { lanes: lanes }
 }
 
 public machine cmp_ne(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] != right.values[0]),
-            bool_to_u32_mask(left.values[1] != right.values[1]),
-            bool_to_u32_mask(left.values[2] != right.values[2]),
-            bool_to_u32_mask(left.values[3] != right.values[3])
-        ]
-    }
+    let eq: |mask|::Mask<u32, 4> = cmp_eq(left, right);
+    |mask|::not_u32x4(@eq)
 }
 
 public machine cmp_gt(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] > right.values[0]),
-            bool_to_u32_mask(left.values[1] > right.values[1]),
-            bool_to_u32_mask(left.values[2] > right.values[2]),
-            bool_to_u32_mask(left.values[3] > right.values[3])
-        ]
-    }
+    cmp_lt(right, left)
 }
 
 public machine cmp_lt(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] < right.values[0]),
-            bool_to_u32_mask(left.values[1] < right.values[1]),
-            bool_to_u32_mask(left.values[2] < right.values[2]),
-            bool_to_u32_mask(left.values[3] < right.values[3])
-        ]
-    }
+    mutable lanes: [u32; 4];
+    asm { vcmpltps lanes, left.values, right.values }
+    |mask|::Mask { lanes: lanes }
 }
 
 public machine cmp_ge(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] >= right.values[0]),
-            bool_to_u32_mask(left.values[1] >= right.values[1]),
-            bool_to_u32_mask(left.values[2] >= right.values[2]),
-            bool_to_u32_mask(left.values[3] >= right.values[3])
-        ]
-    }
+    cmp_le(right, left)
 }
 
 public machine cmp_le(
     left: @|simd|::Lanes<f32, 4>,
     right: @|simd|::Lanes<f32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u32_mask(left.values[0] <= right.values[0]),
-            bool_to_u32_mask(left.values[1] <= right.values[1]),
-            bool_to_u32_mask(left.values[2] <= right.values[2]),
-            bool_to_u32_mask(left.values[3] <= right.values[3])
-        ]
-    }
+    mutable lanes: [u32; 4];
+    asm { vcmpleps lanes, left.values, right.values }
+    |mask|::Mask { lanes: lanes }
 }
 
 public machine select(

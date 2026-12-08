@@ -4156,3 +4156,220 @@ public machine main() crashes? Trap {{
         }
     }
 }
+
+#[test]
+fn hardware_float_cmp_ops_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/arch/aarch64.omg as arm;
+use {system}/arch/x86_64.omg as x86;
+use {system}/simd/f32x4.omg as f32x4;
+use {system}/simd/f64x2.omg as f64x2;
+use {system}/simd/mask.omg as mask;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    let all32: u32 = 4294967295u32;
+    let all64: u64 = 18446744073709551615u64;
+    let nan32: f32 = |flt|::from_bits(2143289344u32);
+    let neg_zero32: f32 = |flt|::from_bits(2147483648u32);
+    let inf32: f32 = |flt|::from_bits(2139095040u32);
+    let ninf32: f32 = |flt|::from_bits(4286578688u32);
+
+    let nan64: f64 = |flt|::from_bits(9221120237041090560u64);
+    let neg_zero64: f64 = |flt|::from_bits(9223372036854775808u64);
+    let inf64: f64 = |flt|::from_bits(9218868437227405312u64);
+
+    // 1. f32x4 normal values: [-2.5, 0.0, 3.0, 5.0] vs [-2.5, -0.0, 4.0, 1.0]
+    let a32_arr: [f32; 4] = [-2.5f32, 0.0f32, 3.0f32, 5.0f32];
+    let b32_arr: [f32; 4] = [-2.5f32, neg_zero32, 4.0f32, 1.0f32];
+    let a32: |simd|::Lanes<f32, 4> = |f32x4|::load(@a32_arr);
+    let b32: |simd|::Lanes<f32, 4> = |f32x4|::load(@b32_arr);
+
+    // eq: lanes 0, 1 (-0.0 == +0.0) => 3
+    // ne: lanes 2, 3 => 12
+    // lt: lane 2 => 4
+    // le: lanes 0, 1, 2 => 7
+    // gt: lane 3 => 8
+    // ge: lanes 0, 1, 3 => 11
+    let m32_eq: |mask|::Mask<u32, 4> = |f32x4|::cmp_eq(@a32, @b32);
+    let m32_ne: |mask|::Mask<u32, 4> = |f32x4|::cmp_ne(@a32, @b32);
+    let m32_lt: |mask|::Mask<u32, 4> = |f32x4|::cmp_lt(@a32, @b32);
+    let m32_le: |mask|::Mask<u32, 4> = |f32x4|::cmp_le(@a32, @b32);
+    let m32_gt: |mask|::Mask<u32, 4> = |f32x4|::cmp_gt(@a32, @b32);
+    let m32_ge: |mask|::Mask<u32, 4> = |f32x4|::cmp_ge(@a32, @b32);
+
+    // Chained register-promoted min(max(a32, lo32), hi32)
+    let lo32: |simd|::Lanes<f32, 4> = |f32x4|::splat(-1.0f32);
+    let hi32: |simd|::Lanes<f32, 4> = |f32x4|::splat(4.0f32);
+    let clamped32: |simd|::Lanes<f32, 4> = |f32x4|::min(@|f32x4|::max(@a32, @lo32), @hi32);
+
+    // NaN & infinity edge cases for f32x4: [NaN, 1.0, -inf, +inf] vs [NaN, NaN, +inf, +inf]
+    let e32_a_arr: [f32; 4] = [nan32, 1.0f32, ninf32, inf32];
+    let e32_b_arr: [f32; 4] = [nan32, nan32, inf32, inf32];
+    let e32_a: |simd|::Lanes<f32, 4> = |f32x4|::load(@e32_a_arr);
+    let e32_b: |simd|::Lanes<f32, 4> = |f32x4|::load(@e32_b_arr);
+    // Ordered predicates must be false on lanes 0, 1 (NaN):
+    // eq: lane 3 => 8; ne: lanes 0, 1, 2 => 7; lt: lane 2 => 4; le: lanes 2, 3 => 12; gt: 0; ge: lane 3 => 8
+    let e32_eq: |mask|::Mask<u32, 4> = |f32x4|::cmp_eq(@e32_a, @e32_b);
+    let e32_ne: |mask|::Mask<u32, 4> = |f32x4|::cmp_ne(@e32_a, @e32_b);
+    let e32_lt: |mask|::Mask<u32, 4> = |f32x4|::cmp_lt(@e32_a, @e32_b);
+    let e32_le: |mask|::Mask<u32, 4> = |f32x4|::cmp_le(@e32_a, @e32_b);
+    let e32_gt: |mask|::Mask<u32, 4> = |f32x4|::cmp_gt(@e32_a, @e32_b);
+    let e32_ge: |mask|::Mask<u32, 4> = |f32x4|::cmp_ge(@e32_a, @e32_b);
+
+    // 2. f64x2 normal, signed-zero, and NaN/inf edge cases
+    let a64_arr: [f64; 2] = [neg_zero64, 7.5f64];
+    let b64_arr: [f64; 2] = [0.0f64, 2.25f64];
+    let a64: |simd|::Lanes<f64, 2> = |f64x2|::load(@a64_arr);
+    let b64: |simd|::Lanes<f64, 2> = |f64x2|::load(@b64_arr);
+    // eq: lane 0 => 1; ne: lane 1 => 2; lt: 0; le: lane 0 => 1; gt: lane 1 => 2; ge: lanes 0, 1 => 3
+    let m64_eq: |mask|::Mask<u64, 2> = |f64x2|::cmp_eq(@a64, @b64);
+    let m64_ne: |mask|::Mask<u64, 2> = |f64x2|::cmp_ne(@a64, @b64);
+    let m64_lt: |mask|::Mask<u64, 2> = |f64x2|::cmp_lt(@a64, @b64);
+    let m64_le: |mask|::Mask<u64, 2> = |f64x2|::cmp_le(@a64, @b64);
+    let m64_gt: |mask|::Mask<u64, 2> = |f64x2|::cmp_gt(@a64, @b64);
+    let m64_ge: |mask|::Mask<u64, 2> = |f64x2|::cmp_ge(@a64, @b64);
+    let min64: |simd|::Lanes<f64, 2> = |f64x2|::min(@a64, @b64);
+    let max64: |simd|::Lanes<f64, 2> = |f64x2|::max(@a64, @b64);
+
+    let e64_a_arr: [f64; 2] = [nan64, inf64];
+    let e64_b_arr: [f64; 2] = [1.0f64, inf64];
+    let e64_a: |simd|::Lanes<f64, 2> = |f64x2|::load(@e64_a_arr);
+    let e64_b: |simd|::Lanes<f64, 2> = |f64x2|::load(@e64_b_arr);
+    // eq: lane 1 => 2; ne: lane 0 => 1; lt: 0; le: lane 1 => 2; gt: 0; ge: lane 1 => 2
+    let e64_eq: |mask|::Mask<u64, 2> = |f64x2|::cmp_eq(@e64_a, @e64_b);
+    let e64_ne: |mask|::Mask<u64, 2> = |f64x2|::cmp_ne(@e64_a, @e64_b);
+    let e64_lt: |mask|::Mask<u64, 2> = |f64x2|::cmp_lt(@e64_a, @e64_b);
+    let e64_le: |mask|::Mask<u64, 2> = |f64x2|::cmp_le(@e64_a, @e64_b);
+    let e64_gt: |mask|::Mask<u64, 2> = |f64x2|::cmp_gt(@e64_a, @e64_b);
+    let e64_ge: |mask|::Mask<u64, 2> = |f64x2|::cmp_ge(@e64_a, @e64_b);
+
+    // 3. Per-architecture wrappers: x86_64 & aarch64
+    let xa32: |x86|::M128 = |x86|::M128 { lanes: a32_arr };
+    let xb32: |x86|::M128 = |x86|::M128 { lanes: b32_arr };
+    let x32_eq: |x86|::M128 = |x86|::mm_cmpeq_ps(@xa32, @xb32);
+    let x32_lt: |x86|::M128 = |x86|::mm_cmplt_ps(@xa32, @xb32);
+    let x32_le: |x86|::M128 = |x86|::mm_cmple_ps(@xa32, @xb32);
+    let x32_gt: |x86|::M128 = |x86|::mm_cmpgt_ps(@xa32, @xb32);
+    let x32_ge: |x86|::M128 = |x86|::mm_cmpge_ps(@xa32, @xb32);
+    let x32_ne: |x86|::M128 = |x86|::mm_cmpneq_ps(@xa32, @xb32);
+
+    let xa64: |x86|::M128d = |x86|::M128d { lanes: a64_arr };
+    let xb64: |x86|::M128d = |x86|::M128d { lanes: b64_arr };
+    let x64_eq: |x86|::M128d = |x86|::mm_cmpeq_pd(@xa64, @xb64);
+    let x64_lt: |x86|::M128d = |x86|::mm_cmplt_pd(@xa64, @xb64);
+    let x64_le: |x86|::M128d = |x86|::mm_cmple_pd(@xa64, @xb64);
+    let x64_gt: |x86|::M128d = |x86|::mm_cmpgt_pd(@xa64, @xb64);
+    let x64_ge: |x86|::M128d = |x86|::mm_cmpge_pd(@xa64, @xb64);
+    let x64_ne: |x86|::M128d = |x86|::mm_cmpneq_pd(@xa64, @xb64);
+
+    let aa32: |arm|::Float32x4 = |arm|::Float32x4 { lanes: a32_arr };
+    let ab32: |arm|::Float32x4 = |arm|::Float32x4 { lanes: b32_arr };
+    let arm32_eq: |arm|::Uint32x4 = |arm|::vceqq_f32(@aa32, @ab32);
+    let arm32_lt: |arm|::Uint32x4 = |arm|::vcltq_f32(@aa32, @ab32);
+    let arm32_le: |arm|::Uint32x4 = |arm|::vcleq_f32(@aa32, @ab32);
+    let arm32_gt: |arm|::Uint32x4 = |arm|::vcgtq_f32(@aa32, @ab32);
+    let arm32_ge: |arm|::Uint32x4 = |arm|::vcgeq_f32(@aa32, @ab32);
+
+    let aa64: |arm|::Float64x2 = |arm|::Float64x2 { lanes: a64_arr };
+    let ab64: |arm|::Float64x2 = |arm|::Float64x2 { lanes: b64_arr };
+    let arm64_eq: |arm|::Uint64x2 = |arm|::vceqq_f64(@aa64, @ab64);
+    let arm64_lt: |arm|::Uint64x2 = |arm|::vcltq_f64(@aa64, @ab64);
+    let arm64_le: |arm|::Uint64x2 = |arm|::vcleq_f64(@aa64, @ab64);
+    let arm64_gt: |arm|::Uint64x2 = |arm|::vcgtq_f64(@aa64, @ab64);
+    let arm64_ge: |arm|::Uint64x2 = |arm|::vcgeq_f64(@aa64, @ab64);
+
+    let ok_f32: bool =
+        |mask|::to_bitmask_u32x4(@m32_eq) == 3u64
+        && |mask|::to_bitmask_u32x4(@m32_ne) == 12u64
+        && |mask|::to_bitmask_u32x4(@m32_lt) == 4u64
+        && |mask|::to_bitmask_u32x4(@m32_le) == 7u64
+        && |mask|::to_bitmask_u32x4(@m32_gt) == 8u64
+        && |mask|::to_bitmask_u32x4(@m32_ge) == 11u64
+        && clamped32.values[0] == -1.0f32
+        && clamped32.values[1] == 0.0f32
+        && clamped32.values[2] == 3.0f32
+        && clamped32.values[3] == 4.0f32
+        && |mask|::to_bitmask_u32x4(@e32_eq) == 8u64
+        && |mask|::to_bitmask_u32x4(@e32_ne) == 7u64
+        && |mask|::to_bitmask_u32x4(@e32_lt) == 4u64
+        && |mask|::to_bitmask_u32x4(@e32_le) == 12u64
+        && |mask|::to_bitmask_u32x4(@e32_gt) == 0u64
+        && |mask|::to_bitmask_u32x4(@e32_ge) == 8u64;
+
+    let ok_f64: bool =
+        |mask|::to_bitmask_u64x2(@m64_eq) == 1u64
+        && |mask|::to_bitmask_u64x2(@m64_ne) == 2u64
+        && |mask|::to_bitmask_u64x2(@m64_lt) == 0u64
+        && |mask|::to_bitmask_u64x2(@m64_le) == 1u64
+        && |mask|::to_bitmask_u64x2(@m64_gt) == 2u64
+        && |mask|::to_bitmask_u64x2(@m64_ge) == 3u64
+        && min64.values[0] == 0.0f64 && min64.values[1] == 2.25f64
+        && max64.values[0] == 0.0f64 && max64.values[1] == 7.5f64
+        && |mask|::to_bitmask_u64x2(@e64_eq) == 2u64
+        && |mask|::to_bitmask_u64x2(@e64_ne) == 1u64
+        && |mask|::to_bitmask_u64x2(@e64_lt) == 0u64
+        && |mask|::to_bitmask_u64x2(@e64_le) == 2u64
+        && |mask|::to_bitmask_u64x2(@e64_gt) == 0u64
+        && |mask|::to_bitmask_u64x2(@e64_ge) == 2u64;
+
+    let ok_x86: bool =
+        |flt|::to_bits(x32_eq.lanes[0]) == all32
+        && |flt|::to_bits(x32_eq.lanes[1]) == all32
+        && |flt|::to_bits(x32_eq.lanes[2]) == 0u32
+        && |flt|::to_bits(x32_lt.lanes[2]) == all32
+        && |flt|::to_bits(x32_le.lanes[1]) == all32
+        && |flt|::to_bits(x32_gt.lanes[3]) == all32
+        && |flt|::to_bits(x32_ge.lanes[3]) == all32
+        && |flt|::to_bits(x32_ne.lanes[2]) == all32
+        && |flt|::to_bits(x32_ne.lanes[0]) == 0u32
+        && |flt|::to_bits(x64_eq.lanes[0]) == all64
+        && |flt|::to_bits(x64_lt.lanes[1]) == 0u64
+        && |flt|::to_bits(x64_le.lanes[0]) == all64
+        && |flt|::to_bits(x64_gt.lanes[1]) == all64
+        && |flt|::to_bits(x64_ge.lanes[0]) == all64
+        && |flt|::to_bits(x64_ne.lanes[1]) == all64;
+
+    let ok_arm: bool =
+        arm32_eq.lanes[0] == all32 && arm32_eq.lanes[1] == all32 && arm32_eq.lanes[2] == 0u32
+        && arm32_lt.lanes[2] == all32 && arm32_lt.lanes[3] == 0u32
+        && arm32_le.lanes[0] == all32 && arm32_le.lanes[3] == 0u32
+        && arm32_gt.lanes[3] == all32 && arm32_gt.lanes[2] == 0u32
+        && arm32_ge.lanes[1] == all32 && arm32_ge.lanes[2] == 0u32
+        && arm64_eq.lanes[0] == all64 && arm64_eq.lanes[1] == 0u64
+        && arm64_lt.lanes[0] == 0u64 && arm64_lt.lanes[1] == 0u64
+        && arm64_le.lanes[0] == all64 && arm64_le.lanes[1] == 0u64
+        && arm64_gt.lanes[0] == 0u64 && arm64_gt.lanes[1] == all64
+        && arm64_ge.lanes[0] == all64 && arm64_ge.lanes[1] == all64;
+
+    transition ok_f32 && ok_f64 && ok_x86 && ok_arm {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

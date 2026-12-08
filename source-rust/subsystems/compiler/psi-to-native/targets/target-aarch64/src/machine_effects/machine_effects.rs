@@ -271,6 +271,12 @@ fn declaration(
                 | MachineSemanticKind::PackedSubF64x2
                 | MachineSemanticKind::PackedMulF64x2
                 | MachineSemanticKind::PackedDivF64x2
+                | MachineSemanticKind::PackedCmpEqF32x4
+                | MachineSemanticKind::PackedCmpLtF32x4
+                | MachineSemanticKind::PackedCmpLeF32x4
+                | MachineSemanticKind::PackedCmpEqF64x2
+                | MachineSemanticKind::PackedCmpLtF64x2
+                | MachineSemanticKind::PackedCmpLeF64x2
                 | MachineSemanticKind::PackedMulHighI16x8
                 | MachineSemanticKind::PackedMulHighRoundScaleI16x8
                 | MachineSemanticKind::PackedAddU64x2
@@ -446,6 +452,12 @@ fn declaration(
                 | MachineSemanticKind::PackedSubF64x2
                 | MachineSemanticKind::PackedMulF64x2
                 | MachineSemanticKind::PackedDivF64x2
+                | MachineSemanticKind::PackedCmpEqF32x4
+                | MachineSemanticKind::PackedCmpLtF32x4
+                | MachineSemanticKind::PackedCmpLeF32x4
+                | MachineSemanticKind::PackedCmpEqF64x2
+                | MachineSemanticKind::PackedCmpLtF64x2
+                | MachineSemanticKind::PackedCmpLeF64x2
                 | MachineSemanticKind::PackedMulHighI16x8
                 | MachineSemanticKind::PackedMulHighRoundScaleI16x8
                 | MachineSemanticKind::PackedAddU64x2
@@ -872,6 +884,12 @@ fn encoded_effects(
         | S::PackedSubF64x2
         | S::PackedMulF64x2
         | S::PackedDivF64x2
+        | S::PackedCmpEqF32x4
+        | S::PackedCmpLtF32x4
+        | S::PackedCmpLeF32x4
+        | S::PackedCmpEqF64x2
+        | S::PackedCmpLtF64x2
+        | S::PackedCmpLeF64x2
         | S::PackedMulHighRoundScaleI16x8
         | S::PackedAddU64x2
         | S::PackedSubU64x2
@@ -1174,6 +1192,12 @@ fn encoded_effects(
         | S::PackedSubF64x2Reg
         | S::PackedMulF64x2Reg
         | S::PackedDivF64x2Reg
+        | S::PackedCmpEqF32x4Reg
+        | S::PackedCmpLtF32x4Reg
+        | S::PackedCmpLeF32x4Reg
+        | S::PackedCmpEqF64x2Reg
+        | S::PackedCmpLtF64x2Reg
+        | S::PackedCmpLeF64x2Reg
         | S::PackedMulHighRoundScaleI16x8Reg
         | S::PackedAddU64x2Reg
         | S::PackedSubU64x2Reg
@@ -1492,6 +1516,12 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedSubF64x2
         | MachineSemanticKind::PackedMulF64x2
         | MachineSemanticKind::PackedDivF64x2
+        | MachineSemanticKind::PackedCmpEqF32x4
+        | MachineSemanticKind::PackedCmpLtF32x4
+        | MachineSemanticKind::PackedCmpLeF32x4
+        | MachineSemanticKind::PackedCmpEqF64x2
+        | MachineSemanticKind::PackedCmpLtF64x2
+        | MachineSemanticKind::PackedCmpLeF64x2
         | MachineSemanticKind::PackedMulHighRoundScaleI16x8
         | MachineSemanticKind::PackedAddU64x2
         | MachineSemanticKind::PackedSubU64x2

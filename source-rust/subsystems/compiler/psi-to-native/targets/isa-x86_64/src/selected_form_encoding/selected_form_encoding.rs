@@ -300,6 +300,12 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF64x2
             | SelectedInstructionKind::PackedMulF64x2
             | SelectedInstructionKind::PackedDivF64x2
+            | SelectedInstructionKind::PackedCmpEqF32x4
+            | SelectedInstructionKind::PackedCmpLtF32x4
+            | SelectedInstructionKind::PackedCmpLeF32x4
+            | SelectedInstructionKind::PackedCmpEqF64x2
+            | SelectedInstructionKind::PackedCmpLtF64x2
+            | SelectedInstructionKind::PackedCmpLeF64x2
             | SelectedInstructionKind::PackedAddU32x4
             | SelectedInstructionKind::PackedAddU8x16Reg
             | SelectedInstructionKind::PackedMinI16x8Reg
@@ -353,6 +359,12 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubF64x2Reg
             | SelectedInstructionKind::PackedMulF64x2Reg
             | SelectedInstructionKind::PackedDivF64x2Reg
+            | SelectedInstructionKind::PackedCmpEqF32x4Reg
+            | SelectedInstructionKind::PackedCmpLtF32x4Reg
+            | SelectedInstructionKind::PackedCmpLeF32x4Reg
+            | SelectedInstructionKind::PackedCmpEqF64x2Reg
+            | SelectedInstructionKind::PackedCmpLtF64x2Reg
+            | SelectedInstructionKind::PackedCmpLeF64x2Reg
             | SelectedInstructionKind::PackedAddU32x4Reg
             | SelectedInstructionKind::PackedCopy128Reg
             | SelectedInstructionKind::VZeroUpper

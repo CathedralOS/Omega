@@ -868,12 +868,18 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MulF32x4
             | PackedIntegerPrimitive::DivF32x4
             | PackedIntegerPrimitive::SqrtF32x4
+            | PackedIntegerPrimitive::CmpEqF32x4
+            | PackedIntegerPrimitive::CmpLtF32x4
+            | PackedIntegerPrimitive::CmpLeF32x4
             | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
             PackedIntegerPrimitive::AddF64x2
             | PackedIntegerPrimitive::SubF64x2
             | PackedIntegerPrimitive::MulF64x2
             | PackedIntegerPrimitive::DivF64x2
-            | PackedIntegerPrimitive::SqrtF64x2 => (f64_atom, 2),
+            | PackedIntegerPrimitive::SqrtF64x2
+            | PackedIntegerPrimitive::CmpEqF64x2
+            | PackedIntegerPrimitive::CmpLtF64x2
+            | PackedIntegerPrimitive::CmpLeF64x2 => (f64_atom, 2),
             PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
             | PackedIntegerPrimitive::MulF32x8
@@ -939,6 +945,9 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::UnpackLowQuadwordsU32x4
             | PackedIntegerPrimitive::UnpackHighQuadwordsU32x4
             | PackedIntegerPrimitive::CmpEqU32x4
+            | PackedIntegerPrimitive::CmpEqF32x4
+            | PackedIntegerPrimitive::CmpLtF32x4
+            | PackedIntegerPrimitive::CmpLeF32x4
             | PackedIntegerPrimitive::WrappingSubU32x4
             | PackedIntegerPrimitive::MinU32x4
             | PackedIntegerPrimitive::MaxU32x4 => (u32_atom, 4),
@@ -946,6 +955,9 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::WrappingSubU64x2
             | PackedIntegerPrimitive::CmpEqU64x2
             | PackedIntegerPrimitive::CmpGtI64x2
+            | PackedIntegerPrimitive::CmpEqF64x2
+            | PackedIntegerPrimitive::CmpLtF64x2
+            | PackedIntegerPrimitive::CmpLeF64x2
             | PackedIntegerPrimitive::ShiftLeftU64x2
             | PackedIntegerPrimitive::ShiftRightLogicalU64x2 => (u64_atom, 2),
             PackedIntegerPrimitive::AddF32x4

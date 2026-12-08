@@ -668,6 +668,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF64x2 => MachineSemanticKind::PackedSubF64x2,
         SelectedInstructionKind::PackedMulF64x2 => MachineSemanticKind::PackedMulF64x2,
         SelectedInstructionKind::PackedDivF64x2 => MachineSemanticKind::PackedDivF64x2,
+        SelectedInstructionKind::PackedCmpEqF32x4 => MachineSemanticKind::PackedCmpEqF32x4,
+        SelectedInstructionKind::PackedCmpLtF32x4 => MachineSemanticKind::PackedCmpLtF32x4,
+        SelectedInstructionKind::PackedCmpLeF32x4 => MachineSemanticKind::PackedCmpLeF32x4,
+        SelectedInstructionKind::PackedCmpEqF64x2 => MachineSemanticKind::PackedCmpEqF64x2,
+        SelectedInstructionKind::PackedCmpLtF64x2 => MachineSemanticKind::PackedCmpLtF64x2,
+        SelectedInstructionKind::PackedCmpLeF64x2 => MachineSemanticKind::PackedCmpLeF64x2,
         SelectedInstructionKind::PackedMulHighI16x8 => MachineSemanticKind::PackedMulHighI16x8,
         SelectedInstructionKind::PackedMulHighRoundScaleI16x8 => {
             MachineSemanticKind::PackedMulHighRoundScaleI16x8
@@ -883,6 +889,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF64x2Reg => MachineSemanticKind::PackedSubF64x2Reg,
         SelectedInstructionKind::PackedMulF64x2Reg => MachineSemanticKind::PackedMulF64x2Reg,
         SelectedInstructionKind::PackedDivF64x2Reg => MachineSemanticKind::PackedDivF64x2Reg,
+        SelectedInstructionKind::PackedCmpEqF32x4Reg => MachineSemanticKind::PackedCmpEqF32x4Reg,
+        SelectedInstructionKind::PackedCmpLtF32x4Reg => MachineSemanticKind::PackedCmpLtF32x4Reg,
+        SelectedInstructionKind::PackedCmpLeF32x4Reg => MachineSemanticKind::PackedCmpLeF32x4Reg,
+        SelectedInstructionKind::PackedCmpEqF64x2Reg => MachineSemanticKind::PackedCmpEqF64x2Reg,
+        SelectedInstructionKind::PackedCmpLtF64x2Reg => MachineSemanticKind::PackedCmpLtF64x2Reg,
+        SelectedInstructionKind::PackedCmpLeF64x2Reg => MachineSemanticKind::PackedCmpLeF64x2Reg,
         SelectedInstructionKind::PackedMulHighI16x8Reg => {
             MachineSemanticKind::PackedMulHighI16x8Reg
         }

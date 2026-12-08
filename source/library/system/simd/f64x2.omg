@@ -5,13 +5,6 @@ use simd/u64x2.omg as u64x2;
 
 // Portable 2-lane IEEE-754 binary64 SIMD operations.
 
-machine bool_to_u64_mask(flag: bool) -> u64 {
-    transition flag {
-        true -> (18446744073709551615u64),
-        false -> (0u64)
-    }
-}
-
 machine abs_f64(value: f64) -> f64 {
     |flt|::from_bits(|flt|::to_bits(value) & 9223372036854775807u64)
 }
@@ -125,96 +118,65 @@ public machine min(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [
-            min_f64(left.values[0], right.values[0]),
-            min_f64(left.values[1], right.values[1])
-        ]
-    }
+    let lt: |mask|::Mask<u64, 2> = cmp_lt(left, right);
+    select(@lt, left, right)
 }
 
 public machine max(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |simd|::Lanes {
-        values: [
-            max_f64(left.values[0], right.values[0]),
-            max_f64(left.values[1], right.values[1])
-        ]
-    }
+    let gt: |mask|::Mask<u64, 2> = cmp_gt(left, right);
+    select(@gt, left, right)
 }
 
 public machine cmp_eq(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] == right.values[0]),
-            bool_to_u64_mask(left.values[1] == right.values[1])
-        ]
-    }
+    mutable lanes: [u64; 2];
+    asm { vcmpeqpd lanes, left.values, right.values }
+    |mask|::Mask { lanes: lanes }
 }
 
 public machine cmp_ne(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] != right.values[0]),
-            bool_to_u64_mask(left.values[1] != right.values[1])
-        ]
-    }
+    let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
+    |mask|::not_u64x2(@eq)
 }
 
 public machine cmp_gt(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] > right.values[0]),
-            bool_to_u64_mask(left.values[1] > right.values[1])
-        ]
-    }
+    cmp_lt(right, left)
 }
 
 public machine cmp_lt(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] < right.values[0]),
-            bool_to_u64_mask(left.values[1] < right.values[1])
-        ]
-    }
+    mutable lanes: [u64; 2];
+    asm { vcmpltpd lanes, left.values, right.values }
+    |mask|::Mask { lanes: lanes }
 }
 
 public machine cmp_ge(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] >= right.values[0]),
-            bool_to_u64_mask(left.values[1] >= right.values[1])
-        ]
-    }
+    cmp_le(right, left)
 }
 
 public machine cmp_le(
     left: @|simd|::Lanes<f64, 2>,
     right: @|simd|::Lanes<f64, 2>
 ) -> |mask|::Mask<u64, 2> {
-    |mask|::Mask {
-        lanes: [
-            bool_to_u64_mask(left.values[0] <= right.values[0]),
-            bool_to_u64_mask(left.values[1] <= right.values[1])
-        ]
-    }
+    mutable lanes: [u64; 2];
+    asm { vcmplepd lanes, left.values, right.values }
+    |mask|::Mask { lanes: lanes }
 }
 
 public machine select(

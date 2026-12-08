@@ -453,6 +453,12 @@ fn spec(
         | Kind::PackedSubF64x2
         | Kind::PackedMulF64x2
         | Kind::PackedDivF64x2
+        | Kind::PackedCmpEqF32x4
+        | Kind::PackedCmpLtF32x4
+        | Kind::PackedCmpLeF32x4
+        | Kind::PackedCmpEqF64x2
+        | Kind::PackedCmpLtF64x2
+        | Kind::PackedCmpLeF64x2
         | Kind::PackedAddU32x4 => {
             let (family, op) = match kind {
                 Kind::PackedAddI16x8 => (
@@ -846,6 +852,60 @@ fn spec(
                         destination_xmm: 0,
                         left_xmm: 0,
                         right_xmm: 1,
+                    },
+                ),
+                Kind::PackedCmpEqF32x4 => (
+                    Family::PackedCmpEqF32x4,
+                    Insn::Vcmpps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        predicate: 0,
+                    },
+                ),
+                Kind::PackedCmpLtF32x4 => (
+                    Family::PackedCmpLtF32x4,
+                    Insn::Vcmpps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        predicate: 1,
+                    },
+                ),
+                Kind::PackedCmpLeF32x4 => (
+                    Family::PackedCmpLeF32x4,
+                    Insn::Vcmpps {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        predicate: 2,
+                    },
+                ),
+                Kind::PackedCmpEqF64x2 => (
+                    Family::PackedCmpEqF64x2,
+                    Insn::Vcmppd {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        predicate: 0,
+                    },
+                ),
+                Kind::PackedCmpLtF64x2 => (
+                    Family::PackedCmpLtF64x2,
+                    Insn::Vcmppd {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        predicate: 1,
+                    },
+                ),
+                Kind::PackedCmpLeF64x2 => (
+                    Family::PackedCmpLeF64x2,
+                    Insn::Vcmppd {
+                        destination_xmm: 0,
+                        left_xmm: 0,
+                        right_xmm: 1,
+                        predicate: 2,
                     },
                 ),
                 Kind::PackedMulI32x4 => (
@@ -2005,6 +2065,12 @@ fn spec(
         | Kind::PackedSubF64x2Reg
         | Kind::PackedMulF64x2Reg
         | Kind::PackedDivF64x2Reg
+        | Kind::PackedCmpEqF32x4Reg
+        | Kind::PackedCmpLtF32x4Reg
+        | Kind::PackedCmpLeF32x4Reg
+        | Kind::PackedCmpEqF64x2Reg
+        | Kind::PackedCmpLtF64x2Reg
+        | Kind::PackedCmpLeF64x2Reg
         | Kind::PackedAddU32x4Reg
         | Kind::PackedConcatU8x8Reg => {
             let family = match kind {
@@ -2067,6 +2133,12 @@ fn spec(
                 Kind::PackedSubF64x2Reg => Family::PackedSubF64x2Reg,
                 Kind::PackedMulF64x2Reg => Family::PackedMulF64x2Reg,
                 Kind::PackedDivF64x2Reg => Family::PackedDivF64x2Reg,
+                Kind::PackedCmpEqF32x4Reg => Family::PackedCmpEqF32x4Reg,
+                Kind::PackedCmpLtF32x4Reg => Family::PackedCmpLtF32x4Reg,
+                Kind::PackedCmpLeF32x4Reg => Family::PackedCmpLeF32x4Reg,
+                Kind::PackedCmpEqF64x2Reg => Family::PackedCmpEqF64x2Reg,
+                Kind::PackedCmpLtF64x2Reg => Family::PackedCmpLtF64x2Reg,
+                Kind::PackedCmpLeF64x2Reg => Family::PackedCmpLeF64x2Reg,
                 Kind::PackedAddU32x4Reg => Family::PackedAddU32x4Reg,
                 Kind::PackedConcatU8x8Reg => Family::PackedConcatU8x8Reg,
                 _ => Family::PackedBitAndNotI16x8Reg,
@@ -2345,6 +2417,42 @@ fn spec(
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,
+                },
+                Kind::PackedCmpEqF32x4Reg => Insn::Vcmpps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 0,
+                },
+                Kind::PackedCmpLtF32x4Reg => Insn::Vcmpps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 1,
+                },
+                Kind::PackedCmpLeF32x4Reg => Insn::Vcmpps {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 2,
+                },
+                Kind::PackedCmpEqF64x2Reg => Insn::Vcmppd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 0,
+                },
+                Kind::PackedCmpLtF64x2Reg => Insn::Vcmppd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 1,
+                },
+                Kind::PackedCmpLeF64x2Reg => Insn::Vcmppd {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                    predicate: 2,
                 },
                 Kind::PackedMulI32x4Reg => Insn::Vpmulld {
                     destination_xmm: d,

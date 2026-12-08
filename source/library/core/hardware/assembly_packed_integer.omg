@@ -586,3 +586,33 @@ public machine vpsrlq<'input, const Count: u64>(source: @'input [u64; 2]) -> [u6
 reaches none
 requires Count < 64u64
 ;
+
+// Lane-wise IEEE-754 binary32 ordered equality mask (all 1s when equal, else 0).
+public machine vcmpeqps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Lane-wise IEEE-754 binary32 ordered less-than mask (all 1s when left < right, else 0).
+public machine vcmpltps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Lane-wise IEEE-754 binary32 ordered less-than-or-equal mask (all 1s when left <= right, else 0).
+public machine vcmpleps<'left, 'right>(left: @'left [f32; 4], right: @'right [f32; 4]) -> [u32; 4]
+reaches none
+;
+
+// Lane-wise IEEE-754 binary64 ordered equality mask (all 1s when equal, else 0).
+public machine vcmpeqpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [u64; 2]
+reaches none
+;
+
+// Lane-wise IEEE-754 binary64 ordered less-than mask (all 1s when left < right, else 0).
+public machine vcmpltpd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [u64; 2]
+reaches none
+;
+
+// Lane-wise IEEE-754 binary64 ordered less-than-or-equal mask (all 1s when left <= right, else 0).
+public machine vcmplepd<'left, 'right>(left: @'left [f64; 2], right: @'right [f64; 2]) -> [u64; 2]
+reaches none
+;

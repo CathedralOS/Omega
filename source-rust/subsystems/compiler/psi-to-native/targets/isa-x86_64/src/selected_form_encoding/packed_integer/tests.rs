@@ -472,6 +472,96 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc5, 0xf1, 0x5e, 0xc2],
         ),
         (
+            Kind::PackedCmpEqF32x4,
+            Family::PackedCmpEqF32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf8, 0xc2, 0xc1, 0x00, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpLtF32x4,
+            Family::PackedCmpLtF32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf8, 0xc2, 0xc1, 0x01, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpLeF32x4,
+            Family::PackedCmpLeF32x4,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf8, 0xc2, 0xc1, 0x02, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqF64x2,
+            Family::PackedCmpEqF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0xc2, 0xc1, 0x00, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpLtF64x2,
+            Family::PackedCmpLtF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0xc2, 0xc1, 0x01, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpLeF64x2,
+            Family::PackedCmpLeF64x2,
+            &["rdi", "rsi", "rdx"],
+            &[
+                0xf3, 0x0f, 0x6f, 0x07, 0xf3, 0x0f, 0x6f, 0x0e, 0xc5, 0xf9, 0xc2, 0xc1, 0x02, 0xf3,
+                0x0f, 0x7f, 0x02,
+            ],
+        ),
+        (
+            Kind::PackedCmpEqF32x4Reg,
+            Family::PackedCmpEqF32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf0, 0xc2, 0xc2, 0x00],
+        ),
+        (
+            Kind::PackedCmpLtF32x4Reg,
+            Family::PackedCmpLtF32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf0, 0xc2, 0xc2, 0x01],
+        ),
+        (
+            Kind::PackedCmpLeF32x4Reg,
+            Family::PackedCmpLeF32x4Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf0, 0xc2, 0xc2, 0x02],
+        ),
+        (
+            Kind::PackedCmpEqF64x2Reg,
+            Family::PackedCmpEqF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xc2, 0xc2, 0x00],
+        ),
+        (
+            Kind::PackedCmpLtF64x2Reg,
+            Family::PackedCmpLtF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xc2, 0xc2, 0x01],
+        ),
+        (
+            Kind::PackedCmpLeF64x2Reg,
+            Family::PackedCmpLeF64x2Reg,
+            &["xmm1", "xmm2", "xmm0"],
+            &[0xc5, 0xf1, 0xc2, 0xc2, 0x02],
+        ),
+        (
             Kind::PackedMulHighI16x8,
             Family::PackedMulHighI16x8,
             &["rdi", "rsi", "rdx"],

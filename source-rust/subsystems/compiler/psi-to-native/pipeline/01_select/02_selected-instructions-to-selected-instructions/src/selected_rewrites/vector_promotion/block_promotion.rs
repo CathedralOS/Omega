@@ -138,9 +138,11 @@ impl<'a> BlockCtx<'a> {
                                 offset: *byte_offset,
                             },
                         );
-                        if *byte_offset == 0 {
-                            self.materialized_local_addr.entry(*slot).or_insert(dst);
-                        }
+                        // Do not cache original `FrameAddress` vregs in
+                        // `materialized_local_addr`: they may carry
+                        // `AbiTransport` / `AddressLocal` memory-access rows
+                        // that prevent runtime rematerialization and spill
+                        // recovery from shortening their live range.
                     }
                     out.push(inst.clone());
                 }
@@ -1898,6 +1900,12 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedSubF64x2
             | SelectedInstructionKind::PackedMulF64x2
             | SelectedInstructionKind::PackedDivF64x2
+            | SelectedInstructionKind::PackedCmpEqF32x4
+            | SelectedInstructionKind::PackedCmpLtF32x4
+            | SelectedInstructionKind::PackedCmpLeF32x4
+            | SelectedInstructionKind::PackedCmpEqF64x2
+            | SelectedInstructionKind::PackedCmpLtF64x2
+            | SelectedInstructionKind::PackedCmpLeF64x2
             | SelectedInstructionKind::PackedMulHighI16x8
             | SelectedInstructionKind::PackedMulHighRoundScaleI16x8
             | SelectedInstructionKind::PackedAddU64x2
@@ -2117,6 +2125,42 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedDivF64x2Reg,
                         self.packed_keys
                             .div_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpEqF32x4 => (
+                        SelectedInstructionKind::PackedCmpEqF32x4Reg,
+                        self.packed_keys
+                            .cmpeq_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpLtF32x4 => (
+                        SelectedInstructionKind::PackedCmpLtF32x4Reg,
+                        self.packed_keys
+                            .cmplt_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpLeF32x4 => (
+                        SelectedInstructionKind::PackedCmpLeF32x4Reg,
+                        self.packed_keys
+                            .cmple_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpEqF64x2 => (
+                        SelectedInstructionKind::PackedCmpEqF64x2Reg,
+                        self.packed_keys
+                            .cmpeq_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpLtF64x2 => (
+                        SelectedInstructionKind::PackedCmpLtF64x2Reg,
+                        self.packed_keys
+                            .cmplt_f64x2_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedCmpLeF64x2 => (
+                        SelectedInstructionKind::PackedCmpLeF64x2Reg,
+                        self.packed_keys
+                            .cmple_f64x2_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
                     SelectedInstructionKind::PackedMulHighI16x8 => (

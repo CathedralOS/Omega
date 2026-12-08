@@ -58,6 +58,12 @@ macro_rules! declared_semantics {
             | Semantic::PackedSubF64x2
             | Semantic::PackedMulF64x2
             | Semantic::PackedDivF64x2
+            | Semantic::PackedCmpEqF32x4
+            | Semantic::PackedCmpLtF32x4
+            | Semantic::PackedCmpLeF32x4
+            | Semantic::PackedCmpEqF64x2
+            | Semantic::PackedCmpLtF64x2
+            | Semantic::PackedCmpLeF64x2
             | Semantic::PackedMulHighI16x8
             | Semantic::PackedAddU64x2
             | Semantic::PackedSubU64x2
@@ -214,6 +220,12 @@ pub(super) fn declaration(
         | Semantic::PackedSubF64x2
         | Semantic::PackedMulF64x2
         | Semantic::PackedDivF64x2
+        | Semantic::PackedCmpEqF32x4
+        | Semantic::PackedCmpLtF32x4
+        | Semantic::PackedCmpLeF32x4
+        | Semantic::PackedCmpEqF64x2
+        | Semantic::PackedCmpLtF64x2
+        | Semantic::PackedCmpLeF64x2
         | Semantic::PackedMulHighI16x8
         | Semantic::PackedMulHighRoundScaleI16x8
         | Semantic::PackedAddU64x2
@@ -279,6 +291,12 @@ pub(super) fn declaration(
                     | Semantic::PackedMaxU32x4
                     | Semantic::PackedCmpEqU64x2
                     | Semantic::PackedCmpGtI64x2
+                    | Semantic::PackedCmpEqF32x4
+                    | Semantic::PackedCmpLtF32x4
+                    | Semantic::PackedCmpLeF32x4
+                    | Semantic::PackedCmpEqF64x2
+                    | Semantic::PackedCmpLtF64x2
+                    | Semantic::PackedCmpLeF64x2
             ) {
                 crate::encoder_resolved(17, Some(23))
             } else if semantic == Semantic::PackedUdotU8x16ToU32x4 {

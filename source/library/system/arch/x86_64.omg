@@ -822,6 +822,69 @@ public machine mm_sqrt_ps(a: @M128) -> M128 {
     M128 { lanes: out }
 }
 
+public machine mm_cmpeq_ps(a: @M128, b: @M128) -> M128 {
+    mutable bits: [u32; 4];
+    asm { vcmpeqps bits, a.lanes, b.lanes }
+    M128 {
+        lanes: [
+            |flt|::from_bits(bits[0]),
+            |flt|::from_bits(bits[1]),
+            |flt|::from_bits(bits[2]),
+            |flt|::from_bits(bits[3])
+        ]
+    }
+}
+
+public machine mm_cmplt_ps(a: @M128, b: @M128) -> M128 {
+    mutable bits: [u32; 4];
+    asm { vcmpltps bits, a.lanes, b.lanes }
+    M128 {
+        lanes: [
+            |flt|::from_bits(bits[0]),
+            |flt|::from_bits(bits[1]),
+            |flt|::from_bits(bits[2]),
+            |flt|::from_bits(bits[3])
+        ]
+    }
+}
+
+public machine mm_cmple_ps(a: @M128, b: @M128) -> M128 {
+    mutable bits: [u32; 4];
+    asm { vcmpleps bits, a.lanes, b.lanes }
+    M128 {
+        lanes: [
+            |flt|::from_bits(bits[0]),
+            |flt|::from_bits(bits[1]),
+            |flt|::from_bits(bits[2]),
+            |flt|::from_bits(bits[3])
+        ]
+    }
+}
+
+public machine mm_cmpgt_ps(a: @M128, b: @M128) -> M128 {
+    mm_cmplt_ps(b, a)
+}
+
+public machine mm_cmpge_ps(a: @M128, b: @M128) -> M128 {
+    mm_cmple_ps(b, a)
+}
+
+public machine mm_cmpneq_ps(a: @M128, b: @M128) -> M128 {
+    let ones: [u32; 4] = [4294967295u32, 4294967295u32, 4294967295u32, 4294967295u32];
+    mutable eq: [u32; 4];
+    asm { vcmpeqps eq, a.lanes, b.lanes }
+    mutable bits: [u32; 4];
+    asm { vpxor_u32x4 bits, eq, ones }
+    M128 {
+        lanes: [
+            |flt|::from_bits(bits[0]),
+            |flt|::from_bits(bits[1]),
+            |flt|::from_bits(bits[2]),
+            |flt|::from_bits(bits[3])
+        ]
+    }
+}
+
 public machine mm_add_pd(a: @M128d, b: @M128d) -> M128d {
     mutable out: [f64; 2];
     asm { vaddpd out, a.lanes, b.lanes }
@@ -850,6 +913,49 @@ public machine mm_sqrt_pd(a: @M128d) -> M128d {
     mutable out: [f64; 2];
     asm { vsqrtpd out, a.lanes }
     M128d { lanes: out }
+}
+
+public machine mm_cmpeq_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable bits: [u64; 2];
+    asm { vcmpeqpd bits, a.lanes, b.lanes }
+    M128d {
+        lanes: [|flt|::from_bits(bits[0]), |flt|::from_bits(bits[1])]
+    }
+}
+
+public machine mm_cmplt_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable bits: [u64; 2];
+    asm { vcmpltpd bits, a.lanes, b.lanes }
+    M128d {
+        lanes: [|flt|::from_bits(bits[0]), |flt|::from_bits(bits[1])]
+    }
+}
+
+public machine mm_cmple_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable bits: [u64; 2];
+    asm { vcmplepd bits, a.lanes, b.lanes }
+    M128d {
+        lanes: [|flt|::from_bits(bits[0]), |flt|::from_bits(bits[1])]
+    }
+}
+
+public machine mm_cmpgt_pd(a: @M128d, b: @M128d) -> M128d {
+    mm_cmplt_pd(b, a)
+}
+
+public machine mm_cmpge_pd(a: @M128d, b: @M128d) -> M128d {
+    mm_cmple_pd(b, a)
+}
+
+public machine mm_cmpneq_pd(a: @M128d, b: @M128d) -> M128d {
+    mutable eq: [u64; 2];
+    asm { vcmpeqpd eq, a.lanes, b.lanes }
+    M128d {
+        lanes: [
+            |flt|::from_bits(eq[0] ^ 18446744073709551615u64),
+            |flt|::from_bits(eq[1] ^ 18446744073709551615u64)
+        ]
+    }
 }
 
 public machine mm_fmadd_ps(a: @M128, b: @M128, c: @M128) -> M128 {

@@ -366,6 +366,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF64x2 => return self.rows.packed_sub_f64x2,
             MachineSemanticKind::PackedMulF64x2 => return self.rows.packed_mul_f64x2,
             MachineSemanticKind::PackedDivF64x2 => return self.rows.packed_div_f64x2,
+            MachineSemanticKind::PackedCmpEqF32x4 => return self.rows.packed_cmpeq_f32x4,
+            MachineSemanticKind::PackedCmpLtF32x4 => return self.rows.packed_cmplt_f32x4,
+            MachineSemanticKind::PackedCmpLeF32x4 => return self.rows.packed_cmple_f32x4,
+            MachineSemanticKind::PackedCmpEqF64x2 => return self.rows.packed_cmpeq_f64x2,
+            MachineSemanticKind::PackedCmpLtF64x2 => return self.rows.packed_cmplt_f64x2,
+            MachineSemanticKind::PackedCmpLeF64x2 => return self.rows.packed_cmple_f64x2,
             MachineSemanticKind::PackedMulHighI16x8 => return self.rows.packed_mul_high_i16x8,
             MachineSemanticKind::PackedMulHighRoundScaleI16x8 => {
                 return self.rows.packed_mul_high_round_scale_i16x8;
@@ -591,6 +597,12 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF64x2Reg => return self.rows.packed_sub_f64x2_reg,
             MachineSemanticKind::PackedMulF64x2Reg => return self.rows.packed_mul_f64x2_reg,
             MachineSemanticKind::PackedDivF64x2Reg => return self.rows.packed_div_f64x2_reg,
+            MachineSemanticKind::PackedCmpEqF32x4Reg => return self.rows.packed_cmpeq_f32x4_reg,
+            MachineSemanticKind::PackedCmpLtF32x4Reg => return self.rows.packed_cmplt_f32x4_reg,
+            MachineSemanticKind::PackedCmpLeF32x4Reg => return self.rows.packed_cmple_f32x4_reg,
+            MachineSemanticKind::PackedCmpEqF64x2Reg => return self.rows.packed_cmpeq_f64x2_reg,
+            MachineSemanticKind::PackedCmpLtF64x2Reg => return self.rows.packed_cmplt_f64x2_reg,
+            MachineSemanticKind::PackedCmpLeF64x2Reg => return self.rows.packed_cmple_f64x2_reg,
             MachineSemanticKind::PackedMulHighI16x8Reg => {
                 return self.rows.packed_mul_high_i16x8_reg;
             }

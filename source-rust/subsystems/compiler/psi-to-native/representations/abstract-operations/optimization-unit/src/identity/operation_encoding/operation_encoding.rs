@@ -365,6 +365,12 @@ field!(
         semantic_vocabulary::PackedFloatBinaryOperation::SubF64x2 => bytes.u8(10),
         semantic_vocabulary::PackedFloatBinaryOperation::MulF64x2 => bytes.u8(11),
         semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => bytes.u8(12),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4 => bytes.u8(13),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x4 => bytes.u8(14),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x4 => bytes.u8(15),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF64x2 => bytes.u8(16),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF64x2 => bytes.u8(17),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2 => bytes.u8(18),
     }
 );
 field!(

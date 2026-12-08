@@ -672,6 +672,12 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedSubF64x2Reg
         | SelectedInstructionKind::PackedMulF64x2Reg
         | SelectedInstructionKind::PackedDivF64x2Reg
+        | SelectedInstructionKind::PackedCmpEqF32x4Reg
+        | SelectedInstructionKind::PackedCmpLtF32x4Reg
+        | SelectedInstructionKind::PackedCmpLeF32x4Reg
+        | SelectedInstructionKind::PackedCmpEqF64x2Reg
+        | SelectedInstructionKind::PackedCmpLtF64x2Reg
+        | SelectedInstructionKind::PackedCmpLeF64x2Reg
         | SelectedInstructionKind::PackedMulHighI16x8Reg
         | SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
         | SelectedInstructionKind::PackedAddU64x2Reg

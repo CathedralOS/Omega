@@ -248,6 +248,36 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
             left: operand.clone(),
             right: operand.clone(),
         },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x4,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x4,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
+        OperationKind::PackedFloatBinary {
+            operation: semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2,
+            left: operand.clone(),
+            right: operand.clone(),
+        },
     ] {
         let encoded = bytes(kind.clone());
         assert_eq!(
