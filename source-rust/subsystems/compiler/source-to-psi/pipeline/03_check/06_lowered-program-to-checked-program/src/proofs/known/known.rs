@@ -753,12 +753,24 @@ impl<'source> Known<'source> {
         if !pending_implications.is_empty() {
             use std::hash::BuildHasher;
             let hash_builder = arena::BuildIndexHasher;
+            let mut has_disjunction_premise = pending_implications.iter().any(|&index| {
+                matches!(
+                    facts[index].proposition(),
+                    Proposition::Implication { premise, .. }
+                        if matches!(premise.as_ref(), Proposition::Disjunction(_))
+                )
+            });
             let mut fact_hashes: std::collections::HashMap<u64, usize, arena::BuildIndexHasher> =
                 std::collections::HashMap::with_capacity_and_hasher(
                     facts.len(),
                     arena::BuildIndexHasher,
                 );
             for (index, fact) in facts.iter().enumerate() {
+                if !has_disjunction_premise
+                    && matches!(fact.proposition(), Proposition::Disjunction(_))
+                {
+                    continue;
+                }
                 fact_hashes
                     .entry(hash_builder.hash_one(fact.proposition()))
                     .or_insert(index);
@@ -838,10 +850,27 @@ impl<'source> Known<'source> {
                         &mut conjuncts,
                     );
                     for (index, fact) in facts.iter().enumerate().skip(before) {
-                        fact_hashes
-                            .entry(hash_builder.hash_one(fact.proposition()))
-                            .or_insert(index);
-                        if matches!(fact.proposition(), Proposition::Implication { .. }) {
+                        if has_disjunction_premise
+                            || !matches!(fact.proposition(), Proposition::Disjunction(_))
+                        {
+                            fact_hashes
+                                .entry(hash_builder.hash_one(fact.proposition()))
+                                .or_insert(index);
+                        }
+                        if let Proposition::Implication { premise, .. } = fact.proposition() {
+                            if !has_disjunction_premise
+                                && matches!(premise.as_ref(), Proposition::Disjunction(_))
+                            {
+                                has_disjunction_premise = true;
+                                for (i, existing) in facts[..before].iter().enumerate() {
+                                    if matches!(existing.proposition(), Proposition::Disjunction(_))
+                                    {
+                                        fact_hashes
+                                            .entry(hash_builder.hash_one(existing.proposition()))
+                                            .or_insert(i);
+                                    }
+                                }
+                            }
                             new_implications.push(index);
                         }
                     }

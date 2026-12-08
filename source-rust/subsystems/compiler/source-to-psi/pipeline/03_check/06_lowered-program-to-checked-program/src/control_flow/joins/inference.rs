@@ -165,6 +165,7 @@ fn infer<'a>(
         let mut precomputed_bounds = if let Some(knowledge) = &mut knowledge
             && worker_budget::current_workers() > 1
             && activity.has_constant_search_budget()
+            && incoming.len() >= 2
         {
             let int_params: Vec<(usize, ValueId, semantic_vocabulary::IntegerType)> = join
                 .parameters
@@ -175,10 +176,9 @@ fn infer<'a>(
                     _ => None,
                 })
                 .collect();
-            if incoming.len().saturating_mul(int_params.len()) >= 2 {
+            if !int_params.is_empty() {
                 use rayon::prelude::*;
-                let mut edge_known = Vec::with_capacity(incoming.len());
-                let mut jobs = Vec::with_capacity(incoming.len() * int_params.len());
+                let mut edge_jobs = Vec::with_capacity(incoming.len());
                 for (edge_idx, &(edge, source)) in incoming.iter().enumerate() {
                     let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                         .expect("the prepared arrival belongs to this body");
@@ -196,18 +196,14 @@ fn infer<'a>(
                             &int_args,
                         )
                         .ok();
-                    if known.is_some() {
-                        for &(pos, param_id, integer) in &int_params {
-                            jobs.push((edge_idx, param_id, arguments[pos], integer));
-                        }
+                    if let Some(known) = known {
+                        edge_jobs.push((edge_idx, known, int_args));
                     }
-                    edge_known.push(known);
                 }
-                let mut done: Vec<_> = jobs
+                let mut done: Vec<_> = edge_jobs
                     .into_par_iter()
                     .with_max_len(1)
-                    .map(|(edge_idx, param_id, arg_id, integer)| {
-                        let known = edge_known[edge_idx].as_ref().expect("queued with Some");
+                    .map(|(edge_idx, known, int_args)| {
                         let mut local_activity = activity.continuation();
                         let mut prover = crate::prove::Prover::new(
                             context,
@@ -216,29 +212,49 @@ fn infer<'a>(
                             &tables.values,
                             &mut local_activity,
                         );
-                        let (lower, upper) = prover.literal_bounds(arg_id);
-                        (edge_idx, param_id, integer, lower, upper, local_activity)
+                        let mut seen: Vec<(
+                            ValueId,
+                            (
+                                Option<semantic_vocabulary::IntegerValue>,
+                                Option<semantic_vocabulary::IntegerValue>,
+                            ),
+                        )> = Vec::with_capacity(int_args.len());
+                        let mut edge_bounds = Vec::new();
+                        for (&(_, param_id, integer), &arg_id) in int_params.iter().zip(&int_args) {
+                            let (lower, upper) = if let Some(&(_, cached)) =
+                                seen.iter().find(|&&(id, _)| id == arg_id)
+                            {
+                                cached
+                            } else {
+                                let computed = prover.literal_bounds(arg_id);
+                                seen.push((arg_id, computed));
+                                computed
+                            };
+                            let subject = ScalarTerm::value(param_id, ScalarType::Integer(integer));
+                            let literal = |value| ScalarTerm::Integer {
+                                scalar_type: integer,
+                                value,
+                            };
+                            if let Some(lower) = lower {
+                                edge_bounds.push(Proposition::LessOrEqual(
+                                    literal(lower),
+                                    subject.clone(),
+                                ));
+                            }
+                            if let Some(upper) = upper {
+                                edge_bounds.push(Proposition::LessOrEqual(subject, literal(upper)));
+                            }
+                        }
+                        (edge_idx, edge_bounds, local_activity)
                     })
                     .collect();
-                for (_, _, _, _, _, local_activity) in &mut done {
+                for (_, _, local_activity) in &mut done {
                     activity.record_continuation_work(local_activity);
                 }
                 let mut all_bounds = vec![Vec::new(); incoming.len()];
-                for (edge_idx, param_id, integer, lower, upper, local_activity) in done {
+                for (edge_idx, edge_bounds, local_activity) in done {
                     activity.finish_continuation(local_activity);
-                    let subject = ScalarTerm::value(param_id, ScalarType::Integer(integer));
-                    let literal = |value| ScalarTerm::Integer {
-                        scalar_type: integer,
-                        value,
-                    };
-                    if let Some(lower) = lower {
-                        all_bounds[edge_idx]
-                            .push(Proposition::LessOrEqual(literal(lower), subject.clone()));
-                    }
-                    if let Some(upper) = upper {
-                        all_bounds[edge_idx]
-                            .push(Proposition::LessOrEqual(subject, literal(upper)));
-                    }
+                    all_bounds[edge_idx] = edge_bounds;
                 }
                 Some(all_bounds)
             } else {
@@ -1311,6 +1327,13 @@ fn argument_bounds(
         &tables.values,
         activity,
     );
+    let mut seen: Vec<(
+        ValueId,
+        (
+            Option<semantic_vocabulary::IntegerValue>,
+            Option<semantic_vocabulary::IntegerValue>,
+        ),
+    )> = Vec::with_capacity(int_args.len());
     for (parameter, argument) in join.parameters.iter().zip(arguments) {
         let ScalarType::Integer(integer) = parameter.scalar_type else {
             continue;
@@ -1320,7 +1343,14 @@ fn argument_bounds(
             scalar_type: integer,
             value,
         };
-        let (lower, upper) = prover.literal_bounds(*argument);
+        let (lower, upper) =
+            if let Some(&(_, cached)) = seen.iter().find(|&&(id, _)| id == *argument) {
+                cached
+            } else {
+                let computed = prover.literal_bounds(*argument);
+                seen.push((*argument, computed));
+                computed
+            };
         if let Some(lower) = lower {
             bounds.push(Proposition::LessOrEqual(literal(lower), subject.clone()));
         }

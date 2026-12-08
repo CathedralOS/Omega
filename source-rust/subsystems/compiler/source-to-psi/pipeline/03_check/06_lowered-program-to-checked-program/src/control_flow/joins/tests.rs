@@ -884,3 +884,61 @@ fn sequential_match_refutes_contradictory_disjunction_arms_without_assumption_sh
         "missing seg_end - seg_start guard must reject: {negative:?}"
     );
 }
+
+#[test]
+fn disjoint_contradiction_discharges_join_arrival_with_negative_twin() {
+    // Positive: on the `flag` arm, `k > 5` contradicts `requires k <= 5` on a
+    // variable disjoint from `x`, so the arrival to `done` with `x = 10` is
+    // unreachable and still proves `result <= 3` after the join.
+    let positive_source = r#"
+        public machine disjoint_join(x: u64, k: u64, flag: bool) -> u64
+        requires x <= 3u64 && k <= 5u64
+        ensures result <= 3u64
+        terminates? {
+            let y: u64 = match flag {
+                true -> match k > 5u64 {
+                    true -> 10u64,
+                    false -> x
+                },
+                false -> x
+            };
+            y
+        }
+    "#;
+    let positive = judged_with_core(positive_source);
+    assert!(
+        positive
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "disjoint contradiction must discharge unreachable join arrival: {positive:?}"
+    );
+
+    // Negative twin: relaxing `requires k <= 5` to `k <= 6` makes `k > 5`
+    // reachable, so `y = 10` can reach the join and `result <= 3` must reject.
+    let negative_source = r#"
+        public machine disjoint_join(x: u64, k: u64, flag: bool) -> u64
+        requires x <= 3u64 && k <= 6u64
+        ensures result <= 3u64
+        terminates? {
+            let y: u64 = match flag {
+                true -> match k > 5u64 {
+                    true -> 10u64,
+                    false -> x
+                },
+                false -> x
+            };
+            y
+        }
+    "#;
+    let negative = judged_with_core(negative_source);
+    assert!(
+        negative.iter().any(|verdict| matches!(
+            verdict,
+            crate::RouteVerdict::Rejected { unproved, .. }
+                if unproved
+                    .iter()
+                    .any(|failure| matches!(failure.kind, ObligationKind::NormalGuarantee { .. }))
+        )),
+        "reachable k > 5 arm with y = 10 must reject result <= 3: {negative:?}"
+    );
+}

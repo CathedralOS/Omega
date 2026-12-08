@@ -661,14 +661,26 @@ impl<'a> Prover<'a> {
                 // Remember it so we can unit-propagate it before branching,
                 // outside `--floor-only` mode (which only splits disjunctions
                 // sharing a subject with the goal).
-                if !self.floor_only() && parts.len() >= 2 && parts.iter().any(can_refute_assumption)
+                if !self.floor_only()
+                    && parts.len() >= 2
+                    && parts
+                        .iter()
+                        .filter(|part| can_refute_assumption(part))
+                        .count()
+                        + 1
+                        >= parts.len()
                 {
                     unrelated_refutable.push(index);
                 }
                 continue;
             };
             if parts.len() >= 2
-                && parts.iter().any(can_refute_assumption)
+                && parts
+                    .iter()
+                    .filter(|part| can_refute_assumption(part))
+                    .count()
+                    + 1
+                    >= parts.len()
                 && self.is_unit_disjunction_fact(index)
             {
                 return Some(index);
