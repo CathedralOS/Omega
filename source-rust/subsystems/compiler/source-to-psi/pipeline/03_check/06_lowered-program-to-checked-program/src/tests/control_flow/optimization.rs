@@ -588,3 +588,107 @@ fn copy_propagation_cancels_involutions_and_preserves_non_involutions() {
     assert_eq!(count(&selected.artifact, is_tz), 2);
     assert_eq!(selected.artifact.optimization().selections(), &selection);
 }
+
+#[test]
+fn copy_propagation_and_elision_simplify_algebraic_identities_and_absorbers() {
+    let source = "machine entry(x: u64) -> u64 {
+        let a: u64 = x +% 0u64;
+        let b: u64 = a -% 0u64;
+        let c: u64 = b *% 1u64;
+        let d: u64 = (c | 0u64) ^ 0u64;
+        let e: u64 = d & 0xffffffffffffffffu64;
+        let z1: u64 = x & 0u64;
+        let z2: u64 = x *% 0u64;
+        let all1: u64 = x | 0xffffffffffffffffu64;
+        // Negative twin: `0u64 -% x` is NOT an identity!
+        let neg: u64 = 0u64 -% x;
+        (e +% z1 +% z2 +% neg) ^ all1
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::ProofCheckElision,
+        PsiOptimization::CopyPropagation,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count = |artifact: &terminal_codec::CanonicalTerminalArtifact,
+                 pred: fn(&OperationKind) -> bool| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| pred(&operation.kind))
+            .count()
+    };
+
+    let is_mul = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerMultiply { .. });
+    let is_and = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseAnd { .. });
+    let is_or = |k: &OperationKind| matches!(k, OperationKind::IntegerBitwiseOr { .. });
+    let is_sub = |k: &OperationKind| matches!(k, OperationKind::WrappingIntegerSubtract { .. });
+
+    assert_eq!(count(&original.artifact, is_mul), 2);
+    assert_eq!(count(&original.artifact, is_and), 2);
+    assert_eq!(count(&original.artifact, is_or), 2);
+    assert_eq!(count(&original.artifact, is_sub), 2);
+
+    // `*% 1`, `*% 0`, `& ~0`, `& 0`, `| 0`, `| ~0`, and `a -% 0` all collapse.
+    assert_eq!(count(&selected.artifact, is_mul), 0);
+    assert_eq!(count(&selected.artifact, is_and), 0);
+    assert_eq!(count(&selected.artifact, is_or), 0);
+    // Negative twin: `0u64 -% x` must remain (only `a -% 0u64` collapses).
+    assert_eq!(count(&selected.artifact, is_sub), 1);
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
+
+#[test]
+fn proof_check_elision_rewrites_negated_integer_ordering_and_preserves_equality() {
+    let source = "machine entry(a: u64, b: u64, c: i64, d: i64) -> bool {
+        let p: bool = !(a < b);
+        let q: bool = !(c <= d);
+        // Negative twin: `!(a == b)` has no IntegerNotEqual op and keeps BooleanNot.
+        let r: bool = !(a == b);
+        (p == q) == r
+    }";
+    let selection = PsiOptimizationSelections::new([
+        PsiOptimization::ProofCheckElision,
+        PsiOptimization::DeadPureScalarElimination,
+    ])
+    .unwrap();
+    let original = publish(source, Default::default()).unwrap();
+    let selected = publish(source, selection.clone()).unwrap();
+
+    let count_nots = |artifact: &terminal_codec::CanonicalTerminalArtifact| {
+        artifact
+            .view()
+            .module()
+            .machines
+            .iter()
+            .flat_map(|machine| machine.operations())
+            .filter(|operation| matches!(operation.kind, OperationKind::BooleanNot { .. }))
+            .count()
+    };
+
+    // Original has 3 BooleanNot ops: `!(a < b)`, `!(c <= d)`, and `!(a == b)`.
+    assert_eq!(count_nots(&original.artifact), 3);
+    // After elision, both integer order negations flip to swapped `<=`/`<`; `!(a == b)` stays.
+    assert_eq!(count_nots(&selected.artifact), 1);
+
+    let machine = &selected.artifact.view().module().machines[0];
+    let a = machine.parameters[0].id;
+    let b = machine.parameters[1].id;
+    let c = machine.parameters[2].id;
+    let d = machine.parameters[3].id;
+    assert!(machine.operations().any(|op| matches!(
+        op.kind,
+        OperationKind::IntegerLessOrEqual { left, right } if left == b && right == a
+    )));
+    assert!(machine.operations().any(|op| matches!(
+        op.kind,
+        OperationKind::IntegerLessThan { left, right } if left == d && right == c
+    )));
+    assert_eq!(selected.artifact.optimization().selections(), &selection);
+}
