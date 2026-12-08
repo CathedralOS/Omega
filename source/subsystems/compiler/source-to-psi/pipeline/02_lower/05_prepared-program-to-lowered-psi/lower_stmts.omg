@@ -160,7 +160,7 @@ requires i < 4090 terminates? {
     ) -> u64
     requires op2_i < 4094, dst_pid < |fir|::MAX_PLACES terminates? {
         let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::tok_abs_start(ts, op2_i, base), |lcor|::tok_len(ts, op2_i));
-        let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW;
+        let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW || pk == |fir|::SIMD_PK_VPSLLDQ || pk == |fir|::SIMD_PK_VPSRLDQ;
         let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
         let ok_b: bool = pi.ok && ((is_w16 && pi.val < 16) || (is_q64 && pi.val < 64) || (!is_w16 && !is_q64 && pi.val < 32));
         transition ok_b && emit_packed_and_store(dst_pid, pk, v0, 0, pi.val, pos, ir) {
@@ -216,7 +216,7 @@ requires i < 4090 terminates? {
         requires di < |fir|::MAX_INSTS, dst_pid < |fir|::MAX_PLACES terminates? {
             let is_c: bool = ir.insts[di].op == |fir|::OP_CONST_INT;
             let cnt: u64 = ir.insts[di].imm;
-            let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW;
+            let is_w16: bool = pk == |fir|::SIMD_PK_VPSRAW || pk == |fir|::SIMD_PK_VPSLLW || pk == |fir|::SIMD_PK_VPSRLW || pk == |fir|::SIMD_PK_VPSLLDQ || pk == |fir|::SIMD_PK_VPSRLDQ;
             let is_q64: bool = pk == |fir|::SIMD_PK_VPSLLQ || pk == |fir|::SIMD_PK_VPSRLQ;
             let ok_b: bool = is_c && ((is_w16 && cnt < 16) || (is_q64 && cnt < 64) || (!is_w16 && !is_q64 && cnt < 32));
             transition ok_b && emit_packed_and_store(dst_pid, pk, v0, 0, cnt, pos, ir) {

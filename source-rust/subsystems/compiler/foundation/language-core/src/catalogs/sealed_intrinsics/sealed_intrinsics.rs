@@ -309,10 +309,12 @@ pub enum PackedIntegerPrimitive {
     FmaF64x2,
     AbsI8x16,
     AbsI32x4,
+    ShiftLeftBytesU8x16,
+    ShiftRightBytesU8x16,
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 125] = [
+    pub const ALL: [Self; 127] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -438,6 +440,8 @@ impl PackedIntegerPrimitive {
         Self::FmaF64x2,
         Self::AbsI8x16,
         Self::AbsI32x4,
+        Self::ShiftLeftBytesU8x16,
+        Self::ShiftRightBytesU8x16,
     ];
 
     /// The x86-64 mnemonic that spells this instruction in `asm`; it is also
@@ -572,6 +576,8 @@ impl PackedIntegerPrimitive {
             Self::FmaF64x2 => "vfmaddpd",
             Self::AbsI8x16 => "vpabsb",
             Self::AbsI32x4 => "vpabsd",
+            Self::ShiftLeftBytesU8x16 => "vpslldq",
+            Self::ShiftRightBytesU8x16 => "vpsrldq",
         }
     }
 
@@ -705,7 +711,9 @@ impl PackedIntegerPrimitive {
             | Self::ShiftLeftI16x8
             | Self::ShiftRightLogicalI16x8
             | Self::ShiftLeftU64x2
-            | Self::ShiftRightLogicalU64x2 => 1,
+            | Self::ShiftRightLogicalU64x2
+            | Self::ShiftLeftBytesU8x16
+            | Self::ShiftRightBytesU8x16 => 1,
         }
     }
 
@@ -720,7 +728,9 @@ impl PackedIntegerPrimitive {
             | Self::ShiftLeftI16x8
             | Self::ShiftRightLogicalI16x8
             | Self::ShiftLeftU64x2
-            | Self::ShiftRightLogicalU64x2 => 1,
+            | Self::ShiftRightLogicalU64x2
+            | Self::ShiftLeftBytesU8x16
+            | Self::ShiftRightBytesU8x16 => 1,
             _ => 0,
         }
     }
@@ -1870,6 +1880,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreAssemblyPackedInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
             PackedIntegerPrimitive::AbsI32x4,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpslldq",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftLeftBytesU8x16,
+        )),
+    ),
+    row(
+        "hardware/assembly_packed_integer.omg",
+        "vpsrldq",
+        BundledFile::CoreAssemblyPackedInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::PackedInteger(
+            PackedIntegerPrimitive::ShiftRightBytesU8x16,
         )),
     ),
     row(

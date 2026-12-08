@@ -343,6 +343,26 @@ public machine shift_elements_right(
     |simd|::Lanes { values: out }
 }
 
+// Shift lanes toward lower indices by a compile-time byte count, filling high lanes with zero.
+public machine shift_elements_left_const<const Count: u64>(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpsrldq out, input.values, Count }
+    |simd|::Lanes { values: out }
+}
+
+// Shift lanes toward higher indices by a compile-time byte count, filling low lanes with zero.
+public machine shift_elements_right_const<const Count: u64>(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpslldq out, input.values, Count }
+    |simd|::Lanes { values: out }
+}
+
 public machine rotate_elements_left(
     input: @|simd|::Lanes<u8, 16>,
     count: u64

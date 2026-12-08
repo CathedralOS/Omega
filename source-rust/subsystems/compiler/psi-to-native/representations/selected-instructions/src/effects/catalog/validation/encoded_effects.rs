@@ -378,6 +378,8 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedShiftRightLogicalI16x8
         | MachineSemanticKind::PackedShiftLeftU64x2
         | MachineSemanticKind::PackedShiftRightLogicalU64x2
+        | MachineSemanticKind::PackedShiftLeftBytesU8x16
+        | MachineSemanticKind::PackedShiftRightBytesU8x16
         | MachineSemanticKind::PackedAbsI16x8
         | MachineSemanticKind::PackedAbsI8x16
         | MachineSemanticKind::PackedAbsI32x4
@@ -424,6 +426,8 @@ pub(super) fn validate_encoded_effects(
                     | MachineSemanticKind::PackedShiftRightLogicalI16x8
                     | MachineSemanticKind::PackedShiftLeftU64x2
                     | MachineSemanticKind::PackedShiftRightLogicalU64x2
+                    | MachineSemanticKind::PackedShiftLeftBytesU8x16
+                    | MachineSemanticKind::PackedShiftRightBytesU8x16
                     | MachineSemanticKind::PackedAbsI16x8
                     | MachineSemanticKind::PackedAbsI8x16
                     | MachineSemanticKind::PackedAbsI32x4

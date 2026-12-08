@@ -225,6 +225,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftRightLogicalU64x2 { count: 63 }),
         unary(AbsI8x16),
         unary(AbsI32x4),
+        unary(ShiftLeftBytesU8x16 { count: 15 }),
+        unary(ShiftRightBytesU8x16 { count: 15 }),
         OperationKind::PackedFloatTernary {
             operation: semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2,
             a: operand.clone(),
@@ -301,6 +303,8 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         unary(ShiftRightLogicalI16x8 { count: 16 }),
         unary(ShiftLeftU64x2 { count: 64 }),
         unary(ShiftRightLogicalU64x2 { count: 64 }),
+        unary(ShiftLeftBytesU8x16 { count: 16 }),
+        unary(ShiftRightBytesU8x16 { count: 16 }),
         binary(ShuffleI16x8 { lanes: [16; 8] }),
     ] {
         assert!(super::decode_operation_kind(&mut Reader::new(&bytes(kind))).is_err());

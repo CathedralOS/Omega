@@ -687,6 +687,30 @@ requires Count < 64u64 {
     u64x2_to_m128i(@out)
 }
 
+public machine mm_bslli_si128<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpslldq out, a.bytes, Count }
+    M128i { bytes: out }
+}
+
+public machine mm_slli_si128<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    mm_bslli_si128::<Count>(a)
+}
+
+public machine mm_bsrli_si128<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    mutable out: [u8; 16];
+    asm { vpsrldq out, a.bytes, Count }
+    M128i { bytes: out }
+}
+
+public machine mm_srli_si128<const Count: u64>(a: @M128i) -> M128i
+requires Count < 16u64 {
+    mm_bsrli_si128::<Count>(a)
+}
+
 // --- SSSE3 ---
 
 public machine mm_shuffle_epi8(table: @M128i, indices: @M128i) -> M128i {

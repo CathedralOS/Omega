@@ -46,6 +46,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedShiftRightLogicalI16x8
             | Semantic::PackedShiftLeftU64x2
             | Semantic::PackedShiftRightLogicalU64x2
+            | Semantic::PackedShiftLeftBytesU8x16
+            | Semantic::PackedShiftRightBytesU8x16
             | Semantic::PackedBitAndU32x4
             | Semantic::PackedBitAndNotU32x4
             | Semantic::PackedBitXorU32x4
@@ -367,6 +369,8 @@ pub(super) fn declaration(
         | Semantic::PackedShiftRightLogicalI16x8
         | Semantic::PackedShiftLeftU64x2
         | Semantic::PackedShiftRightLogicalU64x2
+        | Semantic::PackedShiftLeftBytesU8x16
+        | Semantic::PackedShiftRightBytesU8x16
         | Semantic::PackedWidenLowI16x8ToI32x4
         | Semantic::PackedWidenHighI16x8ToI32x4
         | Semantic::PackedAbsI16x8

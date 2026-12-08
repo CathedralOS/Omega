@@ -4959,3 +4959,142 @@ public machine main() {}
         );
     }
 }
+
+#[test]
+fn hardware_vpslldq_vpsrldq_byte_shift_ops_match_psi_and_native() {
+    let source = r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/arch/x86_64.omg as x86;
+
+public machine main() crashes? Trap {
+    let raw: [u8; 16] = [
+        10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
+        18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8
+    ];
+    let v: |simd|::Lanes<u8, 16> = |u8x16|::load(@raw);
+
+    // Count 0 (identity)
+    let shl0: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<0u64>(@v);
+    let shr0: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<0u64>(@v);
+
+    // Count 1 and Count 4: must match dynamic shift_elements_{left,right}
+    let shl1: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<1u64>(@v);
+    let shr1: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<1u64>(@v);
+    let shl4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<4u64>(@v);
+    let shr4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<4u64>(@v);
+    let dyn_shl4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right(@v, 4u64);
+    let dyn_shr4: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left(@v, 4u64);
+
+    // Count 15 (maximum valid immediate)
+    let shl15: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<15u64>(@v);
+    let shr15: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<15u64>(@v);
+
+    // Chained register-promoted shifts: shift right by 4, then shift left by 2 -> net right by 2 with top 2 zeroed
+    let chained: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<2u64>(@shl4);
+
+    // x86_64 arch API wrappers
+    let m: |x86|::M128i = |x86|::M128i { bytes: raw };
+    let xm_l: |x86|::M128i = |x86|::mm_bslli_si128::<4u64>(@m);
+    let xm_l2: |x86|::M128i = |x86|::mm_slli_si128::<4u64>(@m);
+    let xm_r: |x86|::M128i = |x86|::mm_bsrli_si128::<4u64>(@m);
+    let xm_r2: |x86|::M128i = |x86|::mm_srli_si128::<4u64>(@m);
+
+    // i8x16 wrappers
+    let iv: |simd|::Lanes<i8, 16> = |i8x16|::load(@[
+        -8i8, -7i8, -6i8, -5i8, -4i8, -3i8, -2i8, -1i8,
+        1i8, 2i8, 3i8, 4i8, 5i8, 6i8, 7i8, 8i8
+    ]);
+    let i_left: |simd|::Lanes<i8, 16> = |i8x16|::shift_elements_left_const::<3u64>(@iv);
+    let i_right: |simd|::Lanes<i8, 16> = |i8x16|::shift_elements_right_const::<3u64>(@iv);
+
+    let ok: bool =
+        shl0.values[0] == 10u8 && shl0.values[15] == 25u8
+        && shr0.values[0] == 10u8 && shr0.values[15] == 25u8
+        && shl1.values[0] == 0u8 && shl1.values[1] == 10u8 && shl1.values[15] == 24u8
+        && shr1.values[0] == 11u8 && shr1.values[14] == 25u8 && shr1.values[15] == 0u8
+        && shl4.values[0] == 0u8 && shl4.values[3] == 0u8 && shl4.values[4] == 10u8 && shl4.values[15] == 21u8
+        && shr4.values[0] == 14u8 && shr4.values[11] == 25u8 && shr4.values[12] == 0u8 && shr4.values[15] == 0u8
+        && shl4.values[4] == dyn_shl4.values[4] && shl4.values[15] == dyn_shl4.values[15]
+        && shr4.values[0] == dyn_shr4.values[0] && shr4.values[11] == dyn_shr4.values[11]
+        && shl15.values[0] == 0u8 && shl15.values[14] == 0u8 && shl15.values[15] == 10u8
+        && shr15.values[0] == 25u8 && shr15.values[1] == 0u8 && shr15.values[15] == 0u8
+        && chained.values[0] == 0u8 && chained.values[1] == 0u8 && chained.values[2] == 10u8
+        && chained.values[13] == 21u8 && chained.values[14] == 0u8 && chained.values[15] == 0u8
+        && xm_l.bytes[0] == 0u8 && xm_l.bytes[4] == 10u8 && xm_l.bytes[15] == 21u8
+        && xm_l2.bytes[4] == 10u8
+        && xm_r.bytes[0] == 14u8 && xm_r.bytes[11] == 25u8 && xm_r.bytes[12] == 0u8
+        && xm_r2.bytes[0] == 14u8
+        && i_left.values[0] == -5i8 && i_left.values[12] == 8i8 && i_left.values[13] == 0i8
+        && i_right.values[0] == 0i8 && i_right.values[2] == 0i8 && i_right.values[3] == -8i8 && i_right.values[15] == 5i8;
+
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) =
+                observations::run(&scratch, &["--target", target], &["build.omg"]);
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hardware_vpslldq_vpsrldq_rejects_count_16() {
+    let cases = [
+        (
+            "mm_bslli_si128 count 16",
+            r#"
+use {system}/arch/x86_64.omg as x86;
+public machine bad(a: @|x86|::M128i) -> |x86|::M128i {
+    |x86|::mm_bslli_si128::<16u64>(a)
+}
+public machine main() {}
+"#,
+        ),
+        (
+            "u8x16 shift_elements_left_const count 16",
+            r#"
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+public machine bad(a: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    |u8x16|::shift_elements_left_const::<16u64>(a)
+}
+public machine main() {}
+"#,
+        ),
+    ];
+    for (label, source) in cases {
+        let scratch = project_source(source);
+        let (output, report) = observations::run(&scratch, &[], &["build.omg"]);
+        assert!(
+            !output.status.success(),
+            "{label} must be refused, but succeeded:\n{report}"
+        );
+        assert!(
+            !report.contains("expected an installed"),
+            "{label} failed on import instead of shift-count contract:\n{report}"
+        );
+    }
+}

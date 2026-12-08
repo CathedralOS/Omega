@@ -479,6 +479,20 @@ impl<'t> Program<'t> {
                     },
                 )
             }
+            PackedIntegerPrimitive::ShiftLeftBytesU8x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftLeftBytesU8x16 {
+                        count: shift_count("vpslldq")?,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::ShiftRightBytesU8x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightBytesU8x16 {
+                        count: shift_count("vpsrldq")?,
+                    },
+                )
+            }
             PackedIntegerPrimitive::MulHighI16x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::MulHighI16x8,
             ),

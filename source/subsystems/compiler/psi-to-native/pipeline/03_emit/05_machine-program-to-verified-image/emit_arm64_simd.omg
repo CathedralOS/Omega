@@ -219,6 +219,8 @@ machine emit_pk_core(plan: @|ra|::RegAllocPlan, pc: u64, pk: u64, aux: u64, vd: 
         122 -> emit_pk_fma(plan, pc, aux, 1314966528u32, vd, vn, vm, out), // vfmaddpd: mov + fmla.2d (0x4e60cc00)
         123 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1310767104u32, vd, vn)),      // vpabsb: abs.16b (0x4e20b800)
         124 -> |enc|::emit_word(out, |enc|::enc_neon_rr(1319155712u32, vd, vn)),      // vpabsd: abs.4s (0x4ea0b800)
+        125 -> emit_pk_shb(true, aux, vd, vn, out),                                   // vpslldq: movi v31,#0 + ext.16b
+        126 -> emit_pk_shb(false, aux, vd, vn, out),                                  // vpsrldq: movi v31,#0 + ext.16b
         _ -> false
     }
 }
@@ -288,6 +290,16 @@ machine emit_pk_ushr64(cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputB
         cnt >= 64 -> false,
         cnt == 0 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1319115776u32, vd, vn, vn)),
         _ -> |enc|::emit_word(out, 1866466304u32 | ((((64 - (cnt & 63)) as u32) & 63) << 16) | ((vn & 31) << 5) | (vd & 31))
+    }
+}
+machine emit_pk_shb(is_left: bool, cnt: u64, vd: u32, vn: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+    transition {
+        cnt >= 16 -> false,
+        cnt == 0 -> |enc|::emit_word(out, |enc|::enc_neon_rrr(1319115776u32, vd, vn, vn)),
+        is_left -> (|enc|::emit_word(out, 1862329375u32)
+            && |enc|::emit_word(out, 1845493760u32 | ((vn & 31) << 16) | (((16 - (cnt & 15)) as u32) << 11) | (|enc|::REG_V31 << 5) | (vd & 31))),
+        _ -> (|enc|::emit_word(out, 1862329375u32)
+            && |enc|::emit_word(out, 1845493760u32 | (|enc|::REG_V31 << 16) | (((cnt & 15) as u32) << 11) | ((vn & 31) << 5) | (vd & 31)))
     }
 }
 machine emit_pk_pair_narrow(lo_op: u32, hi_op: u32, vd: u32, vn: u32, vm: u32, out: @mutable |emit|::OutputBuffer) -> bool terminates? {

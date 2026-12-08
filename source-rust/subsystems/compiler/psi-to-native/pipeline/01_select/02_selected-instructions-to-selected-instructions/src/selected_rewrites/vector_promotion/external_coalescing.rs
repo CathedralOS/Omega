@@ -712,6 +712,8 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
         | SelectedInstructionKind::PackedShiftLeftU64x2Reg { .. }
         | SelectedInstructionKind::PackedShiftRightLogicalU64x2Reg { .. }
+        | SelectedInstructionKind::PackedShiftLeftBytesU8x16Reg { .. }
+        | SelectedInstructionKind::PackedShiftRightBytesU8x16Reg { .. }
         | SelectedInstructionKind::PackedBitAndU32x4Reg
         | SelectedInstructionKind::PackedBitAndNotU32x4Reg
         | SelectedInstructionKind::PackedBitXorU32x4Reg

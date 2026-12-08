@@ -87,9 +87,11 @@ use crate::register_model::{
     AARCH64_PACKED_SATURATING_SUB_I16X8, AARCH64_PACKED_SATURATING_SUB_I16X8_REG,
     AARCH64_PACKED_SATURATING_SUB_U8X16, AARCH64_PACKED_SATURATING_SUB_U8X16_REG,
     AARCH64_PACKED_SATURATING_SUB_U16X8, AARCH64_PACKED_SATURATING_SUB_U16X8_REG,
+    AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16, AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16_REG,
     AARCH64_PACKED_SHIFT_LEFT_I16X8, AARCH64_PACKED_SHIFT_LEFT_I16X8_REG,
     AARCH64_PACKED_SHIFT_LEFT_U32X4, AARCH64_PACKED_SHIFT_LEFT_U32X4_REG,
     AARCH64_PACKED_SHIFT_LEFT_U64X2, AARCH64_PACKED_SHIFT_LEFT_U64X2_REG,
+    AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16, AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG,
     AARCH64_PACKED_SHIFT_RIGHT_I16X8, AARCH64_PACKED_SHIFT_RIGHT_I16X8_REG,
     AARCH64_PACKED_SHIFT_RIGHT_I32X4, AARCH64_PACKED_SHIFT_RIGHT_I32X4_REG,
     AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8, AARCH64_PACKED_SHIFT_RIGHT_LOGICAL_I16X8_REG,
@@ -707,6 +709,22 @@ pub fn aarch64_register_constraint_catalog(
             implicit_uses: Vec::new(),
             implicit_defs: Vec::new(),
             clobbers: q0_units.clone(),
+        });
+    }
+    for key in [
+        AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16,
+        AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16,
+    ] {
+        constraints.push(RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key,
+            operands: vec![
+                allocatable(0, RegisterOperandAccess::Use, GPR64),
+                allocatable(1, RegisterOperandAccess::Use, GPR64),
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: q0_q1_units.clone(),
         });
     }
     for key in [
@@ -1719,6 +1737,20 @@ pub fn aarch64_register_constraint_catalog(
                 allocatable(0, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(1, RegisterOperandAccess::Use, VECTOR128),
                 allocatable(2, RegisterOperandAccess::Def, VECTOR128),
+            ],
+        ),
+        (
+            AARCH64_PACKED_SHIFT_LEFT_BYTES_U8X16_REG,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Def, VECTOR128),
+            ],
+        ),
+        (
+            AARCH64_PACKED_SHIFT_RIGHT_BYTES_U8X16_REG,
+            vec![
+                allocatable(0, RegisterOperandAccess::Use, VECTOR128),
+                allocatable(1, RegisterOperandAccess::Def, VECTOR128),
             ],
         ),
     ] {

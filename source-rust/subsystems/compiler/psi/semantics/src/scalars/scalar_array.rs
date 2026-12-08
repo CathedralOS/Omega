@@ -162,6 +162,10 @@ pub fn packed_integer_unary_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::Result,
         ) => (IntegerSign::Unsigned, 64, 2),
         (
+            ShiftLeftBytesU8x16 { count: 0..=15 } | ShiftRightBytesU8x16 { count: 0..=15 },
+            PackedArrayRole::Input | PackedArrayRole::Result,
+        ) => (IntegerSign::Unsigned, 8, 16),
+        (
             ShiftRightArithmeticI16x8 { .. }
             | ShiftRightArithmeticI32x4 { .. }
             | RoundingShiftRightArithmeticI32x4 { .. }
@@ -170,7 +174,9 @@ pub fn packed_integer_unary_array_type<'types>(
             | ShiftLeftI16x8 { .. }
             | ShiftRightLogicalI16x8 { .. }
             | ShiftLeftU64x2 { .. }
-            | ShiftRightLogicalU64x2 { .. },
+            | ShiftRightLogicalU64x2 { .. }
+            | ShiftLeftBytesU8x16 { .. }
+            | ShiftRightBytesU8x16 { .. },
             _,
         )
         | (_, PackedArrayRole::RightInput) => return None,

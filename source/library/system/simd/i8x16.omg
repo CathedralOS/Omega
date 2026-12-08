@@ -292,6 +292,24 @@ public machine shift_elements_right(
     from_u8x16(@out)
 }
 
+public machine shift_elements_left_const<const Count: u64>(
+    input: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16>
+requires Count < 16u64 {
+    let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
+    let out: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_left_const::<Count>(@raw);
+    from_u8x16(@out)
+}
+
+public machine shift_elements_right_const<const Count: u64>(
+    input: @|simd|::Lanes<i8, 16>
+) -> |simd|::Lanes<i8, 16>
+requires Count < 16u64 {
+    let raw: |simd|::Lanes<u8, 16> = to_u8x16(input);
+    let out: |simd|::Lanes<u8, 16> = |u8x16|::shift_elements_right_const::<Count>(@raw);
+    from_u8x16(@out)
+}
+
 public machine rotate_elements_left(
     input: @|simd|::Lanes<i8, 16>,
     count: u64
