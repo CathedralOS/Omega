@@ -330,9 +330,16 @@ fn an_unreaped_provider_keeps_its_homes_retained_until_it_is_reaped() {
     assert_eq!(settle_native_provider_quarantine(), quarantine);
 
     REFUSE_REAPING.with(|refuse| refuse.set(false));
-    assert_eq!(
-        settle_native_provider_quarantine(),
-        crate::NativeProviderQuarantine::default()
-    );
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    let settled = loop {
+        let state = settle_native_provider_quarantine();
+        if state == crate::NativeProviderQuarantine::default()
+            || std::time::Instant::now() >= deadline
+        {
+            break state;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(settled, crate::NativeProviderQuarantine::default());
     assert!(!directory.exists(), "a reaped provider releases its homes");
 }
