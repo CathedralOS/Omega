@@ -1235,35 +1235,43 @@ terminates? {
         requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS blocks? terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
                 true -> {
-                    match cmp.workloads[wi].is_pass && cmp.workloads[wi].stages[sk].present {
-                        true -> {
-                            blocks? write_kv_sep(w, first, 10);
-                            let nlen: u64 = cmp.workloads[wi].name_len;
-                            let nbuf: [u8; 64] = cmp.workloads[wi].name;
-                            match nlen <= 64 {
-                                true -> blocks? |jw|::jw_json_str(w, @nbuf[0..nlen]),
-                                false -> blocks? |jw|::jw_bytes(w, "\"\"")
-                            };
-                            blocks? |jw|::jw_bytes(w, ": [\n            ");
-                            let acc: |dtsv|::StageAccum = cmp.workloads[wi].stages[sk];
-                            blocks? |jw|::jw_hundredths_trimmed(w, |dtsv|::round_us_hundredths(acc.elapsed_us));
-                            blocks? |jw|::jw_bytes(w, ",\n            ");
-                            match acc.has_in && acc.in_units > 0 && acc.elapsed_us > 0 {
-                                true -> blocks? |jw|::jw_tenths(w, |dtsv|::round_rate_tenths(acc.in_units, acc.elapsed_us)),
-                                false -> blocks? |jw|::jw_bytes(w, "null")
-                            };
-                            blocks? |jw|::jw_bytes(w, ",\n            ");
-                            match acc.has_in {
-                                true -> blocks? |jw|::jw_u64(w, acc.in_units),
-                                false -> blocks? |jw|::jw_bytes(w, "null")
-                            };
-                            blocks? |jw|::jw_bytes(w, "\n          ]");
-                        },
-                        false -> {}
-                    };
+                    blocks? emit_wl_stage(w, @cmp.workloads[wi], sk, first);
                     blocks? walk_wl(w, cmp, sk, wi + 1, first)
                 },
                 false -> {}
+            }
+        }
+
+        machine emit_wl_stage(w: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, sk: u64, first: @mutable bool)
+        requires sk < |dtsv|::TOTAL_STAGES blocks? terminates? {
+            transition wl.is_pass && wl.stages[sk].present {
+                true -> {
+                    blocks? write_kv_sep(w, first, 10);
+                    let nlen: u64 = wl.name_len;
+                    match nlen <= 64 {
+                        true -> blocks? |jw|::jw_json_str(w, @wl.name[0..nlen]),
+                        false -> blocks? |jw|::jw_bytes(w, "\"\"")
+                    };
+                    blocks? |jw|::jw_bytes(w, ": [\n            ");
+                    blocks? emit_stage_triple(w, @wl.stages[sk]);
+                    blocks? |jw|::jw_bytes(w, "\n          ]");
+                },
+                false -> {}
+            }
+        }
+
+        machine emit_stage_triple(w: @mutable |jw|::JsonWriter, acc: @|dtsv|::StageAccum)
+        blocks? terminates? {
+            blocks? |jw|::jw_hundredths_trimmed(w, |dtsv|::round_us_hundredths(acc.elapsed_us));
+            blocks? |jw|::jw_bytes(w, ",\n            ");
+            match acc.has_in && acc.in_units > 0 && acc.elapsed_us > 0 {
+                true -> blocks? |jw|::jw_tenths(w, |dtsv|::round_rate_tenths(acc.in_units, acc.elapsed_us)),
+                false -> blocks? |jw|::jw_bytes(w, "null")
+            };
+            blocks? |jw|::jw_bytes(w, ",\n            ");
+            transition acc.has_in {
+                true -> blocks? |jw|::jw_u64(w, acc.in_units),
+                false -> blocks? |jw|::jw_bytes(w, "null")
             }
         }
     }
@@ -1484,102 +1492,48 @@ terminates? {
         wrote_history: @mutable bool
     )
     requires pos <= obj_end && obj_end <= doc.length blocks? terminates? {
-        let kv: |jscan|::KeyVal = |jscan|::object_next(doc, pos, obj_end);
-        transition kv.ok {
+        let kh: |jscan|::KeyHeader = |jscan|::object_next_key(doc, pos, obj_end);
+        transition kh.ok {
             true -> {
                 blocks? write_kv_sep(w, first, 2);
-                blocks? |jw|::jw_bytes(w, @doc[kv.key_start..kv.key_end]);
+                blocks? |jw|::jw_bytes(w, @doc[kh.key_start..kh.key_end]);
                 blocks? |jw|::jw_bytes(w, ": ");
-                match |jscan|::string_eq(doc, kv.key_start, kv.key_end, "revision") {
-                    true -> {
-                        $wrote_rev = true;
-                        let rlen: u64 = cfg.revision_len;
-                        match rlen <= 64 { true -> blocks? |jw|::jw_json_str(w, @cfg.revision[0..rlen]), false -> blocks? |jw|::jw_bytes(w, "\"\"") };
-                    },
-                    false -> blocks? check_date_key(w, cfg, cmp, rt, doc, kv, apps_buf, apps, wst, wrote_date, wrote_sha, wrote_profiles, wrote_history)
-                };
-                blocks? walk_top(w, cfg, cmp, rt, doc, kv.next_pos, obj_end, apps_buf, apps, wst, first, wrote_rev, wrote_date, wrote_sha, wrote_profiles, wrote_history)
+                let next_pos: u64 = blocks? handle_top_key(w, cfg, cmp, rt, doc, kh, obj_end, apps_buf, apps, wst, wrote_rev, wrote_date, wrote_sha, wrote_profiles, wrote_history);
+                transition next_pos <= obj_end {
+                    true -> blocks? walk_top(w, cfg, cmp, rt, doc, next_pos, obj_end, apps_buf, apps, wst, first, wrote_rev, wrote_date, wrote_sha, wrote_profiles, wrote_history),
+                    false -> {}
+                }
             },
             false -> {}
         }
     }
 
-    machine check_date_key(
+    machine handle_top_key(
         w: @mutable |jw|::JsonWriter,
         cfg: @CollectConfig,
         cmp: @|dtsv|::CompileSummary,
         rt: @|dtsv|::RuntimeSummary,
         doc: @[u8],
-        kv: |jscan|::KeyVal,
+        kh: |jscan|::KeyHeader,
+        obj_end: u64,
         apps_buf: @[u8],
         apps: @AppTable,
         wst: @mutable WriteState,
+        wrote_rev: @mutable bool,
         wrote_date: @mutable bool,
         wrote_sha: @mutable bool,
         wrote_profiles: @mutable bool,
         wrote_history: @mutable bool
-    )
-    requires kv.key_end >= 2 && kv.key_start <= kv.key_end - 2 && kv.key_end <= doc.length && kv.val_start < kv.val_end && kv.val_end <= doc.length
+    ) -> u64
+    requires kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end && obj_end <= doc.length
+    ensures result <= obj_end
     blocks? terminates? {
-        transition |jscan|::string_eq(doc, kv.key_start, kv.key_end, "date") {
-            true -> {
-                $wrote_date = true;
-                let dlen: u64 = cfg.date_len;
-                match dlen <= 32 { true -> blocks? |jw|::jw_json_str(w, @cfg.date[0..dlen]), false -> blocks? |jw|::jw_bytes(w, "\"\"") };
-            },
-            false -> blocks? check_sha_key(w, cfg, cmp, rt, doc, kv, apps_buf, apps, wst, wrote_sha, wrote_profiles, wrote_history)
-        }
-    }
-
-    machine check_sha_key(
-        w: @mutable |jw|::JsonWriter,
-        cfg: @CollectConfig,
-        cmp: @|dtsv|::CompileSummary,
-        rt: @|dtsv|::RuntimeSummary,
-        doc: @[u8],
-        kv: |jscan|::KeyVal,
-        apps_buf: @[u8],
-        apps: @AppTable,
-        wst: @mutable WriteState,
-        wrote_sha: @mutable bool,
-        wrote_profiles: @mutable bool,
-        wrote_history: @mutable bool
-    )
-    requires kv.key_end >= 2 && kv.key_start <= kv.key_end - 2 && kv.key_end <= doc.length && kv.val_start < kv.val_end && kv.val_end <= doc.length
-    blocks? terminates? {
-        transition |jscan|::string_eq(doc, kv.key_start, kv.key_end, "omega_sha256") {
-            true -> {
-                $wrote_sha = true;
-                transition wst.has_sha {
-                    true -> blocks? |jw|::jw_json_str(w, @wst.sha_hex[0..64]),
-                    false -> blocks? |jw|::jw_bytes(w, @doc[kv.val_start..kv.val_end])
-                }
-            },
-            false -> blocks? check_profiles_key(w, cfg, cmp, rt, doc, kv, apps_buf, apps, wst, wrote_profiles, wrote_history)
-        }
-    }
-
-    machine check_profiles_key(
-        w: @mutable |jw|::JsonWriter,
-        cfg: @CollectConfig,
-        cmp: @|dtsv|::CompileSummary,
-        rt: @|dtsv|::RuntimeSummary,
-        doc: @[u8],
-        kv: |jscan|::KeyVal,
-        apps_buf: @[u8],
-        apps: @AppTable,
-        wst: @mutable WriteState,
-        wrote_profiles: @mutable bool,
-        wrote_history: @mutable bool
-    )
-    requires kv.key_end >= 2 && kv.key_start <= kv.key_end - 2 && kv.key_end <= doc.length && kv.val_start < kv.val_end && kv.val_end <= doc.length
-    blocks? terminates? {
-        transition |jscan|::string_eq(doc, kv.key_start, kv.key_end, "profiles") {
+        transition |jscan|::string_eq(doc, kh.key_start, kh.key_end, "profiles") {
             true -> {
                 $wrote_profiles = true;
-                blocks? emit_profiles_array(w, cfg, cmp, rt, doc, kv.val_start, kv.val_end, apps_buf, apps);
+                blocks? emit_profiles_array(w, cfg, cmp, rt, doc, kh.val_pos, obj_end, apps_buf, apps)
             },
-            false -> blocks? check_history_key(w, cfg, cmp, rt, doc, kv, apps_buf, apps, wst, wrote_history)
+            false -> blocks? check_history_key(w, cfg, cmp, rt, doc, kh, obj_end, apps_buf, apps, wst, wrote_rev, wrote_date, wrote_sha, wrote_history)
         }
     }
 
@@ -1589,20 +1543,76 @@ terminates? {
         cmp: @|dtsv|::CompileSummary,
         rt: @|dtsv|::RuntimeSummary,
         doc: @[u8],
-        kv: |jscan|::KeyVal,
+        kh: |jscan|::KeyHeader,
+        obj_end: u64,
         apps_buf: @[u8],
         apps: @AppTable,
         wst: @mutable WriteState,
+        wrote_rev: @mutable bool,
+        wrote_date: @mutable bool,
+        wrote_sha: @mutable bool,
         wrote_history: @mutable bool
-    )
-    requires kv.key_end >= 2 && kv.key_start <= kv.key_end - 2 && kv.key_end <= doc.length && kv.val_start < kv.val_end && kv.val_end <= doc.length
+    ) -> u64
+    requires kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end && obj_end <= doc.length
+    ensures result <= obj_end
     blocks? terminates? {
-        transition |jscan|::string_eq(doc, kv.key_start, kv.key_end, "history") {
+        transition |jscan|::string_eq(doc, kh.key_start, kh.key_end, "history") {
             true -> {
                 $wrote_history = true;
-                blocks? emit_history_array(w, cfg, cmp, rt, doc, kv.val_start, kv.val_end, apps_buf, apps, wst);
+                blocks? emit_history_array(w, cfg, cmp, rt, doc, kh.val_pos, obj_end, apps_buf, apps, wst)
             },
-            false -> blocks? |jw|::jw_raw_reindented(w, doc, kv.val_start, kv.val_end, 2)
+            false -> blocks? handle_scalar_key(w, cfg, doc, kh, obj_end, wst, wrote_rev, wrote_date, wrote_sha)
+        }
+    }
+
+    machine handle_scalar_key(
+        w: @mutable |jw|::JsonWriter,
+        cfg: @CollectConfig,
+        doc: @[u8],
+        kh: |jscan|::KeyHeader,
+        obj_end: u64,
+        wst: @mutable WriteState,
+        wrote_rev: @mutable bool,
+        wrote_date: @mutable bool,
+        wrote_sha: @mutable bool
+    ) -> u64
+    requires kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end && obj_end <= doc.length
+    ensures result <= obj_end
+    blocks? terminates? {
+        let v: |jscan|::Span = |jscan|::scan_value(doc, kh.val_pos, obj_end);
+        transition v.ok {
+            true -> {
+                match |jscan|::string_eq(doc, kh.key_start, kh.key_end, "revision") {
+                    true -> {
+                        $wrote_rev = true;
+                        let rlen: u64 = cfg.revision_len;
+                        match rlen <= 64 { true -> blocks? |jw|::jw_json_str(w, @cfg.revision[0..rlen]), false -> blocks? |jw|::jw_bytes(w, "\"\"") };
+                    },
+                    false -> {
+                        match |jscan|::string_eq(doc, kh.key_start, kh.key_end, "date") {
+                            true -> {
+                                $wrote_date = true;
+                                let dlen: u64 = cfg.date_len;
+                                match dlen <= 32 { true -> blocks? |jw|::jw_json_str(w, @cfg.date[0..dlen]), false -> blocks? |jw|::jw_bytes(w, "\"\"") };
+                            },
+                            false -> {
+                                match |jscan|::string_eq(doc, kh.key_start, kh.key_end, "omega_sha256") {
+                                    true -> {
+                                        $wrote_sha = true;
+                                        match wst.has_sha {
+                                            true -> blocks? |jw|::jw_json_str(w, @wst.sha_hex[0..64]),
+                                            false -> blocks? |jw|::jw_bytes(w, @doc[v.start..v.end])
+                                        }
+                                    },
+                                    false -> blocks? |jw|::jw_raw_reindented(w, doc, v.start, v.end, 2)
+                                }
+                            }
+                        }
+                    }
+                };
+                |jscan|::after_value(doc, v.end, obj_end)
+            },
+            false -> obj_end
         }
     }
 
@@ -1613,16 +1623,18 @@ terminates? {
         rt: @|dtsv|::RuntimeSummary,
         doc: @[u8],
         arr_start: u64,
-        arr_end: u64,
+        limit: u64,
         apps_buf: @[u8],
         apps: @AppTable
-    )
-    requires arr_start <= arr_end && arr_end <= doc.length blocks? terminates? {
+    ) -> u64
+    requires arr_start <= limit && limit <= doc.length
+    ensures result <= limit
+    blocks? terminates? {
         blocks? |jw|::jw_bytes(w, "[\n");
         mutable pfirst: bool = true;
         mutable replaced: bool = false;
-        let cur: u64 = |jscan|::array_start(doc, arr_start, arr_end);
-        blocks? walk_profs(w, cfg, cmp, rt, doc, cur, arr_end, apps_buf, apps, @mutable pfirst, @mutable replaced);
+        let cur: u64 = |jscan|::array_start(doc, arr_start, limit);
+        let end_cur: u64 = blocks? walk_profs(w, cfg, cmp, rt, doc, cur, limit, apps_buf, apps, @mutable pfirst, @mutable replaced);
         match !replaced {
             true -> {
                 match !pfirst { true -> blocks? |jw|::jw_bytes(w, ",\n"), false -> {} };
@@ -1631,6 +1643,7 @@ terminates? {
             false -> {}
         };
         blocks? |jw|::jw_bytes(w, "\n  ]");
+        |jscan|::array_close_after(doc, end_cur, limit)
 
         machine walk_profs(
             w: @mutable |jw|::JsonWriter,
@@ -1639,14 +1652,16 @@ terminates? {
             rt: @|dtsv|::RuntimeSummary,
             doc: @[u8],
             pos: u64,
-            arr_end: u64,
+            limit: u64,
             apps_buf: @[u8],
             apps: @AppTable,
             pfirst: @mutable bool,
             replaced: @mutable bool
-        )
-        requires pos <= arr_end && arr_end <= doc.length blocks? terminates? {
-            let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, pos, arr_end);
+        ) -> u64
+        requires pos <= limit && limit <= doc.length
+        ensures result <= limit
+        blocks? terminates? {
+            let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, pos, limit);
             transition elem.ok {
                 true -> {
                     match $pfirst { true -> { $pfirst = false; }, false -> blocks? |jw|::jw_bytes(w, ",\n") };
@@ -1664,9 +1679,9 @@ terminates? {
                             blocks? |jw|::jw_raw_reindented(w, doc, elem.val_start, elem.val_end, 4);
                         }
                     };
-                    blocks? walk_profs(w, cfg, cmp, rt, doc, elem.next_pos, arr_end, apps_buf, apps, pfirst, replaced)
+                    blocks? walk_profs(w, cfg, cmp, rt, doc, elem.next_pos, limit, apps_buf, apps, pfirst, replaced)
                 },
-                false -> {}
+                false -> pos
             }
         }
     }
@@ -1678,18 +1693,20 @@ terminates? {
         rt: @|dtsv|::RuntimeSummary,
         doc: @[u8],
         arr_start: u64,
-        arr_end: u64,
+        limit: u64,
         apps_buf: @[u8],
         apps: @AppTable,
         wst: @mutable WriteState
-    )
-    requires arr_start <= arr_end && arr_end <= doc.length blocks? terminates? {
+    ) -> u64
+    requires arr_start <= limit && limit <= doc.length
+    ensures result <= limit
+    blocks? terminates? {
         blocks? |jw|::jw_bytes(w, "[\n");
         mutable hfirst: bool = true;
         mutable replaced: bool = false;
         wst.history_count = 0;
-        let cur: u64 = |jscan|::array_start(doc, arr_start, arr_end);
-        blocks? walk_hist(w, cfg, cmp, rt, doc, cur, arr_end, apps_buf, apps, wst, @mutable hfirst, @mutable replaced);
+        let cur: u64 = |jscan|::array_start(doc, arr_start, limit);
+        let end_cur: u64 = blocks? walk_hist(w, cfg, cmp, rt, doc, cur, limit, apps_buf, apps, wst, @mutable hfirst, @mutable replaced);
         match !replaced {
             true -> {
                 match !hfirst { true -> blocks? |jw|::jw_bytes(w, ",\n"), false -> {} };
@@ -1699,6 +1716,7 @@ terminates? {
             false -> {}
         };
         blocks? |jw|::jw_bytes(w, "\n  ]");
+        |jscan|::array_close_after(doc, end_cur, limit)
 
         machine walk_hist(
             w: @mutable |jw|::JsonWriter,
@@ -1707,15 +1725,17 @@ terminates? {
             rt: @|dtsv|::RuntimeSummary,
             doc: @[u8],
             pos: u64,
-            arr_end: u64,
+            limit: u64,
             apps_buf: @[u8],
             apps: @AppTable,
             wst: @mutable WriteState,
             hfirst: @mutable bool,
             replaced: @mutable bool
-        )
-        requires pos <= arr_end && arr_end <= doc.length blocks? terminates? {
-            let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, pos, arr_end);
+        ) -> u64
+        requires pos <= limit && limit <= doc.length
+        ensures result <= limit
+        blocks? terminates? {
+            let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, pos, limit);
             transition elem.ok {
                 true -> {
                     match $hfirst { true -> { $hfirst = false; }, false -> blocks? |jw|::jw_bytes(w, ",\n") };
@@ -1739,9 +1759,9 @@ terminates? {
                         }
                     };
                     wst.history_count = |dtsv|::sat_add(wst.history_count, 1);
-                    blocks? walk_hist(w, cfg, cmp, rt, doc, elem.next_pos, arr_end, apps_buf, apps, wst, hfirst, replaced)
+                    blocks? walk_hist(w, cfg, cmp, rt, doc, elem.next_pos, limit, apps_buf, apps, wst, hfirst, replaced)
                 },
-                false -> {}
+                false -> pos
             }
         }
     }
@@ -1836,7 +1856,7 @@ terminates? {
     blocks?
     reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-        let doc_obj: |jscan|::Span = |jscan|::scan_value(doc, 0, doc.length);
+        let doc_obj: |jscan|::Span = |jscan|::object_bounds(doc);
         transition !doc_obj.ok {
             true -> { |console|::Console::write_line("collect-dashboard error: invalid data JSON file"); 1 },
             false -> {
