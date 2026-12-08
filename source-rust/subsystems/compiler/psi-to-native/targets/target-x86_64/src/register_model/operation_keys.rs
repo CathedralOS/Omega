@@ -322,6 +322,7 @@ pub const X86_64_MATERIALIZE_BOOLEAN: Key = Key::instruction(732);
 pub const X86_64_MATERIALIZE_I64: Key = Key::instruction(0);
 
 pub const X86_64_COPY_I64: Key = Key::instruction(1);
+pub const X86_64_COPY_FLOAT64: Key = Key::instruction(1179);
 pub const X86_64_EXTEND_INTEGER_WORD: Key = Key::instruction(848);
 
 pub const X86_64_COMPARE_I64_ZERO: Key = Key::instruction(2);
@@ -405,7 +406,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 352] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 353] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -500,6 +501,7 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 352] = [
     X86_64_SCALAR_FLOAT_BINARY_REG,
     X86_64_SCALAR_FLOAT_UNARY_REG,
     X86_64_SCALAR_FLOAT_COMPARE_REG,
+    X86_64_COPY_FLOAT64,
     X86_64_VZEROUPPER,
     X86_64_PACKED_LOAD_256,
     X86_64_PACKED_STORE_256,

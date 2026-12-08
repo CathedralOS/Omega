@@ -378,6 +378,7 @@ fn encoded_effects(
         Semantic::ScalarFloatBinaryReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("mxcsr");
+            effects.implicit_unit_clobbers = units_of(&["xmm4", "xmm5"]);
             effects
         }
         Semantic::ScalarFloatUnaryReg => {
@@ -388,9 +389,10 @@ fn encoded_effects(
         Semantic::ScalarFloatCompareReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_uses = units("mxcsr");
-            effects.implicit_unit_clobbers = units("xmm4");
+            effects.implicit_unit_clobbers = units("condition_flags");
             effects
         }
+        Semantic::CopyFloat64 => plain(vec![0], vec![1]),
         Semantic::VZeroUpper => {
             let mut effects = plain(vec![], vec![]);
             effects.implicit_unit_clobbers = crate::register_model::ymm_high_units();
@@ -741,7 +743,6 @@ fn encoded_effects(
         | Semantic::Vector128ToFloat64
         | Semantic::MaterializeScalarFloatImmediate
         | Semantic::ScalarFloatCompareFlags
-        | Semantic::CopyFloat64
         | memory::declared_semantics!() => {
             return Err(X86_64MachineEffectCatalogValidationError::TargetSemanticMismatch);
         }
@@ -799,8 +800,10 @@ fn size(semantic: Semantic) -> Size {
         Semantic::NearestIeeeFloatArithmetic(_) => {
             unreachable!("float arithmetic uses its dedicated declaration")
         }
-        Semantic::ScalarFloatBinaryReg | Semantic::ScalarFloatUnaryReg => Size::ExactBytes(5),
-        Semantic::ScalarFloatCompareReg => Size::ExactBytes(17),
+        Semantic::ScalarFloatBinaryReg => crate::encoder_resolved(4, Some(15)),
+        Semantic::ScalarFloatUnaryReg => crate::encoder_resolved(4, Some(5)),
+        Semantic::ScalarFloatCompareReg => crate::encoder_resolved(8, Some(17)),
+        Semantic::CopyFloat64 => crate::encoder_resolved(0, Some(5)),
         Semantic::Crash => Size::ExactBytes(2),
         Semantic::PrivilegedCrash => Size::ExactBytes(4),
         Semantic::MaterializeBooleanEqual
@@ -1016,7 +1019,6 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::Vector128ToFloat64
         | Semantic::MaterializeScalarFloatImmediate
         | Semantic::ScalarFloatCompareFlags
-        | Semantic::CopyFloat64
         | memory::declared_semantics!() => {
             unreachable!("semantics with a dedicated declaration have no generic size")
         }
