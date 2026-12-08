@@ -51,6 +51,13 @@ impl AppliedCallableSignature {
         matches!(self.owner, AppliedCallableOwner::RequirementInstance { .. })
             .then_some(self.signature.symbol)
     }
+
+    pub(crate) fn requirement_instance_template(&self) -> Option<SymbolHandle> {
+        match self.owner {
+            AppliedCallableOwner::RequirementInstance { template, .. } => Some(template),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]

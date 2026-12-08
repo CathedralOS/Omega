@@ -409,15 +409,28 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         let ExpressionNode::Name(receiver) = self.expressions.expression(call.receiver) else {
             return None;
         };
-        let owner = self.source_trees.roots.machines.iter().find(|machine| {
-            self.source_trees
-                .machine_state_handles(machine.states)
-                .iter()
-                .any(|handle| {
-                    self.source_trees.machine_state(*handle).symbol
-                        == self.locals.map_or(self.source_owner, |locals| locals.owner)
+        let state_symbol = self.locals.map_or(self.source_owner, |locals| locals.owner);
+        let owner = state_symbol
+            .is_valid()
+            .then(|| self.source_trees.symbols.get(state_symbol))
+            .filter(|declaration| declaration.kind == symbols::SymbolKind::State)
+            .and_then(|declaration| self.source_trees.machines.by_symbol(declaration.parent))
+            .filter(|machine| {
+                self.source_trees
+                    .machine_state_handles(machine.states)
+                    .iter()
+                    .any(|handle| self.source_trees.machine_state(*handle).symbol == state_symbol)
+            })
+            .or_else(|| {
+                self.source_trees.roots.machines.iter().find(|machine| {
+                    self.source_trees
+                        .machine_state_handles(machine.states)
+                        .iter()
+                        .any(|handle| {
+                            self.source_trees.machine_state(*handle).symbol == state_symbol
+                        })
                 })
-        })?;
+            })?;
         let mut bounds = owner
             .conformance_bounds
             .iter()

@@ -150,12 +150,15 @@ impl TypedTrees {
         scope: &AppliedTraitScope<'_>,
         template: SymbolHandle,
     ) -> Option<&signature::StateSignature> {
-        let mut matching = self.closed_requirement_applications().filter(|closed| {
-            closed.template == template
-                && closed.local_arguments.is_empty()
-                && self
-                    .requirement_application_matches_contract_scope(closed.signature.symbol, scope)
-        });
+        let mut matching = self
+            .closed_requirement_applications_for_template(template)
+            .filter(|closed| {
+                closed.local_arguments.is_empty()
+                    && self.requirement_application_matches_contract_scope(
+                        closed.signature.symbol,
+                        scope,
+                    )
+            });
         let header = matching.next()?.signature;
         matching.next().is_none().then_some(header)
     }
