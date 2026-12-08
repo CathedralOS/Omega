@@ -75,7 +75,17 @@ pub fn prepare_object_for_image(
             .checked_add(function_temporary_stack)
             .ok_or(Error::Overflow)?;
         for call in source::stack_calls(source, machine, callable_invocations)? {
-            let caller_live_bytes = frame_bytes.checked_add(linkage).ok_or(Error::Overflow)?;
+            // A sibling tail call tears down the caller's frame and branches
+            // without pushing a return address, so zero caller bytes stay live.
+            let (active_frame_bytes, transient_bytes, caller_live_bytes) = if call.tail_call {
+                (0, 0, 0)
+            } else {
+                (
+                    frame_bytes,
+                    linkage,
+                    frame_bytes.checked_add(linkage).ok_or(Error::Overflow)?,
+                )
+            };
             local_peak = local_peak.max(caller_live_bytes);
             let owner = call.owner;
             let text_offset = host(call.section_offset)?;
@@ -84,8 +94,8 @@ pub fn prepare_object_for_image(
                     owner,
                     target: call.callee,
                     text_offset,
-                    active_frame_bytes: frame_bytes,
-                    transient_bytes: linkage,
+                    active_frame_bytes,
+                    transient_bytes,
                     caller_live_bytes,
                 });
             } else {

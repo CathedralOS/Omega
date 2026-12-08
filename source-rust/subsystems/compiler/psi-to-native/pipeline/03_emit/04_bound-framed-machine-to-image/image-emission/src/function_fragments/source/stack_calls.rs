@@ -8,6 +8,7 @@ pub(in crate::function_fragments) struct CallStackEdge {
     pub owner: CallSiteOwner,
     pub callee: MachineId,
     pub section_offset: u64,
+    pub tail_call: bool,
 }
 
 impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge {
@@ -16,6 +17,11 @@ impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge 
             owner: call.owner,
             callee: call.callee,
             section_offset: call.field_section_offset,
+            tail_call: matches!(
+                call.kind,
+                machine_code::InternalMachineCallResolutionKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                    | machine_code::InternalMachineCallResolutionKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+            ),
         }
     }
 }
@@ -90,6 +96,7 @@ pub(in crate::function_fragments) fn stack_calls(
                     owner: call.owner,
                     callee: *callee,
                     section_offset: span.section_offset,
+                    tail_call: false,
                 });
             }
             continue;

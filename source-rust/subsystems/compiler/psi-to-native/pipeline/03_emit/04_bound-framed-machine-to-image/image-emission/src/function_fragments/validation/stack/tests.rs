@@ -189,3 +189,100 @@ fn retained_call_prefix_and_local_peak_cannot_be_changed_or_removed() {
         assert!(check(stack, &[]).is_err());
     }
 }
+
+#[test]
+fn sibling_tail_call_edges_use_zero_caller_live_bytes_without_contains_call() {
+    for architecture in [Architecture::X86_64, Architecture::Aarch64] {
+        let mut tail = call(architecture);
+        tail.kind = match architecture {
+            Architecture::X86_64 => {
+                InternalMachineCallResolutionKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+            }
+            Architecture::Aarch64 => {
+                InternalMachineCallResolutionKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+            }
+        };
+        for frame_bytes in [0u32, 16u32] {
+            let unit_stack = ObjectUnitStack {
+                frame_bytes,
+                local_peak_bytes: frame_bytes,
+                stack_alignment: 16,
+            };
+            let unit_row = ObjectUnitCallStack {
+                owner: tail.owner,
+                target: tail.callee,
+                text_offset: tail.field_section_offset as usize,
+                active_frame_bytes: 0,
+                transient_bytes: 0,
+                caller_live_bytes: 0,
+            };
+            validate(
+                true,
+                (u64::from(frame_bytes), 16, false),
+                architecture,
+                0,
+                &[(&tail).into()],
+                Some(unit_stack),
+                None,
+                &[unit_row],
+                &[],
+            )
+            .unwrap();
+            let mut bad_unit = unit_row;
+            bad_unit.caller_live_bytes = 16;
+            assert!(
+                validate(
+                    true,
+                    (u64::from(frame_bytes), 16, false),
+                    architecture,
+                    0,
+                    &[(&tail).into()],
+                    Some(unit_stack),
+                    None,
+                    &[bad_unit],
+                    &[],
+                )
+                .is_err()
+            );
+
+            let scalar_stack = ObjectScalarStack {
+                local_peak_bytes: frame_bytes,
+                stack_alignment: 16,
+            };
+            let scalar_row = ObjectScalarCallStack {
+                owner: tail.owner,
+                target: tail.callee,
+                text_offset: tail.field_section_offset as usize,
+                caller_live_bytes: 0,
+            };
+            validate(
+                false,
+                (u64::from(frame_bytes), 16, false),
+                architecture,
+                0,
+                &[(&tail).into()],
+                None,
+                Some(scalar_stack),
+                &[],
+                &[scalar_row],
+            )
+            .unwrap();
+            let mut bad_scalar = scalar_row;
+            bad_scalar.caller_live_bytes = 16;
+            assert!(
+                validate(
+                    false,
+                    (u64::from(frame_bytes), 16, false),
+                    architecture,
+                    0,
+                    &[(&tail).into()],
+                    None,
+                    Some(scalar_stack),
+                    &[],
+                    &[bad_scalar],
+                )
+                .is_err()
+            );
+        }
+    }
+}
