@@ -71,6 +71,7 @@ pub const X86_64_PACKED_LOAD_32_ZERO_EXTEND: Key = Key::instruction(825);
 pub const X86_64_PACKED_STORE_32: Key = Key::instruction(826);
 pub const X86_64_PACKED_MATERIALIZE_ZERO: Key = Key::instruction(827);
 pub const X86_64_PACKED_FROM_GPR64_ZERO_EXTEND: Key = Key::instruction(828);
+pub const X86_64_PACKED_BROADCAST_GPR: Key = Key::instruction(1254);
 pub const X86_64_PACKED_TO_GPR64: Key = Key::instruction(1094);
 pub const X86_64_PACKED_HIGH_TO_GPR64: Key = Key::instruction(1095);
 pub const X86_64_PACKED_FROM_GPR64_PAIR: Key = Key::instruction(829);
@@ -447,7 +448,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 393] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 394] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -482,6 +483,7 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 393] = [
     X86_64_PACKED_STORE_32,
     X86_64_PACKED_MATERIALIZE_ZERO,
     X86_64_PACKED_FROM_GPR64_ZERO_EXTEND,
+    X86_64_PACKED_BROADCAST_GPR,
     X86_64_PACKED_TO_GPR64,
     X86_64_PACKED_HIGH_TO_GPR64,
     X86_64_PACKED_FROM_GPR64_PAIR,

@@ -2374,3 +2374,53 @@ fn r1b_indexed_mem_alu_and_vex_xmm_shift_forms_encode_and_validate() {
         );
     }
 }
+
+#[test]
+fn packed_broadcast_gpr_encodes_and_validates_all_lane_widths() {
+    let p = phys();
+    let key = Key {
+        family: Family::PackedBroadcastGpr,
+        variant: 0,
+    };
+    for lane_bytes in [1u8, 2, 4, 8] {
+        for names in [&["rax", "xmm0"][..], &["r12", "xmm15"][..]] {
+            let kind = Kind::PackedBroadcastGpr { lane_bytes };
+            let ops = views(p, names);
+            let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+            assert!(
+                (9..=21).contains(&enc.bytes().len()),
+                "lane_bytes={lane_bytes} names={names:?} len={}",
+                enc.bytes().len()
+            );
+            assert_eq!(
+                validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
+                enc
+            );
+            let mut mutated = enc.bytes().to_vec();
+            *mutated.last_mut().unwrap() ^= 1;
+            assert!(validate_x86_64_selected_form_encoding(p, kind, key, &ops, &mutated).is_err());
+        }
+    }
+    for bad_width in [0u8, 3, 16] {
+        assert_eq!(
+            encode_x86_64_selected_form(
+                p,
+                Kind::PackedBroadcastGpr {
+                    lane_bytes: bad_width,
+                },
+                key,
+                &views(p, &["rax", "xmm0"]),
+            ),
+            Err(X86_64SelectedFormEncodingError::MalformedEncoding)
+        );
+    }
+    assert_eq!(
+        encode_x86_64_selected_form(
+            p,
+            Kind::PackedBroadcastGpr { lane_bytes: 2 },
+            key,
+            &views(p, &["rax"]),
+        ),
+        Err(X86_64SelectedFormEncodingError::OperandCountMismatch)
+    );
+}

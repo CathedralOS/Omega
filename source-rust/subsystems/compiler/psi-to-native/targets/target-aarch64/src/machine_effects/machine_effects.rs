@@ -1284,6 +1284,7 @@ fn encoded_effects(
             effects
         }
         S::PackedFromGpr64ZeroExtend
+        | S::PackedBroadcastGpr
         | S::PackedToGpr64
         | S::PackedHighToGpr64
         | S::Float64ToVector128

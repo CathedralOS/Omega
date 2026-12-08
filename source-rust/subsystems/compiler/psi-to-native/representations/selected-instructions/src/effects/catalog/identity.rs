@@ -382,6 +382,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedStore32 => 288,
             $enum::PackedMaterializeZero => 289,
             $enum::PackedFromGpr64ZeroExtend => 290,
+            $enum::PackedBroadcastGpr => 605,
             $enum::PackedFromGpr64Pair => 291,
             $enum::PackedAddI16x8Reg => 292,
             $enum::PackedSubI16x8Reg => 293,

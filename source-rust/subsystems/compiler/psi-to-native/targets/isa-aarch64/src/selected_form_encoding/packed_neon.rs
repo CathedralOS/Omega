@@ -159,6 +159,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedStore32Indexed
             | Kind::PackedMaterializeZero
             | Kind::PackedFromGpr64ZeroExtend
+            | Kind::PackedBroadcastGpr { .. }
             | Kind::PackedToGpr64
             | Kind::PackedHighToGpr64
             | Kind::Float64ToVector128

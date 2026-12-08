@@ -497,6 +497,7 @@ fn encoded_effects(
         | Semantic::PackedCopy256Reg
         | Semantic::PackedSplatF32x8Reg
         | Semantic::PackedFromGpr64ZeroExtend
+        | Semantic::PackedBroadcastGpr
         | Semantic::PackedToGpr64
         | Semantic::PackedHighToGpr64
         | Semantic::PackedShiftRightArithmeticI16x8Reg
@@ -960,6 +961,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAbsI32x4Reg => Size::ExactBytes(5),
         Semantic::PackedHighToGpr64 => Size::ExactBytes(6),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
+        Semantic::PackedBroadcastGpr => crate::encoder_resolved(9, Some(21)),
         Semantic::PackedShiftRightArithmeticI16x8Reg
         | Semantic::PackedShiftRightArithmeticI32x4Reg
         | Semantic::PackedShiftLeftU32x4Reg

@@ -6082,3 +6082,148 @@ public machine main() crashes? Trap {
         }
     }
 }
+
+#[test]
+fn dynamic_simd_splats_broadcast_in_register_and_match_psi_and_native() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/u8x16.omg as u8x16;
+use {system}/simd/i8x16.omg as i8x16;
+use {system}/simd/i16x8.omg as i16x8;
+use {system}/simd/u16x8.omg as u16x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/u32x4.omg as u32x4;
+use {system}/simd/f32x4.omg as f32x4;
+
+machine check_u8(x: u8) -> bool {
+    let z: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let zv: |simd|::Lanes<u8, 16> = |u8x16|::load(@z);
+    let sv: |simd|::Lanes<u8, 16> = |u8x16|::splat(x);
+    let r: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@zv, @sv);
+    mutable out: [u8; 16];
+    |u8x16|::store(@mutable out, @r);
+    out[0] == x && out[1] == x && out[7] == x && out[8] == x && out[15] == x
+}
+
+machine check_i8(x: i8) -> bool {
+    let z: [i8; 16] = [0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8, 0i8];
+    let zv: |simd|::Lanes<i8, 16> = |i8x16|::load(@z);
+    let sv: |simd|::Lanes<i8, 16> = |i8x16|::splat(x);
+    let r: |simd|::Lanes<i8, 16> = |i8x16|::wrapping_add(@zv, @sv);
+    mutable out: [i8; 16];
+    |i8x16|::store(@mutable out, @r);
+    out[0] == x && out[1] == x && out[7] == x && out[8] == x && out[15] == x
+}
+
+machine check_i16(x: i16) -> bool {
+    let z: [i16; 8] = [0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16, 0i16];
+    let zv: |simd|::Lanes<i16, 8> = |i16x8|::load(@z);
+    let sv: |simd|::Lanes<i16, 8> = |i16x8|::splat(x);
+    let r: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@zv, @sv);
+    mutable out: [i16; 8];
+    |i16x8|::store(@mutable out, @r);
+    out[0] == x && out[1] == x && out[3] == x && out[4] == x && out[7] == x
+}
+
+machine check_u16(x: u16) -> bool {
+    let z: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
+    let zv: |simd|::Lanes<u16, 8> = |u16x8|::load(@z);
+    let sv: |simd|::Lanes<u16, 8> = |u16x8|::splat(x);
+    let r: |simd|::Lanes<u16, 8> = |u16x8|::wrapping_add(@zv, @sv);
+    mutable out: [u16; 8];
+    |u16x8|::store(@mutable out, @r);
+    out[0] == x && out[1] == x && out[3] == x && out[4] == x && out[7] == x
+}
+
+machine check_i32(x: i32) -> bool {
+    let z: [i32; 4] = [0i32, 0i32, 0i32, 0i32];
+    let zv: |simd|::Lanes<i32, 4> = |i32x4|::load(@z);
+    let sv: |simd|::Lanes<i32, 4> = |i32x4|::splat(x);
+    let r: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_add(@zv, @sv);
+    mutable out: [i32; 4];
+    |i32x4|::store(@mutable out, @r);
+    out[0] == x && out[1] == x && out[2] == x && out[3] == x
+}
+
+machine check_u32(x: u32) -> bool {
+    let z: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let zv: |simd|::Lanes<u32, 4> = |u32x4|::load(@z);
+    let sv: |simd|::Lanes<u32, 4> = |u32x4|::splat(x);
+    let r: |simd|::Lanes<u32, 4> = |u32x4|::wrapping_add(@zv, @sv);
+    mutable out: [u32; 4];
+    |u32x4|::store(@mutable out, @r);
+    out[0] == x && out[1] == x && out[2] == x && out[3] == x
+}
+
+machine check_f32_bits(bits: u32) -> bool {
+    let x: f32 = |flt|::from_bits(bits);
+    let one: [f32; 4] = [1.0f32, 1.0f32, 1.0f32, 1.0f32];
+    let ov: |simd|::Lanes<f32, 4> = |f32x4|::load(@one);
+    let sv: |simd|::Lanes<f32, 4> = |f32x4|::splat(x);
+    let r: |simd|::Lanes<f32, 4> = |f32x4|::mul(@ov, @sv);
+    mutable out: [f32; 4];
+    |f32x4|::store(@mutable out, @r);
+    |flt|::to_bits(out[0]) == bits
+        && |flt|::to_bits(out[1]) == bits
+        && |flt|::to_bits(out[2]) == bits
+        && |flt|::to_bits(out[3]) == bits
+}
+
+public machine main() crashes? Trap {
+    let ok_u8: bool = check_u8(0u8) && check_u8(1u8) && check_u8(127u8) && check_u8(255u8);
+    let ok_i8: bool = check_i8(-128i8) && check_i8(-1i8) && check_i8(0i8) && check_i8(127i8);
+    let ok_i16: bool = check_i16(-32768i16)
+        && check_i16(-1i16)
+        && check_i16(0i16)
+        && check_i16(1234i16)
+        && check_i16(32767i16);
+    let ok_u16: bool = check_u16(0u16) && check_u16(1u16) && check_u16(32768u16) && check_u16(65535u16);
+    let ok_i32: bool = check_i32(-2147483648i32)
+        && check_i32(-1i32)
+        && check_i32(0i32)
+        && check_i32(2147483647i32);
+    let ok_u32: bool = check_u32(0u32)
+        && check_u32(1u32)
+        && check_u32(2147483648u32)
+        && check_u32(4294967295u32);
+    // +0.0, -0.0, +1.5, -42.25, canonical quiet NaN
+    let ok_f32: bool = check_f32_bits(0u32)
+        && check_f32_bits(2147483648u32)
+        && check_f32_bits(1069547520u32)
+        && check_f32_bits(3257466880u32)
+        && check_f32_bits(2143289344u32);
+
+    transition ok_u8 && ok_i8 && ok_i16 && ok_u16 && ok_i32 && ok_u32 && ok_f32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}
