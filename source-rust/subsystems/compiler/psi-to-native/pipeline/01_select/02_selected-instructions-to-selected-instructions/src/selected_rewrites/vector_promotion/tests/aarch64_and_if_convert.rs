@@ -4970,3 +4970,418 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
         "mutated Incoming slot loads must remain in loop body"
     );
 }
+
+#[test]
+fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_targets() {
+    use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
+    use selected_instructions::{
+        SelectI64Condition, SelectedBlocks, SelectedInstructionProvenanceData, SelectedSuccessor,
+        SelectedSuccessorRole,
+    };
+    use semantic_vocabulary::ObligationId;
+
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let cmp_imm_key = keys.compare_i64_immediate;
+        let cmp_imm_row = env.constraint(cmp_imm_key).unwrap();
+        let mat_bool_row = env.constraint(keys.materialize_boolean).unwrap();
+        let mat_row = env.constraint(keys.materialize_i64).unwrap();
+        let br_row = env.constraint(keys.conditional_branch).unwrap();
+        let ret_row = env.constraint(keys.return_i64).unwrap();
+        let ext_row = env.constraint(keys.extend_integer_word).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: u64_ty,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        let mk_inst = |id: u32,
+                       kind: SelectedInstructionKind,
+                       key: register_model::RegisterConstraintKey,
+                       row: &RegisterInstructionConstraint,
+                       ops: &[VirtualRegisterId]| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands: ops
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| op_from(row, i, v))
+                .collect(),
+            implicit_uses: row.implicit_uses.clone(),
+            implicit_defs: row.implicit_defs.clone(),
+            clobbers: row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        // 1. Chained return diamond (`b == 13 || b == 9`) with a self-contained
+        //    `CompareI64Immediate` + `MaterializeBooleanEqual` arm collapses to
+        //    a single branchless block with `SelectI64` + `Return`.
+        let edge_t = EdgeId::new(1).unwrap();
+        let edge_e = EdgeId::new(2).unwrap();
+        let ret_edge_t = EdgeId::new(3).unwrap();
+        let ret_edge_e = EdgeId::new(4).unwrap();
+        let mut ret_t = mk_inst(
+            10,
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            ret_row,
+            &[VirtualRegisterId(1)],
+        );
+        ret_t.provenance =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![ret_edge_t],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(ret_edge_t),
+                    units: 1,
+                }],
+                ..Default::default()
+            });
+        let mut ret_e = mk_inst(
+            11,
+            SelectedInstructionKind::ReturnScalar,
+            keys.return_i64,
+            ret_row,
+            &[VirtualRegisterId(2)],
+        );
+        ret_e.provenance =
+            SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                edges: vec![ret_edge_e],
+                work: vec![WorkSettlement {
+                    site: PsiProvenance::Edge(ret_edge_e),
+                    units: 2,
+                }],
+                ..Default::default()
+            });
+
+        let mut func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                boundary_settlements: Vec::new(),
+                memory_accesses: Vec::new(),
+                virtual_registers: vec![
+                    mk_vreg(
+                        0,
+                        VirtualRegisterOrigin::EntryParameter {
+                            parameter_index: 0,
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                    ),
+                    mk_vreg(
+                        1,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(2),
+                            source_value: ValueId::new(2).unwrap(),
+                        },
+                    ),
+                    mk_vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(4),
+                            source_value: ValueId::new(3).unwrap(),
+                        },
+                    ),
+                ],
+                structural_block_parameters: Vec::new(),
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(vec![
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![mk_inst(
+                        0,
+                        SelectedInstructionKind::CompareI64Immediate {
+                            immediate: IntegerValue::Unsigned(13),
+                        },
+                        cmp_imm_key,
+                        cmp_imm_row,
+                        &[VirtualRegisterId(0)],
+                    )],
+                    terminator: SelectedTerminator::ConditionalBranchZero {
+                        instruction: mk_inst(
+                            1,
+                            SelectedInstructionKind::ConditionalBranchZero,
+                            keys.conditional_branch,
+                            br_row,
+                            &[],
+                        ),
+                        when_zero: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(edge_t),
+                            block: SelectedBlockId(1),
+                            source_target: BlockId::new(2).unwrap(),
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Edge(edge_t),
+                                units: 1,
+                            }],
+                        },
+                        when_nonzero: SelectedSuccessor {
+                            role: SelectedSuccessorRole::Semantic,
+                            psi_edge: Some(edge_e),
+                            block: SelectedBlockId(2),
+                            source_target: BlockId::new(3).unwrap(),
+                            bindings: Vec::new(),
+                            structural_bindings: Vec::new(),
+                            structural_case: None,
+                            work: vec![WorkSettlement {
+                                site: PsiProvenance::Edge(edge_e),
+                                units: 1,
+                            }],
+                        },
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: vec![mk_inst(
+                        2,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        keys.materialize_i64,
+                        mat_row,
+                        &[VirtualRegisterId(1)],
+                    )],
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret_t,
+                        psi_return_edge: ret_edge_t,
+                    },
+                },
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![
+                        mk_inst(
+                            3,
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(9),
+                            },
+                            cmp_imm_key,
+                            cmp_imm_row,
+                            &[VirtualRegisterId(0)],
+                        ),
+                        mk_inst(
+                            4,
+                            SelectedInstructionKind::MaterializeBooleanEqual,
+                            keys.materialize_boolean,
+                            mat_bool_row,
+                            &[VirtualRegisterId(2)],
+                        ),
+                    ],
+                    terminator: SelectedTerminator::Return {
+                        instruction: ret_e,
+                        psi_return_edge: ret_edge_e,
+                    },
+                },
+            ]),
+        };
+
+        assert!(
+            super::if_convert::if_convert_diamonds(&mut func, &env, &keys, gpr_class),
+            "{target:?}: return diamond with self-contained compare+cset arm must collapse"
+        );
+        assert_eq!(
+            func.blocks.len(),
+            1,
+            "{target:?}: expected single return block"
+        );
+        assert!(
+            func.blocks[0].instructions.iter().any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::Equal
+                }
+            )),
+            "{target:?}: expected SelectI64(Equal)"
+        );
+        let SelectedTerminator::Return { instruction, .. } = &func.blocks[0].terminator else {
+            panic!("{target:?}: expected Return terminator");
+        };
+        assert!(
+            instruction.provenance.work_settles_only_claimed_sites(),
+            "{target:?}: merged return provenance must satisfy work_settles_only_claimed_sites"
+        );
+
+        // 2. Unconditionally-total `ShiftRightU64Immediate` with a discharged obligation
+        //    is if-convert-safe and retains its obligation; a branch-guarded `ExactAddI64`
+        //    with an obligation must still be refused.
+        let obligation = ObligationId::new(7).unwrap();
+        let build_obligated_return_diamond = |use_shift: bool| {
+            let mut arm_inst = if use_shift {
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift: 8 },
+                    keys.extend_integer_word,
+                    ext_row,
+                    &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                )
+            } else {
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::ExactAddI64 {
+                        obligation,
+                        accepted_fact:
+                            optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                    },
+                    keys.add_i64,
+                    add_row,
+                    &[
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(0),
+                        VirtualRegisterId(1),
+                    ],
+                )
+            };
+            arm_inst.provenance =
+                SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
+                    obligations: vec![obligation],
+                    ..Default::default()
+                });
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: MachineId::new(2).unwrap(),
+                    attachment: None,
+                    provenance: Default::default(),
+                    structural: None,
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    virtual_registers: vec![
+                        mk_vreg(
+                            0,
+                            VirtualRegisterOrigin::EntryParameter {
+                                parameter_index: 0,
+                                source_value: ValueId::new(1).unwrap(),
+                            },
+                        ),
+                        mk_vreg(
+                            1,
+                            VirtualRegisterOrigin::InstructionResult {
+                                instruction: SelectedInstructionId(2),
+                                source_value: ValueId::new(2).unwrap(),
+                            },
+                        ),
+                    ],
+                    structural_block_parameters: Vec::new(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![mk_inst(
+                            0,
+                            SelectedInstructionKind::CompareI64Immediate {
+                                immediate: IntegerValue::Unsigned(0),
+                            },
+                            cmp_imm_key,
+                            cmp_imm_row,
+                            &[VirtualRegisterId(0)],
+                        )],
+                        terminator: SelectedTerminator::ConditionalBranchZero {
+                            instruction: mk_inst(
+                                1,
+                                SelectedInstructionKind::ConditionalBranchZero,
+                                keys.conditional_branch,
+                                br_row,
+                                &[],
+                            ),
+                            when_zero: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(edge_t),
+                                block: SelectedBlockId(1),
+                                source_target: BlockId::new(2).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: Vec::new(),
+                            },
+                            when_nonzero: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(edge_e),
+                                block: SelectedBlockId(2),
+                                source_target: BlockId::new(3).unwrap(),
+                                bindings: Vec::new(),
+                                structural_bindings: Vec::new(),
+                                structural_case: None,
+                                work: Vec::new(),
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: vec![arm_inst],
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                10,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(1)],
+                            ),
+                            psi_return_edge: ret_edge_t,
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: Vec::new(),
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                11,
+                                SelectedInstructionKind::ReturnScalar,
+                                keys.return_i64,
+                                ret_row,
+                                &[VirtualRegisterId(0)],
+                            ),
+                            psi_return_edge: ret_edge_e,
+                        },
+                    },
+                ]),
+            }
+        };
+
+        let mut shift_fn = build_obligated_return_diamond(true);
+        assert!(
+            super::if_convert::if_convert_diamonds(&mut shift_fn, &env, &keys, gpr_class),
+            "{target:?}: constant ShiftRightU64Immediate arm must if-convert"
+        );
+        assert!(
+            shift_fn.blocks[0].instructions.iter().any(|i| {
+                matches!(
+                    i.kind,
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift: 8 }
+                ) && i.provenance.obligations == [obligation]
+            }),
+            "{target:?}: hoisted shift must preserve its proof obligation"
+        );
+
+        let mut add_fn = build_obligated_return_diamond(false);
+        assert!(
+            !super::if_convert::if_convert_diamonds(&mut add_fn, &env, &keys, gpr_class),
+            "{target:?}: branch-guarded ExactAddI64 with obligation must stay un-hoisted"
+        );
+    }
+}

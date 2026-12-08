@@ -2500,6 +2500,44 @@ pub(crate) fn normalize_baseline_addressing(
             prune_dead_metadata(function);
             renumber_function(function);
         }
+        if selections.is_empty() {
+            let mut if_converted = false;
+            for _ in 0..4 {
+                if !if_convert::if_convert_diamonds(function, environment, &keys, gpr64_class) {
+                    break;
+                }
+                if_converted = true;
+                prune_dead_metadata(function);
+                crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
+                crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+            }
+            if if_converted {
+                if_convert::fold_select_flag_reuse(function, environment, &keys);
+                let slot_sizes: HashMap<LocalStorageSlotId, usize> = function
+                    .local_storage_slots
+                    .iter()
+                    .map(|s| (s.id, s.byte_size as usize))
+                    .collect();
+                let empty_non_escaping = HashSet::new();
+                let empty_edge_reads = HashMap::new();
+                let empty_folded_ext = HashSet::new();
+                let post_if_multi_def = collect_multi_def_vregs(function);
+                cleanup::dce_and_copy_prop_with_policy(
+                    function,
+                    &slot_sizes,
+                    &empty_non_escaping,
+                    &empty_edge_reads,
+                    &post_if_multi_def,
+                    &empty_folded_ext,
+                    false,
+                );
+                reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());
+                prune_dead_metadata(function);
+                cleanup::fuse_compare_zero_branches(function, environment, &keys);
+                renumber_function(function);
+                any_changed = true;
+            }
+        }
     }
     if !any_changed {
         return Ok(());
