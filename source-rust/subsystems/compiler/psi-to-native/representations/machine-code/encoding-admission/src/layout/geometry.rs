@@ -32,7 +32,7 @@ pub struct ConditionalBranchDescriptor<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct BaselineBranchTargets {
     resolved: Vec<(SelectedBlockId, SelectedBlockId)>,
-    elided_jumps: Vec<SelectedInstructionId>,
+    elided_jumps: Vec<(SelectedInstructionId, SelectedBlockId)>,
 }
 
 impl BaselineBranchTargets {
@@ -42,8 +42,18 @@ impl BaselineBranchTargets {
             .map_or(block, |pos| self.resolved[pos].1)
     }
 
+    pub fn elided_jump_target(
+        &self,
+        instruction: SelectedInstructionId,
+    ) -> Option<SelectedBlockId> {
+        self.elided_jumps
+            .binary_search_by_key(&instruction, |(id, _)| *id)
+            .ok()
+            .map(|pos| self.elided_jumps[pos].1)
+    }
+
     pub fn is_elided(&self, instruction: SelectedInstructionId) -> bool {
-        self.elided_jumps.binary_search(&instruction).is_ok()
+        self.elided_jump_target(instruction).is_some()
     }
 }
 
@@ -272,23 +282,37 @@ pub fn resolve_baseline_branches(
     };
 
     // Walk backward in emission order: a deferred jump whose resolved destination
-    // starts at the jump's own byte offset falls through with zero bytes.
-    let mut elided_jumps = Vec::new();
-    let mut next_block_at_end: Option<SelectedBlockId> = None;
+    // or immediate trampoline successor already starts at the jump's own byte
+    // offset falls through with zero bytes. Falling through directly into an
+    // adjacent non-elided trampoline avoids emitting two identical jumps back to
+    // back (one for the predecessor and one for the trampoline itself).
+    let mut elided_jumps: Vec<(SelectedInstructionId, SelectedBlockId)> = Vec::new();
+    let mut blocks_at_end: Vec<SelectedBlockId> = Vec::new();
     for idx in (0..count).rev() {
         let block = blocks[idx];
-        if let Some((jump_id, successor)) = deferred_jump[idx]
-            && Some(resolve_id(successor)) == next_block_at_end
-        {
-            elided_jumps.push(jump_id);
-            if !zero_body[idx] {
-                next_block_at_end = Some(block.id);
+        let mut elided_target = None;
+        if let Some((jump_id, successor)) = deferred_jump[idx] {
+            let resolved_target = resolve_id(successor);
+            if blocks_at_end.contains(&resolved_target) {
+                elided_target = Some((jump_id, resolved_target));
+            } else if blocks_at_end.contains(&successor) {
+                elided_target = Some((jump_id, successor));
+            }
+        }
+        if let Some((jump_id, target)) = elided_target {
+            elided_jumps.push((jump_id, target));
+            if zero_body[idx] {
+                blocks_at_end.push(block.id);
+            } else {
+                blocks_at_end.clear();
+                blocks_at_end.push(block.id);
             }
         } else {
-            next_block_at_end = Some(block.id);
+            blocks_at_end.clear();
+            blocks_at_end.push(block.id);
         }
     }
-    elided_jumps.sort_unstable();
+    elided_jumps.sort_unstable_by_key(|(id, _)| *id);
 
     Ok(BaselineBranchTargets {
         resolved,
@@ -718,5 +742,194 @@ mod tests {
             .err(),
             Some(SelectedInstructionId(5))
         );
+    }
+
+    #[test]
+    fn baseline_branches_elide_jump_into_adjacent_trampoline_without_breaking_threading() {
+        use machine_code::{
+            DeferredControlEncodingReason, SelectedFormEncodingRow, SelectedFormEncodingState,
+            SelectedFormMachineDisposition,
+        };
+        use selected_instructions::{MachineAlternativeFamily, MachineAlternativeKey};
+        use semantic_vocabulary::EdgeId;
+
+        let encoded_row = |id: u32, byte_count: u32| SelectedFormEncodingRow {
+            instruction: SelectedInstructionId(id),
+            alternative: MachineAlternativeKey {
+                family: MachineAlternativeFamily::WrappingAddI64,
+                variant: 0,
+            },
+            machine_disposition: SelectedFormMachineDisposition::RetainedV1,
+            state: SelectedFormEncodingState::Encoded,
+            address: None,
+            code: machine_code::SelectedFormEncodedByteSpan {
+                offset: 0,
+                byte_count,
+            },
+            footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
+        };
+        let jump_row = |id: u32| SelectedFormEncodingRow {
+            instruction: SelectedInstructionId(id),
+            alternative: MachineAlternativeKey {
+                family: MachineAlternativeFamily::Jump,
+                variant: 0,
+            },
+            machine_disposition: SelectedFormMachineDisposition::RetainedV1,
+            state: SelectedFormEncodingState::DeferredControl {
+                reason: DeferredControlEncodingReason::RequiresResolvedBranchLayout,
+                alternatives: std::sync::Arc::new(machine_code::EncodedControlAlternatives {
+                    baseline: machine_code::EncodedBranchAlternative {
+                        alternative: MachineAlternativeKey {
+                            family: MachineAlternativeFamily::Jump,
+                            variant: 0,
+                        },
+                        bytes: vec![0, 0, 0, 0],
+                        field: machine_code::BranchDisplacementField::Aarch64Branch26,
+                        field_offset: 0,
+                        reference_offset: 0,
+                        footprint: machine_code::SelectedFormDecodedFootprint {
+                            register_reads: Vec::new(),
+                            register_writes: Vec::new(),
+                            implicit_defs: Vec::new(),
+                            implicit_clobbers: Vec::new(),
+                            encoded: selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                                Vec::new(),
+                                Vec::new(),
+                            ),
+                        },
+                    },
+                    widened: None,
+                    shortened: None,
+                }),
+            },
+            address: None,
+            code: machine_code::SelectedFormEncodedByteSpan::default(),
+            footprint: machine_code::SelectedFormDecodedFootprintHandle::default(),
+        };
+
+        // Block layout: Header(0) -> Body(1, jumps to Tramp(2)) -> Tramp(2, zero-body jump to Header(0)).
+        let header = EncodedLayoutBlock {
+            id: SelectedBlockId(0),
+            instructions: vec![EncodedLayoutRow {
+                id: SelectedInstructionId(10),
+                kind: EncodedLayoutOperation::Ordinary,
+            }],
+            terminator: EncodedLayoutTerminator::Return {
+                instruction: EncodedLayoutRow {
+                    id: SelectedInstructionId(11),
+                    kind: EncodedLayoutOperation::Ordinary,
+                },
+            },
+        };
+        let body = EncodedLayoutBlock {
+            id: SelectedBlockId(1),
+            instructions: vec![EncodedLayoutRow {
+                id: SelectedInstructionId(20),
+                kind: EncodedLayoutOperation::Ordinary,
+            }],
+            terminator: EncodedLayoutTerminator::Jump {
+                instruction: EncodedLayoutRow {
+                    id: SelectedInstructionId(21),
+                    kind: EncodedLayoutOperation::Ordinary,
+                },
+                successor: EncodedLayoutSuccessor {
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    block: SelectedBlockId(2),
+                },
+            },
+        };
+        let tramp = EncodedLayoutBlock {
+            id: SelectedBlockId(2),
+            instructions: vec![EncodedLayoutRow {
+                id: SelectedInstructionId(30),
+                kind: EncodedLayoutOperation::Ordinary,
+            }],
+            terminator: EncodedLayoutTerminator::Jump {
+                instruction: EncodedLayoutRow {
+                    id: SelectedInstructionId(31),
+                    kind: EncodedLayoutOperation::Ordinary,
+                },
+                successor: EncodedLayoutSuccessor {
+                    psi_edge: Some(EdgeId::new(2).unwrap()),
+                    block: SelectedBlockId(0),
+                },
+            },
+        };
+
+        let r10 = encoded_row(10, 4);
+        let r11 = encoded_row(11, 4);
+        let r20 = encoded_row(20, 4);
+        let r21 = jump_row(21);
+        let r30 = encoded_row(30, 0); // elided self-copy
+        let r31 = jump_row(31);
+        let pre_rows = InstructionRows::new([
+            (SelectedInstructionId(10), &r10),
+            (SelectedInstructionId(11), &r11),
+            (SelectedInstructionId(20), &r20),
+            (SelectedInstructionId(21), &r21),
+            (SelectedInstructionId(30), &r30),
+            (SelectedInstructionId(31), &r31),
+        ])
+        .unwrap();
+
+        // Adjacent case: Body(1) immediately precedes Tramp(2) -> Body's jump elides into Tramp(2).
+        let adjacent =
+            resolve_baseline_branches(Architecture::Aarch64, &[&header, &body, &tramp], &pre_rows)
+                .unwrap();
+        assert_eq!(adjacent.resolve(SelectedBlockId(2)), SelectedBlockId(0));
+        assert_eq!(
+            adjacent.elided_jump_target(SelectedInstructionId(21)),
+            Some(SelectedBlockId(2))
+        );
+        assert!(!adjacent.is_elided(SelectedInstructionId(31)));
+
+        // Non-adjacent case: Header(0) sits between Body(1) and Tramp(2) -> Body's jump is NOT elided
+        // and still threads through Tramp(2) to Header(0).
+        let non_adjacent =
+            resolve_baseline_branches(Architecture::Aarch64, &[&body, &header, &tramp], &pre_rows)
+                .unwrap();
+        assert_eq!(non_adjacent.resolve(SelectedBlockId(2)), SelectedBlockId(0));
+        // Here Header(0) immediately follows Body(1), so Body(1) resolves Tramp(2) -> Header(0) and elides!
+        assert_eq!(
+            non_adjacent.elided_jump_target(SelectedInstructionId(21)),
+            Some(SelectedBlockId(0))
+        );
+
+        // Truly separated case: another block sits between Body(1) and Tramp(2) and Header(0) is first.
+        let other = EncodedLayoutBlock {
+            id: SelectedBlockId(3),
+            instructions: vec![EncodedLayoutRow {
+                id: SelectedInstructionId(40),
+                kind: EncodedLayoutOperation::Ordinary,
+            }],
+            terminator: EncodedLayoutTerminator::Return {
+                instruction: EncodedLayoutRow {
+                    id: SelectedInstructionId(41),
+                    kind: EncodedLayoutOperation::Ordinary,
+                },
+            },
+        };
+        let r40 = encoded_row(40, 4);
+        let r41 = encoded_row(41, 4);
+        let pre_rows_sep = InstructionRows::new([
+            (SelectedInstructionId(10), &r10),
+            (SelectedInstructionId(11), &r11),
+            (SelectedInstructionId(20), &r20),
+            (SelectedInstructionId(21), &r21),
+            (SelectedInstructionId(30), &r30),
+            (SelectedInstructionId(31), &r31),
+            (SelectedInstructionId(40), &r40),
+            (SelectedInstructionId(41), &r41),
+        ])
+        .unwrap();
+        let separated = resolve_baseline_branches(
+            Architecture::Aarch64,
+            &[&header, &body, &other, &tramp],
+            &pre_rows_sep,
+        )
+        .unwrap();
+        assert_eq!(separated.resolve(SelectedBlockId(2)), SelectedBlockId(0));
+        assert!(!separated.is_elided(SelectedInstructionId(21)));
+        assert!(!separated.is_elided(SelectedInstructionId(31)));
     }
 }

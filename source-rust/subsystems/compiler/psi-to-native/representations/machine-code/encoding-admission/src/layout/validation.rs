@@ -609,7 +609,9 @@ fn validate_branch(
         let Some(ResolvedBranchEvidence::Jump(actual)) = candidate.branch.as_deref() else {
             return Err(Error::ArtifactMismatch);
         };
-        let target_block = branches.resolve(successor.block);
+        let target_block = branches
+            .elided_jump_target(instruction.id)
+            .unwrap_or_else(|| branches.resolve(successor.block));
         let target = *block_offsets
             .get(&target_block)
             .ok_or(Error::ArtifactMismatch)?;

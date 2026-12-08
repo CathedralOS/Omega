@@ -666,7 +666,9 @@ fn resolve_branch(
         if jump.id != instruction.id {
             return unexpected(instruction.id);
         }
-        let target_block = branches.resolve(successor.block);
+        let target_block = branches
+            .elided_jump_target(instruction.id)
+            .unwrap_or_else(|| branches.resolve(successor.block));
         let target_offset = *block_offsets
             .get(&target_block)
             .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
