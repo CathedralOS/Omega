@@ -86,6 +86,7 @@ impl ResultCases {
             return None;
         }
         let storage = replay.canonical_storage(machine, state, result, None)?;
+        let mut entries = Vec::with_capacity(self.facts.len());
         for (path, active) in &self.facts {
             let mut subject = result.clone();
             subject.path.extend_from_slice(path);
@@ -102,10 +103,26 @@ impl ResultCases {
             let mut destination = storage.clone();
             destination.path.extend_from_slice(path);
             if state.cases.facts.get(&destination) != Some(active) {
-                Arc::make_mut(&mut state.cases)
-                    .facts
-                    .insert(destination, active.clone());
+                entries.push((destination, active.clone()));
             }
+        }
+        if !entries.is_empty() {
+            if !entries.windows(2).all(|w| w[0].0 < w[1].0) {
+                entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+                let mut deduped: Vec<(DescriptorLocation, CaseSet)> =
+                    Vec::with_capacity(entries.len());
+                for entry in entries {
+                    if let Some(last) = deduped.last_mut()
+                        && last.0 == entry.0
+                    {
+                        *last = entry;
+                    } else {
+                        deduped.push(entry);
+                    }
+                }
+                entries = deduped;
+            }
+            Arc::make_mut(&mut state.cases).facts.extend_sorted(entries);
         }
         Some(())
     }

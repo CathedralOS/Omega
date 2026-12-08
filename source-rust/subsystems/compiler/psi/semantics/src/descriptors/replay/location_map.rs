@@ -607,13 +607,318 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
         }
         Self { pages }
     }
+
+    /// Merge a strictly sorted, deduplicated batch of entries into `self` in
+    /// O(N + M) per touched page instead of repeated O(N) `Vec::insert` shifts.
+    /// Existing keys are overwritten by the incoming values, matching `insert`.
+    pub(super) fn extend_sorted(&mut self, entries: Vec<(DescriptorLocation, Value)>) {
+        debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
+        if entries.is_empty() {
+            return;
+        }
+        if entries.len() <= 4 {
+            for (location, value) in entries {
+                self.insert(location, value);
+            }
+            return;
+        }
+        let mut iter = entries.into_iter().peekable();
+        let mut page_cursor = 0usize;
+        while let Some((first_loc, _)) = iter.peek() {
+            let page_num = (first_loc.root.get() - 1) / ROOTS_PER_PAGE;
+            let mut chunk = Vec::new();
+            while let Some((loc, _)) = iter.peek() {
+                if (loc.root.get() - 1) / ROOTS_PER_PAGE != page_num {
+                    break;
+                }
+                chunk.push(iter.next().expect("peeked entry"));
+            }
+            let rel = self.pages[page_cursor..]
+                .binary_search_by_key(&page_num, |(existing_num, _)| *existing_num);
+            match rel {
+                Err(offset) => {
+                    let index = page_cursor + offset;
+                    self.pages.insert(index, (page_num, Arc::new(chunk)));
+                    page_cursor = index + 1;
+                }
+                Ok(offset) => {
+                    let index = page_cursor + offset;
+                    let page = &mut self.pages[index].1;
+                    // When a saved state shares this page and every incoming
+                    // entry already matches its stored value, keep sharing.
+                    if Arc::strong_count(page) > 1 && page_already_matches(page.as_slice(), &chunk)
+                    {
+                        page_cursor = index + 1;
+                        continue;
+                    }
+                    let merged = if let Some(existing) = Arc::get_mut(page) {
+                        let old = std::mem::take(existing);
+                        merge_sorted_owned(old, chunk)
+                    } else {
+                        merge_sorted_cloned(page.as_slice(), chunk)
+                    };
+                    *page = Arc::new(merged);
+                    page_cursor = index + 1;
+                }
+            }
+        }
+    }
+
+    /// Replace each root in a strictly sorted, deduplicated batch and drain all
+    /// strict descendants of each root from existing rows, in O(N + M) per
+    /// touched page instead of repeated O(N) `replace_subtree` shifts.
+    pub(super) fn replace_subtrees_sorted(&mut self, entries: Vec<(DescriptorLocation, Value)>) {
+        debug_assert!(entries.windows(2).all(|w| w[0].0 < w[1].0));
+        if entries.is_empty() {
+            return;
+        }
+        let mut iter = entries.into_iter().peekable();
+        let mut page_cursor = 0usize;
+        while let Some((first_loc, _)) = iter.peek() {
+            let page_num = (first_loc.root.get() - 1) / ROOTS_PER_PAGE;
+            let mut chunk = Vec::new();
+            while let Some((loc, _)) = iter.peek() {
+                if (loc.root.get() - 1) / ROOTS_PER_PAGE != page_num {
+                    break;
+                }
+                chunk.push(iter.next().expect("peeked entry"));
+            }
+            let rel = self.pages[page_cursor..]
+                .binary_search_by_key(&page_num, |(existing_num, _)| *existing_num);
+            match rel {
+                Err(offset) => {
+                    let index = page_cursor + offset;
+                    self.pages.insert(index, (page_num, Arc::new(chunk)));
+                    page_cursor = index + 1;
+                }
+                Ok(offset) => {
+                    let index = page_cursor + offset;
+                    let page = &mut self.pages[index].1;
+                    let merged = if let Some(existing) = Arc::get_mut(page) {
+                        let old = std::mem::take(existing);
+                        replace_subtrees_owned(old, chunk)
+                    } else {
+                        replace_subtrees_cloned(page.as_slice(), chunk)
+                    };
+                    *page = Arc::new(merged);
+                    page_cursor = index + 1;
+                }
+            }
+        }
+    }
+}
+
+fn replace_subtrees_owned<Value>(
+    existing: Vec<(DescriptorLocation, Value)>,
+    incoming: Vec<(DescriptorLocation, Value)>,
+) -> Vec<(DescriptorLocation, Value)> {
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut left = existing.into_iter().peekable();
+    let mut right = incoming.into_iter().peekable();
+    let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
+    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(lk))
+        {
+            active_prefixes.pop();
+        }
+        if !active_prefixes.is_empty() {
+            let _ = left.next();
+            continue;
+        }
+        match lk.cmp(rk) {
+            Ordering::Less => merged.push(left.next().expect("peeked")),
+            Ordering::Greater => {
+                let (k, v) = right.next().expect("peeked");
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(&k))
+                {
+                    active_prefixes.pop();
+                }
+                active_prefixes.push(k.clone());
+                merged.push((k, v));
+            }
+            Ordering::Equal => {
+                let _ = left.next();
+                let (k, v) = right.next().expect("peeked");
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(&k))
+                {
+                    active_prefixes.pop();
+                }
+                active_prefixes.push(k.clone());
+                merged.push((k, v));
+            }
+        }
+    }
+    for (lk, lv) in left {
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(&lk))
+        {
+            active_prefixes.pop();
+        }
+        if active_prefixes.is_empty() {
+            merged.push((lk, lv));
+        }
+    }
+    merged.extend(right);
+    merged
+}
+
+fn replace_subtrees_cloned<Value: Clone>(
+    existing: &[(DescriptorLocation, Value)],
+    incoming: Vec<(DescriptorLocation, Value)>,
+) -> Vec<(DescriptorLocation, Value)> {
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut left = existing.iter().peekable();
+    let mut right = incoming.into_iter().peekable();
+    let mut active_prefixes: Vec<DescriptorLocation> = Vec::new();
+    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(lk))
+        {
+            active_prefixes.pop();
+        }
+        if !active_prefixes.is_empty() {
+            let _ = left.next();
+            continue;
+        }
+        match lk.cmp(rk) {
+            Ordering::Less => {
+                let (k, v) = left.next().expect("peeked");
+                merged.push((k.clone(), v.clone()));
+            }
+            Ordering::Greater => {
+                let (k, v) = right.next().expect("peeked");
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(&k))
+                {
+                    active_prefixes.pop();
+                }
+                active_prefixes.push(k.clone());
+                merged.push((k, v));
+            }
+            Ordering::Equal => {
+                let _ = left.next();
+                let (k, v) = right.next().expect("peeked");
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(&k))
+                {
+                    active_prefixes.pop();
+                }
+                active_prefixes.push(k.clone());
+                merged.push((k, v));
+            }
+        }
+    }
+    for (lk, lv) in left {
+        while active_prefixes
+            .last()
+            .is_some_and(|prefix| !prefix.contains(lk))
+        {
+            active_prefixes.pop();
+        }
+        if active_prefixes.is_empty() {
+            merged.push((lk.clone(), lv.clone()));
+        }
+    }
+    merged.extend(right);
+    merged
+}
+
+fn page_already_matches<Value: PartialEq>(
+    existing: &[(DescriptorLocation, Value)],
+    incoming: &[(DescriptorLocation, Value)],
+) -> bool {
+    let mut ei = 0usize;
+    for (inc_loc, inc_val) in incoming {
+        while ei < existing.len() && existing[ei].0 < *inc_loc {
+            ei += 1;
+        }
+        if ei >= existing.len() || existing[ei].0 != *inc_loc || existing[ei].1 != *inc_val {
+            return false;
+        }
+        ei += 1;
+    }
+    true
+}
+
+fn merge_sorted_owned<Value>(
+    existing: Vec<(DescriptorLocation, Value)>,
+    incoming: Vec<(DescriptorLocation, Value)>,
+) -> Vec<(DescriptorLocation, Value)> {
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut left = existing.into_iter().peekable();
+    let mut right = incoming.into_iter().peekable();
+    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+        match lk.cmp(rk) {
+            Ordering::Less => merged.push(left.next().expect("peeked")),
+            Ordering::Greater => merged.push(right.next().expect("peeked")),
+            Ordering::Equal => {
+                let _ = left.next();
+                merged.push(right.next().expect("peeked"));
+            }
+        }
+    }
+    merged.extend(left);
+    merged.extend(right);
+    merged
+}
+
+fn merge_sorted_cloned<Value: Clone>(
+    existing: &[(DescriptorLocation, Value)],
+    incoming: Vec<(DescriptorLocation, Value)>,
+) -> Vec<(DescriptorLocation, Value)> {
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut left = existing.iter().peekable();
+    let mut right = incoming.into_iter().peekable();
+    while let (Some((lk, _)), Some((rk, _))) = (left.peek(), right.peek()) {
+        match lk.cmp(rk) {
+            Ordering::Less => {
+                let (k, v) = left.next().expect("peeked");
+                merged.push((k.clone(), v.clone()));
+            }
+            Ordering::Greater => merged.push(right.next().expect("peeked")),
+            Ordering::Equal => {
+                let _ = left.next();
+                merged.push(right.next().expect("peeked"));
+            }
+        }
+    }
+    merged.extend(left.map(|(k, v)| (k.clone(), v.clone())));
+    merged.extend(right);
+    merged
 }
 
 impl<Value: Clone + PartialEq> Extend<(DescriptorLocation, Value)> for LocationMap<Value> {
     fn extend<Items: IntoIterator<Item = (DescriptorLocation, Value)>>(&mut self, items: Items) {
-        for (location, value) in items {
-            self.insert(location, value);
+        let mut entries: Vec<(DescriptorLocation, Value)> = items.into_iter().collect();
+        if entries.len() <= 4 {
+            for (location, value) in entries {
+                self.insert(location, value);
+            }
+            return;
         }
+        // Stable sort + keep last-write-wins matches sequential `insert`.
+        entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut deduped: Vec<(DescriptorLocation, Value)> = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if let Some(last) = deduped.last_mut()
+                && last.0 == entry.0
+            {
+                *last = entry;
+            } else {
+                deduped.push(entry);
+            }
+        }
+        self.extend_sorted(deduped);
     }
 }
 
@@ -963,5 +1268,72 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, Some(9)), (65, None), (u64::MAX, Some(7))]
         );
+    }
+
+    #[test]
+    fn extend_sorted_matches_sequential_insert_and_preserves_shared_pages() {
+        let mut base = LocationMap::new();
+        for i in 1..=12u64 {
+            base.insert(field(1, i), i);
+        }
+        let saved = base.clone();
+        // Re-inserting identical values across >4 entries keeps the shared page untouched.
+        let identical: Vec<_> = (2..=8u64).map(|i| (field(1, i), i)).collect();
+        base.extend_sorted(identical);
+        assert!(Arc::ptr_eq(&base.pages[0].1, &saved.pages[0].1));
+
+        // Updating existing keys, inserting new keys across multiple pages, and
+        // deduplicating via `Extend` must agree with sequential `insert`.
+        let updates: Vec<_> = vec![
+            (field(1, 2), 200),
+            (field(1, 13), 130),
+            (field(1, 2), 201),
+            (field(5, 1), 51),
+            (field(5, 2), 52),
+            (field(9, 1), 91),
+            (field(9, 2), 92),
+        ];
+        let mut expected = saved.clone();
+        for (loc, val) in &updates {
+            expected.insert(loc.clone(), *val);
+        }
+        base.extend(updates);
+        assert_eq!(base, expected);
+        assert_eq!(saved.get(&field(1, 2)), Some(&2));
+    }
+
+    #[test]
+    fn replace_subtrees_sorted_matches_sequential_replace_subtree() {
+        let indexed = |r: u64, f: u64, idx: u64| {
+            let mut loc = field(r, f);
+            loc.path.push(DescriptorPathSegment::FixedIndex(idx));
+            loc
+        };
+        let mut base = LocationMap::new();
+        for r in [1u64, 5] {
+            base.insert(root(r), r * 1000);
+            for f in 1..=4u64 {
+                base.insert(field(r, f), r * 100 + f);
+                for idx in 0..3u64 {
+                    base.insert(indexed(r, f, idx), r * 100 + f * 10 + idx);
+                }
+            }
+        }
+        let saved = base.clone();
+        let replacements = vec![
+            (field(1, 1), 901),
+            (field(1, 3), 903),
+            (indexed(1, 3, 1), 9031),
+            (field(5, 2), 952),
+            (field(5, 4), 954),
+            (field(9, 1), 991),
+        ];
+        let mut expected = saved.clone();
+        for (loc, val) in &replacements {
+            expected.replace_subtree(loc.clone(), *val, |_| {});
+        }
+        base.replace_subtrees_sorted(replacements);
+        assert_eq!(base, expected);
+        assert_eq!(saved.get(&indexed(1, 1, 0)), Some(&110));
     }
 }

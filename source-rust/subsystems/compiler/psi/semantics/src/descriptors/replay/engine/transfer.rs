@@ -802,11 +802,7 @@ impl<'a> Replay<'a> {
             };
             if is_storage_derivation {
                 let value = self.capture_storage(machine, before, source, reads);
-                merge_assigned_value(
-                    &mut assigned,
-                    slot,
-                    self.project(machine, value, projection),
-                );
+                assigned.push((slot, self.project(machine, value, projection)));
                 continue;
             }
             let value = match contents_query {
@@ -815,26 +811,51 @@ impl<'a> Replay<'a> {
             };
             let value = self.project(machine, value, projection);
             let destination = slot;
-            merge_assigned_value(&mut assigned, destination.clone(), value);
+            assigned.push((destination.clone(), value));
             if contents_query.is_some() {
                 continue;
             }
-            for (location, _) in before.slots.values.descendants(source) {
+            let source_direct =
+                before.contents.is_empty() && before.slots.is_direct_storage(source);
+            let source_external_pointee = source_direct
+                && before
+                    .slots
+                    .get_whole(source.root)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|origins| {
+                        origins.iter().any(|origin| {
+                            matches!(origin, Origin::Storage(backing) if backing.root != source.root)
+                        })
+                    });
+            for (location, slot_val) in before.slots.values.descendants(source) {
                 if location != source
                     && let Some(target) = location.transported(source, &destination)
                 {
-                    merge_assigned_value(
-                        &mut assigned,
-                        target,
-                        self.project(
-                            machine,
-                            self.read_with_depth(machine, before, location, reads),
-                            projection,
-                        ),
-                    );
+                    let read = if source_direct
+                        && (!source_external_pointee || slot_val.is_some())
+                        && !location.path.iter().any(|seg| {
+                            matches!(
+                                seg,
+                                DescriptorPathSegment::Referent
+                                    | DescriptorPathSegment::UnknownContents
+                            )
+                        })
+                        && before.slots.is_direct_storage(location)
+                    {
+                        (**slot_val).clone()
+                    } else {
+                        self.read_with_depth(machine, before, location, reads)
+                    };
+                    let projected = if projection.is_some() {
+                        self.project(machine, read, projection)
+                    } else {
+                        read
+                    };
+                    assigned.push((target, projected));
                 }
             }
         }
+        sort_and_merge_assigned(&mut assigned);
         for (definition, targets, relative_slots) in target_definitions {
             for relative in relative_slots {
                 if assigned_target_slots.contains(&(definition.clone(), relative.clone())) {
@@ -871,6 +892,7 @@ impl<'a> Replay<'a> {
                 .binary_search_by(|(existing, _)| existing.cmp(location))
                 .is_ok()
         };
+        let mut cleared: Vec<(DescriptorLocation, Value)> = Vec::new();
         if !definitions.is_empty() {
             for definition in definitions.as_ref() {
                 let mut saw_exact = false;
@@ -879,21 +901,42 @@ impl<'a> Replay<'a> {
                         saw_exact = true;
                     }
                     if value.is_some() && !assigned_contains(location) {
-                        after.slots_mut().insert(location.clone(), None);
+                        cleared.push((location.clone(), None));
                     }
                 }
                 if !saw_exact
                     && !assigned_contains(definition)
-                    && after.slots.get(definition) != Some(&None)
+                    && base.slots.get(definition) != Some(&None)
                 {
-                    after.slots_mut().insert(definition.clone(), None);
+                    cleared.push((definition.clone(), None));
                 }
             }
         }
+        let mut updates: Vec<(DescriptorLocation, Value)> =
+            Vec::with_capacity(cleared.len() + assigned.len());
+        updates.extend(cleared);
         for (location, value) in assigned {
-            if after.slots.get(&location) != Some(&value) {
-                after.slots_mut().insert(location, value);
+            if base.slots.get(&location) != Some(&value) {
+                updates.push((location, value));
             }
+        }
+        if !updates.is_empty() {
+            if !updates.windows(2).all(|w| w[0].0 < w[1].0) {
+                updates.sort_by(|(a, _), (b, _)| a.cmp(b));
+                let mut deduped: Vec<(DescriptorLocation, Value)> =
+                    Vec::with_capacity(updates.len());
+                for entry in updates {
+                    if let Some(last) = deduped.last_mut()
+                        && last.0 == entry.0
+                    {
+                        *last = entry;
+                    } else {
+                        deduped.push(entry);
+                    }
+                }
+                updates = deduped;
+            }
+            after.slots_mut().insert_sorted_batch(updates);
         }
         Self::install_contents(&mut after, target_replacements);
         after.contents_invalidated |= invalidate_contents;

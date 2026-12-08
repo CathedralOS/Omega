@@ -135,6 +135,45 @@ impl Slots {
         );
     }
 
+    /// Insert a strictly sorted, deduplicated batch of slot updates in O(N + M)
+    /// per touched page, maintaining `unknown_projected_roots` and `alias_index`
+    /// identically to sequential `insert`.
+    pub(in crate::descriptors::replay) fn insert_sorted_batch(
+        &mut self,
+        entries: Vec<(DescriptorLocation, Value)>,
+    ) {
+        if entries.len() <= 4 {
+            for (location, value) in entries {
+                self.insert(location, value);
+            }
+            return;
+        }
+        let none = shared_none_value();
+        let mut last_unknown_root: Option<PlaceId> = None;
+        let mut arc_entries = Vec::with_capacity(entries.len());
+        for (location, value) in entries {
+            if !location.path.is_empty()
+                && value.is_none()
+                && last_unknown_root != Some(location.root)
+            {
+                self.record_unknown_projected(location.root);
+                last_unknown_root = Some(location.root);
+            }
+            if let Some(index) = &mut self.alias_index
+                && index.may_redirect(&location)
+            {
+                index.insert_indirect(location.clone());
+            }
+            let wrapped = if value.is_none() {
+                Arc::clone(&none)
+            } else {
+                Arc::new(value)
+            };
+            arc_entries.push((location, wrapped));
+        }
+        self.values.extend_sorted(arc_entries);
+    }
+
     fn record_unknown_projected(&mut self, root: PlaceId) {
         if let Err(pos) = self.unknown_projected_roots.binary_search(&root) {
             Arc::make_mut(&mut self.unknown_projected_roots).insert(pos, root);
@@ -347,6 +386,46 @@ impl Slots {
         if had_descendants && let (Some(index), Some(root_key)) = (alias_index, root_for_indirect) {
             index.remove_descendants_strict(&root_key);
         }
+    }
+
+    pub(in crate::descriptors::replay) fn replace_subtrees_sorted(
+        &mut self,
+        entries: Vec<(DescriptorLocation, Value)>,
+    ) {
+        if entries.len() <= 4 {
+            for (root, value) in entries {
+                self.replace_subtree(root, value);
+            }
+            return;
+        }
+        let none = shared_none_value();
+        let mut last_unknown_root: Option<PlaceId> = None;
+        let has_indirect = self
+            .alias_index
+            .as_ref()
+            .is_some_and(|index| !index.indirect.is_empty());
+        let mut arc_entries = Vec::with_capacity(entries.len());
+        for (root, value) in entries {
+            if !root.path.is_empty() && value.is_none() && last_unknown_root != Some(root.root) {
+                self.record_unknown_projected(root.root);
+                last_unknown_root = Some(root.root);
+            }
+            if let Some(index) = &mut self.alias_index {
+                if has_indirect {
+                    index.remove_descendants_strict(&root);
+                }
+                if index.may_redirect(&root) {
+                    index.insert_indirect(root.clone());
+                }
+            }
+            let wrapped = if value.is_none() {
+                Arc::clone(&none)
+            } else {
+                Arc::new(value)
+            };
+            arc_entries.push((root, wrapped));
+        }
+        self.values.replace_subtrees_sorted(arc_entries);
     }
 }
 
@@ -589,17 +668,29 @@ impl EffectObservations {
     }
 }
 
-pub(super) fn merge_assigned_value(
-    assigned: &mut Vec<(DescriptorLocation, Value)>,
-    location: DescriptorLocation,
-    value: Value,
-) {
-    match assigned.binary_search_by(|(existing, _)| existing.cmp(&location)) {
-        Err(index) => assigned.insert(index, (location, value)),
-        Ok(index) => match (assigned[index].1.as_mut(), value) {
-            (Some(existing), Some(value)) => existing.extend(value),
-            _ => assigned[index].1 = None,
-        },
+/// Sort `assigned` by `DescriptorLocation` and merge duplicate keys
+/// (joining `Some` origin sets, widening to `None` if either is unknown)
+/// in O(N log N) instead of O(N^2).
+pub(super) fn sort_and_merge_assigned(assigned: &mut Vec<(DescriptorLocation, Value)>) {
+    if assigned.len() <= 1 {
+        return;
+    }
+    if !assigned.windows(2).all(|w| w[0].0 < w[1].0) {
+        assigned.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let mut merged: Vec<(DescriptorLocation, Value)> = Vec::with_capacity(assigned.len());
+        for (location, value) in std::mem::take(assigned) {
+            if let Some(last) = merged.last_mut()
+                && last.0 == location
+            {
+                match (last.1.as_mut(), value) {
+                    (Some(existing), Some(incoming)) => existing.extend(incoming),
+                    _ => last.1 = None,
+                }
+            } else {
+                merged.push((location, value));
+            }
+        }
+        *assigned = merged;
     }
 }
 
