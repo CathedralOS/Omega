@@ -705,6 +705,13 @@ fn cleanup_control_flow(machine: &mut TerminalMachine, tables: &mut MachineTable
             when_true,
             when_false,
         } = &mut block.terminator
+            // Keep the branch condition when either outgoing edge forwards it
+            // directly as a block argument (short-circuit `&&` / `||` joins).
+            // Unwrapping cannot eliminate the defining op while the edge still
+            // passes it, and would replace the direct `condition == true/false`
+            // branch fact that join inference renames onto the join parameter.
+            && !when_true.arguments.contains(condition)
+            && !when_false.arguments.contains(condition)
         {
             let mut unwrapped = *condition;
             let mut flipped = false;
