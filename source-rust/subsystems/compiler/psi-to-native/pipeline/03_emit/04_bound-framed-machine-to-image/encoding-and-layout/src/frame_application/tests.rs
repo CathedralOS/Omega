@@ -210,6 +210,9 @@ fn fixture_controls(
                     }
                 }
             }
+            target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
+                unreachable!("native-only frame-application test")
+            }
         };
         Some(machine_code::SelectedFormEncodingRow {
             instruction: row.instruction, alternative: forms.baseline.alternative,

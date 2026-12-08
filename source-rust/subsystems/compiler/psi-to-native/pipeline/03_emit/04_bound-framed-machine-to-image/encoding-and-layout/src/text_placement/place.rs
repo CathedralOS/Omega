@@ -85,6 +85,7 @@ pub(crate) fn place_fixed_frame(
     let semantic_entry_offset = *offsets
         .get(&fragments.entry)
         .ok_or(RelocationFreeTextSectionPlacementError::MissingSemanticEntry(fragments.entry))?;
+    let trampolines = direct_tail_call_trampolines(fragments);
     let mut bytes = Vec::with_capacity(
         usize::try_from(next_offset)
             .map_err(|_| RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
@@ -158,9 +159,17 @@ pub(crate) fn place_fixed_frame(
                             );
                         }
                     }
-                    let callee_section_offset = *offsets.get(&callee).ok_or(
+                    if !offsets.contains_key(&callee) {
+                        return Err(
+                            RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
+                                callee,
+                            ),
+                        );
+                    }
+                    let effective_callee = resolve_trampoline_target(&trampolines, callee);
+                    let callee_section_offset = *offsets.get(&effective_callee).ok_or(
                         RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(
-                            callee,
+                            effective_callee,
                         ),
                     )?;
                     resolved.push(resolve(

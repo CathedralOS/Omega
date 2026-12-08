@@ -396,6 +396,9 @@ mod tests {
             Architecture::Aarch64 => {
                 isa_aarch64::decode_aarch64_generated_entry(&bytes, Some(call as u32))
             }
+            Architecture::Wasm32 | Architecture::Wasm64 => {
+                unreachable!("native-only adapter decoder test")
+            }
         }
         .unwrap();
         assert_eq!(effects, decoded.effects, "{:?}", program.operations);
@@ -408,6 +411,9 @@ mod tests {
             let (register, scratch, vector) = match architecture {
                 Architecture::X86_64 => (R::X86Rax, R::X86R11, R::X86Xmm(13)),
                 Architecture::Aarch64 => (R::Aarch64X(0), R::Aarch64X(17), R::Aarch64V(29)),
+                Architecture::Wasm32 | Architecture::Wasm64 => {
+                    unreachable!("native-only adapter decoder test")
+                }
             };
             for frame in [0, 16, 8192] {
                 for enter in [false, true] {

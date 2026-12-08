@@ -71,3 +71,409 @@ fn foreign_call_replay_keeps_the_callback_placement() {
         Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
     );
 }
+
+fn test_alt_key() -> MachineAlternativeKey {
+    MachineAlternativeKey {
+        family: selected_instructions::MachineAlternativeFamily::ReturnUnit,
+        variant: 0,
+    }
+}
+
+fn empty_provenance(op: OperationId) -> selected_instructions::SelectedInstructionProvenance {
+    selected_instructions::SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            operations: vec![op],
+            ..Default::default()
+        },
+    )
+}
+
+fn make_plan(
+    target: target::NativeTarget,
+    entry: MachineId,
+    functions: Vec<FunctionFragment>,
+) -> FunctionFragmentEmissionPlan {
+    FunctionFragmentEmissionPlan {
+        psi: terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([0x11; 32]),
+        },
+        work_schedule: semantic_vocabulary::WorkScheduleIdentity::new(1).unwrap(),
+        selected: selected_instructions::SelectedInstructionPlanHandle::of(
+            &selected_instructions::test_support::placeholder_plan(1),
+        ),
+        target,
+        entry,
+        functions,
+    }
+}
+
+fn make_fragment(
+    machine: MachineId,
+    instructions: Vec<machine_code::FunctionFragmentInstructionSpan>,
+) -> FunctionFragment {
+    let mut bytes = Vec::new();
+    for inst in &instructions {
+        bytes.extend_from_slice(&inst.bytes);
+    }
+    let byte_count = bytes.len() as u64;
+    FunctionFragment {
+        machine,
+        attachment: None,
+        provenance: target_vocabulary::TerminalPsiProvenance::default(),
+        byte_count,
+        bytes,
+        blocks: vec![machine_code::FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count,
+            instructions,
+        }],
+    }
+}
+
+fn make_call_inst(
+    arch: Architecture,
+    id: u32,
+    offset: u64,
+    op: OperationId,
+    callee: MachineId,
+    tail: bool,
+) -> machine_code::FunctionFragmentInstructionSpan {
+    let (bytes, kind, patch_off, ref_off) = match (arch, tail) {
+        (Architecture::Aarch64, false) => (
+            0x9400_0000_u32.to_le_bytes().to_vec(),
+            FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1,
+            offset,
+            offset,
+        ),
+        (Architecture::Aarch64, true) => (
+            0x1400_0000_u32.to_le_bytes().to_vec(),
+            FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+            offset,
+            offset,
+        ),
+        (Architecture::X86_64, false) => (
+            vec![0xe8, 0, 0, 0, 0],
+            FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1,
+            offset + 1,
+            offset + 5,
+        ),
+        (Architecture::X86_64, true) => (
+            vec![0xe9, 0, 0, 0, 0],
+            FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1,
+            offset + 1,
+            offset + 5,
+        ),
+        _ => unreachable!(),
+    };
+    let owner = target_vocabulary::CallSiteOwner::Operation(op);
+    let control = if tail {
+        FunctionFragmentControlProvenance::TailCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            owner,
+            psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        }
+    } else {
+        FunctionFragmentControlProvenance::InternalCall {
+            target: selected_instructions::SelectedCallTarget::Machine(callee),
+            owner,
+        }
+    };
+    machine_code::FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(id),
+        alternative: test_alt_key(),
+        offset,
+        bytes,
+        branch: None,
+        internal_machine_fixup: Some(Box::new(FunctionFragmentInternalMachineFixup {
+            kind,
+            state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
+            callee,
+            opcode_function_offset: offset,
+            patch_function_offset: patch_off,
+            reference_function_offset: ref_off,
+            patch_byte_width: 4,
+            addend: 0,
+        })),
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(op),
+        control,
+    }
+}
+
+fn make_ret_inst(
+    arch: Architecture,
+    id: u32,
+    offset: u64,
+    op: OperationId,
+) -> machine_code::FunctionFragmentInstructionSpan {
+    let bytes = match arch {
+        Architecture::Aarch64 => 0xd65f_03c0_u32.to_le_bytes().to_vec(),
+        Architecture::X86_64 => vec![0xc3],
+        _ => unreachable!(),
+    };
+    machine_code::FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(id),
+        alternative: test_alt_key(),
+        offset,
+        bytes,
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(op),
+        control: FunctionFragmentControlProvenance::Return {
+            psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+        },
+    }
+}
+
+fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentInstructionSpan {
+    machine_code::FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(id),
+        alternative: test_alt_key(),
+        offset: 0,
+        bytes: Vec::new(),
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(op),
+        control: FunctionFragmentControlProvenance::None,
+    }
+}
+
+#[test]
+fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthreaded_patch() {
+    let caller = MachineId::new(1).unwrap();
+    let tramp_a = MachineId::new(2).unwrap();
+    let tramp_b = MachineId::new(3).unwrap();
+    let target = MachineId::new(4).unwrap();
+    let op = OperationId::new(1).unwrap();
+
+    let plan = make_plan(
+        target::NativeTarget::macos_arm64(),
+        caller,
+        vec![
+            // offset 0..8
+            make_fragment(
+                caller,
+                vec![
+                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp_a, false),
+                    make_ret_inst(Architecture::Aarch64, 1, 4, op),
+                ],
+            ),
+            // offset 8..12: includes a 0-byte row before the single tail-jump instruction
+            make_fragment(
+                tramp_a,
+                vec![
+                    make_empty_inst(0, op),
+                    make_call_inst(Architecture::Aarch64, 1, 0, op, tramp_b, true),
+                ],
+            ),
+            // offset 12..16
+            make_fragment(
+                tramp_b,
+                vec![make_call_inst(
+                    Architecture::Aarch64,
+                    0,
+                    0,
+                    op,
+                    target,
+                    true,
+                )],
+            ),
+            // offset 16..20
+            make_fragment(target, vec![make_ret_inst(Architecture::Aarch64, 0, 0, op)]),
+        ],
+    );
+
+    let placed = place_fixed_frame(&plan).unwrap();
+    check_placed_section(&plan, &placed).unwrap();
+
+    // Caller's semantic callee stays `tramp_a`, while the patched branch lands directly on `target` (offset 16).
+    let caller_call = &placed.resolved_internal_machine_calls[0];
+    assert_eq!(caller_call.callee, tramp_a);
+    assert_eq!(caller_call.callee_section_offset, 16);
+    assert_eq!(caller_call.displacement, 16);
+    let encoded = u32::from_le_bytes(placed.bytes[0..4].try_into().unwrap());
+    assert_eq!(encoded, 0x9400_0000 | (16 / 4));
+
+    // Trampoline `tramp_a` itself is also threaded directly to `target` (offset 16, disp +8).
+    let tramp_a_call = &placed.resolved_internal_machine_calls[1];
+    assert_eq!(tramp_a_call.callee, tramp_b);
+    assert_eq!(tramp_a_call.callee_section_offset, 16);
+    assert_eq!(tramp_a_call.displacement, 8);
+
+    // Negative twin: reverting caller's `bl` displacement to `tramp_a` (offset 8) fails validation.
+    let mut tampered = placed;
+    tampered.bytes[0..4].copy_from_slice(&(0x9400_0000_u32 | (8 / 4)).to_le_bytes());
+    tampered.resolved_internal_machine_calls[0].callee_section_offset = 8;
+    tampered.resolved_internal_machine_calls[0].displacement = 8;
+    assert_eq!(
+        check_placed_section(&plan, &tampered),
+        Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
+    );
+}
+
+#[test]
+fn x86_64_tail_call_trampoline_threads_direct_call_to_target() {
+    let caller = MachineId::new(1).unwrap();
+    let tramp = MachineId::new(2).unwrap();
+    let target = MachineId::new(3).unwrap();
+    let op = OperationId::new(1).unwrap();
+
+    let plan = make_plan(
+        target::NativeTarget::linux_x64(),
+        caller,
+        vec![
+            // offset 0..6 (`e8 <rel32>`, `c3`)
+            make_fragment(
+                caller,
+                vec![
+                    make_call_inst(Architecture::X86_64, 0, 0, op, tramp, false),
+                    make_ret_inst(Architecture::X86_64, 1, 5, op),
+                ],
+            ),
+            // offset 6..11 (`e9 <rel32>`)
+            make_fragment(
+                tramp,
+                vec![make_call_inst(Architecture::X86_64, 0, 0, op, target, true)],
+            ),
+            // offset 11..12 (`c3`)
+            make_fragment(target, vec![make_ret_inst(Architecture::X86_64, 0, 0, op)]),
+        ],
+    );
+
+    let placed = place_fixed_frame(&plan).unwrap();
+    check_placed_section(&plan, &placed).unwrap();
+
+    let caller_call = &placed.resolved_internal_machine_calls[0];
+    assert_eq!(caller_call.callee, tramp);
+    assert_eq!(caller_call.callee_section_offset, 11);
+    assert_eq!(caller_call.displacement, 6); // 11 - 5
+}
+
+#[test]
+fn cyclic_tail_call_trampolines_do_not_bypass() {
+    let caller = MachineId::new(1).unwrap();
+    let tramp_a = MachineId::new(2).unwrap();
+    let tramp_b = MachineId::new(3).unwrap();
+    let op = OperationId::new(1).unwrap();
+
+    let plan = make_plan(
+        target::NativeTarget::macos_arm64(),
+        caller,
+        vec![
+            // offset 0..8
+            make_fragment(
+                caller,
+                vec![
+                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp_a, false),
+                    make_ret_inst(Architecture::Aarch64, 1, 4, op),
+                ],
+            ),
+            // offset 8..12
+            make_fragment(
+                tramp_a,
+                vec![make_call_inst(
+                    Architecture::Aarch64,
+                    0,
+                    0,
+                    op,
+                    tramp_b,
+                    true,
+                )],
+            ),
+            // offset 12..16
+            make_fragment(
+                tramp_b,
+                vec![make_call_inst(
+                    Architecture::Aarch64,
+                    0,
+                    0,
+                    op,
+                    tramp_a,
+                    true,
+                )],
+            ),
+        ],
+    );
+
+    let placed = place_fixed_frame(&plan).unwrap();
+    check_placed_section(&plan, &placed).unwrap();
+    assert_eq!(
+        placed.resolved_internal_machine_calls[0].callee_section_offset,
+        8
+    );
+}
+
+#[test]
+fn fixed_activation_plan_disables_trampoline_threading() {
+    let caller = MachineId::new(1).unwrap();
+    let tramp = MachineId::new(2).unwrap();
+    let target = MachineId::new(3).unwrap();
+    let op = OperationId::new(1).unwrap();
+    let site = semantic_vocabulary::InvocationSite::Operation(op);
+
+    let mut fixed_call = make_ret_inst(Architecture::Aarch64, 1, 4, op);
+    fixed_call.bytes = 0x9400_0000_u32.to_le_bytes().to_vec();
+    fixed_call.control = FunctionFragmentControlProvenance::NormalizedForeignCall {
+        invocation_site: site,
+        boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+        ordinal: 0,
+    };
+    fixed_call.normalized_foreign_call_fixup = Some(Box::new(
+        FunctionFragmentNormalizedForeignCallFixup {
+            kind: FunctionFragmentNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
+            state: FunctionFragmentNormalizedForeignCallFixupState::UnresolvedFixedActivationFieldV1,
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            ordinal: 0,
+            opcode_function_offset: 4,
+            patch_function_offset: 4,
+            reference_function_offset: 4,
+            patch_byte_width: 4,
+            addend: 0,
+            callbacks: vec![],
+        },
+    ));
+
+    let plan = make_plan(
+        target::NativeTarget::macos_arm64(),
+        caller,
+        vec![
+            // offset 0..12
+            make_fragment(
+                caller,
+                vec![
+                    make_call_inst(Architecture::Aarch64, 0, 0, op, tramp, false),
+                    fixed_call,
+                    make_ret_inst(Architecture::Aarch64, 2, 8, op),
+                ],
+            ),
+            // offset 12..16
+            make_fragment(
+                tramp,
+                vec![make_call_inst(
+                    Architecture::Aarch64,
+                    0,
+                    0,
+                    op,
+                    target,
+                    true,
+                )],
+            ),
+            // offset 16..20
+            make_fragment(target, vec![make_ret_inst(Architecture::Aarch64, 0, 0, op)]),
+        ],
+    );
+
+    let placed = place_fixed_frame(&plan).unwrap();
+    check_placed_section(&plan, &placed).unwrap();
+    assert_eq!(
+        placed.resolved_internal_machine_calls[0].callee_section_offset,
+        12
+    );
+}

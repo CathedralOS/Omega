@@ -114,6 +114,7 @@ fn check_placed_functions(
     let mut resolutions = section.resolved_internal_machine_calls.iter();
     let mut foreign = section.unresolved_normalized_foreign_calls.iter();
     let mut addresses = section.unresolved_image_addresses.iter();
+    let trampolines = direct_tail_call_trampolines(fragments);
     for (index, (source, placed)) in fragments
         .functions
         .iter()
@@ -232,6 +233,7 @@ fn check_placed_functions(
                         fragments.target.architecture,
                         offset,
                         offsets,
+                        &trampolines,
                         candidate_bytes,
                         candidate,
                     )?);
@@ -363,12 +365,19 @@ fn check_internal_call(
     architecture: Architecture,
     section_offset: u64,
     offsets: &[(MachineId, u64)],
+    trampolines: &[(MachineId, MachineId)],
     candidate_bytes: &[u8],
     row: &PlacedInternalMachineCallResolution,
 ) -> Result<(u64, u64), RelocationFreeTextSectionPlacementError> {
     let fixup = call.fixup;
-    let callee_offset = lookup_function_offset(offsets, call.callee).ok_or(
-        RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee),
+    if lookup_function_offset(offsets, call.callee).is_none() {
+        return Err(
+            RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(call.callee),
+        );
+    }
+    let effective_callee = resolve_trampoline_target(trampolines, call.callee);
+    let callee_offset = lookup_function_offset(offsets, effective_callee).ok_or(
+        RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(effective_callee),
     )?;
     if fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
         || fixup.addend != 0
