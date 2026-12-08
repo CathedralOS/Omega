@@ -22,12 +22,12 @@ public machine emit_simd_splat(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc
     }
 }
 public machine emit_simd_ld(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    |enc|::emit_word(out, |enc|::enc_ldr_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::place_off(inst.arg0)))
-        && |enc|::emit_word(out, |enc|::enc_str_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::val_off(pc, inst.dst)))
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::place_off(inst.arg0), out)
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
 }
 public machine emit_simd_st(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
-    |enc|::emit_word(out, |enc|::enc_ldr_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::val_off(pc, inst.arg1)))
-        && |enc|::emit_word(out, |enc|::enc_str_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::place_off(inst.dst)))
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg1), out)
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::place_off(inst.dst), out)
 }
 public machine emit_simd_bin(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
@@ -44,10 +44,10 @@ public machine emit_simd_bin(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::O
         8 -> match is_f64 { true -> |enc|::enc_fmul_v2d(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1), _ -> |enc|::enc_fmul_v4s(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1) },
         _ -> match is_f64 { true -> |enc|::enc_fdiv_v2d(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1), _ -> |enc|::enc_fdiv_v4s(|enc|::REG_V0, |enc|::REG_V0, |enc|::REG_V1) }
     };
-    |enc|::emit_word(out, |enc|::enc_ldr_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::val_off(pc, inst.arg0)))
-        && |enc|::emit_word(out, |enc|::enc_ldr_q(|enc|::REG_V1, |enc|::REG_SP, |enc|::val_off(pc, inst.arg1)))
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg0), out)
+        && |enc|::a64_ldr_q_sp(|enc|::REG_V1, |enc|::val_off(pc, inst.arg1), out)
         && |enc|::emit_word(out, op_w)
-        && |enc|::emit_word(out, |enc|::enc_str_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::val_off(pc, inst.dst)))
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
 }
 public machine emit_simd_un(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
     let sub: u64 = inst.imm >> 8;
@@ -60,9 +60,9 @@ public machine emit_simd_un(pc: u64, inst: |fir|::Inst, out: @mutable |obuf|::Ou
         3 -> |enc|::enc_neon_rr(1314961408u32, |enc|::REG_V0, |enc|::REG_V0),  // abs.8h v0, v0
         _ -> |enc|::enc_neon_rr(1316075520u32, |enc|::REG_V0, |enc|::REG_V0)   // addv.8h h0, v0
     };
-    |enc|::emit_word(out, |enc|::enc_ldr_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::val_off(pc, inst.arg0)))
+    |enc|::a64_ldr_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.arg0), out)
         && |enc|::emit_word(out, op_w)
-        && |enc|::emit_word(out, |enc|::enc_str_q(|enc|::REG_V0, |enc|::REG_SP, |enc|::val_off(pc, inst.dst)))
+        && |enc|::a64_str_q_sp(|enc|::REG_V0, |enc|::val_off(pc, inst.dst), out)
 }
 // Register-level AArch64 NEON packed SIMD emitter (OP_SIMD_PACKED = 105).
 // Consumes regalloc Q-registers (v0..v6, v16..v30) directly with zero stack spills
