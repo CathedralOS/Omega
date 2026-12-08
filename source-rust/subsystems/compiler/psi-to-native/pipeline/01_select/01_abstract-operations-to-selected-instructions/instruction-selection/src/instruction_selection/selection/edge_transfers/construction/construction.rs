@@ -34,7 +34,7 @@ pub(crate) fn prepare(
     let mut unbridged_fallthroughs = Vec::new();
     let mut fallthrough_next = Vec::<(SelectedBlockId, SelectedBlockId)>::new();
     let entry_block = function.entry_block;
-    let exits_function = compute_exit_blocks(&function.blocks);
+    let heat = BlockHeatAnalysis::compute(&function.blocks, entry_block);
     let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
         let class = crate::instruction_selection::selection::constraints::row(catalog, key)
             .ok()?
@@ -51,7 +51,7 @@ pub(crate) fn prepare(
             &edge_work,
             &unbridged_fallthroughs,
             &fallthrough_next,
-            &exits_function,
+            &heat,
         );
         let conditional = matches!(
             source.terminator,
@@ -412,58 +412,277 @@ fn can_fall_through_directly(
     !closes_cycle
 }
 
-// Identify blocks that unconditionally exit the function (no intra-function
-// successors, or an unconditional jump chain to such a block). Conditional
-// branches prefer falling through into non-exit continuations rather than
-// cold return/tail-call/trap epilogues.
-fn compute_exit_blocks(blocks: &selected_instructions::SelectedBlocks) -> Vec<bool> {
-    let max_id = blocks
-        .iter()
-        .map(|block| block.id.0 as usize)
-        .max()
-        .map_or(0, |m| m + 1);
-    let mut exits = vec![false; max_id];
-    for block in blocks {
-        if terminator_successors(&block.terminator).is_empty() {
-            exits[block.id.0 as usize] = true;
+// Rank blocks by static execution heat:
+// - `0` for unconditional function exits (`Return`/`TailCall`/`Trap`/`Crash`
+//   and unconditional `Jump` chains leading directly to them),
+// - `1 + natural_loop_depth` for continuing blocks.
+// Also retains immediate dominators so conditional loop backedges
+// (`dominates(taken, source)`) stay backward branches instead of inverting.
+struct BlockHeatAnalysis {
+    block_index: Vec<usize>,
+    heat: Vec<u32>,
+    idom: Vec<usize>,
+}
+
+impl BlockHeatAnalysis {
+    #[cfg(test)]
+    fn empty() -> Self {
+        Self {
+            block_index: Vec::new(),
+            heat: Vec::new(),
+            idom: Vec::new(),
         }
     }
-    loop {
-        let mut changed = false;
+
+    fn compute(
+        blocks: &selected_instructions::SelectedBlocks,
+        entry_block: SelectedBlockId,
+    ) -> Self {
+        let n = blocks.len();
+        let max_id = blocks
+            .iter()
+            .map(|block| block.id.0 as usize)
+            .max()
+            .map_or(0, |m| m + 1);
+        let mut block_index = vec![usize::MAX; max_id];
+        for (idx, block) in blocks.iter().enumerate() {
+            block_index[block.id.0 as usize] = idx;
+        }
+
+        // 1. Function-exit blocks (no intra-function successors, or Jump chains to them).
+        let mut exits = vec![false; n];
+        for (idx, block) in blocks.iter().enumerate() {
+            if terminator_successors(&block.terminator).is_empty() {
+                exits[idx] = true;
+            }
+        }
+        loop {
+            let mut changed = false;
+            for (idx, block) in blocks.iter().enumerate() {
+                if exits[idx] {
+                    continue;
+                }
+                if let SelectedTerminator::Jump { successor, .. } = &block.terminator
+                    && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
+                    && target_idx != usize::MAX
+                    && exits[target_idx]
+                {
+                    exits[idx] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 2. Reachable RPO and predecessor lists from `entry_block`.
+        let mut succs: Vec<Vec<usize>> = Vec::with_capacity(n);
         for block in blocks {
-            let idx = block.id.0 as usize;
-            if exits[idx] {
+            let mut out = Vec::new();
+            for s in terminator_successors(&block.terminator) {
+                if let Some(&target_idx) = block_index.get(s.block.0 as usize)
+                    && target_idx != usize::MAX
+                {
+                    out.push(target_idx);
+                }
+            }
+            succs.push(out);
+        }
+
+        let mut rpo = Vec::with_capacity(n);
+        let mut rpo_num = vec![usize::MAX; n];
+        let entry_idx = block_index
+            .get(entry_block.0 as usize)
+            .copied()
+            .unwrap_or(usize::MAX);
+        if entry_idx != usize::MAX {
+            let mut visited = vec![false; n];
+            let mut stack = vec![(entry_idx, false)];
+            while let Some((node, expanded)) = stack.pop() {
+                if expanded {
+                    rpo.push(node);
+                    continue;
+                }
+                if visited[node] {
+                    continue;
+                }
+                visited[node] = true;
+                stack.push((node, true));
+                for &target in succs[node].iter().rev() {
+                    if !visited[target] {
+                        stack.push((target, false));
+                    }
+                }
+            }
+            rpo.reverse();
+            for (pos, &node) in rpo.iter().enumerate() {
+                rpo_num[node] = pos;
+            }
+        }
+
+        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for &u in &rpo {
+            for &v in &succs[u] {
+                if rpo_num[v] != usize::MAX {
+                    preds[v].push(u);
+                }
+            }
+        }
+
+        // 3. Cooper-Harvey-Kennedy immediate dominators over reachable blocks.
+        let mut idom = vec![usize::MAX; n];
+        if entry_idx != usize::MAX {
+            idom[entry_idx] = entry_idx;
+            let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
+                while a != b {
+                    while rpo_num[a] > rpo_num[b] {
+                        a = idom[a];
+                    }
+                    while rpo_num[b] > rpo_num[a] {
+                        b = idom[b];
+                    }
+                }
+                a
+            };
+            loop {
+                let mut changed = false;
+                for &b in rpo.iter().skip(1) {
+                    let mut new_idom = usize::MAX;
+                    for &p in &preds[b] {
+                        if idom[p] != usize::MAX {
+                            new_idom = if new_idom == usize::MAX {
+                                p
+                            } else {
+                                intersect(p, new_idom, &idom)
+                            };
+                        }
+                    }
+                    if new_idom != usize::MAX && idom[b] != new_idom {
+                        idom[b] = new_idom;
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+        }
+
+        let dominates_idx = |a: usize, b: usize| -> bool {
+            if a == usize::MAX || b == usize::MAX || idom[b] == usize::MAX {
+                return false;
+            }
+            let mut cur = b;
+            while cur != a && cur != idom[cur] {
+                cur = idom[cur];
+            }
+            cur == a
+        };
+
+        // 4. Natural loop nesting depth: group backedges by loop header and
+        // reverse-walk predecessors inside each loop body.
+        let mut backedges_by_header: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for &u in &rpo {
+            for &h in &succs[u] {
+                if dominates_idx(h, u) {
+                    backedges_by_header[h].push(u);
+                }
+            }
+        }
+        let mut loop_depth = vec![0u32; n];
+        let mut seen_stamp = vec![0u32; n];
+        let mut stamp = 0u32;
+        let mut worklist = Vec::new();
+        for header in 0..n {
+            if backedges_by_header[header].is_empty() {
                 continue;
             }
-            if let SelectedTerminator::Jump { successor, .. } = &block.terminator
-                && exits
-                    .get(successor.block.0 as usize)
-                    .copied()
-                    .unwrap_or(false)
-            {
-                exits[idx] = true;
-                changed = true;
+            stamp += 1;
+            seen_stamp[header] = stamp;
+            loop_depth[header] = loop_depth[header].saturating_add(1);
+            for &latch in &backedges_by_header[header] {
+                if seen_stamp[latch] != stamp {
+                    seen_stamp[latch] = stamp;
+                    loop_depth[latch] = loop_depth[latch].saturating_add(1);
+                    worklist.push(latch);
+                }
+            }
+            while let Some(node) = worklist.pop() {
+                for &pred in &preds[node] {
+                    if seen_stamp[pred] != stamp {
+                        seen_stamp[pred] = stamp;
+                        loop_depth[pred] = loop_depth[pred].saturating_add(1);
+                        worklist.push(pred);
+                    }
+                }
             }
         }
-        if !changed {
-            break;
+
+        let heat = (0..n)
+            .map(|idx| {
+                if exits[idx] {
+                    0
+                } else {
+                    1u32.saturating_add(loop_depth[idx])
+                }
+            })
+            .collect();
+
+        Self {
+            block_index,
+            heat,
+            idom,
         }
     }
-    exits
+
+    fn block_heat(&self, id: SelectedBlockId) -> u32 {
+        self.block_index
+            .get(id.0 as usize)
+            .copied()
+            .filter(|&idx| idx != usize::MAX)
+            .map_or(1, |idx| self.heat[idx])
+    }
+
+    fn dominates(&self, a: SelectedBlockId, b: SelectedBlockId) -> bool {
+        let Some(&a_idx) = self
+            .block_index
+            .get(a.0 as usize)
+            .filter(|&&idx| idx != usize::MAX)
+        else {
+            return false;
+        };
+        let Some(&b_idx) = self
+            .block_index
+            .get(b.0 as usize)
+            .filter(|&&idx| idx != usize::MAX)
+        else {
+            return false;
+        };
+        if self.idom[b_idx] == usize::MAX {
+            return false;
+        }
+        let mut cur = b_idx;
+        while cur != a_idx && cur != self.idom[cur] {
+            cur = self.idom[cur];
+        }
+        cur == a_idx
+    }
 }
 
 // When a conditional branch (`b.ne`/`b.eq`/`b.lo`/`b.hs`/`b.lt`/`b.ge` and
 // x86-64 equivalents) would otherwise insert a trampoline bridge on its
-// fallthrough edge, or would fall through into an unconditional function exit
-// while its taken successor continues inside the function, flip it to its exact
-// inverse whenever doing so does not add a bridge or close a fallthrough cycle.
+// fallthrough edge, or would fall through into a colder target (a function exit
+// or outer/loop-exit block) while its taken non-backedge target is hotter (a
+// deeper loop or continuing block), flip it to its exact inverse whenever doing
+// so does not add a bridge or close a fallthrough cycle.
 fn maybe_invert_branch_for_fallthrough(
     source: &mut SelectedBlock,
     entry_block: SelectedBlockId,
     edge_work: &[super::EdgeWork],
     unbridged_fallthroughs: &[SelectedBlockId],
     fallthrough_next: &[(SelectedBlockId, SelectedBlockId)],
-    exits_function: &[bool],
+    heat: &BlockHeatAnalysis,
 ) {
     let pair = match &source.terminator {
         SelectedTerminator::ConditionalBranch {
@@ -532,20 +751,15 @@ fn maybe_invert_branch_for_fallthrough(
             fallthrough_next,
         );
     let avoid_fallthrough_bridge = !fallthrough_ok && taken_direct_ok;
-    let fallthrough_exits = exits_function
-        .get(fallthrough.block.0 as usize)
-        .copied()
-        .unwrap_or(false);
-    let taken_exits = exits_function
-        .get(taken.block.0 as usize)
-        .copied()
-        .unwrap_or(false);
-    // When the fallthrough exits the function (cold epilogue/tail-call/trap)
-    // and the taken target continues in the function (loop body or hot path),
-    // invert so the continuation falls through — either directly or via its
-    // already-required edge-transfer bridge — without adding any bridge.
-    let prefer_hot_fallthrough = fallthrough_exits
-        && !taken_exits
+    let fallthrough_heat = heat.block_heat(fallthrough.block);
+    let taken_heat = heat.block_heat(taken.block);
+    // When the taken target is hotter than the fallthrough (either continuing
+    // vs exiting the function, or entering/staying in a deeper natural loop vs
+    // exiting it) and is not a loop backedge (`!dominates(taken, source)`),
+    // invert so the hotter continuation falls through — either directly or via
+    // its already-required edge-transfer bridge — without adding any bridge.
+    let prefer_hot_fallthrough = taken_heat > fallthrough_heat
+        && !heat.dominates(taken.block, source.id)
         && fallthrough_no_work
         && (taken_direct_ok || !taken_no_work);
     if !avoid_fallthrough_bridge && !prefer_hot_fallthrough {
@@ -636,14 +850,14 @@ fn maybe_invert_branch_for_fallthrough(
 
 #[cfg(test)]
 mod tests {
-    use super::maybe_invert_branch_for_fallthrough;
+    use super::{BlockHeatAnalysis, maybe_invert_branch_for_fallthrough};
     use register_model::RegisterConstraintKey;
     use selected_instructions::{
-        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedInstruction,
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks, SelectedInstruction,
         SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
         SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
     };
-    use semantic_vocabulary::BlockId;
+    use semantic_vocabulary::{BlockId, EdgeId};
 
     fn branch_instruction(id: u32, kind: SelectedInstructionKind) -> SelectedInstruction {
         SelectedInstruction {
@@ -671,6 +885,14 @@ mod tests {
         }
     }
 
+    fn heat_from_exits(exits: &[bool]) -> BlockHeatAnalysis {
+        BlockHeatAnalysis {
+            block_index: (0..exits.len()).collect(),
+            heat: exits.iter().map(|&e| if e { 0 } else { 1 }).collect(),
+            idom: vec![usize::MAX; exits.len()],
+        }
+    }
+
     #[test]
     fn flips_nonzero_branch_when_fallthrough_is_already_claimed() {
         let mut block = SelectedBlock {
@@ -689,8 +911,9 @@ mod tests {
         let entry = SelectedBlockId(0);
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
+        let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &[]);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &heat);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchZero {
@@ -722,8 +945,9 @@ mod tests {
             },
         };
         let entry = SelectedBlockId(0);
+        let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &[]);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &heat);
 
         assert!(matches!(
             block.terminator,
@@ -749,8 +973,9 @@ mod tests {
         let entry = SelectedBlockId(0);
         let claimed = vec![SelectedBlockId(3)];
         let next = vec![(SelectedBlockId(0), SelectedBlockId(3))];
+        let heat = BlockHeatAnalysis::empty();
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &[]);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &claimed, &next, &heat);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -786,9 +1011,9 @@ mod tests {
         };
         let entry = SelectedBlockId(0);
         // Block 3 unconditionally exits; block 2 continues inside the function.
-        let exits = [false, false, false, true];
+        let heat = heat_from_exits(&[false, false, false, true]);
 
-        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &exits);
+        maybe_invert_branch_for_fallthrough(&mut block, entry, &[], &[], &[], &heat);
 
         match block.terminator {
             SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
@@ -823,14 +1048,8 @@ mod tests {
             },
         };
         let entry = SelectedBlockId(0);
-        maybe_invert_branch_for_fallthrough(
-            &mut both_exit,
-            entry,
-            &[],
-            &[],
-            &[],
-            &[false, false, true, true],
-        );
+        let both_exit_heat = heat_from_exits(&[false, false, true, true]);
+        maybe_invert_branch_for_fallthrough(&mut both_exit, entry, &[], &[], &[], &both_exit_heat);
         assert!(matches!(
             both_exit.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan { .. }
@@ -851,17 +1070,115 @@ mod tests {
                 when_not_less: plain_successor(3),
             },
         };
-        maybe_invert_branch_for_fallthrough(
-            &mut backedge,
-            entry,
-            &[],
-            &[],
-            &[],
-            &[false, false, false, true],
-        );
+        let backedge_heat = heat_from_exits(&[false, false, false, true]);
+        maybe_invert_branch_for_fallthrough(&mut backedge, entry, &[], &[], &[], &backedge_heat);
         assert!(matches!(
             backedge.terminator,
             SelectedTerminator::ConditionalBranchU64LessThan { .. }
+        ));
+    }
+
+    #[test]
+    fn flips_loop_guard_to_fall_through_and_preserves_conditional_backedge() {
+        // CFG:
+        //   0 (entry) -> Jump 1
+        //   1 (header): b.lo 2 (body) / fallthrough 4 (after-loop non-exit -> 5 return)
+        //   2 (body):   b.lo 1 (conditional backedge to header!) / fallthrough 3 (inner exit -> 4)
+        //   3 (bridge): Jump 4
+        //   4 (join):   Jump 5
+        //   5 (return): ReturnUnit
+        // Wait: 4 -> 5 is a jump chain to exit (heat 0), so make 4 loop in an outer loop
+        // (4 -> b.lo 1 / fallthrough 5) to test inner depth 2 vs outer depth 1 directly.
+        let blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Jump {
+                    instruction: branch_instruction(0, SelectedInstructionKind::Jump),
+                    successor: plain_successor(1),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                    instruction: branch_instruction(
+                        1,
+                        SelectedInstructionKind::ConditionalBranchU64LessThan,
+                    ),
+                    when_less: plain_successor(2),
+                    when_not_less: plain_successor(3),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                    instruction: branch_instruction(
+                        2,
+                        SelectedInstructionKind::ConditionalBranchU64LessThan,
+                    ),
+                    when_less: plain_successor(1),
+                    when_not_less: plain_successor(3),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+                    instruction: branch_instruction(
+                        3,
+                        SelectedInstructionKind::ConditionalBranchU64LessThan,
+                    ),
+                    when_less: plain_successor(0),
+                    when_not_less: plain_successor(4),
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(4),
+                origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: branch_instruction(4, SelectedInstructionKind::ReturnUnit),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            },
+        ]);
+        let heat = BlockHeatAnalysis::compute(&blocks, SelectedBlockId(0));
+        // Outer loop {0,1,2,3} has depth >= 1; inner loop {1,2} has depth 2.
+        assert_eq!(heat.block_heat(SelectedBlockId(4)), 0);
+        assert_eq!(heat.block_heat(SelectedBlockId(3)), 2);
+        assert_eq!(heat.block_heat(SelectedBlockId(1)), 3);
+        assert_eq!(heat.block_heat(SelectedBlockId(2)), 3);
+        assert!(heat.dominates(SelectedBlockId(1), SelectedBlockId(2)));
+        assert!(!heat.dominates(SelectedBlockId(2), SelectedBlockId(1)));
+
+        // Block 1 (header): taken=2 (heat 3, not dominating 1) vs fallthrough=3 (heat 2) -> INVERTS!
+        let mut header = blocks[1].clone();
+        maybe_invert_branch_for_fallthrough(&mut header, SelectedBlockId(0), &[], &[], &[], &heat);
+        assert!(matches!(
+            header.terminator,
+            SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
+                ref when_not_less,
+                ref when_less,
+                ..
+            } if when_not_less.block == SelectedBlockId(3) && when_less.block == SelectedBlockId(2)
+        ));
+
+        // Block 2 (latch): taken=1 (heat 3, DOMINATES 2 -> backedge!) vs fallthrough=3 (heat 2) -> KEEPS!
+        let mut latch = blocks[2].clone();
+        maybe_invert_branch_for_fallthrough(&mut latch, SelectedBlockId(0), &[], &[], &[], &heat);
+        assert!(matches!(
+            latch.terminator,
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                ref when_less,
+                ref when_not_less,
+                ..
+            } if when_less.block == SelectedBlockId(1) && when_not_less.block == SelectedBlockId(3)
         ));
     }
 }
