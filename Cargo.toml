@@ -260,3 +260,9 @@ debug = 0
 # crates did not move the number. Debug assertions and overflow checks stay
 # on; only codegen changes.
 opt-level = 1
+
+# Strip symbol tables from release binaries so release artifacts stay compact
+# without adding LTO link-time overhead (choosing `strip = "symbols"` over
+# `lto = "thin"` keeps release builds fast).
+[profile.release]
+strip = "symbols"
