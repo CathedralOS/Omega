@@ -147,3 +147,38 @@ fn bundle_analyses_share_nothing_with_rows_from_elsewhere_or_other_slot_kinds() 
             .is_none()
     );
 }
+
+#[test]
+fn bundle_precise_write_frames_share_and_clear_on_mutation() {
+    let module = module();
+    let bundle = ModuleAnalyses::new(&module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let top = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let other_top = bundle.descriptor_closure(kind, [id(OTHER_TOP)]).unwrap();
+
+    let mut first = bundle.analysis(kind, &top);
+    let first_frame = first
+        .precise_write_frame(id(MIDDLE))
+        .expect("first precise write frame")
+        .expect("middle frame populated");
+
+    let mut second = bundle.analysis(kind, &other_top);
+    let second_frame = second
+        .precise_write_frame(id(MIDDLE))
+        .expect("second precise write frame")
+        .expect("middle frame reused");
+    assert!(Arc::ptr_eq(&first_frame, &second_frame));
+
+    // Rebinding with no mutated slots keeps cached precise write frames;
+    // rebinding after a mutated slot drops them.
+    let family = top.view().family().expect("shared row family");
+    let cached = ModuleSummaries::borrowed_storage(&module, &[]);
+    cached.publish_precise_write_frame(id(MIDDLE), Arc::clone(&first_frame));
+    let kept = ModuleSummaries::from_reusable(&module, family, cached.into_reusable(), &[]);
+    assert!(
+        kept.precise_write_frame(id(MIDDLE))
+            .is_some_and(|frame| Arc::ptr_eq(&frame, &first_frame))
+    );
+    let cleared = ModuleSummaries::from_reusable(&module, family, kept.into_reusable(), &[0]);
+    assert!(cleared.precise_write_frame(id(MIDDLE)).is_none());
+}

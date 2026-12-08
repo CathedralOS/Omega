@@ -594,7 +594,14 @@ impl<'a> DescriptorAnalysis<'a> {
     pub(crate) fn precise_write_frame(
         &mut self,
         identity: MachineId,
-    ) -> Result<Option<Vec<StorageWriteTarget>>, &'static str> {
+    ) -> Result<Option<std::sync::Arc<Option<Vec<StorageWriteTarget>>>>, &'static str> {
+        if let Some(cached) = self
+            .replay
+            .shared
+            .and_then(|shared| shared.precise_write_frame(identity))
+        {
+            return Ok(Some(cached));
+        }
         self.replay.prepare_precise_write_frame(identity)?;
         Ok(self
             .replay
@@ -602,7 +609,7 @@ impl<'a> DescriptorAnalysis<'a> {
             .get(&identity)
             .and_then(Option::as_ref)
             .and_then(|summary| summary.storage_frame.writes.as_ref())
-            .and_then(|writes| writes.as_ref().clone()))
+            .cloned())
     }
 
     pub(crate) fn direct_write_frame_dependency(

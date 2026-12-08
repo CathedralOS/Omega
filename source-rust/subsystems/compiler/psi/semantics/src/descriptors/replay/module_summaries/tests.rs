@@ -481,3 +481,35 @@ fn a_replay_finds_each_row_of_an_unsorted_slice_and_refuses_a_repeated_identity(
     assert!(replay.machine(id(5)).is_none());
     assert!(replay.machines.unique(id(LEAF)).is_none());
 }
+
+#[test]
+fn precise_write_frames_share_across_analyses_and_clear_on_mutation() {
+    let types = types();
+    let graph = graph();
+    let shared = table(&types, Vec::new());
+
+    let mut unshared = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
+    let expected = unshared
+        .precise_write_frame(id(TOP))
+        .expect("unshared precise write frame")
+        .expect("top frame populated");
+
+    let mut first = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
+    assert!(first.share_summaries(&shared, NOMINAL));
+    let first_frame = first
+        .precise_write_frame(id(TOP))
+        .expect("first shared precise write frame")
+        .expect("top frame cached");
+    assert_eq!(first_frame.as_ref(), expected.as_ref());
+    assert!(shared.precise_write_frame(id(TOP)).is_some());
+    assert!(shared.precise_write_frame(id(MIDDLE)).is_some());
+    assert!(shared.precise_write_frame(id(LEAF)).is_some());
+
+    let mut second = DescriptorAnalysis::with_borrowed_storage_slots(&types, &graph);
+    assert!(second.share_summaries(&shared, NOMINAL));
+    let second_frame = second
+        .precise_write_frame(id(TOP))
+        .expect("second shared precise write frame")
+        .expect("top frame reused");
+    assert!(Arc::ptr_eq(&first_frame, &second_frame));
+}
