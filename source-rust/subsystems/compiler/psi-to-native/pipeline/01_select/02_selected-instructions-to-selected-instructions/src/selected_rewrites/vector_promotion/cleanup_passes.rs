@@ -1558,11 +1558,34 @@ pub(crate) fn fold_constant_branches(
                 let mut dead_blocks: HashSet<SelectedBlockId> = HashSet::new();
                 let mut dead_insts: HashSet<SelectedInstructionId> = HashSet::new();
                 let mut live_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+                let mut live_outgoing_slots: HashSet<
+                    selected_instructions::OutgoingArgumentSlotId,
+                > = HashSet::new();
+                let mut dead_outgoing_slots: HashSet<
+                    selected_instructions::OutgoingArgumentSlotId,
+                > = HashSet::new();
+                let mut live_non_tail_call_insts: HashSet<SelectedInstructionId> = HashSet::new();
                 for (idx, block) in function.blocks.iter().enumerate() {
                     if reachable[idx] {
                         for inst in block_instructions(block) {
                             for op in &inst.operands {
                                 live_vregs.insert(op.virtual_register);
+                            }
+                            if let Some(access) = inst.kind.frame_slot_access()
+                                && let selected_instructions::FrameStorageSlotId::Outgoing(slot) =
+                                    access.slot
+                            {
+                                live_outgoing_slots.insert(slot);
+                            }
+                            if matches!(
+                                inst.kind,
+                                SelectedInstructionKind::CallScalar { .. }
+                                    | SelectedInstructionKind::CallUnit { .. }
+                                    | SelectedInstructionKind::CallAggregate { .. }
+                                    | SelectedInstructionKind::InvokeNoNormal { .. }
+                                    | SelectedInstructionKind::NormalizedForeignCall { .. }
+                            ) {
+                                live_non_tail_call_insts.insert(inst.id);
                             }
                         }
                         for succ in terminator_successors(&block.terminator) {
@@ -1574,6 +1597,12 @@ pub(crate) fn fold_constant_branches(
                         dead_blocks.insert(block.id);
                         for inst in block_instructions(block) {
                             dead_insts.insert(inst.id);
+                            if let Some(access) = inst.kind.frame_slot_access()
+                                && let selected_instructions::FrameStorageSlotId::Outgoing(slot) =
+                                    access.slot
+                            {
+                                dead_outgoing_slots.insert(slot);
+                            }
                         }
                     }
                 }
@@ -1608,7 +1637,10 @@ pub(crate) fn fold_constant_branches(
                 });
                 let drops_protected =
                     preserve_calls && protected_blocks.iter().any(|&p| !reachable[p]);
-                if !origin_escaped && !drops_protected {
+                // Frame layout rejects outgoing argument slots when no non-tail call survives.
+                let outgoing_escaped =
+                    !live_outgoing_slots.is_empty() && live_non_tail_call_insts.is_empty();
+                if !origin_escaped && !drops_protected && !outgoing_escaped {
                     let kept: Vec<SelectedBlock> = function
                         .blocks
                         .iter()
@@ -1616,6 +1648,8 @@ pub(crate) fn fold_constant_branches(
                         .filter(|&(i, _)| reachable[i])
                         .map(|(_, b)| b.clone())
                         .collect();
+                    let calls_before = function.calls.len();
+                    let foreign_before = function.normalized_foreign_calls.len();
                     function.blocks = SelectedBlocks::from(kept);
                     function
                         .calls
@@ -1626,6 +1660,54 @@ pub(crate) fn fold_constant_branches(
                     function
                         .memory_accesses
                         .retain(|a| !dead_insts.contains(&a.instruction));
+                    if (function.calls.len() != calls_before
+                        || function.normalized_foreign_calls.len() != foreign_before)
+                        && !function.outgoing_arguments.is_empty()
+                    {
+                        for access in &function.memory_accesses {
+                            if let SelectedMemoryAccessRole::WriteOutgoing { slot }
+                            | SelectedMemoryAccessRole::AddressOutgoing { slot } = access.role
+                            {
+                                live_outgoing_slots.insert(slot);
+                            }
+                        }
+                        let mut live_non_tail_sites: HashSet<semantic_vocabulary::InvocationSite> =
+                            HashSet::new();
+                        for call in &function.calls {
+                            if !live_non_tail_call_insts.contains(&call.instruction) {
+                                continue;
+                            }
+                            let site = match call.owner {
+                                target_vocabulary::CallSiteOwner::Operation(op)
+                                | target_vocabulary::CallSiteOwner::Installation {
+                                    operation: op,
+                                    ..
+                                } => semantic_vocabulary::InvocationSite::Operation(op),
+                                target_vocabulary::CallSiteOwner::InvokeNoNormal(edge) => {
+                                    semantic_vocabulary::InvocationSite::InvokeNoNormal(edge)
+                                }
+                                target_vocabulary::CallSiteOwner::ExternalCompletion(edge) => {
+                                    semantic_vocabulary::InvocationSite::ExternalCompletion(edge)
+                                }
+                                target_vocabulary::CallSiteOwner::CleanupAction {
+                                    edge,
+                                    action_ordinal,
+                                } => semantic_vocabulary::InvocationSite::Cleanup {
+                                    edge,
+                                    action_ordinal,
+                                },
+                            };
+                            live_non_tail_sites.insert(site);
+                        }
+                        for foreign in &function.normalized_foreign_calls {
+                            live_non_tail_sites.insert(foreign.invocation_site);
+                        }
+                        function.outgoing_arguments.retain(|slot| {
+                            live_outgoing_slots.contains(&slot.id)
+                                || (!dead_outgoing_slots.contains(&slot.id)
+                                    && live_non_tail_sites.contains(&slot.id.invocation_site))
+                        });
+                    }
                     function.virtual_registers.retain(|reg| match reg.origin {
                         VirtualRegisterOrigin::BlockParameter { block, .. } => {
                             !dead_blocks.contains(&block)
