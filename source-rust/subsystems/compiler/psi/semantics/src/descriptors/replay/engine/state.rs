@@ -55,9 +55,331 @@ impl AliasIndex {
         Self::may_redirect_for_root(self.root_indep(location.root), location)
     }
 
-    fn insert_indirect(&mut self, location: DescriptorLocation) {
-        if let Err(pos) = self.indirect.binary_search(&location) {
-            Arc::make_mut(&mut self.indirect).insert(pos, location);
+    fn insert_indirect(&mut self, location: &DescriptorLocation) {
+        if let Err(pos) = self.indirect.binary_search(location) {
+            Arc::make_mut(&mut self.indirect).insert(pos, location.clone());
+        }
+    }
+
+    /// Merge all redirecting keys from a strictly sorted batch into `self.indirect`
+    /// in a single O(M + N) pass, leaving `self.indirect` untouched without cloning
+    /// when every redirecting key is already present.
+    fn insert_indirect_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
+        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let existing = self.indirect.as_slice();
+        let mut cursor = 0usize;
+        let mut missing: Vec<&DescriptorLocation> = Vec::new();
+        for (location, _) in entries {
+            let root_indep = match last_root {
+                Some((prev_root, indep)) if prev_root == location.root => indep,
+                _ => {
+                    let indep = self.root_indep(location.root);
+                    last_root = Some((location.root, indep));
+                    indep
+                }
+            };
+            if !Self::may_redirect_for_root(root_indep, location) {
+                continue;
+            }
+            if cursor < existing.len() && existing[cursor] < *location {
+                cursor += existing[cursor..].partition_point(|key| key < location);
+            }
+            if existing.get(cursor) == Some(location) {
+                cursor += 1;
+            } else {
+                missing.push(location);
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+        if let Some(owned) = Arc::get_mut(&mut self.indirect) {
+            let old = std::mem::take(owned);
+            let mut merged = Vec::with_capacity(old.len() + missing.len());
+            let mut left = old.into_iter().peekable();
+            let mut right = missing.into_iter().peekable();
+            while let (Some(lk), Some(&rk)) = (left.peek(), right.peek()) {
+                if lk < rk {
+                    merged.push(left.next().expect("peeked"));
+                } else {
+                    merged.push(right.next().expect("peeked").clone());
+                }
+            }
+            merged.extend(left);
+            merged.extend(right.cloned());
+            *owned = merged;
+        } else {
+            let existing = self.indirect.as_slice();
+            let mut merged = Vec::with_capacity(existing.len() + missing.len());
+            let (mut li, mut ri) = (0usize, 0usize);
+            while li < existing.len() && ri < missing.len() {
+                if existing[li] < *missing[ri] {
+                    merged.push(existing[li].clone());
+                    li += 1;
+                } else {
+                    merged.push(missing[ri].clone());
+                    ri += 1;
+                }
+            }
+            merged.extend(existing[li..].iter().cloned());
+            merged.extend(missing[ri..].iter().map(|loc| (*loc).clone()));
+            self.indirect = Arc::new(merged);
+        }
+    }
+
+    /// Update `self.indirect` for a strictly sorted batch of subtree replacements
+    /// identically to sequential `remove_descendants_strict` + conditional
+    /// `insert_indirect`, in a single O(M + N) pass without cloning when unchanged.
+    fn replace_subtrees_sorted<V>(&mut self, entries: &[(DescriptorLocation, V)]) {
+        if self.indirect.is_empty() {
+            self.insert_indirect_sorted(entries);
+            return;
+        }
+        let existing = self.indirect.as_slice();
+        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let mut root_may_redirect = |location: &DescriptorLocation| {
+            let root_indep = match last_root {
+                Some((prev_root, indep)) if prev_root == location.root => indep,
+                _ => {
+                    let indep = self.root_indep(location.root);
+                    last_root = Some((location.root, indep));
+                    indep
+                }
+            };
+            Self::may_redirect_for_root(root_indep, location)
+        };
+        // Fast read-only check: most call returns update existing slots without
+        // removing or adding any indirect key.
+        let mut changed = false;
+        {
+            let mut active_prefixes: Vec<&DescriptorLocation> = Vec::new();
+            let (mut ei, mut ri) = (0usize, 0usize);
+            while ei < existing.len() && ri < entries.len() {
+                let ek = &existing[ei];
+                let rk = &entries[ri].0;
+                match ek.cmp(rk) {
+                    std::cmp::Ordering::Less => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(ek))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if !active_prefixes.is_empty() {
+                            changed = true;
+                            break;
+                        }
+                        ei += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        if root_may_redirect(rk) {
+                            changed = true;
+                            break;
+                        }
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if !active_prefixes.is_empty() && !root_may_redirect(rk) {
+                            changed = true;
+                            break;
+                        }
+                        active_prefixes.push(rk);
+                        ei += 1;
+                        ri += 1;
+                    }
+                }
+            }
+            if !changed && ei < existing.len() && !active_prefixes.is_empty() {
+                for ek in &existing[ei..] {
+                    while active_prefixes
+                        .last()
+                        .is_some_and(|prefix| !prefix.contains(ek))
+                    {
+                        active_prefixes.pop();
+                    }
+                    if !active_prefixes.is_empty() {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if !changed {
+                for (rk, _) in &entries[ri..] {
+                    if root_may_redirect(rk) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        // Rebuild the sorted indirect key vector in one O(M + N) merge.
+        let mut active_prefixes: Vec<&DescriptorLocation> = Vec::new();
+        let mut last_root: Option<(PlaceId, Option<bool>)> = None;
+        let independent = &self.independent;
+        let mut may_redirect = |location: &DescriptorLocation| {
+            let root_indep = match last_root {
+                Some((prev_root, indep)) if prev_root == location.root => indep,
+                _ => {
+                    let indep = independent
+                        .binary_search_by_key(&location.root, |row| row.0)
+                        .ok()
+                        .map(|index| independent[index].1);
+                    last_root = Some((location.root, indep));
+                    indep
+                }
+            };
+            Self::may_redirect_for_root(root_indep, location)
+        };
+        let mut merged = Vec::with_capacity(self.indirect.len());
+        if let Some(owned) = Arc::get_mut(&mut self.indirect) {
+            let old = std::mem::take(owned);
+            let mut left = old.into_iter().peekable();
+            let mut ri = 0usize;
+            while let Some(lk) = left.peek() {
+                if ri >= entries.len() {
+                    break;
+                }
+                let rk = &entries[ri].0;
+                match lk.cmp(rk) {
+                    std::cmp::Ordering::Less => {
+                        let lk = left.next().expect("peeked");
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(&lk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() {
+                            merged.push(lk);
+                        }
+                    }
+                    std::cmp::Ordering::Greater => {
+                        if may_redirect(rk) {
+                            merged.push(rk.clone());
+                        }
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        let lk = left.next().expect("peeked");
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() || may_redirect(rk) {
+                            merged.push(lk);
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                }
+            }
+            for lk in left {
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(&lk))
+                {
+                    active_prefixes.pop();
+                }
+                if active_prefixes.is_empty() {
+                    merged.push(lk);
+                }
+            }
+            for (rk, _) in &entries[ri..] {
+                if may_redirect(rk) {
+                    merged.push(rk.clone());
+                }
+            }
+            *owned = merged;
+        } else {
+            let existing = self.indirect.as_slice();
+            let (mut ei, mut ri) = (0usize, 0usize);
+            while ei < existing.len() && ri < entries.len() {
+                let ek = &existing[ei];
+                let rk = &entries[ri].0;
+                match ek.cmp(rk) {
+                    std::cmp::Ordering::Less => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(ek))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() {
+                            merged.push(ek.clone());
+                        }
+                        ei += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        if may_redirect(rk) {
+                            merged.push(rk.clone());
+                        }
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        active_prefixes.push(rk);
+                        ri += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        while active_prefixes
+                            .last()
+                            .is_some_and(|prefix| !prefix.contains(rk))
+                        {
+                            active_prefixes.pop();
+                        }
+                        if active_prefixes.is_empty() || may_redirect(rk) {
+                            merged.push(ek.clone());
+                        }
+                        active_prefixes.push(rk);
+                        ei += 1;
+                        ri += 1;
+                    }
+                }
+            }
+            for ek in &existing[ei..] {
+                while active_prefixes
+                    .last()
+                    .is_some_and(|prefix| !prefix.contains(ek))
+                {
+                    active_prefixes.pop();
+                }
+                if active_prefixes.is_empty() {
+                    merged.push(ek.clone());
+                }
+            }
+            for (rk, _) in &entries[ri..] {
+                if may_redirect(rk) {
+                    merged.push(rk.clone());
+                }
+            }
+            self.indirect = Arc::new(merged);
         }
     }
 
@@ -148,7 +470,7 @@ impl Slots {
                 if let Some(index) = alias_index
                     && index.may_redirect(inserted)
                 {
-                    index.insert_indirect(inserted.clone());
+                    index.insert_indirect(inserted);
                 }
             },
         );
@@ -169,7 +491,6 @@ impl Slots {
         }
         let none = shared_none_value();
         let mut last_unknown_root: Option<PlaceId> = None;
-        let mut last_alias_root: Option<(PlaceId, Option<bool>)> = None;
         let mut arc_entries = Vec::with_capacity(entries.len());
         for (location, value) in entries {
             if !location.path.is_empty()
@@ -179,25 +500,15 @@ impl Slots {
                 self.record_unknown_projected(location.root);
                 last_unknown_root = Some(location.root);
             }
-            if let Some(index) = &mut self.alias_index {
-                let root_indep = match last_alias_root {
-                    Some((prev_root, indep)) if prev_root == location.root => indep,
-                    _ => {
-                        let indep = index.root_indep(location.root);
-                        last_alias_root = Some((location.root, indep));
-                        indep
-                    }
-                };
-                if AliasIndex::may_redirect_for_root(root_indep, &location) {
-                    index.insert_indirect(location.clone());
-                }
-            }
             let wrapped = if value.is_none() {
                 Arc::clone(&none)
             } else {
                 Arc::new(value)
             };
             arc_entries.push((location, wrapped));
+        }
+        if let Some(index) = &mut self.alias_index {
+            index.insert_indirect_sorted(&arc_entries);
         }
         self.values.extend_sorted(arc_entries);
     }
@@ -226,7 +537,7 @@ impl Slots {
             if let Some(index) = alias_index
                 && index.may_redirect(inserted)
             {
-                index.insert_indirect(inserted.clone());
+                index.insert_indirect(inserted);
             }
         });
     }
@@ -407,7 +718,7 @@ impl Slots {
                 if let Some(index) = alias_index
                     && index.may_redirect(inserted)
                 {
-                    index.insert_indirect(inserted.clone());
+                    index.insert_indirect(inserted);
                 }
             },
         );
@@ -428,28 +739,11 @@ impl Slots {
         }
         let none = shared_none_value();
         let mut last_unknown_root: Option<PlaceId> = None;
-        let mut last_alias_root: Option<(PlaceId, Option<bool>)> = None;
         let mut arc_entries = Vec::with_capacity(entries.len());
         for (root, value) in entries {
             if !root.path.is_empty() && value.is_none() && last_unknown_root != Some(root.root) {
                 self.record_unknown_projected(root.root);
                 last_unknown_root = Some(root.root);
-            }
-            if let Some(index) = &mut self.alias_index {
-                if !index.indirect.is_empty() {
-                    index.remove_descendants_strict(&root);
-                }
-                let root_indep = match last_alias_root {
-                    Some((prev_root, indep)) if prev_root == root.root => indep,
-                    _ => {
-                        let indep = index.root_indep(root.root);
-                        last_alias_root = Some((root.root, indep));
-                        indep
-                    }
-                };
-                if AliasIndex::may_redirect_for_root(root_indep, &root) {
-                    index.insert_indirect(root.clone());
-                }
             }
             let wrapped = if value.is_none() {
                 Arc::clone(&none)
@@ -457,6 +751,9 @@ impl Slots {
                 Arc::new(value)
             };
             arc_entries.push((root, wrapped));
+        }
+        if let Some(index) = &mut self.alias_index {
+            index.replace_subtrees_sorted(&arc_entries);
         }
         self.values.replace_subtrees_sorted(arc_entries);
     }
@@ -1046,5 +1343,173 @@ impl State {
             origins.extend(value.as_ref()?.iter().cloned());
         }
         Some(origins)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::StructuralFieldId;
+
+    fn loc(root: u64, path: &[DescriptorPathSegment]) -> DescriptorLocation {
+        DescriptorLocation {
+            root: PlaceId::new(root).expect("non-zero place"),
+            path: path.to_vec(),
+        }
+    }
+
+    fn field(id: u64) -> DescriptorPathSegment {
+        DescriptorPathSegment::Field(StructuralFieldId::new(id).expect("non-zero field"))
+    }
+
+    fn make_alias_index(initial: Vec<DescriptorLocation>) -> AliasIndex {
+        let mut indirect = initial;
+        indirect.sort();
+        indirect.dedup();
+        AliasIndex {
+            independent: Arc::from([
+                // Place 1: independent with direct fields (only Referent/UnknownContents redirect)
+                (PlaceId::new(1).expect("p1"), true),
+                // Place 2: independent without direct fields (all non-empty paths redirect)
+                (PlaceId::new(2).expect("p2"), false),
+                // Place 3: not in independent -> whole + all paths redirect
+            ]),
+            indirect: Arc::new(indirect),
+        }
+    }
+
+    fn assert_insert_sorted_matches_sequential(
+        initial: Vec<DescriptorLocation>,
+        batch: Vec<DescriptorLocation>,
+        shared: bool,
+    ) {
+        let mut seq = make_alias_index(initial.clone());
+        let mut fast = make_alias_index(initial);
+        let _keep_shared = shared.then(|| Arc::clone(&fast.indirect));
+        let ptr_before = Arc::as_ptr(&fast.indirect);
+
+        for location in &batch {
+            if seq.may_redirect(location) {
+                seq.insert_indirect(location);
+            }
+        }
+        let entries: Vec<_> = batch.into_iter().map(|k| (k, ())).collect();
+        fast.insert_indirect_sorted(&entries);
+
+        assert_eq!(fast.indirect.as_slice(), seq.indirect.as_slice());
+        if shared && fast.indirect.as_slice() == make_alias_index(vec![]).indirect.as_slice() {
+            let _ = ptr_before;
+        }
+    }
+
+    fn assert_replace_sorted_matches_sequential(
+        initial: Vec<DescriptorLocation>,
+        batch: Vec<DescriptorLocation>,
+        shared: bool,
+    ) {
+        let mut seq = make_alias_index(initial.clone());
+        let mut fast = make_alias_index(initial);
+        let _keep_shared = shared.then(|| Arc::clone(&fast.indirect));
+        let ptr_before = Arc::as_ptr(&fast.indirect);
+        let unchanged = {
+            let mut probe = seq.clone();
+            for root in &batch {
+                if !probe.indirect.is_empty() {
+                    probe.remove_descendants_strict(root);
+                }
+                if probe.may_redirect(root) {
+                    probe.insert_indirect(root);
+                }
+            }
+            probe.indirect.as_slice() == seq.indirect.as_slice()
+        };
+
+        for root in &batch {
+            if !seq.indirect.is_empty() {
+                seq.remove_descendants_strict(root);
+            }
+            if seq.may_redirect(root) {
+                seq.insert_indirect(root);
+            }
+        }
+        let entries: Vec<_> = batch.into_iter().map(|k| (k, ())).collect();
+        fast.replace_subtrees_sorted(&entries);
+
+        assert_eq!(fast.indirect.as_slice(), seq.indirect.as_slice());
+        if unchanged {
+            assert_eq!(
+                Arc::as_ptr(&fast.indirect),
+                ptr_before,
+                "unchanged batch must preserve Arc without CoW cloning"
+            );
+        }
+    }
+
+    #[test]
+    fn alias_index_sorted_batches_match_sequential_updates() {
+        let initial = vec![
+            loc(1, &[field(1), DescriptorPathSegment::Referent]),
+            loc(1, &[field(1), DescriptorPathSegment::Referent, field(2)]),
+            loc(2, &[field(1)]),
+            loc(2, &[field(1), field(2)]),
+            loc(2, &[field(1), field(3)]),
+            loc(3, &[]),
+            loc(3, &[field(1)]),
+            loc(3, &[field(2)]),
+        ];
+        let mut unchanged_batch = vec![
+            loc(1, &[field(1)]),
+            loc(1, &[field(1), DescriptorPathSegment::Referent, field(2)]),
+            loc(2, &[]),
+            loc(2, &[field(1), field(2)]),
+            loc(3, &[field(2)]),
+        ];
+        unchanged_batch.sort();
+
+        let mut nested_replace_batch = vec![
+            loc(1, &[field(1)]),
+            loc(1, &[field(1), DescriptorPathSegment::Referent]),
+            loc(1, &[field(2), DescriptorPathSegment::UnknownContents]),
+            loc(2, &[field(1)]),
+            loc(2, &[field(1), field(4)]),
+            loc(3, &[]),
+            loc(3, &[field(1)]),
+            loc(3, &[field(5)]),
+        ];
+        nested_replace_batch.sort();
+
+        for shared in [false, true] {
+            assert_insert_sorted_matches_sequential(
+                initial.clone(),
+                unchanged_batch.clone(),
+                shared,
+            );
+            assert_insert_sorted_matches_sequential(
+                initial.clone(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+            assert_insert_sorted_matches_sequential(
+                Vec::new(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+
+            assert_replace_sorted_matches_sequential(
+                initial.clone(),
+                unchanged_batch.clone(),
+                shared,
+            );
+            assert_replace_sorted_matches_sequential(
+                initial.clone(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+            assert_replace_sorted_matches_sequential(
+                Vec::new(),
+                nested_replace_batch.clone(),
+                shared,
+            );
+        }
     }
 }
