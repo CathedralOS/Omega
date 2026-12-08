@@ -380,8 +380,7 @@ impl<'a> Prover<'a> {
             proposition: self.facts[index].proposition().clone(),
             origin: self.facts[index].disjunction_origin(&self.facts),
         });
-        let branches =
-            self.prove_alternatives_with_refutations(&parts, goal, before, pre_refuted);
+        let branches = self.prove_alternatives_with_refutations(&parts, goal, before, pre_refuted);
         self.active_cuts.pop();
         let branches = branches?;
         // Failed cuts need no owned derivation of the disjunction. Facts
@@ -774,12 +773,11 @@ impl<'a> Prover<'a> {
                 unit = false;
                 break;
             }
-            // Testing refutability at the current `scoped_depth` directly reuses
-            // `self.bounds`, and returning the resulting `Falsehood` proofs avoids
-            // re-refuting each refuted arm in `prove_alternatives_with_refutations`.
+            // Each returned `Falsehood` proof is reused directly as a
+            // `DisjunctionElimination` branch in `prove_alternatives_with_refutations`,
+            // so it must bump `scoped_depth` to match the kernel's branch assumption slot.
             if can_refute_assumption(part)
-                && let Some(absurd) =
-                    self.refute_branch_assumption_with_scope(part, &Proposition::Falsehood, false)
+                && let Some(absurd) = self.refute_branch_assumption(part, &Proposition::Falsehood)
             {
                 refuted.push(Some(absurd));
                 continue;
@@ -1073,15 +1071,6 @@ impl<'a> Prover<'a> {
         premise: &Proposition,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        self.refute_branch_assumption_with_scope(premise, goal, true)
-    }
-
-    fn refute_branch_assumption_with_scope(
-        &mut self,
-        premise: &Proposition,
-        goal: &Proposition,
-        bump_scope: bool,
-    ) -> Option<ProofNode> {
         if !can_refute_assumption(premise) {
             return None;
         }
@@ -1099,13 +1088,9 @@ impl<'a> Prover<'a> {
         // are fixed for this `Prover`, so settled `scoped_bounds` entries remain
         // valid across repeated refutation checks at the same depth.
         let case_split = std::mem::replace(&mut self.case_split, false);
-        if bump_scope {
-            self.assumptions.scoped_depth += 1;
-        }
+        self.assumptions.scoped_depth += 1;
         let contradiction = self.refute_assumption(premise, &local, goal);
-        if bump_scope {
-            self.assumptions.scoped_depth -= 1;
-        }
+        self.assumptions.scoped_depth -= 1;
         self.case_split = case_split;
         contradiction
     }

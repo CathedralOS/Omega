@@ -3850,6 +3850,54 @@ fn branch_refutation_offsets_assumption_index_for_restated_math_bound() {
     proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
 }
 
+#[test]
+fn unit_disjunction_pre_refutation_offsets_assumption_index_for_restated_order() {
+    let ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let scalar_type = ScalarType::Integer(ty);
+    let values = IdTable::from_rows((0..2u32).map(|position| {
+        (
+            ValueId::new(u64::from(position) + 1).unwrap(),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let scalar = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar_type);
+    let term = |id| IntegerMathTerm::embed(scalar(id)).unwrap();
+    let lit =
+        |value: i64| ScalarTerm::integer(ty, IntegerValue::Signed(i128::from(value))).unwrap();
+    let m_lit = |value: i64| IntegerMathTerm::embed(lit(value)).unwrap();
+
+    // Scalar `v1 <= -1` refutes the mathematical arm `-1 < v1` via
+    // `restate_integer_relation`. Because `unit_disjunction_refutations`
+    // reuses the resulting `Falsehood` proof directly as a
+    // `DisjunctionElimination` branch, it must bump `scoped_depth` so the
+    // restated `ImplicationIntroduction` binds past the branch assumption slot.
+    let assumptions = [
+        Proposition::LessOrEqual(scalar(1), lit(-1)),
+        Proposition::Disjunction(vec![
+            Proposition::IntegerMathLessThan(m_lit(-1), term(1)),
+            Proposition::LessOrEqual(lit(1), scalar(2)),
+        ]),
+        Proposition::Disjunction(vec![
+            Proposition::Equal(scalar(2), lit(0)),
+            Proposition::Equal(scalar(2), lit(1)),
+        ]),
+    ];
+    let goal = Proposition::LessOrEqual(lit(1), scalar(2));
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    let proof = prover.prove(&goal).unwrap();
+    proof_admission::accept_certificate(&context, &goal, &assumptions, &[], &proof).unwrap();
+    assert!(prover.unit_disjunction_state.contains(&1));
+}
+
 /// Zeroed `[u8; N] in Utf8` storage owes the UTF-8 rules over all-zero bytes,
 /// so each multi-byte case becomes a closed implication such as
 /// `224 == 0 => 160 <= 0 && 0 <= 191`. Its premise is false, so the
