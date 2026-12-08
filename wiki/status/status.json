@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "commit": "ef9a94b1e642f4b7ecca5f315a457c7d5fd053a8",
+  "commit": "51f4986bbf0ce31d4d2eba1f888148c494e0ffd8",
   "profile": "dev",
   "release_url": null,
   "inventory": {
-    "total_samples": 1980,
+    "total_samples": 1991,
     "groups": {
-      "programs": 400,
-      "spec": 1580
+      "programs": 404,
+      "spec": 1587
     }
   },
   "features": [
@@ -80,17 +80,17 @@
       "rust_status": "in_progress",
       "omega_status": "in_progress",
       "spec": "wiki/spec/language/conformances.md",
-      "task": "STATIC-MACHINE-MIGRATION",
-      "summary": "Migrating remaining attached `machine Data::op` definitions to checked operation records, custom cleanup (`dropped by`), and callback reach."
+      "task": null,
+      "summary": "Checked operation records, custom cleanup (`dropped by`), and callback reach are implemented; remaining Windows ARM64 and macOS x86-64 host verification runs are tracked in `rust_compiler_completion.md`."
     },
     {
       "area": "Core Language",
       "name": "Dynamic `some` packages & owning packages",
       "rust_status": "implemented",
-      "omega_status": "planned",
+      "omega_status": "implemented",
       "spec": "wiki/spec/language/some_packages.md",
       "task": null,
-      "summary": "Named openings, narrowed dynamic callable envelopes, indirect lowering, wire serialization, and owning `some` packages work across Psi and native."
+      "summary": "Named openings, narrowed dynamic callable envelopes, indirect lowering, wire serialization, and owning `some` packages work across Rust and Omega (`#10199`)."
     },
     {
       "area": "Core Language",
@@ -159,10 +159,10 @@
       "area": "Proofs & Safety",
       "name": "Queryable service reach (`reaches` / `invokes`)",
       "rust_status": "implemented",
-      "omega_status": "in_progress",
+      "omega_status": "implemented",
       "spec": "wiki/spec/language/effects.md",
       "task": null,
-      "summary": "Call graphs statically track which external services (filesystem, network, unsafe) any machine or dependency can reach, including `reaches <= Bound`, `crashes? Abort`, 3-state `suspends?`/`blocks?`, and `const F` callback ceilings."
+      "summary": "Call graphs statically track external service reach, including `reaches <= Bound`, `crashes? Abort`, 3-state `suspends?`/`blocks?`, and `const F` callback ceilings across Rust and Omega (`#9441`, `#10199`)."
     },
     {
       "area": "Proofs & Safety",
@@ -195,10 +195,10 @@
       "area": "Proofs & Safety",
       "name": "Multi-participant deadlock & atomic memory model",
       "rust_status": "implemented",
-      "omega_status": "planned",
+      "omega_status": "implemented",
       "spec": "wiki/spec/language/concurrency.md",
       "task": null,
-      "summary": "Default synchronization checking, cross-package deadlock/lock-order proofs, builtin atomic types, `AtomicBool` CAS, and generic-machine fences work across Psi and native."
+      "summary": "Default synchronization checking, cross-package deadlock/lock-order proofs, builtin atomic types, `AtomicBool` CAS, and qualified `@Atomic<T in D>` work across Rust and Omega (`#10450`, `19/19` `private_atomic_retry.py`)."
     },
     {
       "area": "Proofs & Safety",
@@ -215,17 +215,17 @@
       "rust_status": "in_progress",
       "omega_status": "in_progress",
       "spec": "wiki/spec/proofs/contracts.md",
-      "task": "NEGATIVE-TWIN-REASONS",
-      "summary": "Converting ad-hoc diagnostic wording checks to structured refusal kinds and closing remaining message mismatches."
+      "task": null,
+      "summary": "Structured refusal kinds and negative-twin obligation checks are enforced continuously by the sample loop and `RC-DIAGNOSTICS` release gate."
     },
     {
       "area": "Memory & Layouts",
       "name": "Explicit layouts, fixed arrays & recasts",
       "rust_status": "implemented",
-      "omega_status": "in_progress",
+      "omega_status": "implemented",
       "spec": "wiki/spec/layouts/plans.md",
       "task": null,
-      "summary": "Explicit record layout plans, fixed-size arrays, byte views, `FieldAccess::External` MMIO policies (`device_access_mmio`), and proof-gated recasts."
+      "summary": "Explicit record layout plans, fixed-size arrays, byte views, `FieldAccess::External` MMIO policies (`device_access_mmio`), `TryFrom` codecs, and proof-gated recasts across Rust and Omega (`#9736`)."
     },
     {
       "area": "Memory & Layouts",
@@ -258,10 +258,10 @@
       "area": "Memory & Layouts",
       "name": "Owned activations & suspension",
       "rust_status": "implemented",
-      "omega_status": "planned",
+      "omega_status": "implemented",
       "spec": "wiki/spec/resources/suspension.md",
       "task": null,
-      "summary": "Fixed and conservative Split caller-owned activations (`step_fixed`, `step_split`, per-step progress), typed reply slots, suspension leases, pause-protocol inference, core rendezvous generators, cooperative round-robin task scheduling, and selected `TaskRuntime` boundary provider integration with explicit `TaskRuntimeAuthority` run on Psi and hosted native targets."
+      "summary": "Fixed and conservative Split caller-owned activations (`step_fixed`, `step_split`, per-step progress), typed reply slots, suspension leases, pause-protocol inference, cooperative round-robin task scheduling, and `TaskRuntime` boundary providers work across Rust and Omega (`#10450`, `#10489`, Track C 28/28)."
     },
     {
       "area": "Build & Packages",
@@ -303,10 +303,10 @@
       "area": "Targets & Self-Hosting",
       "name": "Native ELF, Mach-O & PE (Linux x64/ARM64, macOS ARM64/x64, Windows x64)",
       "rust_status": "implemented",
-      "omega_status": "in_progress",
+      "omega_status": "implemented",
       "spec": "wiki/spec/build/command_line.md",
       "task": null,
-      "summary": "Direct native executable emission across all five verified desktop/server targets (including `macos_x86_64`), verified against Psi."
+      "summary": "Direct native executable emission across all five verified desktop/server targets (including `macos_x86_64` via `macho64_x64.omg` in `#9736`), verified against Psi."
     },
     {
       "area": "Targets & Self-Hosting",
@@ -314,8 +314,8 @@
       "rust_status": "in_progress",
       "omega_status": "planned",
       "spec": "wiki/spec/build/calling_plans.md",
-      "task": "WINDOWS-ARM64-TARGET",
-      "summary": "Added 2026-11-23; generalizing AArch64 + PE emission, with first physical Windows ARM64 host verification remaining."
+      "task": null,
+      "summary": "Added 2026-11-23; AArch64 + PE emission is wired, with first physical Windows ARM64 host qualification tracked in `rust_compiler_completion.md`."
     },
     {
       "area": "Targets & Self-Hosting",
@@ -324,7 +324,7 @@
       "omega_status": "in_progress",
       "spec": "wiki/spec/build/compiler_request.md",
       "task": null,
-      "summary": "Rust compiler serves as the reference compiler; the Omega-written compiler (`source/`) achieved bit-exact Stage-3/Stage-4 self-hosting (`#9130`, `286/286` `--self-test`), while `spec_parity.py` tracks full `samples/spec/` parity."
+      "summary": "Rust compiler serves as the reference compiler; the Omega-written compiler (`source/`) achieved bit-exact Stage-3/Stage-4 self-hosting (`#9130`, `292/292` `--self-test`), landed all four tracks A–D (`#9441`, `#9736`, `#10047`, `#10199`, `#10450`, `#10489`), and reached `964 / 1,584` (`60.9%`, Track C `28/28`) on the M6 `spec_parity.py` sweep."
     }
   ],
   "hosts": [
