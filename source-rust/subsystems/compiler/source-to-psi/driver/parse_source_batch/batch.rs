@@ -8,11 +8,15 @@ use source_files::LoadedSources;
 use std::time::Instant;
 use syntax_trees::{ParsedSource, ParsedSources, ParsedUnit, SyntaxTrees};
 
-#[derive(Clone, Copy)]
-pub(super) enum Layout<'a> {
+pub(super) enum ReusableUnit<'a> {
+    Borrowed(&'a ParsedUnit),
+    Owned(Box<ParsedUnit>),
+}
+
+pub(super) enum Layout<'slice, 'unit> {
     Shared,
     Independent,
-    Reuse(&'a [Option<&'a ParsedUnit>]),
+    Reuse(&'slice mut [Option<ReusableUnit<'unit>>]),
 }
 
 #[derive(Default)]
@@ -39,13 +43,13 @@ struct ParsedPageSources {
 pub(super) fn parse(
     mut loaded: LoadedSources,
     first_page: u32,
-    layout: Layout<'_>,
+    mut layout: Layout<'_, '_>,
     timings: &mut CompileTimings,
 ) -> Result<(Vec<SyntaxTrees>, ParsedSources), Vec<Diagnostic>> {
     let timings_enabled = timings.is_enabled();
     let sources = loaded.sources.span_mut_or_empty(loaded.batch);
     let count = sources.len();
-    let page_ends = page_ends(count, layout);
+    let page_ends = page_ends(count, &layout);
     let page_count = page_ends.len();
     if first_page == 0
         || (page_count != 0
@@ -60,17 +64,29 @@ pub(super) fn parse(
         ]);
     }
     let restore_or_parse = |page_index: usize,
-                            first_file: usize,
+                            reused: Option<ReusableUnit<'_>>,
                             sources: &mut [LoadedSource],
                             syntax: &mut SyntaxTrees| {
-        if let Layout::Reuse(units) = layout
-            && let Some(unit) = units[first_file]
-        {
+        if let Some(unit) = reused {
             let [file] = sources else {
                 unreachable!("a retained file owns one page")
             };
             let mut page = ParsedPageSources::default();
-            match unit.at_coordinates(file.source_id, first_page + page_index as u32) {
+            let (import_root_range, relocated) = match unit {
+                ReusableUnit::Owned(unit) => {
+                    let import_root_range = unit.import_root_range.clone();
+                    let relocated =
+                        (*unit).into_coordinates(file.source_id, first_page + page_index as u32);
+                    (import_root_range, relocated)
+                }
+                ReusableUnit::Borrowed(unit) => {
+                    let import_root_range = unit.import_root_range.clone();
+                    let relocated =
+                        unit.at_coordinates(file.source_id, first_page + page_index as u32);
+                    (import_root_range, relocated)
+                }
+            };
+            match relocated {
                 Ok((relocated, root_items)) => {
                     *syntax = relocated;
                     page.sources.push(ParsedSource {
@@ -80,7 +96,7 @@ pub(super) fn parse(
                         origin: file.origin,
                         scope: file.scope,
                         root_items,
-                        import_root_range: unit.import_root_range.clone(),
+                        import_root_range,
                     });
                 }
                 Err(reason) => {
@@ -99,29 +115,36 @@ pub(super) fn parse(
     let mut page_start = 0;
     for &page_end in &page_ends {
         let (files, rest) = std::mem::take(&mut remaining).split_at_mut(page_end - page_start);
-        page_files.push((page_start, files));
+        let reused = match &mut layout {
+            Layout::Reuse(units) => units[page_start].take(),
+            Layout::Shared | Layout::Independent => None,
+        };
+        page_files.push((reused, files));
         remaining = rest;
         page_start = page_end;
     }
     let mut trees: Vec<_> = page_files
         .iter()
         .enumerate()
-        .map(|(index, (_, files))| {
-            SyntaxTrees::new_with_generation(files[0].source_id, first_page + index as u32)
+        .map(|(index, (reused, files))| {
+            if reused.is_some() {
+                SyntaxTrees::default()
+            } else {
+                SyntaxTrees::new_with_generation(files[0].source_id, first_page + index as u32)
+            }
         })
         .collect();
     let mut pages = Vec::with_capacity(if page_count == 1 { 0 } else { page_count });
     let mut single_page_sources = worker_budget::within_budget(|| {
-        if let ([syntax], [(first_file, files)]) = (trees.as_mut_slice(), page_files.as_mut_slice())
-        {
-            Some(restore_or_parse(0, *first_file, files, syntax))
+        if let ([syntax], [(reused, files)]) = (trees.as_mut_slice(), page_files.as_mut_slice()) {
+            Some(restore_or_parse(0, reused.take(), files, syntax))
         } else {
             page_files
                 .par_iter_mut()
                 .zip_eq(trees.par_iter_mut())
                 .enumerate()
-                .map(|(index, ((first_file, files), syntax))| {
-                    restore_or_parse(index, *first_file, files, syntax)
+                .map(|(index, ((reused, files), syntax))| {
+                    restore_or_parse(index, reused.take(), files, syntax)
                 })
                 .collect_into_vec(&mut pages);
             None
@@ -199,7 +222,7 @@ pub(super) fn parse(
 /// layout would give the fresh files alone, so a few retained files split
 /// the fresh pages only where they interrupt them instead of turning every
 /// fresh file into a single-file page.
-fn page_ends(count: usize, layout: Layout<'_>) -> Vec<usize> {
+fn page_ends(count: usize, layout: &Layout<'_, '_>) -> Vec<usize> {
     let retained = |index: usize| matches!(layout, Layout::Reuse(units) if units[index].is_some());
     let fresh = (0..count).filter(|&index| !retained(index)).count();
     let files_per_page = if matches!(layout, Layout::Independent) {

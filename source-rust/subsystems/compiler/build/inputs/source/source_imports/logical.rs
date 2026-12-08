@@ -10,8 +10,8 @@
 //! stratum, and bindings are still decided by admission.
 
 use super::frontier::RegisteredPackageRoot;
-use diagnostics::Diagnostic;
 use build_consent::source_acquisition::capture::SourceFileSystem;
+use diagnostics::Diagnostic;
 use source_admission::LoadedSource;
 use source_compiler::RetainedSourceParse;
 use source_compiler::{CompilationSources, CompileTimings};
@@ -34,8 +34,9 @@ pub(crate) struct LogicalSourceInventory {
 struct LogicalSourceUnit {
     path: PathBuf,
     declares_operator_family: bool,
-    /// Parsed syntax under discovery's private source coordinates.
-    syntax: Arc<RetainedSourceParse>,
+    /// Parsed syntax under discovery's private source coordinates, moved out
+    /// on first admission so `ParsedUnit::into_coordinates` relocates in place.
+    syntax: Option<Arc<RetainedSourceParse>>,
 }
 
 pub(crate) trait LogicalSourceDiscovery {
@@ -64,7 +65,7 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
             .iter()
             .any(|owner| owner.root == root && owner.build_files.contains(source));
         let inventory = owner_inventory(self, root, filesystem, excluded_paths, catalogue)?;
-        if !selected_build && inventory.retained(source).is_none() {
+        if !selected_build && !inventory.contains_path(source) {
             return Ok(Vec::new());
         }
         Ok(inventory
@@ -164,8 +165,26 @@ impl LogicalSourceInventory {
             .map_err(|error| vec![error])?;
         // `SourceInput` formats parse diagnostics against these private IDs.
         // Private IDs never enter checked sources; adoption rebinds the cached
-        // parse to admitted coordinates first.
-        let parsed = catalogue.parsed_units(&loaded, &mut CompileTimings::default())?;
+        // parse to admitted coordinates first. Keep newly parsed units owned
+        // solely by this inventory (`strong_count == 1`) so first admission
+        // moves them in place without deep-cloning `SyntaxTrees`.
+        let mut parsed: Vec<Option<Arc<RetainedSourceParse>>> = loaded
+            .iter()
+            .map(|file| catalogue.lookup_cached_parse(&file.path, &file.source))
+            .collect();
+        let missing: Vec<usize> = parsed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, unit)| unit.is_none().then_some(i))
+            .collect();
+        if !missing.is_empty() {
+            let inputs = missing.iter().map(|&i| loaded[i].clone()).collect();
+            let freshly_parsed = source_compiler::SourceInput(inputs)
+                .into_parsed_units(&mut CompileTimings::default())?;
+            for (i, unit) in missing.into_iter().zip(freshly_parsed) {
+                parsed[i] = Some(Arc::new(unit));
+            }
+        }
         let mut result = Self {
             filesystem: filesystem.clone(),
             excluded_paths: excluded_paths.to_vec(),
@@ -173,11 +192,12 @@ impl LogicalSourceInventory {
             by_path: Vec::new(),
         };
         for (path, unit) in paths.into_iter().zip(parsed) {
+            let unit = unit.expect("each logical source has its parsed unit");
             let declares_operator_family = unit.declares_operator_family();
             result.units.push(LogicalSourceUnit {
                 path,
                 declares_operator_family,
-                syntax: unit,
+                syntax: Some(unit),
             });
         }
         let count = u32::try_from(result.units.len()).map_err(|_| {
@@ -198,17 +218,32 @@ impl LogicalSourceInventory {
         Ok(result)
     }
 
+    fn contains_path(&self, path: &Path) -> bool {
+        self.by_path
+            .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
+            .is_ok()
+    }
+
     fn retained(&self, path: &Path) -> Option<&Arc<RetainedSourceParse>> {
         let position = self
             .by_path
             .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
             .ok()?;
-        Some(&self.units[self.by_path[position] as usize].syntax)
+        self.units[self.by_path[position] as usize].syntax.as_ref()
+    }
+
+    fn take_retained(&mut self, path: &Path) -> Option<Arc<RetainedSourceParse>> {
+        let position = self
+            .by_path
+            .binary_search_by(|unit| self.units[*unit as usize].path.as_path().cmp(path))
+            .ok()?;
+        self.units[self.by_path[position] as usize].syntax.take()
     }
 }
 
 /// Returns the cached parse for `path` if an owner's inventory holds it.
 /// Callers reuse it only when bytes match (`SourceInput::append_reusing`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn retained_unit<'a>(
     owners: &'a [RegisteredPackageRoot],
     path: &Path,
@@ -218,6 +253,19 @@ pub(crate) fn retained_unit<'a>(
         .filter(|owner| path.starts_with(&owner.root))
         .filter_map(|owner| owner.logical_inventory.as_ref())
         .find_map(|inventory| inventory.retained(path))
+}
+
+/// Moves the cached parse for `path` out of its owner's inventory so first
+/// admission can relocate `SyntaxTrees` in place without cloning.
+pub(crate) fn take_retained_unit(
+    owners: &mut [RegisteredPackageRoot],
+    path: &Path,
+) -> Option<Arc<RetainedSourceParse>> {
+    owners
+        .iter_mut()
+        .filter(|owner| path.starts_with(&owner.root))
+        .filter_map(|owner| owner.logical_inventory.as_mut())
+        .find_map(|inventory| inventory.take_retained(path))
 }
 
 #[cfg(test)]

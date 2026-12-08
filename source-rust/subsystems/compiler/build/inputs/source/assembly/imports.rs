@@ -172,8 +172,10 @@ impl SourceRouting<'_> {
 }
 
 /// Parses admitted sources into the storage's forest. A file discovery
-/// already parsed (`retained_unit`) adopts that parse when its bytes are
-/// unchanged, so selecting a logical module does not parse it a second time.
+/// already parsed (`take_retained_unit`) moves that parse in place when its
+/// bytes are unchanged and uniquely owned, avoiding both re-parsing and
+/// deep-cloning `SyntaxTrees`. Fresh non-toolchain files parse directly into
+/// shared pages in `storage.syntax_trees`.
 pub(super) fn parse_admitted(
     storage: &mut SourceStorage,
     admitted: source_admission::LoadedSources,
@@ -182,19 +184,23 @@ pub(super) fn parse_admitted(
 ) -> Result<source_compiler::ParsedSourceBatch, Vec<Diagnostic>> {
     crate::core_artifact_store::ensure_registered();
     let files = admitted.sources.span_or_empty(admitted.batch);
-    if let Some(entry) = &storage.entry {
-        catalogue.retain_parse(&entry.path, &entry.syntax);
-    }
-    for file in files {
-        if let Some(unit) =
-            crate::source::source_imports::retained_unit(&storage.package_roots, &file.path)
+    let mut units = catalogue.toolchain_parsed_units(files, timings)?;
+    for (file, slot) in files.iter().zip(&mut units) {
+        if slot.is_some() {
+            continue;
+        }
+        if let Some(unit) = crate::source::source_imports::take_retained_unit(
+            &mut storage.package_roots,
+            &file.path,
+        ) {
+            *slot = Some(unit);
+        } else if let Some(entry) = &storage.entry
+            && entry.path == file.path
         {
-            catalogue.retain_parse(&file.path, unit);
+            *slot = Some(std::sync::Arc::clone(&entry.syntax));
+        } else if let Some(unit) = catalogue.take_parse(&file.path, &file.source) {
+            *slot = Some(unit);
         }
     }
-    let units = catalogue.parsed_units(files, timings)?;
-    let mut units = units.iter();
-    SourceInput(admitted).append_reusing(&mut storage.syntax_trees, timings, |_| {
-        units.next().map(AsRef::as_ref)
-    })
+    SourceInput(admitted).append_reusing_arcs(&mut storage.syntax_trees, timings, units)
 }

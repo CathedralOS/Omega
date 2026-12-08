@@ -71,6 +71,22 @@ impl ParsedUnit {
         Ok((syntax, roots))
     }
 
+    /// Move this file's standalone tree and roots to their admitted coordinates in place,
+    /// avoiding a deep clone when the caller uniquely owns the parsed unit.
+    pub fn into_coordinates(
+        mut self,
+        source_id: SourceId,
+        generation: u32,
+    ) -> Result<(crate::SyntaxTrees, Vec<ItemHandle>), &'static str> {
+        use crate::SyntaxRelocate;
+        if generation == 0 {
+            return Err("syntax page identity must be nonzero");
+        }
+        self.root_items
+            .relocate(&self.syntax.relocate_unit(source_id, generation)?);
+        Ok((self.syntax, self.root_items))
+    }
+
     pub fn root_items(&self) -> &[ItemHandle] {
         &self.root_items
     }
