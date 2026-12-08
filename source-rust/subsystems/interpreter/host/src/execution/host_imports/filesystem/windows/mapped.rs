@@ -42,18 +42,10 @@ use super::super::{FilesystemContext, TerminalRuntimeError};
 #[cfg(windows)]
 use super::super::{Formal, rejection};
 #[cfg(windows)]
-use super::{Effect, contracts};
-
-#[cfg(windows)]
-fn matching_windows_host(binding: &NormalizedForeignCallBinding) -> bool {
-    binding.foreign_import_locator().is_some_and(|locator| {
-        Some(locator.target()) == TargetProfile::host_if_supported()
-            && matches!(
-                locator.target(),
-                TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
-            )
-    })
-}
+use super::{
+    Effect, contracts, decode_wide_path_bytes, matching_windows_host, signed as scalar_i64,
+    validate_open_relative_attributes, validate_open_relative_unicode, validate_scalar_arguments,
+};
 
 #[cfg(windows)]
 fn buffer_argument_index(buffer: &TerminalBoundaryStorageBuffer) -> usize {
@@ -101,34 +93,7 @@ fn capture_wide_path(
         byte_size,
         StorageTransfer::Observe,
     )?;
-    let (chunks, remainder) = captured.bytes.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return Err(rejection(
-            "Windows path buffer is not a whole number of UTF-16 units",
-        ));
-    }
-    let units: Vec<u16> = chunks
-        .iter()
-        .map(|&pair| u16::from_le_bytes(pair))
-        .collect();
-    if !units.contains(&0) {
-        return Err(rejection(
-            "Windows path has no WCHAR terminator inside its complete captured array",
-        ));
-    }
-    Ok(units)
-}
-
-#[cfg(windows)]
-fn scalar_i64(value: &TerminalScalarValue) -> Result<i64, TerminalEffectRejection> {
-    match *value {
-        TerminalScalarValue::Integer {
-            value: IntegerValue::Signed(value),
-            ..
-        } => i64::try_from(value)
-            .map_err(|_| rejection("Windows signed operand exceeds i64 carrier")),
-        _ => Err(rejection("Windows operand lost its signed scalar carrier")),
-    }
+    decode_wide_path_bytes(&captured.bytes)
 }
 
 #[cfg(windows)]
@@ -321,63 +286,10 @@ fn integer_carrier(
 }
 
 #[cfg(windows)]
-fn validate_open_relative_attributes(
-    length: u32,
-    root_guest: i64,
-    attributes: u32,
-    security: u64,
-    qos: u64,
-) -> Result<(), TerminalEffectRejection> {
-    if length != 48
-        || root_guest == 0
-        || root_guest == -1
-        || attributes != 4096
-        || security != 0
-        || qos != 0
-    {
-        return Err(rejection(
-            "Windows NtOpenFile differs from its object-attributes contract",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn validate_open_relative_unicode(
-    name_bytes: u16,
-    name_capacity: u16,
-) -> Result<usize, TerminalEffectRejection> {
-    if name_bytes == 0
-        || name_bytes > 8190
-        || !name_bytes.is_multiple_of(2)
-        || name_capacity != 8192
-    {
-        return Err(rejection(
-            "Windows NtOpenFile differs from its object-attributes contract",
-        ));
-    }
-    Ok(usize::from(name_bytes / 2))
-}
-
-#[cfg(windows)]
 fn directory_staged_bytes(class: u32, capacity: u32) -> usize {
     // `FileNamesInformation` (class 12) has fields covering 8 + 4 + 4096 * 2 = 8204 bytes
     // followed by 4 bytes of trailing alignment padding inside its 8208-byte native buffer.
     if class == 12 { 8204 } else { capacity as usize }
-}
-
-#[cfg(windows)]
-fn validate_open_relative_operands(
-    access: u32,
-    sharing: u32,
-    options: u32,
-) -> Result<(), TerminalEffectRejection> {
-    if (access != 1_114_240 && access != 1_114_241) || sharing != 7 || options != 2_113_568 {
-        return Err(rejection(
-            "Windows NtOpenFile differs from its exact relative-open contract",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(windows)]
@@ -556,7 +468,8 @@ impl WindowsFilesystemImport {
         }
         #[cfg(windows)]
         {
-            if !context.mapped || !matching_windows_host(binding) {
+            if !context.mapped || !matching_windows_host(binding, TargetProfile::host_if_supported())
+            {
                 return Ok(None);
             }
             let Some(contract) = contracts::select(program, declaration, binding, layouts, true)?
@@ -639,16 +552,17 @@ impl WindowsFilesystemImport {
     }
 
     #[cfg(windows)]
-    fn signed_result(&self, value: i64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+    fn integer_result(
+        &self,
+        sign: IntegerSign,
+        wrapped: IntegerValue,
+    ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let Some(ScalarType::Integer(carrier)) = self.signature.result.scalar() else {
-            return Err(rejection(
-                "Windows filesystem result lost its signed scalar carrier",
-            ));
+            return Err(rejection("Windows filesystem result lost its scalar carrier"));
         };
-        let wrapped = IntegerValue::Signed(i128::from(value));
-        if carrier.sign() != IntegerSign::Signed || !carrier.admits(wrapped) {
+        if carrier.sign() != sign || !carrier.admits(wrapped) {
             return Err(rejection(
-                "Windows filesystem signed result exceeds its declared carrier",
+                "Windows filesystem result exceeds its declared carrier",
             ));
         }
         Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
@@ -658,22 +572,16 @@ impl WindowsFilesystemImport {
     }
 
     #[cfg(windows)]
+    fn signed_result(&self, value: i64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        self.integer_result(IntegerSign::Signed, IntegerValue::Signed(i128::from(value)))
+    }
+
+    #[cfg(windows)]
     fn unsigned_result(&self, value: u64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        let Some(ScalarType::Integer(carrier)) = self.signature.result.scalar() else {
-            return Err(rejection(
-                "Windows filesystem result lost its unsigned scalar carrier",
-            ));
-        };
-        let wrapped = IntegerValue::Unsigned(u128::from(value));
-        if carrier.sign() != IntegerSign::Unsigned || !carrier.admits(wrapped) {
-            return Err(rejection(
-                "Windows filesystem unsigned result exceeds its declared carrier",
-            ));
-        }
-        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-            scalar_type: carrier,
-            value: wrapped,
-        }))
+        self.integer_result(
+            IntegerSign::Unsigned,
+            IntegerValue::Unsigned(u128::from(value)),
+        )
     }
 }
 
@@ -771,6 +679,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
             let fs_cell = self.context.windows_mapped.as_ref().ok_or_else(|| {
                 rejection("Windows confined filesystem has no mapped directory state")
             })?;
+            validate_scalar_arguments(self.symbol, self.effect, call.arguments, true)?;
             let mut fs = fs_cell.borrow_mut();
 
             let layout_at =
@@ -781,8 +690,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                         .ok_or_else(invalid)
                 };
 
-            let stage_scalar = |buffers: &mut [TerminalBoundaryStorageBuffer],
+            let stage_buffer = |buffers: &mut [TerminalBoundaryStorageBuffer],
                                 argument: usize,
+                                layout: Option<&NativeBorrowedStorageLayout>,
                                 encoded: &[u8]|
              -> Result<(), TerminalEffectRejection> {
                 let slot = find_storage_slot(buffers, argument)?;
@@ -790,7 +700,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     argument,
                     &buffers[slot..=slot],
                     StructuralAccess::MutableBorrow,
-                    None,
+                    layout,
                     encoded.len(),
                     StorageTransfer::ReplacePrefix,
                 )?;
@@ -798,22 +708,28 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 storage.stage(&mut buffers[slot..=slot], encoded.len())
             };
 
+            let stage_scalar = |buffers: &mut [TerminalBoundaryStorageBuffer],
+                                argument: usize,
+                                encoded: &[u8]| {
+                stage_buffer(buffers, argument, None, encoded)
+            };
+
             let stage_record = |buffers: &mut [TerminalBoundaryStorageBuffer],
                                 argument: usize,
                                 layout: &NativeBorrowedStorageLayout,
-                                encoded: &[u8]|
-             -> Result<(), TerminalEffectRejection> {
-                let slot = find_storage_slot(buffers, argument)?;
-                let mut storage = CapturedStorage::capture(
-                    argument,
-                    &buffers[slot..=slot],
-                    StructuralAccess::MutableBorrow,
-                    Some(layout),
-                    encoded.len(),
-                    StorageTransfer::ReplacePrefix,
-                )?;
-                storage.bytes[..encoded.len()].copy_from_slice(encoded);
-                storage.stage(&mut buffers[slot..=slot], encoded.len())
+                                encoded: &[u8]| {
+                stage_buffer(buffers, argument, Some(layout), encoded)
+            };
+
+            let stage_iosb = |buffers: &mut [TerminalBoundaryStorageBuffer],
+                              argument: usize,
+                              layout: &NativeBorrowedStorageLayout,
+                              iosb_status: i64,
+                              iosb_info: u64| {
+                let mut iosb = [0u8; 16];
+                iosb[0..8].copy_from_slice(&iosb_status.to_le_bytes());
+                iosb[8..16].copy_from_slice(&iosb_info.to_le_bytes());
+                stage_record(buffers, argument, layout, &iosb)
             };
 
             let observe_record = |buffers: &[TerminalBoundaryStorageBuffer],
@@ -836,8 +752,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
             match self.symbol {
                 b"GetLastError" => self.unsigned_result(u64::from(fs.last_error())),
                 b"SetLastError" => {
-                    let code = scalar_u32(&call.arguments[0])?;
-                    fs.set_last_error(code);
+                    fs.set_last_error(scalar_u32(&call.arguments[0])?);
                     Ok(TerminalEffectResult::Unit)
                 }
                 b"GetCurrentProcess" => self.signed_result(fs.current_process()),
@@ -848,15 +763,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 b"CreateFileW" => {
                     let desired_access = scalar_u32(&call.arguments[0])?;
                     let share_mode = scalar_u32(&call.arguments[1])?;
-                    let security = scalar_u64(&call.arguments[2])?;
                     let disposition = scalar_u32(&call.arguments[3])?;
                     let flags = scalar_u32(&call.arguments[4])?;
-                    let template = scalar_u64(&call.arguments[5])?;
-                    if security != 0 || template != 0 || flags & 0x4000_0000 != 0 {
-                        return Err(rejection(
-                            "Windows CreateFileW requires null security/template and synchronous flags",
-                        ));
-                    }
                     let path = capture_wide_path(buffers, 0, layout_at(0)?)?;
                     let handle =
                         fs.create_file(&path, desired_access, share_mode, disposition, flags);
@@ -873,16 +781,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     let access = scalar_u32(&call.arguments[3])?;
                     let inherit = scalar_i32(&call.arguments[4])?;
                     let options = scalar_u32(&call.arguments[5])?;
-                    if src_proc != -1
-                        || dst_proc != -1
-                        || access != 0
-                        || inherit != 0
-                        || options != 2
-                    {
-                        return Err(rejection(
-                            "Windows DuplicateHandle requires current-process same-access inputs",
-                        ));
-                    }
                     match fs
                         .duplicate_handle(src_proc, src_handle, dst_proc, access, inherit, options)
                     {
@@ -898,19 +796,10 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     let access = scalar_u32(&call.arguments[1])?;
                     let share = scalar_u32(&call.arguments[2])?;
                     let flags = scalar_u32(&call.arguments[3])?;
-                    if (access != 1048577 && access != 1048578) || share != 7 || flags != 0 {
-                        return Err(rejection(
-                            "Windows ReOpenFile requires exact read/write ceiling and full sharing",
-                        ));
-                    }
                     self.signed_result(fs.reopen_file(handle, access, share, flags))
                 }
                 b"ReadFile" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let overlapped = scalar_u64(&call.arguments[1])?;
-                    if overlapped != 0 {
-                        return Err(rejection("Windows ReadFile requires null OVERLAPPED"));
-                    }
                     let [byte_buffer] = bytes else {
                         return Err(invalid());
                     };
@@ -923,10 +812,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"WriteFile" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let overlapped = scalar_u64(&call.arguments[1])?;
-                    if overlapped != 0 {
-                        return Err(rejection("Windows WriteFile requires null OVERLAPPED"));
-                    }
                     let input = call.byte_sequence_arguments[0]
                         .as_deref()
                         .ok_or_else(invalid)?;
@@ -942,9 +827,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     let handle = scalar_i64(&call.arguments[0])?;
                     let distance = scalar_i64(&call.arguments[1])?;
                     let method = scalar_u32(&call.arguments[2])?;
-                    if method > 2 {
-                        return Err(rejection("Windows SetFilePointerEx invalid move method"));
-                    }
                     let (ok, position) = fs.set_file_pointer_ex(handle, distance, method);
                     if ok != 0 {
                         stage_scalar(buffers, 0, &position.to_le_bytes())?;
@@ -957,10 +839,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"GetFileTime" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let creation = scalar_u64(&call.arguments[1])?;
-                    if creation != 0 {
-                        return Err(rejection("Windows GetFileTime requires null creation_time"));
-                    }
                     let (ok, access, write) = fs.get_file_time(handle);
                     if ok != 0 {
                         stage_scalar(buffers, 0, &access.to_le_bytes())?;
@@ -970,10 +848,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"SetFileTime" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let creation = scalar_u64(&call.arguments[1])?;
-                    if creation != 0 {
-                        return Err(rejection("Windows SetFileTime requires null creation_time"));
-                    }
                     let access_bytes = observe_record(buffers, 0, layout_at(0)?, 8)?;
                     let write_bytes = observe_record(buffers, 1, layout_at(1)?, 8)?;
                     let access = [
@@ -995,13 +869,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                         return Err(invalid());
                     };
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let req_class = scalar_u32(&call.arguments[1])?;
-                    let req_bytes = scalar_u32(&call.arguments[2])?;
-                    if req_class != class || req_bytes != expected_bytes {
-                        return Err(rejection(
-                            "Windows GetFileInformationByHandleEx differs from admitted class/size",
-                        ));
-                    }
                     let mut out = vec![0u8; expected_bytes as usize];
                     let ok = fs.get_file_information_by_handle_ex(handle, class, &mut out);
                     if ok != 0 {
@@ -1016,13 +883,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                         _ => return Err(invalid()),
                     };
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let req_class = scalar_u32(&call.arguments[1])?;
-                    let req_bytes = scalar_u32(&call.arguments[2])?;
-                    if req_class != class || req_bytes != expected_bytes {
-                        return Err(rejection(
-                            "Windows SetFileInformationByHandle differs from admitted class/size",
-                        ));
-                    }
                     let input = observe_record(buffers, 0, layout_at(0)?, expected_bytes as usize)?;
                     if matches!(self.effect, Effect::Disposition) && input != [1] {
                         return Err(rejection("Windows disposition request requires delete=1"));
@@ -1033,19 +893,9 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"NtQueryInformationFile" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let length = scalar_u32(&call.arguments[1])?;
-                    let class = scalar_u32(&call.arguments[2])?;
-                    if length != 4 || class != 16 {
-                        return Err(rejection(
-                            "Windows NtQueryInformationFile requires FileModeInformation (class 16, 4 bytes)",
-                        ));
-                    }
                     let (status, iosb_status, iosb_info, mode) =
                         fs.nt_query_information_file_mode(handle);
-                    let mut iosb = [0u8; 16];
-                    iosb[0..8].copy_from_slice(&iosb_status.to_le_bytes());
-                    iosb[8..16].copy_from_slice(&iosb_info.to_le_bytes());
-                    stage_record(buffers, 0, layout_at(0)?, &iosb)?;
+                    stage_iosb(buffers, 0, layout_at(0)?, iosb_status, iosb_info)?;
                     if status == 0 {
                         stage_scalar(buffers, 1, &mode.to_le_bytes())?;
                     }
@@ -1053,13 +903,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"NtQueryObject" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let class = scalar_u32(&call.arguments[1])?;
-                    let size = scalar_u32(&call.arguments[2])?;
-                    if class != 0 || size != 56 {
-                        return Err(rejection(
-                            "Windows NtQueryObject requires ObjectBasicInformation (class 0, 56 bytes)",
-                        ));
-                    }
                     let mut out = [0u8; 56];
                     let (status, returned) = fs.nt_query_object_basic(handle, &mut out);
                     if status == 0 {
@@ -1077,34 +920,12 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                         return Err(invalid());
                     };
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let event = scalar_u64(&call.arguments[1])?;
-                    let apc = scalar_u64(&call.arguments[2])?;
-                    let apc_ctx = scalar_u64(&call.arguments[3])?;
-                    let capacity = scalar_u32(&call.arguments[4])?;
-                    let req_class = scalar_u32(&call.arguments[5])?;
                     let single_entry = scalar_u8(&call.arguments[6])?;
-                    let filter = scalar_u64(&call.arguments[7])?;
                     let restart = scalar_u8(&call.arguments[8])?;
-                    if event != 0
-                        || apc != 0
-                        || apc_ctx != 0
-                        || capacity != expected_bytes
-                        || req_class != class
-                        || single_entry != 1
-                        || filter != 0
-                        || (restart != 0 && !(class == 1 && restart == 1))
-                    {
-                        return Err(rejection(
-                            "Windows NtQueryDirectoryFile differs from its exact synchronous single-entry contract",
-                        ));
-                    }
                     let mut out = vec![0u8; expected_bytes as usize];
                     let (status, iosb_status, iosb_info) =
                         fs.nt_query_directory_file(handle, class, &mut out, single_entry, restart);
-                    let mut iosb = [0u8; 16];
-                    iosb[0..8].copy_from_slice(&iosb_status.to_le_bytes());
-                    iosb[8..16].copy_from_slice(&iosb_info.to_le_bytes());
-                    stage_record(buffers, 0, layout_at(0)?, &iosb)?;
+                    stage_iosb(buffers, 0, layout_at(0)?, iosb_status, iosb_info)?;
                     if status == 0 {
                         let staged_len = directory_staged_bytes(class, expected_bytes);
                         stage_record(buffers, 1, layout_at(1)?, &out[..staged_len])?;
@@ -1116,7 +937,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     let access = scalar_u32(&call.arguments[0])?;
                     let sharing = scalar_u32(&call.arguments[1])?;
                     let options = scalar_u32(&call.arguments[2])?;
-                    validate_open_relative_operands(access, sharing, options)?;
                     let (status, guest_handle, iosb_status, iosb_info) = fs.nt_open_file_relative(
                         pending.root_guest,
                         &pending.child_utf16,
@@ -1134,10 +954,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     };
                     pending.iosb_status.write(iosb_status_val)?;
                     pending.iosb_info.write(iosb_info_val)?;
-                    let mut iosb = [0u8; 16];
-                    iosb[0..8].copy_from_slice(&iosb_status.to_le_bytes());
-                    iosb[8..16].copy_from_slice(&iosb_info.to_le_bytes());
-                    stage_record(buffers, 2, layout_at(2)?, &iosb)?;
+                    stage_iosb(buffers, 2, layout_at(2)?, iosb_status, iosb_info)?;
                     if status == 0 {
                         let handle_val = TerminalScalarValue::Integer {
                             scalar_type: pending.output_handle_type,
@@ -1149,12 +966,6 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.signed_result(i64::from(status))
                 }
                 b"CreateDirectoryW" => {
-                    let security = scalar_u64(&call.arguments[0])?;
-                    if security != 0 {
-                        return Err(rejection(
-                            "Windows CreateDirectoryW requires null security attributes",
-                        ));
-                    }
                     let path = capture_wide_path(buffers, 0, layout_at(0)?)?;
                     self.signed_result(i64::from(fs.create_directory(&path)))
                 }
@@ -1173,36 +984,18 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"MoveFileExW" => {
                     let flags = scalar_u32(&call.arguments[0])?;
-                    if flags & !0x2b != 0 {
-                        return Err(rejection("Windows MoveFileExW unsupported flags"));
-                    }
                     let from = capture_wide_path(buffers, 0, layout_at(0)?)?;
                     let to = capture_wide_path(buffers, 1, layout_at(1)?)?;
                     self.signed_result(i64::from(fs.move_file_ex(&from, &to, flags)))
                 }
                 b"CreateHardLinkW" => {
-                    let security = scalar_u64(&call.arguments[0])?;
-                    if security != 0 {
-                        return Err(rejection(
-                            "Windows CreateHardLinkW requires null security attributes",
-                        ));
-                    }
                     let link = capture_wide_path(buffers, 0, layout_at(0)?)?;
                     let original = capture_wide_path(buffers, 1, layout_at(1)?)?;
                     self.signed_result(i64::from(fs.create_hard_link(&link, &original)))
                 }
                 b"GetFinalPathNameByHandleW" => {
-                    let Effect::FinalPath { units } = self.effect else {
-                        return Err(invalid());
-                    };
                     let handle = scalar_i64(&call.arguments[0])?;
                     let capacity = scalar_u32(&call.arguments[1])?;
-                    let flags = scalar_u32(&call.arguments[2])?;
-                    if capacity == 0 || capacity > units || flags != 0 {
-                        return Err(rejection(
-                            "Windows GetFinalPathNameByHandleW capacity exceeds borrowed array or flags nonzero",
-                        ));
-                    }
                     let mut wide_out = vec![0u16; capacity as usize];
                     let count = fs.get_final_path_name_by_handle(handle, &mut wide_out);
                     if count > 0 && count < capacity {
@@ -1216,23 +1009,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                     self.unsigned_result(u64::from(count))
                 }
                 b"WideCharToMultiByte" => {
-                    let code_page = scalar_u32(&call.arguments[0])?;
-                    let flags = scalar_u32(&call.arguments[1])?;
                     let characters = scalar_i32(&call.arguments[2])?;
                     let capacity = scalar_i32(&call.arguments[3])?;
-                    let default_char = scalar_u64(&call.arguments[4])?;
-                    let used_default = scalar_u64(&call.arguments[5])?;
-                    if code_page != 65001
-                        || flags != 128
-                        || characters <= 0
-                        || capacity <= 0
-                        || default_char != 0
-                        || used_default != 0
-                    {
-                        return Err(rejection(
-                            "Windows WideCharToMultiByte requires strict UTF-8 conversion contract",
-                        ));
-                    }
                     let src_layout = layout_at(0)?;
                     let dst_layout = layout_at(1)?;
                     let src_bytes = usize::try_from(characters)
@@ -1260,12 +1038,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 b"LockFileEx" => {
                     let handle = scalar_i64(&call.arguments[0])?;
                     let flags = scalar_u32(&call.arguments[1])?;
-                    let reserved = scalar_u32(&call.arguments[2])?;
                     let length_low = scalar_u32(&call.arguments[3])?;
                     let length_high = scalar_u32(&call.arguments[4])?;
-                    if flags > 3 || reserved != 0 {
-                        return Err(rejection("Windows LockFileEx invalid flags/reserved"));
-                    }
                     let slot = find_storage_slot(buffers, 0)?;
                     let storage = CapturedStorage::capture(
                         0,
@@ -1289,13 +1063,8 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
                 }
                 b"UnlockFile" => {
                     let handle = scalar_i64(&call.arguments[0])?;
-                    let offset_low = scalar_u32(&call.arguments[1])?;
-                    let offset_high = scalar_u32(&call.arguments[2])?;
                     let length_low = scalar_u32(&call.arguments[3])?;
                     let length_high = scalar_u32(&call.arguments[4])?;
-                    if offset_low != 0 || offset_high != 0 {
-                        return Err(rejection("Windows UnlockFile requires zero offset"));
-                    }
                     self.signed_result(i64::from(fs.unlock_file(handle, length_low, length_high)))
                 }
                 _ => Err(invalid()),
@@ -1306,6 +1075,7 @@ impl TerminalEffectHandler for WindowsFilesystemImport {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use super::super::validate_open_relative_operands;
     use super::*;
 
     #[test]

@@ -169,6 +169,213 @@ fn directory_arguments(effect: Effect, arguments: &[TerminalScalarValue]) -> boo
         && (scalar(&arguments[8], 0) || class == 1 && scalar(&arguments[8], 1))
 }
 
+fn validate_open_relative_attributes(
+    length: u32,
+    root_guest: i64,
+    attributes: u32,
+    security: u64,
+    qos: u64,
+) -> Result<(), TerminalEffectRejection> {
+    if length != 48
+        || root_guest == 0
+        || root_guest == -1
+        || attributes != 4096
+        || security != 0
+        || qos != 0
+    {
+        return Err(rejection(
+            "Windows NtOpenFile differs from its object-attributes contract",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_open_relative_unicode(
+    name_bytes: u16,
+    name_capacity: u16,
+) -> Result<usize, TerminalEffectRejection> {
+    if name_bytes == 0
+        || name_bytes > 8190
+        || !name_bytes.is_multiple_of(2)
+        || name_capacity != 8192
+    {
+        return Err(rejection(
+            "Windows NtOpenFile differs from its object-attributes contract",
+        ));
+    }
+    Ok(usize::from(name_bytes / 2))
+}
+
+#[cfg(test)]
+fn validate_open_relative_operands(
+    access: u32,
+    sharing: u32,
+    options: u32,
+) -> Result<(), TerminalEffectRejection> {
+    if (access != 1_114_240 && access != 1_114_241) || sharing != 7 || options != 2_113_568 {
+        return Err(rejection(
+            "Windows NtOpenFile differs from its exact relative-open contract",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_wide_path_bytes(bytes: &[u8]) -> Result<&[[u8; 2]], TerminalEffectRejection> {
+    let (elements, partial) = bytes.as_chunks::<2>();
+    if !partial.is_empty() || !elements.contains(&[0, 0]) {
+        return Err(rejection(
+            "Windows path has no WCHAR terminator inside its complete captured array",
+        ));
+    }
+    Ok(elements)
+}
+
+#[cfg(windows)]
+fn decode_wide_path_bytes(bytes: &[u8]) -> Result<Vec<u16>, TerminalEffectRejection> {
+    Ok(validate_wide_path_bytes(bytes)?
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .collect())
+}
+
+fn validate_scalar_arguments(
+    symbol: &[u8],
+    effect: Effect,
+    arguments: &[TerminalScalarValue],
+    include_confined_helpers: bool,
+) -> Result<(), TerminalEffectRejection> {
+    let invalid = || {
+        rejection(format!(
+            "Windows {} requires its exact synchronous/null/current-process inputs",
+            String::from_utf8_lossy(symbol)
+        ))
+    };
+    let safe = match symbol {
+        b"CreateFileW" => {
+            arguments.len() == 6
+                && scalar(&arguments[2], 0)
+                && scalar(&arguments[5], 0)
+                && matches!(arguments[4], TerminalScalarValue::Integer { value: IntegerValue::Unsigned(flags), .. } if flags & 0x40000000 == 0)
+        }
+        b"DuplicateHandle" => {
+            arguments.len() == 6
+                && scalar(&arguments[0], -1)
+                && scalar(&arguments[2], -1)
+                && scalar(&arguments[3], 0)
+                && scalar(&arguments[4], 0)
+                && scalar(&arguments[5], 2)
+        }
+        // system reopens a pinned original with exactly its read or write
+        // ceiling, full sharing and no flags; its granted mask came from
+        // NtQueryObject's ObjectBasicInformation (class 0, 56 bytes).
+        b"ReOpenFile" => {
+            arguments.len() == 4
+                && (scalar(&arguments[1], 1048577) || scalar(&arguments[1], 1048578))
+                && scalar(&arguments[2], 7)
+                && scalar(&arguments[3], 0)
+        }
+        b"NtQueryObject" => {
+            arguments.len() == 3 && scalar(&arguments[1], 0) && scalar(&arguments[2], 56)
+        }
+        b"ReadFile" | b"WriteFile" | b"SetFileTime" | b"GetFileTime" => {
+            arguments.len() == 2 && scalar(&arguments[1], 0)
+        }
+        b"NtQueryInformationFile" => {
+            arguments.len() == 3 && scalar(&arguments[1], 4) && scalar(&arguments[2], 16)
+        }
+        b"CreatePipe" => {
+            arguments.len() == 2 && scalar(&arguments[0], 0) && scalar(&arguments[1], 0)
+        }
+        b"GetFileInformationByHandleEx" => matches!(effect, Effect::Query { class, bytes }
+            if arguments.len() == 3 && scalar(&arguments[1], i128::from(class)) && scalar(&arguments[2], i128::from(bytes))),
+        b"NtQueryDirectoryFile" => directory_arguments(effect, arguments),
+        b"NtOpenFile" => {
+            arguments.len() == 3
+                && (scalar(&arguments[0], 1114240) || scalar(&arguments[0], 1114241))
+                && scalar(&arguments[1], 7)
+                && scalar(&arguments[2], 2113568)
+        }
+        b"SetFileInformationByHandle" => match effect {
+            Effect::Disposition => {
+                arguments.len() == 3 && scalar(&arguments[1], 4) && scalar(&arguments[2], 1)
+            }
+            Effect::SetInformation { class, bytes } => {
+                arguments.len() == 3
+                    && scalar(&arguments[1], i128::from(class))
+                    && scalar(&arguments[2], i128::from(bytes))
+            }
+            _ => false,
+        },
+        b"SetFilePointerEx" => {
+            arguments.len() == 3 && (0..=2).any(|method| scalar(&arguments[2], method))
+        }
+        b"GetFinalPathNameByHandleW" => matches!(
+            (effect, arguments),
+            (
+                Effect::FinalPath { units },
+                [_, TerminalScalarValue::Integer { value: IntegerValue::Unsigned(capacity), .. }, flags],
+            ) if *capacity > 0 && *capacity <= u128::from(units) && scalar(flags, 0)
+        ),
+        b"CloseHandle" | b"GetFileType" | b"FlushFileBuffers" => arguments.len() == 1,
+        b"CreateDirectoryW" => arguments.len() == 1 && scalar(&arguments[0], 0),
+        b"SetFileAttributesW" => arguments.len() == 1,
+        b"MoveFileExW" => {
+            arguments.len() == 1
+                && matches!(arguments[0], TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(flags), ..
+            } if flags & !0x2b == 0)
+        }
+        b"DeleteFileW" | b"RemoveDirectoryW" => arguments.is_empty(),
+        b"GetLastError" | b"GetCurrentProcess" if include_confined_helpers => arguments.is_empty(),
+        b"SetLastError" | b"RtlNtStatusToDosError" if include_confined_helpers => {
+            arguments.len() == 1
+        }
+        b"CreateHardLinkW" if include_confined_helpers => {
+            arguments.len() == 1 && scalar(&arguments[0], 0)
+        }
+        b"WideCharToMultiByte" if include_confined_helpers => {
+            arguments.len() == 6
+                && scalar(&arguments[0], 65001)
+                && scalar(&arguments[1], 128)
+                && matches!(
+                    arguments[2],
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(characters),
+                        ..
+                    } if characters > 0
+                )
+                && matches!(
+                    arguments[3],
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Signed(capacity),
+                        ..
+                    } if capacity > 0
+                )
+                && scalar(&arguments[4], 0)
+                && scalar(&arguments[5], 0)
+        }
+        b"LockFileEx" if include_confined_helpers => {
+            arguments.len() == 5
+                && matches!(
+                    arguments[1],
+                    TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(flags),
+                        ..
+                    } if flags <= 3
+                )
+                && scalar(&arguments[2], 0)
+        }
+        b"UnlockFile" if include_confined_helpers => {
+            arguments.len() == 5 && scalar(&arguments[1], 0) && scalar(&arguments[2], 0)
+        }
+        _ => false,
+    };
+    if !safe {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 fn translate_attributes(
     record: &super::super::native_provider::ReadonlyRecord<'_>,
     translate: impl FnOnce(i64) -> Result<i64, TerminalEffectRejection>,
@@ -181,22 +388,15 @@ fn translate_attributes(
     }
     let length = u16::from_le_bytes(name.bytes()[0..2].try_into().unwrap());
     let capacity = u16::from_le_bytes(name.bytes()[2..4].try_into().unwrap());
-    if length == 0 || length > 8190 || length % 2 != 0 || capacity != 8192 {
-        return Err(invalid());
-    }
+    validate_open_relative_unicode(length, capacity)?;
     let mut bytes = record.bytes().to_vec();
     if bytes.len() != 48 {
         return Err(invalid());
     }
     let u32_at = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
     let u64_at = |offset| u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap());
-    if u32_at(0) != 48 || u32_at(24) != 4096 || u64_at(32) != 0 || u64_at(40) != 0 {
-        return Err(invalid());
-    }
     let guest = i64::from_le_bytes(bytes[8..16].try_into().unwrap());
-    if guest == 0 || guest == -1 {
-        return Err(invalid());
-    }
+    validate_open_relative_attributes(u32_at(0), guest, u32_at(24), u64_at(32), u64_at(40))?;
     bytes[8..16].copy_from_slice(&translate(guest)?.to_le_bytes());
     Ok(Some(bytes))
 }
@@ -242,11 +442,8 @@ impl Call {
         // The captured bytes are the whole declared array, whatever its length.
         // A path without a terminator inside it would let the OS read past the
         // borrowed storage, so it is refused here rather than trusted.
-        let (elements, partial) = bytes.as_chunks::<2>();
-        if self.path_argument(index) && (!partial.is_empty() || !elements.contains(&[0, 0])) {
-            return Err(rejection(
-                "Windows path has no WCHAR terminator inside its complete captured array",
-            ));
+        if self.path_argument(index) {
+            validate_wide_path_bytes(bytes)?;
         }
         Ok(())
     }
@@ -256,93 +453,7 @@ impl Call {
         arguments: &[TerminalScalarValue],
     ) -> Result<Vec<TerminalScalarValue>, TerminalEffectRejection> {
         self.namespace.map_err(rejection)?;
-        let invalid = || {
-            rejection(format!(
-                "Windows {} requires its exact synchronous/null/current-process inputs",
-                String::from_utf8_lossy(self.symbol)
-            ))
-        };
-        let safe = match self.symbol {
-            b"CreateFileW" => {
-                arguments.len() == 6
-                    && scalar(&arguments[2], 0)
-                    && scalar(&arguments[5], 0)
-                    && matches!(arguments[4], TerminalScalarValue::Integer { value: IntegerValue::Unsigned(flags), .. } if flags & 0x40000000 == 0)
-            }
-            b"DuplicateHandle" => {
-                arguments.len() == 6
-                    && scalar(&arguments[0], -1)
-                    && scalar(&arguments[2], -1)
-                    && scalar(&arguments[3], 0)
-                    && scalar(&arguments[4], 0)
-                    && scalar(&arguments[5], 2)
-            }
-            // system reopens a pinned original with exactly its read or write
-            // ceiling, full sharing and no flags; its granted mask came from
-            // NtQueryObject's ObjectBasicInformation (class 0, 56 bytes).
-            b"ReOpenFile" => {
-                arguments.len() == 4
-                    && (scalar(&arguments[1], 1048577) || scalar(&arguments[1], 1048578))
-                    && scalar(&arguments[2], 7)
-                    && scalar(&arguments[3], 0)
-            }
-            b"NtQueryObject" => {
-                arguments.len() == 3 && scalar(&arguments[1], 0) && scalar(&arguments[2], 56)
-            }
-            b"ReadFile" | b"WriteFile" | b"SetFileTime" | b"GetFileTime" => {
-                arguments.len() == 2 && scalar(&arguments[1], 0)
-            }
-            b"NtQueryInformationFile" => {
-                arguments.len() == 3 && scalar(&arguments[1], 4) && scalar(&arguments[2], 16)
-            }
-            b"CreatePipe" => {
-                arguments.len() == 2 && scalar(&arguments[0], 0) && scalar(&arguments[1], 0)
-            }
-            b"GetFileInformationByHandleEx" => matches!(self.effect, Effect::Query { class, bytes }
-                if arguments.len() == 3 && scalar(&arguments[1], i128::from(class)) && scalar(&arguments[2], i128::from(bytes))),
-            b"NtQueryDirectoryFile" => directory_arguments(self.effect, arguments),
-            b"NtOpenFile" => {
-                arguments.len() == 3
-                    && (scalar(&arguments[0], 1114240) || scalar(&arguments[0], 1114241))
-                    && scalar(&arguments[1], 7)
-                    && scalar(&arguments[2], 2113568)
-            }
-            b"SetFileInformationByHandle" => match self.effect {
-                Effect::Disposition => {
-                    arguments.len() == 3 && scalar(&arguments[1], 4) && scalar(&arguments[2], 1)
-                }
-                Effect::SetInformation { class, bytes } => {
-                    arguments.len() == 3
-                        && scalar(&arguments[1], i128::from(class))
-                        && scalar(&arguments[2], i128::from(bytes))
-                }
-                _ => false,
-            },
-            b"SetFilePointerEx" => {
-                arguments.len() == 3 && (0..=2).any(|method| scalar(&arguments[2], method))
-            }
-            b"GetFinalPathNameByHandleW" => matches!(
-                (self.effect, arguments),
-                (
-                    Effect::FinalPath { units },
-                    [_, TerminalScalarValue::Integer { value: IntegerValue::Unsigned(capacity), .. }, flags],
-                ) if *capacity > 0 && *capacity <= u128::from(units) && scalar(flags, 0)
-            ),
-            b"CloseHandle" | b"GetFileType" | b"FlushFileBuffers" => arguments.len() == 1,
-            b"CreateDirectoryW" => arguments.len() == 1 && scalar(&arguments[0], 0),
-            b"SetFileAttributesW" => arguments.len() == 1,
-            b"MoveFileExW" => {
-                arguments.len() == 1
-                    && matches!(arguments[0], TerminalScalarValue::Integer {
-                    value: IntegerValue::Unsigned(flags), ..
-                } if flags & !0x2b == 0)
-            }
-            b"DeleteFileW" | b"RemoveDirectoryW" => arguments.is_empty(),
-            _ => false,
-        };
-        if !safe {
-            return Err(invalid());
-        }
+        validate_scalar_arguments(self.symbol, self.effect, arguments, false)?;
         let index = match self.effect {
             Effect::Acquire | Effect::Path { .. } | Effect::Pipe | Effect::OpenRelative => {
                 return Ok(arguments.to_vec());
