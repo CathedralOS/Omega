@@ -43,6 +43,47 @@ pub(crate) fn is_definition(
     }
 }
 
+/// Returns the single result value defined by a pure definition row
+/// (`OperationSemantics` or defining `CalleeGuarantee`), when one exists.
+fn defined_value(
+    tables: &MachineTables,
+    row: &terminal_check_tables::values::KnowledgeRow,
+    values: &[ValueId],
+) -> Option<ValueId> {
+    match row.justification {
+        Justification::OperationSemantics(op) => {
+            let mut defined = None;
+            for &value in values {
+                if matches!(
+                    tables.values.get(value).map(|v| v.origin),
+                    Some(terminal_check_tables::values::ValueOrigin::Operation(origin))
+                        if origin == op
+                ) {
+                    match defined {
+                        None => defined = Some(value),
+                        Some(prev) if prev == value => {}
+                        Some(_) => return None,
+                    }
+                }
+            }
+            defined
+        }
+        Justification::CalleeGuarantee { .. } => match &tables.propositions.get(row.proposition) {
+            Some(Proposition::Equal(ScalarTerm::Value { id, .. }, definition))
+                if matches!(
+                    tables.values.get(*id).map(|value| value.origin),
+                    Some(terminal_check_tables::values::ValueOrigin::Operation(_))
+                ) && !matches!(definition, ScalarTerm::Value { .. })
+                    && !definition.any_value_id(|value| value == *id) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(crate) enum NarrowedKnowledge {
     Narrowed(Hypotheses),
     All(Hypotheses),
@@ -95,6 +136,8 @@ pub(crate) struct SharedKnowledgeIndex<'a> {
     val_dense: Vec<u32>,
     val_row_ranges: Vec<(u32, u32)>,
     val_rows: Vec<ValueRowRef>,
+    cone_val_row_ranges: Vec<(u32, u32)>,
+    cone_val_rows: Vec<ValueRowRef>,
     row_val_ranges: Vec<(u32, u32)>,
     row_vals: Vec<u32>,
     always_kept: Vec<u32>,
@@ -209,6 +252,8 @@ impl<'a> SharedKnowledgeIndex<'a> {
         let mut raw_row_vals: Vec<(ValueId, usize, usize, u32)> = Vec::new();
         let mut distinct_values = Vec::new();
         let mut row_complete = Vec::with_capacity(row_count);
+        let mut row_def_raw: Vec<Option<ValueId>> = Vec::with_capacity(row_count);
+        let mut row_seeds_constraint: Vec<bool> = Vec::with_capacity(row_count);
         let mut row_val_slices = Vec::with_capacity(row_count);
         let mut flat_raw_vals = Vec::new();
         let mut has_incomplete_rows = false;
@@ -269,16 +314,25 @@ impl<'a> SharedKnowledgeIndex<'a> {
                 if !complete || values.is_empty() {
                     always_kept.push(row_idx);
                     row_complete.push(false);
+                    row_def_raw.push(None);
+                    row_seeds_constraint.push(false);
                 } else {
                     for &val in values {
                         distinct_values.push(val);
                         flat_raw_vals.push(val);
                         raw_row_vals.push((val, sort_start, sort_pos, row_idx));
                     }
+                    let def = defined_value(tables, knowledge_row, values);
+                    let seeds = def.is_none()
+                        && !matches!(knowledge_row.justification, Justification::FormalType);
                     row_complete.push(true);
+                    row_def_raw.push(def);
+                    row_seeds_constraint.push(seeds);
                 }
             } else {
                 row_complete.push(false);
+                row_def_raw.push(None);
+                row_seeds_constraint.push(false);
             }
             row_val_slices.push((start, flat_raw_vals.len() as u32));
         }
@@ -394,6 +448,83 @@ impl<'a> SharedKnowledgeIndex<'a> {
             }
             row_val_ranges.push((out_start, row_vals.len() as u32));
         }
+
+        // Build directed cone-of-influence adjacency: pure single-result definitions
+        // expand backward from their result, and only expand forward from operands
+        // when their result reaches a non-FormalType constraint row.
+        let val_count = distinct_values.len();
+        let mut row_def_dense = vec![u32::MAX; row_count];
+        let mut def_counts = vec![0u32; val_count];
+        for (row_idx, def) in row_def_raw.into_iter().enumerate() {
+            if let Some(val) = def
+                && let Some(dense) = lookup_val(val)
+            {
+                row_def_dense[row_idx] = dense;
+                def_counts[dense as usize] += 1;
+            }
+        }
+        let mut val_def_ranges = vec![(0u32, 0u32); val_count];
+        let mut def_offset = 0u32;
+        for (dense, &count) in def_counts.iter().enumerate() {
+            val_def_ranges[dense] = (def_offset, def_offset + count);
+            def_offset += count;
+        }
+        let mut def_write = val_def_ranges
+            .iter()
+            .map(|(start, _)| *start)
+            .collect::<Vec<_>>();
+        let mut val_def_rows = vec![0u32; def_offset as usize];
+        for (row_idx, &def_dense) in row_def_dense.iter().enumerate() {
+            if def_dense != u32::MAX {
+                let slot = def_write[def_dense as usize] as usize;
+                def_write[def_dense as usize] += 1;
+                val_def_rows[slot] = row_idx as u32;
+            }
+        }
+        let mut val_constrained = vec![false; val_count];
+        let mut def_reaches_constraint = vec![false; row_count];
+        let mut constraint_work = Vec::new();
+        for (row_idx, &seeds) in row_seeds_constraint.iter().enumerate() {
+            if seeds {
+                let (v_start, v_end) = row_val_ranges[row_idx];
+                for &dense in &row_vals[v_start as usize..v_end as usize] {
+                    if !val_constrained[dense as usize] {
+                        val_constrained[dense as usize] = true;
+                        constraint_work.push(dense);
+                    }
+                }
+            }
+        }
+        while let Some(dense) = constraint_work.pop() {
+            let (d_start, d_end) = val_def_ranges[dense as usize];
+            for &row_idx in &val_def_rows[d_start as usize..d_end as usize] {
+                let idx = row_idx as usize;
+                if def_reaches_constraint[idx] {
+                    continue;
+                }
+                def_reaches_constraint[idx] = true;
+                let (v_start, v_end) = row_val_ranges[idx];
+                for &operand in &row_vals[v_start as usize..v_end as usize] {
+                    if !val_constrained[operand as usize] {
+                        val_constrained[operand as usize] = true;
+                        constraint_work.push(operand);
+                    }
+                }
+            }
+        }
+        let mut cone_val_row_ranges = Vec::with_capacity(val_count);
+        let mut cone_val_rows = Vec::with_capacity(val_rows.len());
+        for (dense, &(start, end)) in val_row_ranges.iter().enumerate() {
+            let cone_start = cone_val_rows.len() as u32;
+            for &entry in &val_rows[start as usize..end as usize] {
+                let idx = entry.row_idx as usize;
+                let def = row_def_dense[idx];
+                if def == u32::MAX || def == dense as u32 || def_reaches_constraint[idx] {
+                    cone_val_rows.push(entry);
+                }
+            }
+            cone_val_row_ranges.push((cone_start, cone_val_rows.len() as u32));
+        }
         let _ = &mut val_dense;
 
         Ok(Self {
@@ -415,6 +546,8 @@ impl<'a> SharedKnowledgeIndex<'a> {
             val_dense,
             val_row_ranges,
             val_rows,
+            cone_val_row_ranges,
+            cone_val_rows,
             row_val_ranges,
             row_vals,
             always_kept,
@@ -768,6 +901,37 @@ impl<'a> KnowledgeIndex<'a> {
         point: ProgramPoint,
         goal: &Proposition,
     ) -> Checked<NarrowedKnowledge> {
+        self.narrowed_with_adjacency(graph, tables, id, concerns, point, goal, false)
+    }
+
+    /// Dominating hypotheses in the backward cone of influence of `goal` (plus
+    /// forward definitions that feed a constraint row and `always_kept` rows).
+    /// Callers must fall back to `full` when this smaller slice does not prove
+    /// `goal`; unlike `narrowed_or_full`, excluded rows are not guaranteed
+    /// variable-disjoint from `goal`.
+    pub(crate) fn narrowed_cone(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        goal: &Proposition,
+    ) -> Checked<NarrowedKnowledge> {
+        self.narrowed_with_adjacency(graph, tables, id, concerns, point, goal, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn narrowed_with_adjacency(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        concerns: Construct,
+        point: ProgramPoint,
+        goal: &Proposition,
+        use_cone: bool,
+    ) -> Checked<NarrowedKnowledge> {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(point)?;
@@ -779,6 +943,11 @@ impl<'a> KnowledgeIndex<'a> {
             ));
         }
         let shared = &*self.shared;
+        let (adj_ranges, adj_rows) = if use_cone {
+            (&shared.cone_val_row_ranges, &shared.cone_val_rows)
+        } else {
+            (&shared.val_row_ranges, &shared.val_rows)
+        };
         if self.stamp == u32::MAX {
             self.visited_val.fill(0);
             self.visited_row.fill(0);
@@ -798,8 +967,8 @@ impl<'a> KnowledgeIndex<'a> {
             }
         }
         while let Some(dense) = self.queue.pop() {
-            let (start, end) = shared.val_row_ranges[dense as usize];
-            let entries = &shared.val_rows[start as usize..end as usize];
+            let (start, end) = adj_ranges[dense as usize];
+            let entries = &adj_rows[start as usize..end as usize];
             let limit = entries.partition_point(|entry| {
                 (entry.traversal_start, entry.pos) <= (used_start, used_pos)
             });

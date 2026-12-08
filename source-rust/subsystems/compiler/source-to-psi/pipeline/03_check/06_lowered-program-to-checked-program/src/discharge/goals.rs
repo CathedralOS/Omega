@@ -756,7 +756,7 @@ pub(crate) fn decide_indexed(
         unreached,
     } = target;
     let concerns = Construct::Obligation(obligation);
-    match knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)? {
+    match knowledge.narrowed_cone(graph, tables, id, concerns, point, &goal)? {
         NarrowedKnowledge::Narrowed(narrowed) => {
             let mut narrowed_activity = activity.continuation();
             let narrowed_result = search_certificate(
@@ -882,7 +882,7 @@ pub(super) fn decide_storage_predicate(
         })
     };
     Ok(
-        match knowledge.narrowed_or_full(graph, tables, id, at, point, statement)? {
+        match knowledge.narrowed_cone(graph, tables, id, at, point, statement)? {
             NarrowedKnowledge::Narrowed(narrowed) => {
                 let mut narrowed_activity = activity.continuation();
                 let hit = accepted(&narrowed, &mut narrowed_activity);
