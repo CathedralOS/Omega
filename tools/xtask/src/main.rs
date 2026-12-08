@@ -16,9 +16,11 @@
 //! - `cargo xtask alpha-forge LISTING OUTPUT` or `alpha-forge LISTING --check COMMITTED`
 //! - `cargo xtask gamma-invoke --evaluator PATH --source PATH --output PATH [--input PATH] [--timeout SECONDS]`
 //! - `cargo xtask source-closure MANIFEST OUTPUT [--prefix ENTRY]`
+//! - `cargo xtask bench <suite|runtime|collect|all|validate> [options]`
 //! - `cargo xtask vm <start|status|follow> <host> [<label>] ...`
 
 mod alpha_forge;
+mod bench;
 mod boundary;
 mod branch_cleanup;
 mod claims;
@@ -78,6 +80,7 @@ verification and gates:
   status-pack               Pack sample-gate JSON reports into the public /status/ snapshot
   qualify                   Run exact sample selections with retained producer evidence
   measure-public-values     Measure and launch cold and edited Linux x86-64 filesystem builds
+  bench                     Run suite/v1, runtime/v1, collect-dashboard, and validate benchmark data
   rust-producer-omission    Audit declared bootstrap dependencies (developer-only)
   vm                        Start a heavy job on a LAN VM under vm-heavy and watch its progress
 
@@ -115,6 +118,7 @@ fn main() -> ExitCode {
         "status-pack" => status::run(&args),
         "qualify" => qualification::run(&args),
         "measure-public-values" => package_reuse_benchmark::run(&args),
+        "bench" => bench::run(&args),
         "doctor" => doctor::run(&args),
         "claims" => claims::run(&args),
         "provenance" => provenance::run(&args),
@@ -156,6 +160,7 @@ mod tests {
             "status-pack",
             "qualify",
             "measure-public-values",
+            "bench",
             "doctor",
             "claims",
             "provenance",

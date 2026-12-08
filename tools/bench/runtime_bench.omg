@@ -20,11 +20,13 @@ use text.omg as text;
 
 public const KERNEL_COUNT: u64 = 6;
 const MAX_RUNS: u64 = 15;
+const MAX_WARMUP: u64 = 5;
 const CAPTURE_OUT_CAP: u64 = 8192;
 const CAPTURE_ERR_CAP: u64 = 65536;
 
 public data RuntimeConfig [copy] {
     runs: u64;
+    warmup: u64;
     iters_override: u64;
     skip_verify: bool;
     skip_rust_lexer: bool;
@@ -58,6 +60,7 @@ data RuntimeMeasurement [copy] {
     ok: bool;
     verify_status: u64; // 0=SKIP, 1=AGREE, 2=MISMATCH, 3=PSI_FAIL, 4=NATIVE_FAIL
     runs: u64;
+    warmup: u64;
     iters: u64;
     work_units: u64;
     work_kind: [u8; 24];
@@ -65,6 +68,8 @@ data RuntimeMeasurement [copy] {
     tokens: u64;
     checksum: u64;
     kernel_ns: u64;
+    kernel_min_ns: u64;
+    kernel_max_ns: u64;
     wall_ns: u64;
     cpu_ns: u64;
     rss_bytes: u64;
@@ -243,6 +248,17 @@ terminates? {
     transition sz_win > 0 {
         true -> sz_win,
         false -> blocks? query_file_size(kernel_bin_path_posix(idx))
+    }
+}
+
+machine query_rust_lexer_bin_bytes() -> u64
+blocks?
+reaches |fs_auth|::FilesystemMetadataQuery
+terminates? {
+    let sz_win: u64 = blocks? query_file_size("/out/bins/rust_lexer.exe");
+    transition sz_win > 0 {
+        true -> sz_win,
+        false -> blocks? query_file_size("/out/bins/rust_lexer")
     }
 }
 
@@ -629,7 +645,33 @@ machine render_runtime_row(
     |text|::buf_push_tenths(buf, meas.kernel_ns / 100000);
     |text|::buf_push_bytes(buf, " ms (median of ");
     |text|::buf_push_u64(buf, meas.runs);
-    |text|::buf_push_bytes(buf, ") | wall: ");
+    match meas.warmup > 0 {
+        true -> {
+            |text|::buf_push_bytes(buf, ", +");
+            |text|::buf_push_u64(buf, meas.warmup);
+            |text|::buf_push_bytes(buf, " warmup");
+        },
+        false -> {}
+    };
+    |text|::buf_push_bytes(buf, ")");
+    match meas.ok && meas.runs >= 2 && meas.kernel_ns > 0 && meas.kernel_max_ns >= meas.kernel_min_ns {
+        true -> {
+            let spread_pm: u64 = |report|::spread_per_mille(meas.kernel_min_ns, meas.kernel_max_ns, meas.kernel_ns);
+            |text|::buf_push_bytes(buf, " [");
+            |text|::buf_push_tenths(buf, meas.kernel_min_ns / 100000);
+            |text|::buf_push_bytes(buf, "..");
+            |text|::buf_push_tenths(buf, meas.kernel_max_ns / 100000);
+            |text|::buf_push_bytes(buf, " ms, spread ");
+            |text|::buf_push_tenths(buf, spread_pm);
+            |text|::buf_push_bytes(buf, "%]");
+            match spread_pm > 100 {
+                true -> |text|::buf_push_bytes(buf, " NOISY"),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    |text|::buf_push_bytes(buf, " | wall: ");
     |text|::buf_push_tenths(buf, meas.wall_ns / 100000);
     |text|::buf_push_bytes(buf, " ms | cpu: ");
     |text|::buf_push_tenths(buf, meas.cpu_ns / 100000);
@@ -737,6 +779,10 @@ machine render_runtime_tsv_row(
     |text|::buf_push_u64(buf, meas.rss_bytes);
     |text|::buf_push(buf, 9);
     |text|::buf_push_u64(buf, meas.bin_bytes);
+    |text|::buf_push(buf, 9);
+    |text|::buf_push_u64(buf, meas.kernel_min_ns);
+    |text|::buf_push(buf, 9);
+    |text|::buf_push_u64(buf, meas.kernel_max_ns);
     |text|::buf_push(buf, 10);
 }
 
@@ -806,6 +852,7 @@ terminates? {
 
 machine run_rust_lexer_head_to_head(
     runs: u64,
+    warmup: u64,
     iters: u64,
     omega_meas: @RuntimeMeasurement,
     stdout_buf: @mutable [u8; 8192],
@@ -813,9 +860,9 @@ machine run_rust_lexer_head_to_head(
     text_buf: @mutable |text|::TextBuf,
     ks: @mutable KernelScratch
 )
-requires runs >= 1 && runs <= MAX_RUNS
+requires runs >= 1 && runs <= MAX_RUNS && warmup <= MAX_WARMUP
 blocks?
-reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
+reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery
 terminates? {
     mutable iters_buf: [u8; 24];
     let iters_len: u64 = |text|::format_u64_into(iters, @mutable iters_buf);
@@ -826,25 +873,80 @@ terminates? {
     mutable parsed: ParsedKernelOut;
     mutable started: bool = true;
 
-    let ok: bool = blocks? loop_runs(
+    let warm_ok: bool = blocks? warmup_rust(
         0,
-        runs,
+        warmup,
         @iters_buf[0..iters_len],
-        @mutable k_ns,
-        @mutable w_ns,
-        @mutable c_ns,
-        @mutable rsss,
-        @mutable parsed,
         @mutable started,
         stdout_buf,
         stderr_buf
     );
 
+    let ok: bool = match warm_ok {
+        true -> blocks? loop_runs(
+            0,
+            runs,
+            @iters_buf[0..iters_len],
+            @mutable k_ns,
+            @mutable w_ns,
+            @mutable c_ns,
+            @mutable rsss,
+            @mutable parsed,
+            @mutable started,
+            stdout_buf,
+            stderr_buf
+        ),
+        false -> false
+    };
+
     transition !started {
         true -> {
             |console|::Console::write_line("  rust_psi00_lexer: not bound (pass `--run-program /tools/rust_lexer <lexing_lexer_timing>` for head-to-head parity)");
         },
-        false -> blocks? emit_rust_result(ok, runs, iters, omega_meas, @mutable k_ns, @mutable w_ns, @mutable c_ns, @mutable rsss, @parsed, text_buf, ks)
+        false -> blocks? emit_rust_result(ok, runs, warmup, iters, omega_meas, @mutable k_ns, @mutable w_ns, @mutable c_ns, @mutable rsss, @parsed, text_buf, ks)
+    }
+
+    machine warmup_rust(
+        k: u64,
+        w: u64,
+        iters_s: @[u8],
+        started: @mutable bool,
+        stdout_buf: @mutable [u8; 8192],
+        stderr_buf: @mutable [u8; 65536]
+    ) -> bool
+    requires w <= MAX_WARMUP && k <= w
+    blocks?
+    reaches |prog_auth|::ProgramLaunch
+    terminates? {
+        transition k < w {
+            true -> {
+                let args: [@[u8]; 6] = [
+                    "lex",
+                    iters_s,
+                    "workloads/compiler_snapshot/build.omg",
+                    "workloads/compiler_snapshot/arena_slab.omg",
+                    "workloads/compiler_snapshot/flat_ir.omg",
+                    "workloads/compiler_snapshot/program.omg"
+                ];
+                let cap: |plaunch|::CapturedRunResult = blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/rust_lexer", @args[..], 0, @mutable stdout_buf[..], @mutable stderr_buf[..]);
+                transition run_result_start_failed(cap.outcome) {
+                    true -> {
+                        $started = k > 0;
+                        false
+                    },
+                    false -> {
+                        let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
+                        mutable sample: ParsedKernelOut;
+                        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
+                        transition ok {
+                            true -> blocks? warmup_rust(k + 1, w, iters_s, started, stdout_buf, stderr_buf),
+                            false -> false
+                        }
+                    }
+                }
+            },
+            false -> true
+        }
     }
 
     machine loop_runs(
@@ -943,6 +1045,7 @@ terminates? {
     machine emit_rust_result(
         ok: bool,
         runs: u64,
+        warmup: u64,
         iters: u64,
         omega_meas: @RuntimeMeasurement,
         k_ns: @mutable [u64; 16],
@@ -955,20 +1058,22 @@ terminates? {
     )
     requires runs >= 1 && runs <= MAX_RUNS
     blocks?
-    reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite
+    reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery
     terminates? {
+        let rust_bin_bytes: u64 = blocks? query_rust_lexer_bin_bytes();
         mutable rmeas: RuntimeMeasurement;
         let bytes: bool = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
         rmeas.ok = ok && bytes && parsed.work_units == omega_meas.work_units;
         rmeas.verify_status = 0;
         rmeas.runs = runs;
+        rmeas.warmup = warmup;
         rmeas.iters = iters;
         rmeas.work_units = parsed.work_units;
         rmeas.work_kind = parsed.work_kind;
         rmeas.work_kind_len = parsed.work_kind_len;
         rmeas.tokens = parsed.tokens;
         rmeas.checksum = parsed.checksum;
-        rmeas.bin_bytes = 0;
+        rmeas.bin_bytes = rust_bin_bytes;
         match rmeas.ok {
             true -> {
                 |text|::sort_u64_prefix(k_ns, runs);
@@ -976,13 +1081,17 @@ terminates? {
                 |text|::sort_u64_prefix(c_ns, runs);
                 |text|::sort_u64_prefix(rsss, runs);
                 let mid: u64 = runs / 2;
+                rmeas.kernel_min_ns = k_ns[0];
                 rmeas.kernel_ns = k_ns[mid];
+                rmeas.kernel_max_ns = k_ns[runs - 1];
                 rmeas.wall_ns = w_ns[mid];
                 rmeas.cpu_ns = c_ns[mid];
                 rmeas.rss_bytes = rsss[mid];
             },
             false -> {
+                rmeas.kernel_min_ns = 0;
                 rmeas.kernel_ns = 0;
+                rmeas.kernel_max_ns = 0;
                 rmeas.wall_ns = 0;
                 rmeas.cpu_ns = 0;
                 rmeas.rss_bytes = 0;
@@ -1057,7 +1166,13 @@ terminates? {
     first_parsed.ok = false;
     first_parsed.iters = iters;
 
-    let timed_ok: bool = match verify_ok {
+    let eff_warmup: u64 = match cfg.warmup <= MAX_WARMUP { true -> cfg.warmup, false -> MAX_WARMUP };
+    let warmup_ok: bool = match verify_ok {
+        true -> blocks? warmup_loop(idx, 0, eff_warmup, @iters_buf[0..iters_len], stdout_buf, stderr_buf),
+        false -> false
+    };
+
+    let timed_ok: bool = match warmup_ok {
         true -> blocks? timed_loop(
             idx,
             0,
@@ -1079,6 +1194,7 @@ terminates? {
     meas.ok = verify_ok && timed_ok;
     meas.verify_status = vstat;
     meas.runs = cfg.runs;
+    meas.warmup = eff_warmup;
     meas.iters = iters;
     meas.work_units = first_parsed.work_units;
     meas.work_kind = first_parsed.work_kind;
@@ -1093,13 +1209,17 @@ terminates? {
             |text|::sort_u64_prefix(@mutable c_ns, cfg.runs);
             |text|::sort_u64_prefix(@mutable rsss, cfg.runs);
             let mid: u64 = cfg.runs / 2;
+            meas.kernel_min_ns = k_ns[0];
             meas.kernel_ns = k_ns[mid];
+            meas.kernel_max_ns = k_ns[cfg.runs - 1];
             meas.wall_ns = w_ns[mid];
             meas.cpu_ns = c_ns[mid];
             meas.rss_bytes = rsss[mid];
         },
         false -> {
+            meas.kernel_min_ns = 0;
             meas.kernel_ns = 0;
+            meas.kernel_max_ns = 0;
             meas.wall_ns = 0;
             meas.cpu_ns = 0;
             meas.rss_bytes = 0;
@@ -1122,10 +1242,37 @@ terminates? {
 
     match idx == 0 && !cfg.skip_rust_lexer && meas.ok {
         true -> {
-            blocks? run_rust_lexer_head_to_head(cfg.runs, iters, @meas, stdout_buf, stderr_buf, text_buf, ks);
+            blocks? run_rust_lexer_head_to_head(cfg.runs, eff_warmup, iters, @meas, stdout_buf, stderr_buf, text_buf, ks);
         },
         false -> {}
     };
+
+    machine warmup_loop(
+        idx: u64,
+        k: u64,
+        w: u64,
+        iters_s: @[u8],
+        stdout_buf: @mutable [u8; 8192],
+        stderr_buf: @mutable [u8; 65536]
+    ) -> bool
+    requires idx < KERNEL_COUNT && w <= MAX_WARMUP && k <= w
+    blocks?
+    reaches |prog_auth|::ProgramLaunch
+    terminates? {
+        transition k < w {
+            true -> {
+                let cap: |plaunch|::CapturedRunResult = blocks? launch_kernel_timed(idx, iters_s, stdout_buf, stderr_buf);
+                let olen: u64 = match cap.stdout_len <= CAPTURE_OUT_CAP { true -> cap.stdout_len, false -> CAPTURE_OUT_CAP };
+                mutable cur: ParsedKernelOut;
+                let ok: bool = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
+                transition ok {
+                    true -> blocks? warmup_loop(idx, k + 1, w, iters_s, stdout_buf, stderr_buf),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
 
     machine timed_loop(
         idx: u64,

@@ -39,9 +39,32 @@
     { key: "nat15_link", label: "15 link", color: "#4a6b43" },
   ];
 
+  // Non-overlapping Open / Build / Product overhead stages outside Psi + Native.
+  const OVERHEAD_STAGES = [
+    { key: "open_execute_build", label: "execute Build", color: "#8f6b29" },
+    { key: "open_resolve_sources", label: "resolve sources", color: "#a65d53" },
+    { key: "open_dep_handoff", label: "dep handoff", color: "#b86b52" },
+    { key: "product_advisories", label: "advisories", color: "#7d647c" },
+    { key: "product_overhead", label: "product glue", color: "#676f8a" },
+    { key: "unaccounted_ms", label: "other / unattributed", color: "#a89f91" },
+  ];
+
+  // Drill-down sub-stages (Psi 04 preparation + Build/Dependency judgment).
+  const SUB_STAGES = [
+    { key: "psi04_access_plans", label: "Psi 04: access plans", color: "#b59156" },
+    { key: "psi04_discover", label: "Psi 04: discover values", color: "#c7a65e" },
+    { key: "psi04_freeze", label: "Psi 04: freeze", color: "#8a9a5b" },
+    { key: "psi04_share_callers", label: "Psi 04: share callers", color: "#62825b" },
+    { key: "build_judgment", label: "Build: judgment", color: "#8f6b29" },
+    { key: "dep_build_judgment", label: "Dep Builds: judgment", color: "#a65d53" },
+    { key: "source_acquisition", label: "Source acquisition", color: "#7f939e" },
+  ];
+
   const ALL_STAGES = [
+    ...OVERHEAD_STAGES.map((s) => ({ ...s, group: "Open & Overhead", fullLabel: `Open/Overhead: ${s.label}` })),
     ...PSI_STAGES.map((s) => ({ ...s, group: "Psi", fullLabel: `Psi ${s.label}` })),
     ...NATIVE_STAGES.map((s) => ({ ...s, group: "Native Lowering", fullLabel: `Native ${s.label}` })),
+    ...SUB_STAGES.map((s) => ({ ...s, group: "Sub-Stage", fullLabel: s.label })),
   ];
 
   const CORE_WORKLOADS = new Set([
@@ -93,10 +116,13 @@
     compareOverlays: new Set(), // profile ids on current host
     compareHosts: new Set(),    // "target/machine" keys on other hosts
     pipeGroup: "core",          // "core" | "scale" | "all"
+    overheadMode: "log",
     psiMode: "log",
     nativeMode: "log",
+    enabledOverhead: new Set(OVERHEAD_STAGES.map((s) => s.key)),
     enabledPsi: new Set(PSI_STAGES.map((s) => s.key)),
     enabledNative: new Set(NATIVE_STAGES.map((s) => s.key)),
+    rtNorm: "raw",              // "raw" | "rust"
     diveStage: "psi06_check",
     diveMetric: "rate",         // "rate" | "ms" | "vol"
     diveScale: "linear",        // "linear" | "log"
@@ -297,6 +323,10 @@
     pickDefaultMachine(hashMachine);
 
     initStageDiveSelect();
+    buildFilterDropdown("overhead", OVERHEAD_STAGES, state.enabledOverhead, "overheadStageGrid", "overheadStageSummary", "Stages", 8, () => {
+      const h = currentHost();
+      if (h) renderFusedPipeline(activeOverlayEntries(h));
+    });
     buildFilterDropdown("psi", PSI_STAGES, state.enabledPsi, "psiStageGrid", "psiStageSummary", "Stages", 8, () => {
       const h = currentHost();
       if (h) renderFusedPipeline(activeOverlayEntries(h));
@@ -323,13 +353,19 @@
   }
 
   function initStageDiveSelect() {
+    const ovOpts = OVERHEAD_STAGES.map(
+      (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Overhead: ${esc(s.label)}</option>`
+    ).join("");
     const psiOpts = PSI_STAGES.map(
       (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Psi ${esc(s.label)}</option>`
     ).join("");
     const natOpts = NATIVE_STAGES.map(
       (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>Native ${esc(s.label)}</option>`
     ).join("");
-    $("stageDiveSelect").innerHTML = `<optgroup label="Psi Pipeline">${psiOpts}</optgroup><optgroup label="Native Lowering">${natOpts}</optgroup>`;
+    const subOpts = SUB_STAGES.map(
+      (s) => `<option value="${esc(s.key)}" ${s.key === state.diveStage ? "selected" : ""}>${esc(s.label)}</option>`
+    ).join("");
+    $("stageDiveSelect").innerHTML = `<optgroup label="Open &amp; Overhead">${ovOpts}</optgroup><optgroup label="Psi Pipeline">${psiOpts}</optgroup><optgroup label="Native Lowering">${natOpts}</optgroup><optgroup label="Sub-Stages (Psi 04 / Build)">${subOpts}</optgroup>`;
   }
 
   // Reusable click-and-drag checkbox grid popover (used for stages, workloads, binaries, kernels).
@@ -525,7 +561,8 @@
       btn.addEventListener("click", () => {
         const panel = btn.dataset.panel;
         const mode = btn.dataset.mode;
-        if (panel === "psi") state.psiMode = mode;
+        if (panel === "overhead") state.overheadMode = mode;
+        else if (panel === "psi") state.psiMode = mode;
         else state.nativeMode = mode;
         document.querySelectorAll(`.mode-btn[data-panel="${panel}"]`).forEach((b) => {
           b.classList.toggle("active", b.dataset.mode === mode);
@@ -533,6 +570,25 @@
         const h = currentHost();
         if (h) renderFusedPipeline(activeOverlayEntries(h));
       });
+    });
+
+    document.querySelectorAll(".mode-btn[data-rt-norm]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.rtNorm = btn.dataset.rtNorm;
+        syncModeButtons("data-rt-norm", state.rtNorm);
+        const h = currentHost();
+        if (h) renderRuntime(activeOverlayEntries(h));
+      });
+    });
+
+    $("isaParityStrip").addEventListener("click", (e) => {
+      const chip = e.target.closest(".parity-chip[data-hid]");
+      if (!chip) return;
+      const hk = chip.dataset.hid;
+      if (hk === mKey(state.selectedTarget, state.selectedMachine)) return;
+      if (state.compareHosts.has(hk)) state.compareHosts.delete(hk);
+      else state.compareHosts.add(hk);
+      renderDashboard();
     });
 
     document.querySelectorAll(".mode-btn[data-dive-metric]").forEach((btn) => {
@@ -653,6 +709,15 @@
       });
     });
 
+    $("overheadAll").addEventListener("click", () => {
+      state.enabledOverhead.clear();
+      OVERHEAD_STAGES.forEach((s) => state.enabledOverhead.add(s.key));
+      flushFilterChange("overhead");
+    });
+    $("overheadNone").addEventListener("click", () => {
+      state.enabledOverhead.clear();
+      flushFilterChange("overhead");
+    });
     $("psiAll").addEventListener("click", () => {
       state.enabledPsi.clear();
       PSI_STAGES.forEach((s) => state.enabledPsi.add(s.key));
@@ -706,7 +771,7 @@
 
     // Close open dropdown popovers on outside click
     const POPOVER_IDS = [
-      "compareMenu", "psiStageMenu", "nativeStageMenu",
+      "compareMenu", "overheadStageMenu", "psiStageMenu", "nativeStageMenu",
       "diveWorkloadsMenu", "binFilterMenu", "appKernelMenu",
       "compileHistMenu", "runtimeHistMenu",
     ];
@@ -858,7 +923,12 @@
 
     body.hidden = false;
     empty.hidden = true;
-    $("metaPill").textContent = `${host.revision.slice(0, 7)} · ${host.date}`;
+    const metaPill = $("metaPill");
+    metaPill.textContent = `${host.revision.slice(0, 7)} · ${host.date}`;
+    const tipParts = [`revision: ${host.revision}`];
+    if (host.omega_sha256) tipParts.push(`omega sha256: ${host.omega_sha256.slice(0, 16)}…`);
+    if (host.rust_lexer_sha256) tipParts.push(`rust_lexer sha256: ${host.rust_lexer_sha256.slice(0, 16)}…`);
+    metaPill.title = tipParts.join(" · ");
 
     if (!host.profiles.some((p) => p.id === state.selectedProfile)) {
       state.selectedProfile = host.profiles[0]?.id;
@@ -928,6 +998,7 @@
       renderApps(currentHost(), activeOverlayEntries(currentHost()));
     });
 
+    syncFilterDropdownUI("overhead");
     syncFilterDropdownUI("psi");
     syncFilterDropdownUI("native");
     syncFilterDropdownUI("rhist");
@@ -1046,7 +1117,21 @@
       </div>`;
   }
 
-  function buildStageSideMetrics(overlays, passingNames, field, stages, enabledSet) {
+  // Build a non-overlapping Open & Overhead stage map for workload `w`.
+  // Gracefully falls back to `unaccounted_ms = max(0, wall_ms - psi - native)`
+  // for older host JSON snapshots collected before `overhead_stages` existed.
+  function effectiveOverheadMap(w) {
+    if (!w || w.status !== "PASS" || w.wall_ms == null) return null;
+    if (w.overhead_stages) {
+      return { ...w.overhead_stages, unaccounted_ms: w.unaccounted_ms || 0 };
+    }
+    const psiSum = Object.values(w.psi_stages || {}).reduce((a, b) => a + (b || 0), 0);
+    const natSum = Object.values(w.native_stages || {}).reduce((a, b) => a + (b || 0), 0);
+    const unacc = Math.max(0, w.wall_ms - psiSum - natSum);
+    return { unaccounted_ms: Math.round(unacc * 10) / 10 };
+  }
+
+  function buildStageSideMetrics(overlays, passingNames, getMap, stages, enabledSet) {
     const activeStages = stages.filter((st) => enabledSet.has(st.key));
     const sumSelected = (stageMap) => {
       if (!stageMap) return null;
@@ -1054,7 +1139,7 @@
     };
     const allTotals = overlays.flatMap((o) =>
       passingNames
-        .map((n) => sumSelected(o.prof.compile?.workloads?.find((w) => w.name === n)?.[field]))
+        .map((n) => sumSelected(getMap(o.prof.compile?.workloads?.find((w) => w.name === n))))
         .filter((v) => v != null)
     );
     const maxTotal = Math.max(...allTotals, 0);
@@ -1063,15 +1148,15 @@
     return { activeStages, sumSelected, maxTotal, logUnit, maxLog };
   }
 
-  function renderSideBarsHtml(overlays, wname, field, prefix, mode, metrics) {
+  function renderSideBarsHtml(overlays, wname, getMap, prefix, mode, metrics, emptyLabel) {
     const primary = overlays[0];
     const w0 = primary.prof.compile?.workloads?.find((x) => x.name === wname);
-    const map0 = w0?.[field];
+    const map0 = getMap(w0);
     const compact = overlays.length > 1;
 
     if (!map0) {
       return {
-        barsHtml: `<div class="stacked-track"><span class="track-na">check-only</span></div>`,
+        barsHtml: `<div class="stacked-track"><span class="track-na">${esc(emptyLabel || "check-only")}</span></div>`,
         valHtml: "—",
       };
     }
@@ -1079,9 +1164,9 @@
     const bars = overlays
       .map((o) => {
         const w = o.prof.compile?.workloads?.find((x) => x.name === wname);
-        const stMap = w?.[field];
+        const stMap = getMap(w);
         if (!stMap) {
-          return `<div class="stacked-track ${compact ? "compact" : ""}"><span class="track-na">check-only</span></div>`;
+          return `<div class="stacked-track ${compact ? "compact" : ""}"><span class="track-na">${esc(emptyLabel || "check-only")}</span></div>`;
         }
         const total = metrics.sumSelected(stMap);
         if (!total || total <= 0) {
@@ -1100,7 +1185,18 @@
             const val = stMap[st.key] || 0;
             if (val <= 0) return "";
             const share = (val / total) * 100;
-            return `<div class="seg" data-stage="${esc(st.key)}" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(o.label)} · ${esc(prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%) — click to inspect"></div>`;
+            const wallPct = w?.wall_ms > 0 ? ` · ${((val / w.wall_ms) * 100).toFixed(1)}% of wall` : "";
+            let extra = "";
+            if (st.key === "psi04_prepare" && w?.sub_stages?.psi04_access_plans != null) {
+              extra = ` (access plans: ${fmtMs(w.sub_stages.psi04_access_plans)})`;
+            } else if (st.key === "open_dep_handoff" && w?.sub_stages?.dep_build_judgment != null) {
+              extra = ` (dep judgment: ${fmtMs(w.sub_stages.dep_build_judgment)})`;
+            } else if (st.key === "open_execute_build" && w?.sub_stages?.build_judgment != null) {
+              extra = ` (build judgment: ${fmtMs(w.sub_stages.build_judgment)})`;
+            } else if (st.key === "unaccounted_ms" && !w?.overhead_stages) {
+              extra = " (Open / Build / Dep Builds — legacy snapshot)";
+            }
+            return `<div class="seg" data-stage="${esc(st.key)}" style="width:${share.toFixed(2)}%;background:${st.color}" title="${esc(o.label)} · ${esc(prefix)} ${esc(st.label)}: ${fmtMs(val)} (${share.toFixed(1)}%${wallPct})${esc(extra)} — click to inspect"></div>`;
           })
           .join("");
 
@@ -1134,6 +1230,7 @@
 
       const flags = [];
       for (const st of ALL_STAGES) {
+        if (st.group !== "Psi" && st.group !== "Native Lowering") continue;
         const field = st.group === "Psi" ? "psi_stages" : "native_stages";
         const v1 = w1[field]?.[st.key] || 0;
         const v4 = w4[field]?.[st.key] || 0;
@@ -1182,18 +1279,36 @@
       passingNames = passingNames.filter((n) => isScaleWorkload(n));
     }
 
-    const psiMetrics = buildStageSideMetrics(overlays, passingNames, "psi_stages", PSI_STAGES, state.enabledPsi);
-    const natMetrics = buildStageSideMetrics(overlays, passingNames, "native_stages", NATIVE_STAGES, state.enabledNative);
+    const ovMetrics = buildStageSideMetrics(overlays, passingNames, effectiveOverheadMap, OVERHEAD_STAGES, state.enabledOverhead);
+    const psiMetrics = buildStageSideMetrics(overlays, passingNames, (w) => w?.psi_stages, PSI_STAGES, state.enabledPsi);
+    const natMetrics = buildStageSideMetrics(overlays, passingNames, (w) => w?.native_stages, NATIVE_STAGES, state.enabledNative);
 
     $("fusedPipelineRows").innerHTML = passingNames
       .map((wname) => {
-        const psi = renderSideBarsHtml(overlays, wname, "psi_stages", "Psi", state.psiMode, psiMetrics);
-        const nat = renderSideBarsHtml(overlays, wname, "native_stages", "Native", state.nativeMode, natMetrics);
+        const w0 = primary.prof.compile?.workloads?.find((w) => w.name === wname);
+        const ov = renderSideBarsHtml(overlays, wname, effectiveOverheadMap, "Overhead", state.overheadMode, ovMetrics, "—");
+        const psi = renderSideBarsHtml(overlays, wname, (w) => w?.psi_stages, "Psi", state.psiMode, psiMetrics, "—");
+        const nat = renderSideBarsHtml(overlays, wname, (w) => w?.native_stages, "Native", state.nativeMode, natMetrics, "check-only");
+        const spread = w0?.wall_spread_pct;
+        const noisyHtml =
+          spread != null && spread > 10
+            ? `<span class="noise-pill" title="High wall-time spread: ${fmtMs(w0.wall_min_ns ? w0.wall_min_ns / 1e6 : w0.wall_min_ms)}..${fmtMs(w0.wall_max_ms)} (spread ${spread.toFixed(1)}%)">±${spread.toFixed(0)}%</span>`
+            : "";
+        const wallTip =
+          w0?.wall_min_ms != null && w0?.wall_max_ms != null
+            ? `${wname} · total wall ${fmtMs(w0.wall_ms)} [${fmtMs(w0.wall_min_ms)}..${fmtMs(w0.wall_max_ms)}, spread ${spread.toFixed(1)}%]`
+            : `${wname} · total wall ${fmtMs(w0?.wall_ms)}`;
         return `
-          <div class="fused-row">
-            <div class="row-name" title="${esc(wname)}">${esc(wname)}</div>
-            ${psi.barsHtml}
-            <div class="row-val">${psi.valHtml}</div>
+          <div class="fused-row fused-row-3">
+            <div class="wl-cell" title="${esc(wallTip)}">
+              <div class="row-name">${esc(wname)}</div>
+              <div class="wl-sub"><span>${fmtMs(w0?.wall_ms)}</span>${noisyHtml}</div>
+            </div>
+            ${ov.barsHtml}
+            <div class="row-val">${ov.valHtml}</div>
+            <div class="fused-divider" aria-hidden="true"></div>
+            <div class="psi-bars">${psi.barsHtml}</div>
+            <div class="row-val psi-val">${psi.valHtml}</div>
             <div class="fused-divider" aria-hidden="true"></div>
             <div class="nat-bars">${nat.barsHtml}</div>
             <div class="row-val nat-val">${nat.valHtml}</div>
@@ -1261,7 +1376,8 @@
     }
 
     const profHist = (host.history || []).filter((pt) => pt.profile === primary.id);
-    const metric = state.diveMetric; // "rate" | "ms" | "vol"
+    const isTimeOnly = stSpec.group === "Open & Overhead" || stSpec.group === "Sub-Stage";
+    const metric = isTimeOnly ? "ms" : state.diveMetric; // "rate" | "ms" | "vol"
     const tupleIdx = metric === "ms" ? 0 : metric === "rate" ? 1 : 2;
 
     // Infer display unit from latest profile's stage_metrics
@@ -1334,8 +1450,88 @@
       return;
     }
 
-    const getMetric = (o, wname) => o.prof.compile?.workloads?.find((w) => w.name === wname)?.stage_metrics?.[stKey] || null;
+    const getMetric = (o, wname) => {
+      const w = o.prof.compile?.workloads?.find((x) => x.name === wname);
+      if (!w) return null;
+      if (stSpec.group === "Open & Overhead") {
+        const ov = effectiveOverheadMap(w);
+        const ms = ov?.[stKey];
+        if (ms == null) return null;
+        return { ms, in_units: null, out_units: null, rate: null, wall_ms: w.wall_ms };
+      }
+      if (stSpec.group === "Sub-Stage") {
+        const ms = w.sub_stages?.[stKey];
+        if (ms == null) return null;
+        return { ms, in_units: null, out_units: null, rate: null, wall_ms: w.wall_ms };
+      }
+      return w.stage_metrics?.[stKey] || null;
+    };
     const allMetrics = overlays.flatMap((o) => passingNames.map((n) => getMetric(o, n))).filter(Boolean);
+    const isTimeOnly = stSpec.group === "Open & Overhead" || stSpec.group === "Sub-Stage";
+    if (isTimeOnly) {
+      const allMs = allMetrics.map((m) => m.ms).filter((v) => v != null && v > 0);
+      const maxMs = Math.max(...allMs, 0);
+      const compact = overlays.length > 1;
+      $("stageDiveHead").innerHTML = `
+        <div>Workload</div>
+        <div>Duration (ms)</div>
+        <div class="right">Time</div>
+        <div class="fused-divider"></div>
+        <div>Share of Total Wall</div>
+        <div class="right">% of Wall</div>`;
+      const barPct = (val, maxVal) => {
+        if (!val || val <= 0 || maxVal <= 0) return 0;
+        if (state.diveScale === "log") {
+          const unit = Math.max(maxVal / 50, 0.05);
+          return Math.max(4, (Math.log(val / unit + 1) / Math.log(maxVal / unit + 1)) * 100);
+        }
+        return Math.max(2, (val / maxVal) * 100);
+      };
+      $("stageDiveRows").innerHTML = passingNames
+        .map((wname) => {
+          const m0 = getMetric(primary, wname);
+          if (!m0) {
+            return `
+              <div class="dive-row">
+                <div class="row-name">${esc(wname)}</div>
+                <div class="bar-track"><span class="track-na">not recorded</span></div>
+                <div class="row-val">—</div>
+                <div class="fused-divider"></div>
+                <div class="bar-track vol-bars"><span class="track-na">—</span></div>
+                <div class="row-val vol-val">—</div>
+              </div>`;
+          }
+          const msBars = overlays
+            .map((o) => {
+              const m = getMetric(o, wname);
+              if (!m) return `<div class="bar-track ${compact ? "compact" : ""}"><span class="track-na">—</span></div>`;
+              const col = overlays.length > 1 ? o.color : stSpec.color;
+              return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)} · ${esc(stSpec.fullLabel)}: ${fmtMs(m.ms)}"><div class="bar-fill" style="width:${barPct(m.ms, maxMs).toFixed(1)}%;background:${col}"></div></div>`;
+            })
+            .join("");
+          const pctBars = overlays
+            .map((o) => {
+              const m = getMetric(o, wname);
+              if (!m || !m.wall_ms) return `<div class="bar-track ${compact ? "compact" : ""}"></div>`;
+              const share = Math.min(100, (m.ms / m.wall_ms) * 100);
+              const col = overlays.length > 1 ? o.color : "#6b7c8a";
+              return `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(o.label)}: ${share.toFixed(1)}% of ${fmtMs(m.wall_ms)} wall"><div class="bar-fill" style="width:${Math.max(share > 0 ? 2 : 0, share).toFixed(1)}%;background:${col}"></div></div>`;
+            })
+            .join("");
+          const share0 = m0.wall_ms > 0 ? `${((m0.ms / m0.wall_ms) * 100).toFixed(1)}%` : "—";
+          return `
+            <div class="dive-row">
+              <div class="row-name" title="${esc(wname)}">${esc(wname)}</div>
+              <div class="overlay-stack">${msBars}</div>
+              <div class="row-val">${fmtMs(m0.ms)}</div>
+              <div class="fused-divider" aria-hidden="true"></div>
+              <div class="overlay-stack vol-bars">${pctBars}</div>
+              <div class="row-val vol-val">${share0}<small>of ${fmtMs(m0.wall_ms)}</small></div>
+            </div>`;
+        })
+        .join("");
+      return;
+    }
     const sampleWithKind = allMetrics.find((m) => m.in_kind);
     const inKind = sampleWithKind?.in_kind || "units";
     const outKind = allMetrics.find((m) => m.out_kind)?.out_kind || inKind;
@@ -1425,67 +1621,179 @@
       .join("");
   }
 
+  function renderIsaParityStrip() {
+    const strip = $("isaParityStrip");
+    if (!strip) return;
+    const curKey = mKey(state.selectedTarget, state.selectedMachine);
+    const entries = [];
+    for (const t of state.targets) {
+      for (const m of t.machines || []) {
+        const hk = mKey(t.id, m.id);
+        const h = state.machines[hk];
+        const prof = h?.profiles?.find((p) => p.id === state.selectedProfile) || h?.profiles?.[0];
+        const lex = prof?.runtime?.lexer;
+        if (!lex || !lex.rust_mibs || lex.rust_mibs <= 0) continue;
+        const lexPct = (lex.omega_mibs / lex.rust_mibs) * 100;
+        const simd = prof.runtime.kernels?.find((k) => k.name === "simd");
+        const prism = prof.runtime.kernels?.find((k) => k.name === "prism_dsp");
+        const simdNorm = simd ? (simd.rate / lex.rust_mibs) * 100 : null;
+        const prismNorm = prism ? (prism.rate / lex.rust_mibs) * 100 : null;
+        entries.push({ hk, label: hostShortLabel(t.id, m.id), lexPct, simdNorm, prismNorm });
+      }
+    }
+    if (entries.length < 2) {
+      strip.hidden = true;
+      strip.innerHTML = "";
+      return;
+    }
+    strip.hidden = false;
+    strip.innerHTML = `
+      <span title="Normalized by each host's Rust Psi 00 lexer speed to separate ISA/codegen parity from CPU clock speed"><b>ISA Parity (÷ Rust Psi 00)</b></span>
+      ${entries
+        .map((e) => {
+          const isCur = e.hk === curKey;
+          const isCmp = state.compareHosts.has(e.hk);
+          const simdTxt = e.simdNorm != null ? ` · simd <b>${e.simdNorm.toFixed(1)}</b>` : "";
+          const prismTxt = e.prismNorm != null ? ` · prism <b>${e.prismNorm.toFixed(1)}</b>` : "";
+          const tip = isCur
+            ? "Currently selected host"
+            : "Click to toggle cross-host overlay comparison";
+          return `<button class="parity-chip ${isCur || isCmp ? "active" : ""}" data-hid="${esc(e.hk)}" type="button" title="${esc(tip)}">${esc(e.label)}: lex <b>${e.lexPct.toFixed(1)}%</b>${simdTxt}${prismTxt}</button>`;
+        })
+        .join("")}`;
+  }
+
   function renderRuntime(overlays) {
     const primary = overlays[0];
     $("runtimeProfileLabel").textContent = overlays.map((o) => o.label).join(" vs ");
+    const normByRust = state.rtNorm === "rust";
+    const subLabel = $("runtimeSubLabel");
+    if (subLabel) {
+      subLabel.textContent = normByRust
+        ? "hardware-normalized (÷ Rust Psi 00) · native/Psi AGREE"
+        : "native/Psi AGREE";
+    }
     const rt = primary?.prof?.runtime;
     if (!rt) {
       $("kernelRows").innerHTML = "";
+      renderIsaParityStrip();
       return;
     }
 
+    const noiseTag = (pct) =>
+      pct != null && pct > 10
+        ? ` <span class="noise-pill" title="High kernel timing spread (${pct.toFixed(1)}%)">±${pct.toFixed(0)}%</span>`
+        : "";
+
     const rows = [];
-    const lexBars = overlays
-      .filter((o) => o.prof.runtime?.lexer)
-      .map((o) => ({
-        label: o.label,
-        val: o.prof.runtime.lexer.omega_mibs,
-        color: o.color,
-        sub: `${o.prof.runtime.lexer.omega_ms.toFixed(0)} ms · ${o.prof.runtime.lexer.omega_rss_mib} MiB`,
-      }));
-    if (lexBars.length) {
-      const maxLex = Math.max(1, ...lexBars.map((b) => b.val));
-      const compact = lexBars.length > 1;
-      rows.push(`
-        <div class="bar-row">
-          <div class="row-name">omega_lexer</div>
-          <div class="overlay-stack">
-            ${lexBars
-              .map(
-                (b) =>
-                  `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(b.label)}: ${b.val.toFixed(1)} MiB/s (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxLex) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
-              )
-              .join("")}
-          </div>
-          <div class="row-val">${rt.lexer.omega_mibs.toFixed(1)} MiB/s<small>${rt.lexer.omega_ms.toFixed(0)} ms · ${rt.lexer.omega_bin_kib} KiB</small></div>
-        </div>`);
+    const lexOverlays = overlays.filter((o) => o.prof.runtime?.lexer);
+    if (lexOverlays.length) {
+      if (normByRust) {
+        const pctBars = lexOverlays
+          .map((o) => {
+            const lx = o.prof.runtime.lexer;
+            if (!lx.rust_mibs || lx.rust_mibs <= 0) return null;
+            return {
+              label: o.label,
+              val: (lx.omega_mibs / lx.rust_mibs) * 100,
+              color: o.color,
+              sub: `${lx.omega_mibs.toFixed(1)} / ${lx.rust_mibs.toFixed(1)} MiB/s`,
+            };
+          })
+          .filter(Boolean);
+        const maxPct = Math.max(100, ...pctBars.map((b) => b.val));
+        const compact = pctBars.length > 1;
+        const p0 = rt.lexer?.rust_mibs > 0 ? (rt.lexer.omega_mibs / rt.lexer.rust_mibs) * 100 : null;
+        rows.push(`
+          <div class="bar-row">
+            <div class="row-name">omega_lexer${noiseTag(rt.lexer?.omega_spread_pct)}</div>
+            <div class="overlay-stack">
+              ${pctBars
+                .map(
+                  (b) =>
+                    `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(b.label)}: ${b.val.toFixed(1)}% of Rust Psi 00 (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxPct) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
+                )
+                .join("")}
+            </div>
+            <div class="row-val">${p0 != null ? `${p0.toFixed(1)}% Rust` : "—"}<small>${rt.lexer.omega_mibs.toFixed(1)} / ${rt.lexer.rust_mibs?.toFixed(1) ?? "—"} MiB/s</small></div>
+          </div>`);
+      } else {
+        const lexBars = lexOverlays.map((o) => ({
+          label: o.label,
+          val: o.prof.runtime.lexer.omega_mibs,
+          rustVal: o.prof.runtime.lexer.rust_mibs,
+          color: o.color,
+          sub: `${o.prof.runtime.lexer.omega_ms.toFixed(0)} ms · ${o.prof.runtime.lexer.omega_rss_mib} MiB`,
+        }));
+        const allLexVals = lexBars.flatMap((b) => (b.rustVal ? [b.val, b.rustVal] : [b.val]));
+        const maxLex = Math.max(1, ...allLexVals);
+        const hasRustRef = rt.lexer?.rust_mibs > 0;
+        const compact = lexBars.length > 1 || hasRustRef;
+        const parityTxt = hasRustRef ? `${((rt.lexer.omega_mibs / rt.lexer.rust_mibs) * 100).toFixed(1)}% of Rust` : `${rt.lexer.omega_ms.toFixed(0)} ms`;
+        const binPair = fmtKibPair(rt.lexer.omega_bin_kib, rt.lexer.rust_bin_kib);
+        const binTxt = binPair ? `${binPair[0]} vs ${binPair[1]}` : `${rt.lexer.omega_bin_kib} KiB`;
+        const rustBarHtml = hasRustRef
+          ? `<div class="bar-track compact" title="Rust Psi 00 (${esc(primary.label)}): ${rt.lexer.rust_mibs.toFixed(1)} MiB/s (${rt.lexer.rust_ms.toFixed(0)} ms)"><div class="bar-fill rust-ref" style="width:${((rt.lexer.rust_mibs / maxLex) * 100).toFixed(1)}%"></div></div>`
+          : "";
+        rows.push(`
+          <div class="bar-row">
+            <div class="row-name">omega_lexer${noiseTag(rt.lexer?.omega_spread_pct)}</div>
+            <div class="overlay-stack">
+              ${lexBars
+                .map(
+                  (b) =>
+                    `<div class="bar-track ${compact ? "compact" : ""}" title="${esc(b.label)}: ${b.val.toFixed(1)} MiB/s (${esc(b.sub)})"><div class="bar-fill" style="width:${((b.val / maxLex) * 100).toFixed(1)}%;background:${b.color}"></div></div>`
+                )
+                .join("")}
+              ${rustBarHtml}
+            </div>
+            <div class="row-val">${rt.lexer.omega_mibs.toFixed(1)} MiB/s<small>${esc(parityTxt)} · ${esc(binTxt)}</small></div>
+          </div>`);
+      }
     }
 
     const kernelNames = (rt.kernels || []).map((k) => k.name);
-    const maxKernelRate = Math.max(
-      1,
-      ...overlays.flatMap((o) => (o.prof.runtime?.kernels || []).map((k) => k.rate))
-    );
     const kCompact = overlays.length > 1;
 
     for (const kname of kernelNames) {
       const k0 = rt.kernels.find((k) => k.name === kname);
-      const bars = overlays
-        .map((o) => {
-          const k = o.prof.runtime?.kernels?.find((x) => x.name === kname);
-          if (!k) return "";
-          return `<div class="bar-track ${kCompact ? "compact" : ""}" title="${esc(o.label)}: ${k.rate.toFixed(1)} ${esc(k.unit)} (${k.ms.toFixed(0)} ms)"><div class="bar-fill" style="width:${((k.rate / maxKernelRate) * 100).toFixed(1)}%;background:${o.color}"></div></div>`;
+      const kernelVal = (o) => {
+        const k = o.prof.runtime?.kernels?.find((x) => x.name === kname);
+        if (!k) return null;
+        if (!normByRust) return { val: k.rate, k };
+        const rustMibs = o.prof.runtime?.lexer?.rust_mibs;
+        if (!rustMibs || rustMibs <= 0) return null;
+        return { val: (k.rate / rustMibs) * 100, k };
+      };
+      const entries = overlays.map((o) => ({ o, res: kernelVal(o) })).filter((x) => x.res);
+      const maxForKernel = Math.max(1e-6, ...entries.map((x) => x.res.val));
+      const bars = entries
+        .map(({ o, res }) => {
+          const tip = normByRust
+            ? `${o.label}: ${res.val.toFixed(1)} (M/s per 100 MiB/s Rust; raw ${res.k.rate.toFixed(1)} ${res.k.unit})`
+            : `${o.label}: ${res.k.rate.toFixed(1)} ${res.k.unit} (${res.k.ms.toFixed(0)} ms)`;
+          return `<div class="bar-track ${kCompact ? "compact" : ""}" title="${esc(tip)}"><div class="bar-fill" style="width:${((res.val / maxForKernel) * 100).toFixed(1)}%;background:${o.color}"></div></div>`;
         })
         .join("");
+      const v0 = kernelVal(primary);
+      const valMain = normByRust
+        ? v0
+          ? `${v0.val.toFixed(1)} idx`
+          : "—"
+        : `${k0.rate.toFixed(1)} ${esc(k0.unit)}`;
+      const valSub = normByRust
+        ? `${k0.rate.toFixed(1)} ${esc(k0.unit)} · ${k0.ms.toFixed(0)} ms`
+        : `${k0.ms.toFixed(0)} ms · ${k0.bin_kib} KiB`;
       rows.push(`
         <div class="bar-row">
-          <div class="row-name">${esc(kname)}</div>
+          <div class="row-name">${esc(kname)}${noiseTag(k0.spread_pct)}</div>
           <div class="overlay-stack">${bars}</div>
-          <div class="row-val">${k0.rate.toFixed(1)} ${esc(k0.unit)}<small>${k0.ms.toFixed(0)} ms · ${k0.bin_kib} KiB</small></div>
+          <div class="row-val">${valMain}<small>${valSub}</small></div>
         </div>`);
     }
 
     $("kernelRows").innerHTML = rows.join("");
+    renderIsaParityStrip();
   }
 
   function extractBinaryItems(prof) {
@@ -2079,13 +2387,32 @@
   function renderRawTables(host, prof) {
     const passing = (prof.compile?.workloads || []).filter((w) => w.status === "PASS");
 
+    const hasOverhead = passing.some((w) => w.overhead_stages);
+    const hasSpread = passing.some((w) => w.wall_spread_pct != null);
+
     const psiRows = passing
       .map((w) => {
         const s = w.psi_stages || {};
+        const ov = effectiveOverheadMap(w) || {};
+        const ovTotal = Object.values(ov).reduce((a, b) => a + (b || 0), 0);
         const cells = PSI_STAGES.map((st) => `<td class="num">${fmtMs(s[st.key])}</td>`).join("");
-        return `<tr><td>${esc(w.name)}</td><td class="num">${fmtMs(w.wall_ms)}</td><td class="num">${fmtRss(w.rss_mib)}</td><td class="num">${fmtKib(w.bin_kib)}</td>${cells}</tr>`;
+        const spreadCell = hasSpread
+          ? `<td class="num">${w.wall_spread_pct != null ? `${w.wall_spread_pct.toFixed(1)}%` : "—"}</td>`
+          : "";
+        return `<tr><td>${esc(w.name)}</td><td class="num">${fmtMs(w.wall_ms)}</td>${spreadCell}<td class="num">${fmtMs(ovTotal)}</td><td class="num">${fmtRss(w.rss_mib)}</td><td class="num">${fmtKib(w.bin_kib)}</td>${cells}</tr>`;
       })
       .join("");
+
+    const ovRows = hasOverhead
+      ? passing
+          .map((w) => {
+            const ov = effectiveOverheadMap(w) || {};
+            const cells = OVERHEAD_STAGES.map((st) => `<td class="num">${fmtMs(ov[st.key])}</td>`).join("");
+            const accessPlans = w.sub_stages?.psi04_access_plans;
+            return `<tr><td>${esc(w.name)}</td>${cells}<td class="num">${fmtMs(accessPlans)}</td></tr>`;
+          })
+          .join("")
+      : "";
 
     const natRows = passing
       .map((w) => {
@@ -2128,13 +2455,29 @@
         <table class="raw-table">
           <thead>
             <tr>
-              <th>Psi Stages</th><th class="num">Wall</th><th class="num">RSS</th><th class="num">Binary</th>
+              <th>Psi Stages</th><th class="num">Wall</th>${hasSpread ? `<th class="num">Spread</th>` : ""}<th class="num">Overhead</th><th class="num">RSS</th><th class="num">Binary</th>
               ${PSI_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>${psiRows}</tbody>
         </table>
       </div>
+      ${
+        ovRows
+          ? `<div class="table-wrap">
+              <table class="raw-table">
+                <thead>
+                  <tr>
+                    <th>Open &amp; Overhead</th>
+                    ${OVERHEAD_STAGES.map((st) => `<th class="num">${esc(st.label)}</th>`).join("")}
+                    <th class="num">Psi 04 access plans</th>
+                  </tr>
+                </thead>
+                <tbody>${ovRows}</tbody>
+              </table>
+            </div>`
+          : ""
+      }
       <div class="table-wrap">
         <table class="raw-table">
           <thead>

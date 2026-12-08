@@ -29,6 +29,30 @@ refresh). It covers two distinct measurement suites:
   and `floor` fixed overhead separately). Never let an unweighted geometric mean
   over small workloads veto real wins on large workloads or target stages.
 
+## Quick start: Single-command driver (`mbx xtask bench`)
+
+Instead of passing 15+ `--run-directories-*` and `--run-program` grants manually,
+use `mbx xtask bench` (which orchestrates `tools/bench/build.omg` with all mounts,
+auto-discovers `target/release/omega` and `lexing_lexer_timing`, computes SHA-256
+digests natively in Rust, and validates the dashboard JSON):
+
+```bash
+# Build release compiler and optional Rust Psi 00 lexer comparator
+mbx build --release -p omega
+mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run
+
+# Run suite/v1 (--mode build), runtime/v1, or both in one command
+mbx xtask bench suite --mode build --runs 3
+mbx xtask bench runtime --runs 5
+mbx xtask bench all --data-file wiki/benchmarks/data/<host>.json --build-wall-s <sec>
+
+# Validate all wiki/benchmarks/data/*.json files and dashboard JS syntax
+mbx xtask bench validate
+```
+
+The direct `omega run` invocations below remain supported for manual runs and
+custom mounts.
+
 ## Quick start: Compiler throughput (`suite/v1`)
 
 Build a release `omega` binary, create an output directory, and run the suite:
@@ -154,23 +178,24 @@ target/release/omega run --psi-work-budget 100000000 \
 ## Subcommands (after `--`)
 
 - `list`: prints the frozen `suite/v1` compiler workload roster.
-- `run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--stage-runs <1..15>] [--target <hosted-target>] [--out </out/results.tsv>] [--mode check|build]`
-  - Pass 1 runs `N` uninstrumented invocations of `/tools/omega` (default `3`), each in a fresh private scratch `--build-dir`, taking median wall time, CPU time, and peak RSS directly from OS process metrics (`CapturedRunResult`).
-  - Pass 2 runs the compiler separately with `--timings-tsv`. Use `--stage-runs 5` for a median elapsed time and input units per second at each stage. The default is one instrumented build. Every repeat must report the same ordered stages, input and output units, measurement counts and compiler work counters. A mismatch fails the workload. Both passes use the upper middle observation for even sample counts.
-  - A repeated-stage report appends the instrumented build count to each `W` row after the existing counters. A row ending at the counters represents one instrumented build. The `measurements` field on an `S` row counts stage calls within one compiler invocation.
+- `run [--only <workload|scale_files|scale_joins>] [--runs <1..15>] [--warmup <0..5>] [--stage-runs <1..15>] [--target <hosted-target>] [--out </out/results.tsv>] [--mode check|build]`
+  - Discards untimed warmup runs before Pass 1 (`--warmup`, defaulting to `1` when `--runs >= 2`, `0` when `--runs 1`).
+  - Pass 1 runs `N` uninstrumented invocations of `/tools/omega` (default `3`), each in a fresh private scratch `--build-dir`, taking median, min, max, and spread `%` of wall time plus median CPU time and peak RSS directly from OS process metrics (`CapturedRunResult`). Workloads with spread `> 10%` are flagged `NOISY`.
+  - Pass 2 runs the compiler separately with `--timings-tsv` (defaulting `--stage-runs` to `min(runs, 3)` when omitted). Every repeat must report the same ordered stages, input and output units, measurement counts and compiler work counters. A mismatch fails the workload. Both passes use the upper middle observation for even sample counts.
+  - Each `W` row appends `stage_runs`, `wall_min_ns`, and `wall_max_ns` after the counters (older parsers ignore trailing columns). The `measurements` field on an `S` row counts stage calls within one compiler invocation. Scaling ratio tables require `>= 5.0 ms` on the scaled tier to flag `SUPERLINEAR (>5.0x)` (marking sub-5ms jumps as `noisy (>5x, <5ms)`).
   - Any failing workload prints its stderr excerpt, records `FAIL` in `results.tsv`, and exits non-zero.
 - `diff </out/baseline.tsv> </out/candidate.tsv>`
   - Compares two `# omega-bench-results/1` files stage-by-stage (`Δ wall%`, `Δ input%`, `Δ rate%`, `Δ RSS`) and shows whether a slower stage had more input or processed it at a slower rate. For a faster stage, `LESS INPUT`, `FASTER RATE`, or `LESS INPUT + FASTER RATE` distinguish the two effects. Input and rate deltas require the same named input unit in both files. The report also checks scaling ratios for regressions.
 - `runtime-list`: prints the frozen `runtime/v1` generated-code kernel roster.
-- `runtime [--only <kernel>] [--runs <1..15>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]`
+- `runtime [--only <kernel>] [--runs <1..15>] [--warmup <0..5>] [--iters <N>] [--out </out/runtime.tsv>] [--skip-verify] [--skip-rust-lexer]`
   - Verifies exact byte-for-byte native/Psi agreement on small runtime-supplied inputs before timing (unless `--skip-verify`), so zero wrong-code can look fast.
-  - Runs each native binary `N` times (default `3`), requiring the requested iteration count and the same work units, work kind, token count and checksum across repetitions, taking medians of in-process `TimeHost` `kernel_ns`, OS `wall_ns`, `cpu_ns`, and `peak_rss_bytes`, plus native binary size (`bin_bytes`).
-  - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the same four frozen `compiler_snapshot` files. The MiB/s ratio requires equal byte counts between lexers and stable byte counts, token counts and fingerprints across Rust repetitions. A bound Rust comparator that fails these checks fails the run. Rust and Omega tokenize whitespace and comments differently.
-  - Writes `# omega-runtime-bench-results/1` TSV when `--out` is supplied.
+  - Discards untimed warmup runs (`--warmup`, defaulting to `1` when `--runs >= 2`, `0` when `--runs 1`), then runs each native binary `N` times (default `3`), requiring the requested iteration count and the same work units, work kind, token count and checksum across repetitions, taking medians and min/max spread of in-process `TimeHost` `kernel_ns`, OS `wall_ns`, `cpu_ns`, and `peak_rss_bytes`, plus native binary size (`bin_bytes`).
+  - When `omega_lexer` runs and `/tools/rust_lexer` is bound, times Rust `Psi 00` on the same four frozen `compiler_snapshot` files and measures `/out/bins/rust_lexer[.exe]` binary size when present. The MiB/s ratio requires equal byte counts between lexers and stable byte counts, token counts and fingerprints across Rust repetitions. A bound Rust comparator that fails these checks fails the run. Rust and Omega tokenize whitespace and comments differently.
+  - Writes `# omega-runtime-bench-results/1` TSV (appending `kernel_min_ns` and `kernel_max_ns` as trailing columns) when `--out` is supplied.
 - `runtime-diff </out/baseline.tsv> </out/candidate.tsv>`
   - Compares two `# omega-runtime-bench-results/1` files kernel-by-kernel (`dKernel%`, `dRate%`, `dBin%`). Both files must contain the same set of kernel names, once each, in any order. A missing, extra, duplicate, or unparseable kernel row exits 1 before any timing deltas are printed. Use the same kernel filter and Rust comparator selection for both runs. Comparisons require matching iterations, work units, work kind, and token count (DIFFERENT WORK, exit 1). A changed checksum or failed run reports CHECKSUM/FAIL and exits 1.
-- `collect-dashboard --data-file <json> --revision <sha> --date <YYYY-MM-DD> --build-wall-s <sec> --compile-tsv <tsv> --runtime-tsv <tsv> [--profile <id>] [--profile-name <name>] [--omega-bin <path>] [--app-json <json>]... [--replace-apps]`
-  - Parses `# omega-bench-results/1` and `# omega-runtime-bench-results/1` TSV files, merges optional app carveout JSON files by `id`, optionally hashes `--omega-bin` with streaming SHA-256, updates the selected compiler profile in place, and upserts the matching `(revision, profile)` point in `history[]`.
+- `collect-dashboard --data-file <json> --revision <sha> --date <YYYY-MM-DD> --build-wall-s <sec> --compile-tsv <tsv> --runtime-tsv <tsv> [--profile <id>] [--profile-name <name>] [--omega-bin <path> | --omega-sha256 <hex>] [--rust-lexer-bin <path> | --rust-lexer-sha256 <hex>] [--app-json <json>]... [--replace-apps]`
+  - Parses `# omega-bench-results/1` and `# omega-runtime-bench-results/1` TSV files (capturing `psi_stages`, `native_stages`, non-overlapping `overhead_stages` (`Open` / `Build` / `Dependency Builds` / `advisories` / product glue), `unaccounted_ms`, `sub_stages` (`Psi 04` access plans & Build judgment), and run dispersion), merges optional app carveout JSON files by `id`, records precomputed `--omega-sha256` / `--rust-lexer-sha256` (or streams SHA-256 over `--omega-bin` / `--rust-lexer-bin`), updates the selected compiler profile in place, and upserts the matching `(revision, profile)` point in `history[]`.
 
 ## Frozen `suite/v1` roster (compiler throughput)
 
