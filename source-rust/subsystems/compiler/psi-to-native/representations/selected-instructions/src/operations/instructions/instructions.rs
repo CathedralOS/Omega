@@ -466,6 +466,7 @@ pub enum SelectedInstructionKind {
     },
     PackedToGpr64,
     PackedHighToGpr64,
+    PackedMovemaskU8x16Reg,
     Float64ToVector128,
     Vector128ToFloat64,
     MaterializeScalarFloatImmediate {
@@ -1184,6 +1185,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
             | $crate::SelectedInstructionKind::PackedToGpr64
             | $crate::SelectedInstructionKind::PackedHighToGpr64
+            | $crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
             | $crate::SelectedInstructionKind::PackedFromGpr64Pair
             | $crate::SelectedInstructionKind::PackedAddI16x8Reg
             | $crate::SelectedInstructionKind::PackedSubI16x8Reg

@@ -1783,6 +1783,18 @@ fn packed_to_gpr64_and_high_to_gpr64_encode_vex_and_reject_bad_operands() {
             &["xmm15", "r12"],
             &[0xc4, 0x43, 0xf9, 0x16, 0xfc, 0x01],
         ),
+        (
+            Kind::PackedMovemaskU8x16Reg,
+            Family::PackedMovemaskU8x16Reg,
+            &["xmm0", "rdx"],
+            &[0xc5, 0xf9, 0xd7, 0xd0],
+        ),
+        (
+            Kind::PackedMovemaskU8x16Reg,
+            Family::PackedMovemaskU8x16Reg,
+            &["xmm15", "r12"],
+            &[0xc4, 0x41, 0x79, 0xd7, 0xe7],
+        ),
     ];
     for &(kind, family, reg_names, expected) in cases {
         let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
@@ -1815,6 +1827,16 @@ fn packed_to_gpr64_and_high_to_gpr64_encode_vex_and_reject_bad_operands() {
         (
             Kind::PackedHighToGpr64,
             Family::PackedHighToGpr64,
+            &["xmm0"],
+        ),
+        (
+            Kind::PackedMovemaskU8x16Reg,
+            Family::PackedMovemaskU8x16Reg,
+            &["rax", "xmm0"],
+        ),
+        (
+            Kind::PackedMovemaskU8x16Reg,
+            Family::PackedMovemaskU8x16Reg,
             &["xmm0"],
         ),
     ] {

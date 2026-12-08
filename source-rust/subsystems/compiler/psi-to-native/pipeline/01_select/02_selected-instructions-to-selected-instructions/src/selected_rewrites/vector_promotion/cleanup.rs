@@ -879,7 +879,9 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
-fn collect_vreg_use_counts(function: &SelectedFunction) -> HashMap<VirtualRegisterId, usize> {
+pub(super) fn collect_vreg_use_counts(
+    function: &SelectedFunction,
+) -> HashMap<VirtualRegisterId, usize> {
     let mut counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
     for block in &function.blocks {
         for inst in &block.instructions {

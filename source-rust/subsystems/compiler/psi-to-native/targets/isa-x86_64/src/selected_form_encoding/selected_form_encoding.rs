@@ -212,6 +212,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedBroadcastGpr { .. }
             | SelectedInstructionKind::PackedToGpr64
             | SelectedInstructionKind::PackedHighToGpr64
+            | SelectedInstructionKind::PackedMovemaskU8x16Reg
             | SelectedInstructionKind::PackedFromGpr64Pair
             | SelectedInstructionKind::PackedAddI16x8Reg
             | SelectedInstructionKind::PackedSubI16x8Reg

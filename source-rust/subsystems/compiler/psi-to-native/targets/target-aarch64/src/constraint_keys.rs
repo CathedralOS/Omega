@@ -114,6 +114,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_broadcast_gpr: Some(crate::AARCH64_PACKED_BROADCAST_GPR),
             packed_to_gpr64: Some(crate::AARCH64_PACKED_TO_GPR64),
             packed_high_to_gpr64: Some(crate::AARCH64_PACKED_HIGH_TO_GPR64),
+            packed_movemask_u8x16_reg: Some(crate::AARCH64_PACKED_MOVEMASK_U8X16_REG),
             float64_to_vector128: Some(crate::AARCH64_FLOAT64_TO_VECTOR128),
             vector128_to_float64: Some(crate::AARCH64_VECTOR128_TO_FLOAT64),
             materialize_scalar_float_immediate: Some(

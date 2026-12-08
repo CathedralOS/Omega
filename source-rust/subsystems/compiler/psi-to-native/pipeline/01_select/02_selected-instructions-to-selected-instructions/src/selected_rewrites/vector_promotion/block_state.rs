@@ -36,6 +36,8 @@ pub(super) struct BlockCtx<'a> {
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) ext_load16_vec:
+        HashMap<(VirtualRegisterId, u32), (SelectedInstructionId, VirtualRegisterId)>,
     pub(super) ext_load4_quad_vec: HashMap<
         (
             VirtualRegisterId,
@@ -80,6 +82,8 @@ pub(super) struct SavedBlockCtxState {
     pub(super) ext_load_pair_vec:
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
+    pub(super) ext_load16_vec:
+        HashMap<(VirtualRegisterId, u32), (SelectedInstructionId, VirtualRegisterId)>,
     pub(super) ext_load4_quad_vec: HashMap<
         (
             VirtualRegisterId,
@@ -119,6 +123,7 @@ impl<'a> BlockCtx<'a> {
             ext_load4_origin: self.ext_load4_origin.clone(),
             ext_load_pair_vec: self.ext_load_pair_vec.clone(),
             ext_load_single_vec: self.ext_load_single_vec.clone(),
+            ext_load16_vec: self.ext_load16_vec.clone(),
             ext_load4_quad_vec: self.ext_load4_quad_vec.clone(),
             gpr_splat_vec: self.gpr_splat_vec.clone(),
             bits_to_f32_origin: self.bits_to_f32_origin.clone(),
@@ -148,6 +153,7 @@ impl<'a> BlockCtx<'a> {
         self.ext_load4_origin = state.ext_load4_origin;
         self.ext_load_pair_vec = state.ext_load_pair_vec;
         self.ext_load_single_vec = state.ext_load_single_vec;
+        self.ext_load16_vec = state.ext_load16_vec;
         self.ext_load4_quad_vec = state.ext_load4_quad_vec;
         self.gpr_splat_vec = state.gpr_splat_vec;
         self.bits_to_f32_origin = state.bits_to_f32_origin;
@@ -183,6 +189,7 @@ impl<'a> BlockCtx<'a> {
                         offset: chunk,
                         len: 16,
                         vreg: v,
+                        is_gpr: false,
                     });
                 }
             }
@@ -195,6 +202,7 @@ impl<'a> BlockCtx<'a> {
         self.ext_load4_origin.clear();
         self.ext_load_pair_vec.clear();
         self.ext_load_single_vec.clear();
+        self.ext_load16_vec.clear();
         self.ext_load4_quad_vec.clear();
     }
 
@@ -575,26 +583,42 @@ impl<'a> BlockCtx<'a> {
             let base = self.local_addr_vreg(out, slot)?;
             let (addr, store_off) =
                 self.prepare_packed_mem_addr(out, base, entry.offset, entry.len)?;
-            let (kind, key) = match entry.len {
-                16 => (
-                    SelectedInstructionKind::PackedStore128 {
+            let (kind, key) = if entry.is_gpr {
+                let store_key = self
+                    .keys
+                    .store
+                    .ok_or_else(StructuralRewriteError::custody)?;
+                let byte_size =
+                    u8::try_from(entry.len).map_err(|_| StructuralRewriteError::custody())?;
+                (
+                    SelectedInstructionKind::Store {
                         byte_offset: store_off,
+                        byte_size,
                     },
-                    self.packed_keys.store_128,
-                ),
-                8 => (
-                    SelectedInstructionKind::PackedStore64 {
-                        byte_offset: store_off,
-                    },
-                    self.packed_keys.store_64,
-                ),
-                4 => (
-                    SelectedInstructionKind::PackedStore32 {
-                        byte_offset: store_off,
-                    },
-                    self.packed_keys.store_32,
-                ),
-                _ => return Err(StructuralRewriteError::custody()),
+                    store_key,
+                )
+            } else {
+                match entry.len {
+                    16 => (
+                        SelectedInstructionKind::PackedStore128 {
+                            byte_offset: store_off,
+                        },
+                        self.packed_keys.store_128,
+                    ),
+                    8 => (
+                        SelectedInstructionKind::PackedStore64 {
+                            byte_offset: store_off,
+                        },
+                        self.packed_keys.store_64,
+                    ),
+                    4 => (
+                        SelectedInstructionKind::PackedStore32 {
+                            byte_offset: store_off,
+                        },
+                        self.packed_keys.store_32,
+                    ),
+                    _ => return Err(StructuralRewriteError::custody()),
+                }
             };
             let inst = self.make_inst(
                 kind,
@@ -626,7 +650,39 @@ impl<'a> BlockCtx<'a> {
         self.pending_vec_writes
             .entry(slot)
             .or_default()
-            .push(PendingVecWrite { offset, len, vreg });
+            .push(PendingVecWrite {
+                offset,
+                len,
+                vreg,
+                is_gpr: false,
+            });
+        Ok(())
+    }
+
+    pub(super) fn record_local_gpr32_write(
+        &mut self,
+        out: &mut Vec<SelectedInstruction>,
+        slot: LocalStorageSlotId,
+        offset: u32,
+        vreg: VirtualRegisterId,
+    ) -> Result<(), StructuralRewriteError> {
+        self.flush_pending_overlap(out, slot, offset, 4, true)?;
+        let bytes = self.slot_bytes.get_mut(&slot).unwrap();
+        for i in 0..4usize {
+            bytes[(offset as usize) + i] = SymByte::GprByte {
+                vreg,
+                byte_index: i as u8,
+            };
+        }
+        self.pending_vec_writes
+            .entry(slot)
+            .or_default()
+            .push(PendingVecWrite {
+                offset,
+                len: 4,
+                vreg,
+                is_gpr: true,
+            });
         Ok(())
     }
 
@@ -745,6 +801,15 @@ impl<'a> BlockCtx<'a> {
         };
         match ptr {
             PtrOrigin::External { base, offset } => {
+                if width == 16
+                    && prov_for_only_op.is_none()
+                    && !self.multi_def_vregs.contains(&base)
+                    && let Some(&(prev_id, prev_vreg)) = self.ext_load16_vec.get(&(base, offset))
+                {
+                    return Ok((Some(prev_id), prev_vreg));
+                }
+                let raw_base = base;
+                let raw_offset = offset;
                 let (base, offset) = self.prepare_packed_mem_addr(out, base, offset, width)?;
                 let (kind, key, high_zero) = match width {
                     16 => (
@@ -779,6 +844,9 @@ impl<'a> BlockCtx<'a> {
                     prov_for_only_op.unwrap_or_default(),
                 )?;
                 self.vec_high8_zero.insert(v, high_zero);
+                if width == 16 && !self.multi_def_vregs.contains(&raw_base) {
+                    self.ext_load16_vec.insert((raw_base, raw_offset), (id, v));
+                }
                 Ok((Some(id), v))
             }
             PtrOrigin::Local { slot, offset } => self.resolve_packed_local_slice(

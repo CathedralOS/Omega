@@ -2656,3 +2656,276 @@ fn x86_baseline_addressing_and_mem_alu_fold_preserves_soundness_boundaries() {
         SelectedInstructionId(9)
     );
 }
+
+#[test]
+fn promotes_packed_movemask_and_fuses_single_use_or_chains_while_keeping_multi_use() {
+    for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+        let env = register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let fa_key = keys.frame_address.unwrap();
+        let cmp_key = keys.packed_cmpeq_u8x16.unwrap();
+        let mm_key = keys.packed_movemask_u8x16.unwrap();
+        let load32_key = keys.load32.unwrap();
+        let or_key = keys.subtract_i64;
+        let add_key = keys.add_i64;
+        let ret_key = keys.return_i64;
+        let ret_row = env.constraint(ret_key).unwrap();
+
+        let inst = |id: u32,
+                    kind: SelectedInstructionKind,
+                    key: register_model::RegisterConstraintKey,
+                    vregs: &[u32]| {
+            let row = env.constraint(key).unwrap();
+            let operands = vregs
+                .iter()
+                .enumerate()
+                .map(|(i, &r)| op_from(row, i, VirtualRegisterId(r)))
+                .collect();
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands,
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let build = |extra_use_of_m1: bool| {
+            let slot_eq1 = LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 0,
+            };
+            let slot_eq2 = LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 1,
+            };
+            let slot_m1 = LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 2,
+            };
+            let slot_m2 = LocalStorageSlotId::Inlined {
+                call_site: 0,
+                slot_index: 3,
+            };
+
+            let mut vregs = Vec::new();
+            for p_idx in 0..3u32 {
+                vregs.push(VirtualRegister {
+                    id: VirtualRegisterId(p_idx),
+                    scalar_type: i64_ty(),
+                    class: gpr,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        parameter_index: p_idx as usize,
+                        source_value: ValueId::new(u64::from(p_idx) + 1).unwrap(),
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            }
+            for &(vid, iid, op_i) in &[
+                (3u32, 0u32, 0u16),
+                (4, 1, 0),
+                (5, 2, 0),
+                (6, 3, 0),
+                (7, 6, 2),
+                (8, 7, 2),
+                (9, 8, 1),
+                (10, 9, 1),
+                (11, 10, 2),
+            ] {
+                vregs.push(make_vreg(
+                    VirtualRegisterId(vid),
+                    gpr,
+                    SelectedInstructionId(iid),
+                    op_i,
+                ));
+            }
+            let mut insts = vec![
+                inst(
+                    0,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_eq1),
+                        byte_offset: 0,
+                    },
+                    fa_key,
+                    &[3],
+                ),
+                inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_eq2),
+                        byte_offset: 0,
+                    },
+                    fa_key,
+                    &[4],
+                ),
+                inst(
+                    2,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_m1),
+                        byte_offset: 0,
+                    },
+                    fa_key,
+                    &[5],
+                ),
+                inst(
+                    3,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_m2),
+                        byte_offset: 0,
+                    },
+                    fa_key,
+                    &[6],
+                ),
+                inst(
+                    4,
+                    SelectedInstructionKind::PackedCmpEqU8x16,
+                    cmp_key,
+                    &[0, 1, 3],
+                ),
+                inst(
+                    5,
+                    SelectedInstructionKind::PackedCmpEqU8x16,
+                    cmp_key,
+                    &[0, 2, 4],
+                ),
+                inst(
+                    6,
+                    SelectedInstructionKind::PackedMovemaskU8x16,
+                    mm_key,
+                    &[3, 5, 7],
+                ),
+                inst(
+                    7,
+                    SelectedInstructionKind::PackedMovemaskU8x16,
+                    mm_key,
+                    &[4, 6, 8],
+                ),
+                inst(
+                    8,
+                    SelectedInstructionKind::Load32 { byte_offset: 0 },
+                    load32_key,
+                    &[5, 9],
+                ),
+                inst(
+                    9,
+                    SelectedInstructionKind::Load32 { byte_offset: 0 },
+                    load32_key,
+                    &[6, 10],
+                ),
+                inst(
+                    10,
+                    SelectedInstructionKind::BitwiseOrI64,
+                    or_key,
+                    &[9, 10, 11],
+                ),
+            ];
+            let ret_reg = if extra_use_of_m1 {
+                vregs.push(make_vreg(
+                    VirtualRegisterId(12),
+                    gpr,
+                    SelectedInstructionId(11),
+                    2,
+                ));
+                insts.push(inst(
+                    11,
+                    SelectedInstructionKind::WrappingAddI64,
+                    add_key,
+                    &[11, 9, 12],
+                ));
+                VirtualRegisterId(12)
+            } else {
+                VirtualRegisterId(11)
+            };
+
+            let mut func = base_function(
+                vec![
+                    SelectedLocalStorageSlot {
+                        id: slot_eq1,
+                        byte_size: 16,
+                        alignment: 16,
+                    },
+                    SelectedLocalStorageSlot {
+                        id: slot_eq2,
+                        byte_size: 16,
+                        alignment: 16,
+                    },
+                    SelectedLocalStorageSlot {
+                        id: slot_m1,
+                        byte_size: 4,
+                        alignment: 4,
+                    },
+                    SelectedLocalStorageSlot {
+                        id: slot_m2,
+                        byte_size: 4,
+                        alignment: 4,
+                    },
+                ],
+                vregs,
+                insts,
+                SelectedInstructionId(20),
+                ret_key,
+            );
+            func.blocks[0].terminator = SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(20),
+                    kind: SelectedInstructionKind::ReturnScalar,
+                    constraint: ret_key,
+                    operands: make_test_return_operands(ret_row, ret_reg),
+                    implicit_uses: ret_row.implicit_uses.clone(),
+                    implicit_defs: ret_row.implicit_defs.clone(),
+                    clobbers: ret_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            };
+            validate_selected_program(&env, target, func)
+        };
+
+        // Positive: both PackedMovemaskU8x16 promote to register form, reuse the
+        // single PackedLoad128 of r0, elide all 4 local slots, and fuse into one
+        // PackedBitOrU8x16Reg + one PackedMovemaskU8x16Reg.
+        let pos = build(false);
+        let pos_kinds: Vec<_> = pos.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        let pos_mm = pos_kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedMovemaskU8x16Reg))
+            .count();
+        let pos_or = pos_kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedBitOrU8x16Reg))
+            .count();
+        let pos_loads = pos_kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedLoad128 { .. }))
+            .count();
+        assert_eq!(pos_mm, 1, "expected 1 fused movemask, got {pos_kinds:?}");
+        assert_eq!(pos_or, 1, "expected 1 vector OR, got {pos_kinds:?}");
+        assert_eq!(
+            pos_loads, 3,
+            "expected 3 PackedLoad128 (r0 shared + r1 + r2), got {pos_kinds:?}"
+        );
+        assert!(
+            !pos_kinds
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedMovemaskU8x16)),
+            "memory movemask must be promoted: {pos_kinds:?}"
+        );
+
+        // Negative twin: when m1 is also used outside the OR, both movemasks stay.
+        let neg = build(true);
+        let neg_kinds: Vec<_> = neg.blocks[0].instructions.iter().map(|i| i.kind).collect();
+        let neg_mm = neg_kinds
+            .iter()
+            .filter(|k| matches!(k, SelectedInstructionKind::PackedMovemaskU8x16Reg))
+            .count();
+        assert_eq!(
+            neg_mm, 2,
+            "multi-use movemask must not fuse away its separate mask: {neg_kinds:?}"
+        );
+    }
+}

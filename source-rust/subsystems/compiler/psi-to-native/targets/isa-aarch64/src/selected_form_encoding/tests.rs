@@ -2349,6 +2349,63 @@ fn packed_high_to_gpr64_encodes_umov_x_from_vd1_and_rejects_bad_operands() {
 }
 
 #[test]
+fn packed_movemask_u8x16_reg_encodes_neon_words_and_rejects_bad_operands() {
+    let p = phys();
+    let ops = vs(p, &["q0", "x0"]);
+    let words: [u32; 11] = [
+        0x4f09_041f, // sshr v31.16b, v0.16b, #7
+        0xd280_4020, // movz x0, #0x0201
+        0xf2a1_0080, // movk x0, #0x0804, lsl #16
+        0xf2c4_0200, // movk x0, #0x2010, lsl #32
+        0xf2f0_0800, // movk x0, #0x8040, lsl #48
+        0x4e08_0c1e, // dup v30.2d, x0
+        0x4e3e_1fff, // and v31.16b, v31.16b, v30.16b
+        0x4e3f_bfff, // addp v31.16b, v31.16b, v31.16b
+        0x4e3f_bfff, // addp v31.16b, v31.16b, v31.16b
+        0x4e3f_bfff, // addp v31.16b, v31.16b, v31.16b
+        0x0e02_3fe0, // umov w0, v31.h[0]
+    ];
+    let expected: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let encoded = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMovemaskU8x16Reg,
+        key(Fam::PackedMovemaskU8x16Reg),
+        &ops,
+    )
+    .unwrap();
+    assert_eq!(encoded.bytes(), expected.as_slice());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedMovemaskU8x16Reg,
+            key(Fam::PackedMovemaskU8x16Reg),
+            &ops,
+            &expected,
+        )
+        .unwrap(),
+        encoded
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedMovemaskU8x16Reg,
+            key(Fam::PackedMovemaskU8x16Reg),
+            &vs(p, &["x0", "q1"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedMovemaskU8x16Reg,
+            key(Fam::PackedMovemaskU8x16Reg),
+            &vs(p, &["q0"]),
+        ),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+}
+
+#[test]
 fn float64_vector128_bridges_elide_same_index_and_encode_fmov_d() {
     let p = phys();
     // Same-register-number bridges elide to 0 bytes.

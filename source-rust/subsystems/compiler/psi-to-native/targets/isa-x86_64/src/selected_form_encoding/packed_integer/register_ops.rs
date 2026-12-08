@@ -496,6 +496,20 @@ pub(super) fn spec(
                 1,
             ))
         }
+        Kind::PackedMovemaskU8x16Reg => {
+            check_alt(physical, alternative, Family::PackedMovemaskU8x16Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::Vpmovmskb {
+                    destination_gpr: resolve_gpr(physical, dst_id)?,
+                    source_xmm: resolve_xmm(physical, src_id)?,
+                }],
+                operands,
+                1,
+            ))
+        }
         Kind::PackedFromGpr64Pair => {
             check_alt(physical, alternative, Family::PackedFromGpr64Pair)?;
             let &[lo_id, hi_id, dst_id] = operands else {

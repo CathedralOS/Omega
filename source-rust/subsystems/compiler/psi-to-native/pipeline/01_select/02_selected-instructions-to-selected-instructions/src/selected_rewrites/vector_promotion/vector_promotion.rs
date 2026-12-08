@@ -66,6 +66,7 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
                         | SelectedInstructionKind::PackedStore128 { .. }
                         | SelectedInstructionKind::PackedToGpr64
                         | SelectedInstructionKind::PackedHighToGpr64
+                        | SelectedInstructionKind::PackedMovemaskU8x16Reg
                         | SelectedInstructionKind::PackedFromGpr64Pair
                 )
         })
@@ -295,6 +296,7 @@ struct PackedRegKeys {
     deinterleave4_u8x16_mem_to_regs: Option<RegisterConstraintKey>,
     interleave4_u8x16_regs_to_mem: Option<RegisterConstraintKey>,
     interleave4_u8x8_regs_to_mem: Option<RegisterConstraintKey>,
+    movemask_u8x16_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -434,6 +436,7 @@ impl PackedRegKeys {
             deinterleave4_u8x16_mem_to_regs: keys.packed_deinterleave4_u8x16_mem_to_regs,
             interleave4_u8x16_regs_to_mem: keys.packed_interleave4_u8x16_regs_to_mem,
             interleave4_u8x8_regs_to_mem: keys.packed_interleave4_u8x8_regs_to_mem,
+            movemask_u8x16_reg: keys.packed_movemask_u8x16_reg,
         };
         for key in [
             out.load_128,
@@ -470,6 +473,7 @@ impl PackedRegKeys {
             out.deinterleave4_u8x16_mem_to_regs,
             out.interleave4_u8x16_regs_to_mem,
             out.interleave4_u8x8_regs_to_mem,
+            out.movemask_u8x16_reg,
         ]
         .into_iter()
         .flatten()
@@ -520,6 +524,20 @@ struct PendingVecWrite {
     offset: u32,
     len: u32,
     vreg: VirtualRegisterId,
+    is_gpr: bool,
+}
+
+fn match_gpr32_zero_ext_bytes(
+    bytes: &[SymByte; 8],
+    gpr_bytes: &HashMap<VirtualRegisterId, [SymByte; 8]>,
+) -> Option<VirtualRegisterId> {
+    let src = match_gpr_bytes(&bytes[..4])?;
+    let known = gpr_bytes.get(&src)?;
+    if known[4..8] == [SymByte::Const(0); 4] {
+        Some(src)
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -714,7 +732,8 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
             in_count: 1,
             out_bytes: 8,
         }),
-        SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating
+        | SelectedInstructionKind::PackedMovemaskU8x16 => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 4,
@@ -800,6 +819,7 @@ fn can_promote_packed_keys(packed_keys: &PackedRegKeys, kind: &SelectedInstructi
         SelectedInstructionKind::PackedInterleave4U8x8 => {
             packed_keys.interleave4_u8x8_regs_to_mem.is_some()
         }
+        SelectedInstructionKind::PackedMovemaskU8x16 => packed_keys.movemask_u8x16_reg.is_some(),
         _ => true,
     }
 }
@@ -1673,6 +1693,7 @@ fn promote_function(
             ext_load4_origin: HashMap::new(),
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
+            ext_load16_vec: HashMap::new(),
             ext_load4_quad_vec: HashMap::new(),
             gpr_splat_vec: HashMap::new(),
             bits_to_f32_origin: HashMap::new(),
@@ -1709,6 +1730,7 @@ fn promote_function(
                             offset: vp.offset,
                             len: 16,
                             vreg: vp.param_vreg,
+                            is_gpr: false,
                         });
                 }
             }
@@ -2068,6 +2090,22 @@ fn promote_function(
         &post_multi_def,
         &folded_ext_load_ids,
     );
+    if fuse_movemask_bitwise_ops(
+        function,
+        environment,
+        packed_keys,
+        vec128_class,
+        &post_multi_def,
+    ) {
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &all_non_escaping,
+            &all_edge_reads,
+            &post_multi_def,
+            &folded_ext_load_ids,
+        );
+    }
 
     // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
     if !folded_ext_load_groups.is_empty() {
@@ -2421,6 +2459,220 @@ fn insert_late_vzeroupper(
         block.instructions = out;
     }
     inserted
+}
+
+/// Fuses single-use `BitwiseOrI64`/`BitwiseAndI64` of two `PackedMovemaskU8x16Reg`
+/// results into a single vector bitwise op followed by one `PackedMovemaskU8x16Reg`.
+/// `movemask(a) | movemask(b) == movemask(a | b)` and `&` hold lane-by-lane on bit 7.
+fn fuse_movemask_bitwise_ops(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    packed_keys: &PackedRegKeys,
+    vec128_class: RegisterClassId,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> bool {
+    let Some(mm_key) = packed_keys.movemask_u8x16_reg else {
+        return false;
+    };
+    let Some(mm_row) = environment.constraint(mm_key) else {
+        return false;
+    };
+    let or_pair = packed_keys
+        .bit_or_u8x16_reg
+        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+    let and_pair = packed_keys
+        .bit_and_u8x16_reg
+        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+    if or_pair.is_none() && and_pair.is_none() {
+        return false;
+    }
+
+    let mut next_inst_id = function
+        .blocks
+        .iter()
+        .flat_map(|b| {
+            b.instructions
+                .iter()
+                .map(|i| i.id.0)
+                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+        })
+        .max()
+        .map_or(0, |m| m + 1);
+    let mut next_vreg_id = function
+        .virtual_registers
+        .iter()
+        .map(|v| v.id.0)
+        .max()
+        .map_or(0, |m| m + 1);
+
+    let mut any_changed = false;
+    loop {
+        let use_counts = cleanup::collect_vreg_use_counts(function);
+        let mut iter_changed = false;
+        let mut added_vregs: Vec<VirtualRegister> = Vec::new();
+        for block in &mut function.blocks {
+            // Maps a single-use GPR holding a movemask value to
+            // `(source_vec, indices_to_delete_if_fused)`.
+            let mut mm_defs: HashMap<VirtualRegisterId, (VirtualRegisterId, Vec<usize>)> =
+                HashMap::new();
+            let mut fused_at: HashMap<
+                usize,
+                (
+                    Vec<usize>,
+                    SelectedInstructionKind,
+                    RegisterConstraintKey,
+                    &RegisterInstructionConstraint,
+                    VirtualRegisterId,
+                    VirtualRegisterId,
+                    VirtualRegisterId,
+                ),
+            > = HashMap::new();
+            let mut deleted: HashSet<usize> = HashSet::new();
+
+            for (i_idx, inst) in block.instructions.iter().enumerate() {
+                if inst.operands.iter().any(|o| o.fixed_view.is_some())
+                    || !inst.provenance.obligations.is_empty()
+                {
+                    continue;
+                }
+                match inst.kind {
+                    SelectedInstructionKind::PackedMovemaskU8x16Reg
+                        if inst.operands.len() == 2
+                            && inst.operands.iter().all(|o| o.tied_to.is_none()) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&src)
+                            && !multi_def_vregs.contains(&dst)
+                            && use_counts.get(&dst).copied() == Some(1)
+                        {
+                            mm_defs.insert(dst, (src, vec![i_idx]));
+                        }
+                    }
+                    SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU32
+                        if inst.operands.len() == 2
+                            && inst.operands.iter().all(|o| o.tied_to.is_none()) =>
+                    {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && use_counts.get(&dst).copied() == Some(1)
+                            && let Some((vec_src, chain)) = mm_defs.get(&src)
+                        {
+                            let mut next_chain = chain.clone();
+                            next_chain.push(i_idx);
+                            mm_defs.insert(dst, (*vec_src, next_chain));
+                        }
+                    }
+                    SelectedInstructionKind::BitwiseOrI64
+                    | SelectedInstructionKind::BitwiseAndI64
+                        if inst.operands.len() == 3 =>
+                    {
+                        let vec_op = match inst.kind {
+                            SelectedInstructionKind::BitwiseOrI64 => or_pair
+                                .map(|(k, r)| (SelectedInstructionKind::PackedBitOrU8x16Reg, k, r)),
+                            SelectedInstructionKind::BitwiseAndI64 => and_pair.map(|(k, r)| {
+                                (SelectedInstructionKind::PackedBitAndU8x16Reg, k, r)
+                            }),
+                            _ => None,
+                        };
+                        let Some((vec_kind, vec_key, vec_row)) = vec_op else {
+                            continue;
+                        };
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if lhs == rhs {
+                            continue;
+                        }
+                        if let (Some((va, chain_a)), Some((vb, chain_b))) =
+                            (mm_defs.get(&lhs), mm_defs.get(&rhs))
+                            && chain_a.iter().all(|idx| !deleted.contains(idx))
+                            && chain_b.iter().all(|idx| !deleted.contains(idx))
+                        {
+                            let mut merged_del = Vec::with_capacity(chain_a.len() + chain_b.len());
+                            for &idx in chain_a.iter().chain(chain_b.iter()) {
+                                deleted.insert(idx);
+                                merged_del.push(idx);
+                            }
+                            fused_at.insert(
+                                i_idx,
+                                (merged_del, vec_kind, vec_key, vec_row, *va, *vb, dst),
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if fused_at.is_empty() {
+                continue;
+            }
+            iter_changed = true;
+            any_changed = true;
+            let orig = std::mem::take(&mut block.instructions);
+            let mut rebuilt = Vec::with_capacity(orig.len());
+            for (i_idx, inst) in orig.iter().enumerate() {
+                if deleted.contains(&i_idx) {
+                    continue;
+                }
+                if let Some((del_idxs, vec_kind, vec_key, vec_row, va, vb, dst)) =
+                    fused_at.get(&i_idx)
+                {
+                    let comb_id = SelectedInstructionId(next_inst_id);
+                    next_inst_id += 1;
+                    let comb_vreg = VirtualRegisterId(next_vreg_id);
+                    next_vreg_id += 1;
+                    added_vregs.push(VirtualRegister {
+                        id: comb_vreg,
+                        scalar_type: packed_vector_scalar_type(),
+                        class: vec128_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: comb_id,
+                            operand: 2,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                    rebuilt.push(SelectedInstruction {
+                        id: comb_id,
+                        kind: *vec_kind,
+                        constraint: *vec_key,
+                        operands: make_operands(vec_row, &[*va, *vb, comb_vreg]),
+                        implicit_uses: vec_row.implicit_uses.clone(),
+                        implicit_defs: vec_row.implicit_defs.clone(),
+                        clobbers: vec_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    });
+                    let mut merged_prov = inst.provenance.clone();
+                    for &d_idx in del_idxs {
+                        cleanup::merge_provenance_into(
+                            &mut merged_prov,
+                            orig[d_idx].provenance.clone(),
+                        );
+                    }
+                    rebuilt.push(SelectedInstruction {
+                        id: inst.id,
+                        kind: SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                        constraint: mm_key,
+                        operands: make_operands(mm_row, &[comb_vreg, *dst]),
+                        implicit_uses: mm_row.implicit_uses.clone(),
+                        implicit_defs: mm_row.implicit_defs.clone(),
+                        clobbers: mm_row.clobbers.clone(),
+                        provenance: merged_prov,
+                    });
+                } else {
+                    rebuilt.push(inst.clone());
+                }
+            }
+            block.instructions = rebuilt;
+        }
+        function.virtual_registers.extend(added_vregs);
+        if !iter_changed {
+            break;
+        }
+    }
+    any_changed
 }
 
 mod address_mode_fold;
