@@ -793,6 +793,20 @@ impl RawCandidateSlots {
                             accesses[slot_idx].push((block_index, index, Event::ExistingStore));
                         }
                     }
+                    selected_instructions::BlockSlotEvent::Load {
+                        slot: target,
+                        index,
+                    } => {
+                        if let Some(slot_idx) = lookup_slot(target)
+                            && !invalid[slot_idx]
+                        {
+                            if index == usize::MAX {
+                                terminal_loads[slot_idx].push(block_index);
+                            } else {
+                                accesses[slot_idx].push((block_index, index, Event::ExistingLoad));
+                            }
+                        }
+                    }
                     selected_instructions::BlockSlotEvent::FrameAddress {
                         slot: target,
                         register,

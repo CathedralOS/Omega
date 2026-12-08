@@ -1780,3 +1780,280 @@ fn compact_imm8_compare_mask_and_load8_indexed_round_trip_and_reject_overlong() 
         .is_err()
     );
 }
+
+#[test]
+fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() {
+    let p = phys();
+    let local = selected_instructions::FrameStorageSlotId::Local(
+        selected_instructions::LocalStorageSlotId::Spill {
+            register: selected_instructions::VirtualRegisterId(0),
+        },
+    );
+    let incoming = selected_instructions::FrameStorageSlotId::Incoming {
+        parameter_index: 0,
+        abi_stack_byte_offset: 0,
+    };
+    let activation = selected_instructions::FrameStorageSlotId::ActivationBase;
+
+    let cases: &[(Kind, Family, &[&str], i64, &[u8])] = &[
+        // Direct loads: zero scratch register, shortest disp0/disp8/disp32 from rsp.
+        (
+            Kind::Load8Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Load8Frame,
+            &["rax"],
+            0,
+            &[0x0f, 0xb6, 0x04, 0x24],
+        ),
+        (
+            Kind::Load16Frame {
+                slot: local,
+                byte_offset: 2,
+            },
+            Family::Load16Frame,
+            &["r8"],
+            16,
+            &[0x44, 0x0f, 0xb7, 0x44, 0x24, 0x10],
+        ),
+        (
+            Kind::Load32Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Load32Frame,
+            &["rax"],
+            0,
+            &[0x8b, 0x04, 0x24],
+        ),
+        (
+            Kind::Load64Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Load64Frame,
+            &["rax"],
+            0,
+            &[0x48, 0x8b, 0x04, 0x24],
+        ),
+        (
+            Kind::Load64Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Load64Frame,
+            &["r12"],
+            -8,
+            &[0x4c, 0x8b, 0x64, 0x24, 0xf8],
+        ),
+        (
+            Kind::Load64Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Load64Frame,
+            &["rcx"],
+            256,
+            &[0x48, 0x8b, 0x8c, 0x24, 0x00, 0x01, 0x00, 0x00],
+        ),
+        // Direct stores: single mov to [rsp + disp] when alignment == 1 (no lea).
+        (
+            Kind::Store8Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Store8Frame,
+            &["rax", "rcx"],
+            0,
+            &[0x88, 0x04, 0x24],
+        ),
+        (
+            Kind::Store8Frame {
+                slot: local,
+                byte_offset: 1,
+            },
+            Family::Store8Frame,
+            &["rdi", "rcx"],
+            16,
+            &[0x40, 0x88, 0x7c, 0x24, 0x10],
+        ),
+        (
+            Kind::Store16Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Store16Frame,
+            &["rax", "rcx"],
+            0,
+            &[0x66, 0x89, 0x04, 0x24],
+        ),
+        (
+            Kind::Store32Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Store32Frame,
+            &["rax", "rcx"],
+            0,
+            &[0x89, 0x04, 0x24],
+        ),
+        (
+            Kind::Store64 {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Store64,
+            &["rax", "rcx"],
+            0,
+            &[0x48, 0x89, 0x04, 0x24],
+        ),
+        (
+            Kind::Store64 {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::Store64,
+            &["r9", "rcx"],
+            -16,
+            &[0x4c, 0x89, 0x4c, 0x24, 0xf0],
+        ),
+        // Packed 128-bit frame loads and stores: baseline SSE movups.
+        (
+            Kind::PackedLoad128Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedLoad128Frame,
+            &["xmm0", "rax"],
+            0,
+            &[0x0f, 0x10, 0x04, 0x24],
+        ),
+        (
+            Kind::PackedStore128Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedStore128Frame,
+            &["xmm8", "rax"],
+            32,
+            &[0x44, 0x0f, 0x11, 0x44, 0x24, 0x20],
+        ),
+    ];
+
+    for &(kind, family, ops_names, disp, expected) in cases {
+        let key = Key { family, variant: 0 };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_frame_form(p, kind, key, &ops, disp, 1).unwrap();
+        assert_eq!(enc.bytes(), expected, "{kind:?} disp={disp}");
+        assert_eq!(
+            validate_x86_64_selected_frame_form(p, kind, key, &ops, disp, 1, enc.bytes()).unwrap(),
+            enc
+        );
+        // Also reachable via `encode_x86_64_selected_memory_form` (alignment == 1).
+        assert_eq!(
+            encode_x86_64_selected_memory_form(p, kind, key, &ops, disp).unwrap(),
+            enc
+        );
+    }
+
+    // Over-aligned (> 16 B) frame loads/stores round-trip cleanly using the aligned address step.
+    for (kind, family, ops_names) in [
+        (
+            Kind::Load64Frame {
+                slot: local,
+                byte_offset: 16,
+            },
+            Family::Load64Frame,
+            &["r12"][..],
+        ),
+        (
+            Kind::Store64 {
+                slot: local,
+                byte_offset: 16,
+            },
+            Family::Store64,
+            &["rax", "r12"],
+        ),
+        (
+            Kind::PackedLoad128Frame {
+                slot: local,
+                byte_offset: 16,
+            },
+            Family::PackedLoad128Frame,
+            &["xmm8", "r13"],
+        ),
+        (
+            Kind::PackedStore128Frame {
+                slot: local,
+                byte_offset: 16,
+            },
+            Family::PackedStore128Frame,
+            &["xmm8", "r13"],
+        ),
+    ] {
+        let key = Key { family, variant: 0 };
+        let ops = views(p, ops_names);
+        let enc = encode_x86_64_selected_frame_form(p, kind, key, &ops, 48, 64).unwrap();
+        assert!(enc.footprint().writes_rflags);
+        assert!(enc.bytes().len() <= 28);
+        assert_eq!(
+            validate_x86_64_selected_frame_form(p, kind, key, &ops, 48, 64, enc.bytes()).unwrap(),
+            enc
+        );
+    }
+
+    // Negative controls: reject overlong disp32, ActivationBase, and Incoming stores.
+    assert!(
+        validate_x86_64_selected_frame_form(
+            p,
+            Kind::Load64Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Key {
+                family: Family::Load64Frame,
+                variant: 0,
+            },
+            &views(p, &["rax"]),
+            0,
+            1,
+            &[0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0],
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_frame_form(
+            p,
+            Kind::Load64Frame {
+                slot: activation,
+                byte_offset: 0,
+            },
+            Key {
+                family: Family::Load64Frame,
+                variant: 0,
+            },
+            &views(p, &["rax"]),
+            0,
+            1,
+        )
+        .is_err()
+    );
+    assert!(
+        encode_x86_64_selected_frame_form(
+            p,
+            Kind::Store64 {
+                slot: incoming,
+                byte_offset: 0,
+            },
+            Key {
+                family: Family::Store64,
+                variant: 0,
+            },
+            &views(p, &["rax", "rcx"]),
+            16,
+            1,
+        )
+        .is_err()
+    );
+}

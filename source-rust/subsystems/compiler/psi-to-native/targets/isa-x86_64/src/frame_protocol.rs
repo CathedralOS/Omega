@@ -272,7 +272,19 @@ pub fn encode_x86_64_frame_memory(
     byte_size: u8,
     load: bool,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
-    encode_memory(model, view, 4, offset_bytes, byte_size, load)
+    let displacement =
+        i32::try_from(offset_bytes).map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
+    encode_frame_memory_signed(model, view, displacement, byte_size, load)
+}
+
+pub(crate) fn encode_frame_memory_signed(
+    model: &ValidatedPhysicalRegisterModel,
+    view: RegisterViewId,
+    displacement: i32,
+    byte_size: u8,
+    load: bool,
+) -> Result<Vec<u8>, X86_64FrameProtocolError> {
+    encode_memory_signed(model, view, 4, displacement, byte_size, load)
 }
 
 pub fn encode_x86_64_pointer_memory(
@@ -283,21 +295,23 @@ pub fn encode_x86_64_pointer_memory(
     byte_size: u8,
     load: bool,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
-    encode_memory(
+    let displacement =
+        i32::try_from(offset_bytes).map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
+    encode_memory_signed(
         model,
         view,
         register_code(model, base)?,
-        offset_bytes,
+        displacement,
         byte_size,
         load,
     )
 }
 
-fn encode_memory(
+fn encode_memory_signed(
     model: &ValidatedPhysicalRegisterModel,
     view: RegisterViewId,
     base: u8,
-    offset_bytes: u32,
+    displacement: i32,
     byte_size: u8,
     load: bool,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
@@ -335,14 +349,10 @@ fn encode_memory(
             bytes.push(rex);
         }
         bytes.extend_from_slice(&[0x0f, if load { 0x10 } else { 0x11 }]);
-        append_memory_operand(&mut bytes, number, base, offset_bytes)?;
+        append_signed_memory_operand(&mut bytes, number, base, displacement);
         return Ok(bytes);
     }
     let register = register_code(model, view)?;
-    if byte_size == 8 && base == 4 {
-        append_register_memory(&mut bytes, register, u64::from(offset_bytes), load)?;
-        return Ok(bytes);
-    }
     if !matches!(byte_size, 1 | 2 | 4 | 8) {
         return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
             byte_size,
@@ -367,7 +377,7 @@ fn encode_memory(
             ));
         }
     }
-    append_memory_operand(&mut bytes, register, base, offset_bytes)?;
+    append_signed_memory_operand(&mut bytes, register, base, displacement);
     Ok(bytes)
 }
 
@@ -456,6 +466,7 @@ pub fn encode_x86_64_aligned_frame_address(
     Ok(bytes)
 }
 
+#[cfg(test)]
 pub(crate) fn validate_frame_address(
     model: &ValidatedPhysicalRegisterModel,
     view: RegisterViewId,
@@ -511,6 +522,7 @@ pub(crate) fn validate_frame_address(
     }
 }
 
+#[cfg(test)]
 fn decode_address_step(bytes: &[u8], register: u8, base: u8) -> Option<(i32, usize)> {
     if bytes.len() < 3
         || bytes[0] != 0x48 | ((register >> 3) << 2) | (base >> 3)
@@ -559,6 +571,7 @@ fn decode_address_step(bytes: &[u8], register: u8, base: u8) -> Option<(i32, usi
     }
 }
 
+#[cfg(test)]
 pub(crate) fn decode_pointer_store_suffix<'bytes>(
     model: &ValidatedPhysicalRegisterModel,
     value: RegisterViewId,

@@ -333,6 +333,16 @@ pub const X86_64_STORE64: Key = Key::instruction(701);
 
 pub const X86_64_FRAME_ADDRESS: Key = Key::instruction(702);
 
+pub const X86_64_LOAD8_FRAME: Key = Key::instruction(1240);
+pub const X86_64_LOAD16_FRAME: Key = Key::instruction(1241);
+pub const X86_64_LOAD32_FRAME: Key = Key::instruction(1242);
+pub const X86_64_LOAD64_FRAME: Key = Key::instruction(1243);
+pub const X86_64_STORE8_FRAME: Key = Key::instruction(1244);
+pub const X86_64_STORE16_FRAME: Key = Key::instruction(1245);
+pub const X86_64_STORE32_FRAME: Key = Key::instruction(1246);
+pub const X86_64_PACKED_LOAD_128_FRAME: Key = Key::instruction(1247);
+pub const X86_64_PACKED_STORE_128_FRAME: Key = Key::instruction(1248);
+
 pub const X86_64_BYTE_LITERAL_IMAGE_ADDRESS: Key = Key::instruction(791);
 
 pub const X86_64_LINUX_SYSTEM_CALL: Key = Key::system_call(0);
@@ -428,7 +438,7 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 375] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 384] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -736,6 +746,15 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 375] = [
     X86_64_LOAD64,
     X86_64_STORE64,
     X86_64_FRAME_ADDRESS,
+    X86_64_LOAD8_FRAME,
+    X86_64_LOAD16_FRAME,
+    X86_64_LOAD32_FRAME,
+    X86_64_LOAD64_FRAME,
+    X86_64_STORE8_FRAME,
+    X86_64_STORE16_FRAME,
+    X86_64_STORE32_FRAME,
+    X86_64_PACKED_LOAD_128_FRAME,
+    X86_64_PACKED_STORE_128_FRAME,
     X86_64_LOAD8_INDEXED,
     X86_64_SCALED_INDEXED_LOAD,
     X86_64_HOSTED_WRITE_BYTE_I32,

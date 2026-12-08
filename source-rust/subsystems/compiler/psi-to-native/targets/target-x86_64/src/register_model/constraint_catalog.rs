@@ -10,23 +10,25 @@ use crate::register_model::{
     X86_64_FLOAT64_TO_BITS, X86_64_FRAME_ADDRESS, X86_64_HOSTED_EXIT_PROCESS_I32,
     X86_64_HOSTED_READ_BYTE, X86_64_HOSTED_WRITE_BYTE_I32, X86_64_INLINE_ASSEMBLY_DEFAULT,
     X86_64_JUMP, X86_64_LINUX_SYSTEM_CALL, X86_64_LOAD_ENCODED_SCALAR, X86_64_LOAD8,
-    X86_64_LOAD8_INDEXED, X86_64_LOAD16, X86_64_LOAD32, X86_64_LOAD64, X86_64_MATERIALIZE_BOOLEAN,
+    X86_64_LOAD8_FRAME, X86_64_LOAD8_INDEXED, X86_64_LOAD16, X86_64_LOAD16_FRAME, X86_64_LOAD32,
+    X86_64_LOAD32_FRAME, X86_64_LOAD64, X86_64_LOAD64_FRAME, X86_64_MATERIALIZE_BOOLEAN,
     X86_64_MATERIALIZE_I64, X86_64_MICROSOFT_CALL, X86_64_MICROSOFT_RETURN,
-    X86_64_MICROSOFT_RETURN_UNIT, X86_64_MULTIPLY_I64, X86_64_REMAINDER_I64, X86_64_REMAINDER_U64,
+    X86_64_MICROSOFT_RETURN_UNIT, X86_64_MULTIPLY_I64, X86_64_PACKED_LOAD_128_FRAME,
+    X86_64_PACKED_STORE_128_FRAME, X86_64_REMAINDER_I64, X86_64_REMAINDER_U64,
     X86_64_SATURATING_ADD_CLAMPED, X86_64_SATURATING_ADD_U64, X86_64_SATURATING_DIVIDE_SIGNED,
     X86_64_SATURATING_MULTIPLY_CLAMPED, X86_64_SATURATING_MULTIPLY_U64,
     X86_64_SATURATING_SUBTRACT_CLAMPED, X86_64_SATURATING_SUBTRACT_UNSIGNED,
     X86_64_SCALED_INDEXED_LOAD, X86_64_SCAN_BYTE_SEQUENCE, X86_64_SHIFT_I64, X86_64_STORE,
-    X86_64_STORE_ENCODED_SCALAR, X86_64_STORE64, X86_64_SUBTRACT_I64,
-    X86_64_SUBTRACT_I64_IMMEDIATE, X86_64_SYSTEM_V_CALL, X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64,
-    X86_64_SYSTEM_V_RETURN, X86_64_SYSTEM_V_RETURN_UNIT, X86_64_TRAPPING_BINARY,
-    X86_64_TRAPPING_CONVERT, X86_64_TRAPPING_FIXED_PAIR, X86_64_TRAPPING_SHIFT, X86_64_ZERO_BYTES,
-    canonical_x86_64_physical_register_model_identity, validated_x86_64_physical_register_model,
-    x86_64_microsoft_aggregate_call_keys, x86_64_microsoft_aggregate_return_keys,
-    x86_64_microsoft_register_call_keys, x86_64_microsoft_register_unit_call_keys,
-    x86_64_required_register_constraints, x86_64_system_v_aggregate_call_keys,
-    x86_64_system_v_aggregate_return_keys, x86_64_system_v_register_call_keys,
-    x86_64_system_v_register_unit_call_keys,
+    X86_64_STORE_ENCODED_SCALAR, X86_64_STORE8_FRAME, X86_64_STORE16_FRAME, X86_64_STORE32_FRAME,
+    X86_64_STORE64, X86_64_SUBTRACT_I64, X86_64_SUBTRACT_I64_IMMEDIATE, X86_64_SYSTEM_V_CALL,
+    X86_64_SYSTEM_V_CALL_I64_PAIR_TO_I64, X86_64_SYSTEM_V_RETURN, X86_64_SYSTEM_V_RETURN_UNIT,
+    X86_64_TRAPPING_BINARY, X86_64_TRAPPING_CONVERT, X86_64_TRAPPING_FIXED_PAIR,
+    X86_64_TRAPPING_SHIFT, X86_64_ZERO_BYTES, canonical_x86_64_physical_register_model_identity,
+    validated_x86_64_physical_register_model, x86_64_microsoft_aggregate_call_keys,
+    x86_64_microsoft_aggregate_return_keys, x86_64_microsoft_register_call_keys,
+    x86_64_microsoft_register_unit_call_keys, x86_64_required_register_constraints,
+    x86_64_system_v_aggregate_call_keys, x86_64_system_v_aggregate_return_keys,
+    x86_64_system_v_register_call_keys, x86_64_system_v_register_unit_call_keys,
 };
 use crate::register_model::{
     float_scalar_calls, indirect_results, mixed_aggregate_calls, mixed_calls, packed_constraints,
@@ -946,6 +948,66 @@ pub fn x86_64_register_constraint_catalog(
             units(&["rsp"]),
         ),
         (
+            X86_64_LOAD8_FRAME,
+            vec![allocatable(0, Access::Def, GPR64)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_LOAD16_FRAME,
+            vec![allocatable(0, Access::Def, GPR64)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_LOAD32_FRAME,
+            vec![allocatable(0, Access::Def, GPR64)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_LOAD64_FRAME,
+            vec![allocatable(0, Access::Def, GPR64)],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_STORE8_FRAME,
+            vec![
+                allocatable(0, Access::Use, GPR64),
+                super::early_clobber(allocatable(1, Access::Def, GPR64)),
+            ],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_STORE16_FRAME,
+            vec![
+                allocatable(0, Access::Use, GPR64),
+                super::early_clobber(allocatable(1, Access::Def, GPR64)),
+            ],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_STORE32_FRAME,
+            vec![
+                allocatable(0, Access::Use, GPR64),
+                super::early_clobber(allocatable(1, Access::Def, GPR64)),
+            ],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_PACKED_LOAD_128_FRAME,
+            vec![
+                allocatable(0, Access::Def, VECTOR128),
+                allocatable(1, Access::Def, GPR64),
+            ],
+            units(&["rsp"]),
+        ),
+        (
+            X86_64_PACKED_STORE_128_FRAME,
+            vec![
+                allocatable(0, Access::Use, VECTOR128),
+                allocatable(1, Access::Def, GPR64),
+            ],
+            units(&["rsp"]),
+        ),
+        (
             X86_64_FRAME_ADDRESS,
             vec![allocatable(0, Access::Def, GPR64)],
             units(&["rsp"]),
@@ -962,7 +1024,20 @@ pub fn x86_64_register_constraint_catalog(
             operands,
             implicit_uses: uses,
             implicit_defs: Vec::new(),
-            clobbers: if matches!(key, X86_64_STORE64 | X86_64_FRAME_ADDRESS) {
+            clobbers: if matches!(
+                key,
+                X86_64_STORE64
+                    | X86_64_FRAME_ADDRESS
+                    | X86_64_LOAD8_FRAME
+                    | X86_64_LOAD16_FRAME
+                    | X86_64_LOAD32_FRAME
+                    | X86_64_LOAD64_FRAME
+                    | X86_64_STORE8_FRAME
+                    | X86_64_STORE16_FRAME
+                    | X86_64_STORE32_FRAME
+                    | X86_64_PACKED_LOAD_128_FRAME
+                    | X86_64_PACKED_STORE_128_FRAME
+            ) {
                 units(&["condition_flags"])
             } else {
                 Vec::new()

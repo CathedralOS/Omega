@@ -1204,8 +1204,11 @@ fn unwrap_local_spill_reload(
         return register;
     };
     let load64_key = environment.selected_keys().load64;
-    let load64_frame_key = environment.selected_keys().load64_frame;
-    if load64_key.is_none() && load64_frame_key.is_none() {
+    let load64_frame = environment
+        .selected_keys()
+        .load64_frame
+        .and_then(|key| environment.constraint(key));
+    if load64_key.is_none() && load64_frame.is_none() {
         return register;
     }
     let instructions = &function.blocks[block_index].instructions;
@@ -1220,14 +1223,18 @@ fn unwrap_local_spill_reload(
             byte_offset: 0,
         } = load.kind
         {
+            let Some(load64_frame) = load64_frame else {
+                return register;
+            };
             let [def_op] = load.operands.as_slice() else {
                 return register;
             };
-            if load64_frame_key != Some(load.constraint)
+            if load.constraint != load64_frame.key
                 || !load.provenance.edges.is_empty()
-                || load.implicit_uses != frame_address.implicit_uses
-                || !load.implicit_defs.is_empty()
-                || !load.clobbers.is_empty()
+                || load.implicit_uses != load64_frame.implicit_uses
+                || load.implicit_defs != load64_frame.implicit_defs
+                || load.clobbers != load64_frame.clobbers
+                || !load64_frame.implicit_defs.is_empty()
                 || def_op.operand != 0
                 || def_op.access != RegisterOperandAccess::Def
                 || def_op.virtual_register != register

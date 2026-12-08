@@ -558,6 +558,7 @@ fn preserves_local_slot_when_address_escapes_to_return_or_call() {
     assert!(func.blocks[0].instructions.iter().any(|i| matches!(
         i.kind,
         SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
+            | SelectedInstructionKind::PackedStore128Frame { byte_offset: 0, .. }
     )));
 }
 

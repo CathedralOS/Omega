@@ -1,37 +1,191 @@
 use super::*;
+use register_model::RegisterConstraintKey;
 
-fn request(
+#[derive(Clone, Copy)]
+enum FrameAccess {
+    Address,
+    Load { width: u8 },
+    Store { width: u8 },
+    PackedLoad128,
+    PackedStore128,
+}
+
+struct FrameRequest {
+    access: FrameAccess,
+    constraint_key: RegisterConstraintKey,
+    data_or_addr: RegisterViewId,
+    scratch: Option<RegisterViewId>,
+    member_offset: u32,
+}
+
+fn resolve_xmm_128(
+    physical: &ValidatedPhysicalRegisterModel,
+    view_id: RegisterViewId,
+) -> Result<(), Error> {
+    let view = physical
+        .model()
+        .view(view_id)
+        .ok_or(Error::EncodedFormMismatch)?;
+    let number = view
+        .name
+        .strip_prefix("xmm")
+        .and_then(|s| s.parse::<u8>().ok());
+    if number.is_some_and(|n| n < 16) && view.bits == 128 && view.allocatable {
+        Ok(())
+    } else {
+        Err(Error::EncodedFormMismatch)
+    }
+}
+
+fn parse_request(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
-) -> Result<(RegisterViewId, Option<RegisterViewId>, u32), Error> {
-    if matches!(
-        kind,
-        Kind::Store64 {
-            slot: FrameStorageSlotId::ActivationBase,
-            ..
-        }
-    ) || matches!(kind, Kind::FrameAddress { slot: FrameStorageSlotId::ActivationBase, byte_offset } if byte_offset != 0)
-    {
-        return Err(Error::EncodedFormMismatch);
-    }
-    let (family, store, member) = match kind {
-        Kind::Store64 { byte_offset, .. } => (Family::Store64, true, byte_offset),
-        Kind::FrameAddress { byte_offset, .. } => (Family::FrameAddress, false, byte_offset),
+) -> Result<FrameRequest, Error> {
+    let (family, access, constraint_key, slot, member_offset) = match kind {
+        Kind::FrameAddress { slot, byte_offset } => (
+            Family::FrameAddress,
+            FrameAccess::Address,
+            crate::X86_64_FRAME_ADDRESS,
+            slot,
+            byte_offset,
+        ),
+        Kind::Load8Frame { slot, byte_offset } => (
+            Family::Load8Frame,
+            FrameAccess::Load { width: 1 },
+            crate::X86_64_LOAD8_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Load16Frame { slot, byte_offset } => (
+            Family::Load16Frame,
+            FrameAccess::Load { width: 2 },
+            crate::X86_64_LOAD16_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Load32Frame { slot, byte_offset } => (
+            Family::Load32Frame,
+            FrameAccess::Load { width: 4 },
+            crate::X86_64_LOAD32_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Load64Frame { slot, byte_offset } => (
+            Family::Load64Frame,
+            FrameAccess::Load { width: 8 },
+            crate::X86_64_LOAD64_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Store8Frame { slot, byte_offset } => (
+            Family::Store8Frame,
+            FrameAccess::Store { width: 1 },
+            crate::X86_64_STORE8_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Store16Frame { slot, byte_offset } => (
+            Family::Store16Frame,
+            FrameAccess::Store { width: 2 },
+            crate::X86_64_STORE16_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Store32Frame { slot, byte_offset } => (
+            Family::Store32Frame,
+            FrameAccess::Store { width: 4 },
+            crate::X86_64_STORE32_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::Store64 { slot, byte_offset } => (
+            Family::Store64,
+            FrameAccess::Store { width: 8 },
+            crate::X86_64_STORE64,
+            slot,
+            byte_offset,
+        ),
+        Kind::PackedLoad128Frame { slot, byte_offset } => (
+            Family::PackedLoad128Frame,
+            FrameAccess::PackedLoad128,
+            crate::X86_64_PACKED_LOAD_128_FRAME,
+            slot,
+            byte_offset,
+        ),
+        Kind::PackedStore128Frame { slot, byte_offset } => (
+            Family::PackedStore128Frame,
+            FrameAccess::PackedStore128,
+            crate::X86_64_PACKED_STORE_128_FRAME,
+            slot,
+            byte_offset,
+        ),
         _ => return Err(Error::AlternativeMismatch),
     };
+    let is_store = matches!(
+        access,
+        FrameAccess::Store { .. } | FrameAccess::PackedStore128
+    );
+    match access {
+        FrameAccess::Address => {
+            if matches!(slot, FrameStorageSlotId::ActivationBase) && member_offset != 0 {
+                return Err(Error::EncodedFormMismatch);
+            }
+        }
+        _ if is_store => {
+            if matches!(
+                slot,
+                FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. }
+            ) {
+                return Err(Error::EncodedFormMismatch);
+            }
+        }
+        _ => {
+            if matches!(slot, FrameStorageSlotId::ActivationBase) {
+                return Err(Error::EncodedFormMismatch);
+            }
+        }
+    }
     if physical.identity() != crate::canonical_x86_64_physical_register_model_identity()
         || alternative != (MachineAlternativeKey { family, variant: 0 })
     {
         return Err(Error::AlternativeMismatch);
     }
-    resolve_registers(physical, operands)?;
-    match *operands {
-        [value, scratch] if store && value != scratch => Ok((scratch, Some(value), member)),
-        [address] if !store => Ok((address, None, member)),
-        _ => Err(Error::OperandCountMismatch),
-    }
+    let (data_or_addr, scratch) = match access {
+        FrameAccess::Address | FrameAccess::Load { .. } => {
+            resolve_registers(physical, operands)?;
+            let &[dst] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            (dst, None)
+        }
+        FrameAccess::Store { .. } => {
+            resolve_registers(physical, operands)?;
+            let &[value, scratch] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if value == scratch {
+                return Err(Error::OperandCountMismatch);
+            }
+            (value, Some(scratch))
+        }
+        FrameAccess::PackedLoad128 | FrameAccess::PackedStore128 => {
+            let &[vec_reg, scratch] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            resolve_xmm_128(physical, vec_reg)?;
+            resolve_registers(physical, &[scratch])?;
+            (vec_reg, Some(scratch))
+        }
+    };
+    Ok(FrameRequest {
+        access,
+        constraint_key,
+        data_or_addr,
+        scratch,
+        member_offset,
+    })
 }
 
 fn check_activation_base(kind: Kind, displacement: i64, alignment_bytes: u16) -> Result<(), Error> {
@@ -50,50 +204,74 @@ fn check_activation_base(kind: Kind, displacement: i64, alignment_bytes: u16) ->
 
 fn finish(
     physical: &ValidatedPhysicalRegisterModel,
-    address: RegisterViewId,
-    value: Option<RegisterViewId>,
+    req: &FrameRequest,
+    operands: &[RegisterViewId],
     alignment_bytes: u16,
     bytes: Vec<u8>,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let store = value.is_some();
     let catalog = crate::x86_64_register_constraint_catalog_for(physical);
-    let key = if store {
-        crate::X86_64_STORE64
-    } else {
-        crate::X86_64_FRAME_ADDRESS
-    };
-    let constraint = catalog.constraint(key).ok_or(Error::AlternativeMismatch)?;
+    let constraint = catalog
+        .constraint(req.constraint_key)
+        .ok_or(Error::AlternativeMismatch)?;
     let stack_pointer = physical
         .model()
         .view_named("rsp")
         .ok_or(Error::EncodedFormMismatch)?
         .id;
+    let (reads, writes, memory, trap) = match req.access {
+        FrameAccess::Address => (vec![], vec![0], MemEff::NoneV1, Trap::NeverV1),
+        FrameAccess::Load { width } => (
+            vec![],
+            vec![0],
+            MemEff::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: u16::from(width),
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+        FrameAccess::Store { width } => (
+            vec![0],
+            vec![1],
+            MemEff::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: u16::from(width),
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+        FrameAccess::PackedLoad128 => (
+            vec![],
+            vec![0, 1],
+            MemEff::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: 16,
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+        FrameAccess::PackedStore128 => (
+            vec![0],
+            vec![1],
+            MemEff::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 16,
+            },
+            Trap::MayArchitecturalFaultV1,
+        ),
+    };
     Ok(ValidatedX86_64SelectedFormEncoding {
         bytes,
         footprint: X86_64SelectedFormFootprint {
-            register_reads: value.into_iter().collect(),
-            register_writes: vec![address],
+            register_reads: reads.iter().map(|&i| operands[usize::from(i)]).collect(),
+            register_writes: writes.iter().map(|&i| operands[usize::from(i)]).collect(),
             writes_rflags: alignment_bytes != 1,
             encoded: MachineEncodedEffects {
-                external_operand_reads: if store { vec![0] } else { Vec::new() },
-                external_operand_writes: vec![u16::from(store)],
+                external_operand_reads: reads,
+                external_operand_writes: writes,
                 implicit_unit_uses: constraint.implicit_uses.clone(),
                 implicit_unit_defs: constraint.implicit_defs.clone(),
                 implicit_unit_clobbers: constraint.clobbers.clone(),
-                memory: if store {
-                    MemEff::WriteFrameStorageV1 {
-                        stack_pointer,
-                        byte_count: 8,
-                    }
-                } else {
-                    MemEff::NoneV1
-                },
+                memory,
                 stack: MachineEncodedStackEffect::UnchangedV1,
-                trap: if store {
-                    Trap::MayArchitecturalFaultV1
-                } else {
-                    Trap::NeverV1
-                },
+                trap,
                 control: MachineEncodedControlEffect::FallThroughV1,
             },
         },
@@ -109,29 +287,132 @@ pub fn encode(
     alignment_bytes: u16,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
     check_activation_base(kind, displacement, alignment_bytes)?;
-    let (address, value, member) = request(physical, kind, alternative, operands)?;
+    let req = parse_request(physical, kind, alternative, operands)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    let mut bytes = if alignment_bytes == 1 {
-        crate::frame_protocol::encode_frame_address_signed(physical, address, disp)
-            .map_err(|_| Error::EncodedFormMismatch)?
-    } else {
-        let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-        crate::encode_x86_64_aligned_frame_address(
-            physical,
-            address,
-            offset,
-            alignment_bytes,
-            member,
-        )
-        .map_err(|_| Error::EncodedFormMismatch)?
+    let bytes = match req.access {
+        FrameAccess::Address => {
+            if alignment_bytes == 1 {
+                crate::frame_protocol::encode_frame_address_signed(physical, req.data_or_addr, disp)
+                    .map_err(|_| Error::EncodedFormMismatch)?
+            } else {
+                let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
+                crate::encode_x86_64_aligned_frame_address(
+                    physical,
+                    req.data_or_addr,
+                    offset,
+                    alignment_bytes,
+                    req.member_offset,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?
+            }
+        }
+        FrameAccess::Load { width } => {
+            if alignment_bytes == 1 {
+                crate::frame_protocol::encode_frame_memory_signed(
+                    physical,
+                    req.data_or_addr,
+                    disp,
+                    width,
+                    true,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?
+            } else {
+                let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
+                let mut bytes = crate::encode_x86_64_aligned_frame_address(
+                    physical,
+                    req.data_or_addr,
+                    offset,
+                    alignment_bytes,
+                    req.member_offset,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?;
+                bytes.extend_from_slice(
+                    &crate::encode_x86_64_pointer_memory(
+                        physical,
+                        req.data_or_addr,
+                        req.data_or_addr,
+                        0,
+                        width,
+                        true,
+                    )
+                    .map_err(|_| Error::EncodedFormMismatch)?,
+                );
+                bytes
+            }
+        }
+        FrameAccess::Store { width } => {
+            if alignment_bytes == 1 {
+                crate::frame_protocol::encode_frame_memory_signed(
+                    physical,
+                    req.data_or_addr,
+                    disp,
+                    width,
+                    false,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?
+            } else {
+                let scratch = req.scratch.expect("store carries address scratch");
+                let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
+                let mut bytes = crate::encode_x86_64_aligned_frame_address(
+                    physical,
+                    scratch,
+                    offset,
+                    alignment_bytes,
+                    req.member_offset,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?;
+                bytes.extend_from_slice(
+                    &crate::encode_x86_64_pointer_memory(
+                        physical,
+                        req.data_or_addr,
+                        scratch,
+                        0,
+                        width,
+                        false,
+                    )
+                    .map_err(|_| Error::EncodedFormMismatch)?,
+                );
+                bytes
+            }
+        }
+        FrameAccess::PackedLoad128 | FrameAccess::PackedStore128 => {
+            let is_load = matches!(req.access, FrameAccess::PackedLoad128);
+            if alignment_bytes == 1 {
+                crate::frame_protocol::encode_frame_memory_signed(
+                    physical,
+                    req.data_or_addr,
+                    disp,
+                    16,
+                    is_load,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?
+            } else {
+                let scratch = req.scratch.expect("packed frame access carries scratch");
+                let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
+                let mut bytes = crate::encode_x86_64_aligned_frame_address(
+                    physical,
+                    scratch,
+                    offset,
+                    alignment_bytes,
+                    req.member_offset,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?;
+                bytes.extend_from_slice(
+                    &crate::encode_x86_64_pointer_memory(
+                        physical,
+                        req.data_or_addr,
+                        scratch,
+                        0,
+                        16,
+                        is_load,
+                    )
+                    .map_err(|_| Error::EncodedFormMismatch)?,
+                );
+                bytes
+            }
+        }
     };
-    if let Some(value) = value {
-        bytes.extend_from_slice(
-            &crate::encode_x86_64_pointer_memory(physical, value, address, 0, 8, false)
-                .map_err(|_| Error::EncodedFormMismatch)?,
-        );
-    }
-    finish(physical, address, value, alignment_bytes, bytes)
+    finish(physical, &req, operands, alignment_bytes, bytes)
 }
 
 pub fn validate(
@@ -143,24 +424,16 @@ pub fn validate(
     alignment_bytes: u16,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    check_activation_base(kind, displacement, alignment_bytes)?;
-    let (address, value, member) = request(physical, kind, alternative, operands)?;
-    let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    let addr_bytes = if let Some(value) = value {
-        crate::frame_protocol::decode_pointer_store_suffix(physical, value, address, bytes)
-            .ok_or(Error::EncodedFormMismatch)?
-    } else {
-        bytes
-    };
-    if !crate::frame_protocol::validate_frame_address(
+    let encoded = encode(
         physical,
-        address,
-        disp,
+        kind,
+        alternative,
+        operands,
+        displacement,
         alignment_bytes,
-        member,
-        addr_bytes,
-    ) {
+    )?;
+    if encoded.bytes != bytes {
         return Err(Error::EncodedFormMismatch);
     }
-    finish(physical, address, value, alignment_bytes, bytes.to_vec())
+    Ok(encoded)
 }

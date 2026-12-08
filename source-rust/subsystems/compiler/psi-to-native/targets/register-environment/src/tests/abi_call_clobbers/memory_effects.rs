@@ -394,6 +394,15 @@ fn row_clobbers_flags(semantic: MachineSemanticKind, architecture: Architecture)
         | MachineSemanticKind::LoadPacked7
         | MachineSemanticKind::StorePacked
         | MachineSemanticKind::Store64
+        | MachineSemanticKind::Load8Frame
+        | MachineSemanticKind::Load16Frame
+        | MachineSemanticKind::Load32Frame
+        | MachineSemanticKind::Load64Frame
+        | MachineSemanticKind::Store8Frame
+        | MachineSemanticKind::Store16Frame
+        | MachineSemanticKind::Store32Frame
+        | MachineSemanticKind::PackedLoad128Frame
+        | MachineSemanticKind::PackedStore128Frame
         | MachineSemanticKind::FrameAddress => architecture == Architecture::X86_64,
         _ => false,
     }
@@ -531,7 +540,13 @@ fn expected_size(
             // base; the 8-bit and 16-bit forms add the 0F escape byte.
             Load8Indexed | Load16Indexed => resolved(5, 6),
             Load32Indexed | Load64Indexed => resolved(4, 5),
-            Store64 => resolved(7, 27),
+            Store64 => resolved(4, 27),
+            Load8Frame | Load16Frame => resolved(4, 28),
+            Load32Frame => resolved(3, 27),
+            Load64Frame => resolved(4, 27),
+            Store8Frame | Store32Frame => resolved(3, 27),
+            Store16Frame => resolved(4, 28),
+            PackedLoad128Frame | PackedStore128Frame => resolved(4, 28),
             FrameAddress => resolved(4, 23),
             other => panic!("{other:?} is not a selected memory rule"),
         },
@@ -561,14 +576,10 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let (model, convention, catalog, keys) = abi_case_context(&environment, case);
         let memory_rules = selected_memory_rules(&environment);
-        // Both targets select the three scaled-index widths.
+        // Both targets select all 28 memory rules, including the nine direct frame forms.
         assert_eq!(
             memory_rules.len(),
-            if case.target.architecture == Architecture::Aarch64 {
-                28
-            } else {
-                19
-            },
+            28,
             "{} selects an unexpected memory roster",
             case.convention
         );
