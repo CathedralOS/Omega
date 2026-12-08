@@ -319,7 +319,7 @@ pub fn validate_zero_initializable_type(
 ) -> Result<(), &'static str> {
     fn visit_scalar(scalar: ScalarType) -> Result<(), &'static str> {
         match scalar {
-            ScalarType::Integer(_) | ScalarType::Boolean => Ok(()),
+            ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => Ok(()),
             _ => Err("zeroed-run element contains a non-zero-initializable scalar"),
         }
     }
@@ -477,4 +477,99 @@ fn address_scalar(field: &StructuralFieldType) -> bool {
         .scalar_type()
         .and_then(|scalar| scalar.as_integer())
         .is_some_and(|integer| integer.bits() == Some(64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{CallableContractId, IeeeFloatFormat};
+    use terminal_psi::ArrayExtent;
+
+    fn plain_type(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(raw).unwrap(),
+            identity: TerminalIdentityIndex(raw as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape,
+        }
+    }
+
+    #[test]
+    fn zero_initializable_accepts_ieee_float_scalars_and_fixed_arrays() {
+        let f32_id = StructuralTypeId::new(1).unwrap();
+        let f64_id = StructuralTypeId::new(2).unwrap();
+        let f32_array_id = StructuralTypeId::new(3).unwrap();
+        let f64_array_id = StructuralTypeId::new(4).unwrap();
+        let types = vec![
+            plain_type(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(
+                    IeeeFloatFormat::Binary32,
+                )),
+            ),
+            plain_type(
+                2,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(
+                    IeeeFloatFormat::Binary64,
+                )),
+            ),
+            plain_type(
+                3,
+                StructuralTypeShape::FixedArray {
+                    element: f32_id,
+                    length: ArrayExtent::Literal(64),
+                },
+            ),
+            plain_type(
+                4,
+                StructuralTypeShape::FixedArray {
+                    element: f64_id,
+                    length: ArrayExtent::Literal(8),
+                },
+            ),
+        ];
+
+        assert_eq!(validate_zero_initializable_type(&types, f32_id), Ok(()));
+        assert_eq!(validate_zero_initializable_type(&types, f64_id), Ok(()));
+        assert_eq!(
+            validate_zero_initializable_type(&types, f32_array_id),
+            Ok(())
+        );
+        assert_eq!(
+            validate_zero_initializable_type(&types, f64_array_id),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn zero_initializable_rejects_callable_scalars_and_fixed_arrays() {
+        let callable_id = StructuralTypeId::new(1).unwrap();
+        let callable_array_id = StructuralTypeId::new(2).unwrap();
+        let contract = CallableContractId::new(1).unwrap();
+        let types = vec![
+            plain_type(
+                1,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract)),
+            ),
+            plain_type(
+                2,
+                StructuralTypeShape::FixedArray {
+                    element: callable_id,
+                    length: ArrayExtent::Literal(4),
+                },
+            ),
+        ];
+
+        assert!(validate_zero_initializable_type(&types, callable_id).is_err());
+        assert!(validate_zero_initializable_type(&types, callable_array_id).is_err());
+    }
 }
