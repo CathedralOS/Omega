@@ -1808,7 +1808,7 @@ public machine optimize_checked_ir(
         match (eff_mask & OPT_CFG_CLEANUP) != 0 {
             true -> {
                 match ir.block_count > 1 {
-                    true -> opt_pass_cfg_cleanup_buf(ir, st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..], @mutable cs.work_scratch.opt_reached[..]),
+                    true -> opt_pass_cfg_cleanup_buf(ir, st, @mutable cs.work_scratch.opt_is_const[..], @mutable cs.work_scratch.opt_cval[..], @mutable cs.work_scratch.reached[..]),
                     _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_CFG_CLEANUP;
@@ -1820,13 +1820,13 @@ public machine optimize_checked_ir(
             _ -> {}
         };
         match (eff_mask & OPT_COPY_PROP) != 0 {
-            true -> { opt_pass_copy_prop_buf(ir, st, @mutable cs.work_scratch.opt_alias[..], @mutable cs.work_scratch.opt_pv[..]); st.passes_run = st.passes_run | OPT_COPY_PROP; },
+            true -> { opt_pass_copy_prop_buf(ir, st, @mutable cs.nll_uses.val_last_use[..], @mutable cs.nll_uses.place_last_use[..]); st.passes_run = st.passes_run | OPT_COPY_PROP; },
             _ -> {}
         };
         match (eff_mask & OPT_GVN) != 0 {
             true -> {
                 match ir.inst_count >= 2 {
-                    true -> opt_pass_gvn_buf(ir, st, @mutable cs.work_scratch.opt_alias[..]),
+                    true -> opt_pass_gvn_buf(ir, st, @mutable cs.nll_uses.val_last_use[..]),
                     _ -> {}
                 };
                 st.passes_run = st.passes_run | OPT_GVN;
@@ -1838,7 +1838,7 @@ public machine optimize_checked_ir(
             _ -> {}
         };
         match (eff_mask & OPT_DEAD_PURE) != 0 {
-            true -> { opt_pass_dead_pure_buf(ir, st, @mutable cs.work_scratch.opt_uses[..]); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
+            true -> { opt_pass_dead_pure_buf(ir, st, @mutable cs.nll_uses.val_last_use[..]); st.passes_run = st.passes_run | OPT_DEAD_PURE; },
             _ -> {}
         };
         match (eff_mask & OPT_PROOF_ELISION) != 0 {

@@ -625,34 +625,44 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
     machine run(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32) -> bool terminates? {
         mutable sl: [u32; 128];
         mutable sr: [u32; 128];
+        term_equal_buf(la, ta, left, right, @mutable sl[..], @mutable sr[..])
+    }
+}
+
+public machine term_equal_buf(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32, sl: @mutable [u32], sr: @mutable [u32]) -> bool terminates? {
+    transition sl.length > 0 && sr.length > 0 {
+        true -> start(la, ta, left, right, sl, sr),
+        _ -> false
+    }
+    machine start(la: @|lvl|::LevelArena, ta: @TermArena, left: u32, right: u32, sl: @mutable [u32], sr: @mutable [u32]) -> bool
+    requires sl.length > 0, sr.length > 0 terminates? {
         sl[0] = left;
         sr[0] = right;
-        walk(la, ta, @mutable sl, @mutable sr, 1)
+        walk(la, ta, sl, sr, 1)
     }
-    machine walk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32) -> bool terminates? {
-        transition sp > 0 && sp <= 128 {
+    machine walk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], sp: u32) -> bool terminates? {
+        transition sp > 0 && ((sp - 1) as u64) < sl.length && ((sp - 1) as u64) < sr.length {
             true -> pop(la, ta, sl, sr, sp - 1),
             _ -> true
         }
     }
-    machine pop(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32) -> bool
-    requires nsp < 128 terminates? {
-        let l: u32 = sl[nsp];
-        let r: u32 = sr[nsp];
+    machine pop(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32) -> bool
+    requires (nsp as u64) < sl.length, (nsp as u64) < sr.length terminates? {
+        let l: u32 = sl[nsp as u64];
+        let r: u32 = sr[nsp as u64];
         transition l == r {
             true -> walk(la, ta, sl, sr, nsp),
             _ -> cmp_nodes(la, ta, sl, sr, nsp, l, r)
         }
     }
-    machine cmp_nodes(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
-    requires nsp < 128 terminates? {
+    machine cmp_nodes(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32) -> bool terminates? {
         transition l < MAX_TERMS && r < MAX_TERMS {
             true -> cmp_tags(la, ta, sl, sr, nsp, l, r),
             _ -> false
         }
     }
-    machine cmp_tags(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
-    requires nsp < 128, l < MAX_TERMS, r < MAX_TERMS terminates? {
+    machine cmp_tags(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32) -> bool
+    requires l < MAX_TERMS, r < MAX_TERMS terminates? {
         let tl: u8 = ta.tag[l];
         let tr: u8 = ta.tag[r];
         transition tl == tr && tl != T_DUMMY {
@@ -660,27 +670,27 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
             _ -> false
         }
     }
-    machine cmp_payload(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, t: u8) -> bool
-    requires nsp < 128, l < MAX_TERMS, r < MAX_TERMS terminates? {
+    machine cmp_payload(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32, t: u8) -> bool
+    requires l < MAX_TERMS, r < MAX_TERMS terminates? {
         transition t == T_VAR {
             true -> cmp_var(la, ta, sl, sr, nsp, ta.c0[l], ta.c0[r]),
             _ -> cmp_sort_chk(la, ta, sl, sr, nsp, l, r, t)
         }
     }
-    machine cmp_var(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, a: u32, b: u32) -> bool terminates? {
+    machine cmp_var(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, a: u32, b: u32) -> bool terminates? {
         transition a == b {
             true -> walk(la, ta, sl, sr, nsp),
             _ -> false
         }
     }
-    machine cmp_sort_chk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, t: u8) -> bool
-    requires nsp < 128, l < MAX_TERMS, r < MAX_TERMS terminates? {
+    machine cmp_sort_chk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32, t: u8) -> bool
+    requires l < MAX_TERMS, r < MAX_TERMS terminates? {
         transition t == T_SORT {
             true -> cmp_sort(la, ta, sl, sr, nsp, l, r),
             _ -> cmp_const_chk(la, ta, sl, sr, nsp, l, r, t)
         }
     }
-    machine cmp_sort(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
+    machine cmp_sort(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32) -> bool
     requires l < MAX_TERMS, r < MAX_TERMS terminates? {
         let ll: u32 = ta.c0[l];
         let rl: u32 = ta.c0[r];
@@ -689,21 +699,21 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
             _ -> false
         }
     }
-    machine cmp_sort_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ll: u32, rl: u32) -> bool
+    machine cmp_sort_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, ll: u32, rl: u32) -> bool
     requires ll < |lvl|::MAX_LEVELS, rl < |lvl|::MAX_LEVELS terminates? {
         transition |lvl|::levels_equal(la, ll as u16, rl as u16) {
             true -> walk(la, ta, sl, sr, nsp),
             _ -> false
         }
     }
-    machine cmp_const_chk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, t: u8) -> bool
-    requires nsp < 128, l < MAX_TERMS, r < MAX_TERMS terminates? {
+    machine cmp_const_chk(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32, t: u8) -> bool
+    requires l < MAX_TERMS, r < MAX_TERMS terminates? {
         transition t == T_CONST {
             true -> cmp_const(la, ta, sl, sr, nsp, l, r),
             _ -> push_children(la, ta, sl, sr, nsp, l, r, term_subterm_count(t))
         }
     }
-    machine cmp_const(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32) -> bool
+    machine cmp_const(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32) -> bool
     requires l < MAX_TERMS, r < MAX_TERMS terminates? {
         let l0: u32 = ta.c0[l];
         let r0: u32 = ta.c0[r];
@@ -714,19 +724,19 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
             _ -> false
         }
     }
-    machine cmp_const_lvls(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
+    machine cmp_const_lvls(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
         transition i < n {
             true -> cmp_one_lvl(la, ta, sl, sr, nsp, ls, rs, i, n),
             _ -> walk(la, ta, sl, sr, nsp)
         }
     }
-    machine cmp_one_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
+    machine cmp_one_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool terminates? {
         transition i < MAX_CONST_LEVELS && ls < MAX_CONST_LEVELS && rs < MAX_CONST_LEVELS {
             true -> chk_sum(la, ta, sl, sr, nsp, ls, rs, i, n),
             _ -> false
         }
     }
-    machine chk_sum(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool
+    machine chk_sum(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, ls: u32, rs: u32, i: u32, n: u32) -> bool
     requires i < MAX_CONST_LEVELS, ls < MAX_CONST_LEVELS, rs < MAX_CONST_LEVELS terminates? {
         let li: u32 = ls + i;
         let ri: u32 = rs + i;
@@ -735,36 +745,35 @@ public machine term_structurally_equal(la: @|lvl|::LevelArena, ta: @TermArena, l
             _ -> false
         }
     }
-    machine do_cmp_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, ls: u32, rs: u32, i: u32, n: u32, li: u32, ri: u32) -> bool
+    machine do_cmp_lvl(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, ls: u32, rs: u32, i: u32, n: u32, li: u32, ri: u32) -> bool
     requires i < MAX_CONST_LEVELS, li < MAX_CONST_LEVELS, ri < MAX_CONST_LEVELS terminates? {
         transition |lvl|::levels_equal(la, ta.const_levels[li], ta.const_levels[ri]) {
             true -> cmp_const_lvls(la, ta, sl, sr, nsp, ls, rs, i + 1, n),
             _ -> false
         }
     }
-    machine push_children(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], nsp: u32, l: u32, r: u32, n: u32) -> bool
-    requires nsp < 128 terminates? {
+    machine push_children(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], nsp: u32, l: u32, r: u32, n: u32) -> bool terminates? {
         transition n == 0 {
             true -> walk(la, ta, sl, sr, nsp),
             _ -> push_loop(la, ta, sl, sr, nsp, l, r, 0, n)
         }
     }
-    machine push_loop(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool terminates? {
+    machine push_loop(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool terminates? {
         transition i < n {
             true -> push_one(la, ta, sl, sr, sp, l, r, i, n),
             _ -> walk(la, ta, sl, sr, sp)
         }
     }
-    machine push_one(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool terminates? {
-        transition sp < 128 && i < 4 {
+    machine push_one(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool terminates? {
+        transition sp < 4294967295 && (sp as u64) < sl.length && (sp as u64) < sr.length && i < 4 {
             true -> do_push(la, ta, sl, sr, sp, l, r, i, n),
             _ -> false
         }
     }
-    machine do_push(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32; 128], sr: @mutable [u32; 128], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool
-    requires sp < 128, i < 4 terminates? {
-        sl[sp] = term_get_child(ta, l, i);
-        sr[sp] = term_get_child(ta, r, i);
+    machine do_push(la: @|lvl|::LevelArena, ta: @TermArena, sl: @mutable [u32], sr: @mutable [u32], sp: u32, l: u32, r: u32, i: u32, n: u32) -> bool
+    requires sp < 4294967295, (sp as u64) < sl.length, (sp as u64) < sr.length, i < 4 terminates? {
+        sl[sp as u64] = term_get_child(ta, l, i);
+        sr[sp as u64] = term_get_child(ta, r, i);
         push_loop(la, ta, sl, sr, sp + 1, l, r, i + 1, n)
     }
 }
@@ -785,57 +794,68 @@ public machine term_contains_free_var(ta: @TermArena, root: u32, index: u32) -> 
     machine run(ta: @TermArena, root: u32, index: u32) -> bool terminates? {
         mutable st: [u32; 128];
         mutable si: [u32; 128];
+        term_contains_free_var_buf(ta, root, index, @mutable st[..], @mutable si[..])
+    }
+}
+
+public machine term_contains_free_var_buf(ta: @TermArena, root: u32, index: u32, st: @mutable [u32], si: @mutable [u32]) -> bool terminates? {
+    transition st.length > 0 && si.length > 0 {
+        true -> start(ta, root, index, st, si),
+        _ -> false
+    }
+    machine start(ta: @TermArena, root: u32, index: u32, st: @mutable [u32], si: @mutable [u32]) -> bool
+    requires st.length > 0, si.length > 0 terminates? {
         st[0] = root;
         si[0] = index;
-        walk(ta, @mutable st, @mutable si, 1)
+        walk(ta, st, si, 1)
     }
-    machine walk(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], sp: u32) -> bool terminates? {
-        transition sp > 0 && sp <= 128 {
+    machine walk(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], sp: u32) -> bool terminates? {
+        transition sp > 0 && ((sp - 1) as u64) < st.length && ((sp - 1) as u64) < si.length {
             true -> pop(ta, st, si, sp - 1),
             _ -> false
         }
     }
-    machine pop(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32) -> bool
-    requires nsp < 128 terminates? {
-        let h: u32 = st[nsp];
-        let idx: u32 = si[nsp];
+    machine pop(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], nsp: u32) -> bool
+    requires (nsp as u64) < st.length, (nsp as u64) < si.length terminates? {
+        let h: u32 = st[nsp as u64];
+        let idx: u32 = si[nsp as u64];
         transition h < MAX_TERMS {
             true -> inspect(ta, st, si, nsp, h, idx),
             _ -> walk(ta, st, si, nsp)
         }
     }
-    machine inspect(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32, h: u32, idx: u32) -> bool
+    machine inspect(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], nsp: u32, h: u32, idx: u32) -> bool
     requires h < MAX_TERMS terminates? {
         transition (ta.req_bind[h] as u32) <= idx {
             true -> walk(ta, st, si, nsp),
             _ -> check_tag(ta, st, si, nsp, h, idx, ta.tag[h])
         }
     }
-    machine check_tag(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32, h: u32, idx: u32, t: u8) -> bool
+    machine check_tag(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], nsp: u32, h: u32, idx: u32, t: u8) -> bool
     requires h < MAX_TERMS terminates? {
         transition t == T_VAR {
             true -> chk_eq(ta, st, si, nsp, ta.c0[h], idx),
             _ -> push_ch(ta, st, si, nsp, h, idx, t, 0, term_subterm_count(t))
         }
     }
-    machine chk_eq(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], nsp: u32, pos: u32, idx: u32) -> bool terminates? {
+    machine chk_eq(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], nsp: u32, pos: u32, idx: u32) -> bool terminates? {
         transition pos == idx {
             true -> true,
             _ -> walk(ta, st, si, nsp)
         }
     }
-    machine push_ch(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], sp: u32, h: u32, idx: u32, t: u8, i: u32, n: u32) -> bool terminates? {
-        transition i < n && i < 4 && sp < 128 {
+    machine push_ch(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], sp: u32, h: u32, idx: u32, t: u8, i: u32, n: u32) -> bool terminates? {
+        transition i < n && i < 4 && sp < 4294967295 && (sp as u64) < st.length && (sp as u64) < si.length {
             true -> do_push(ta, st, si, sp, h, idx, t, i, n),
             _ -> walk(ta, st, si, sp)
         }
     }
-    machine do_push(ta: @TermArena, st: @mutable [u32; 128], si: @mutable [u32; 128], sp: u32, h: u32, idx: u32, t: u8, i: u32, n: u32) -> bool
-    requires sp < 128, i < 4 terminates? {
+    machine do_push(ta: @TermArena, st: @mutable [u32], si: @mutable [u32], sp: u32, h: u32, idx: u32, t: u8, i: u32, n: u32) -> bool
+    requires sp < 4294967295, (sp as u64) < st.length, (sp as u64) < si.length, i < 4 terminates? {
         let b: u32 = term_slot_binders(t, i);
         let nidx: u32 = match idx <= 4294967295 - b { true -> idx + b, _ -> 4294967295 };
-        st[sp] = term_get_child(ta, h, i);
-        si[sp] = nidx;
+        st[sp as u64] = term_get_child(ta, h, i);
+        si[sp as u64] = nidx;
         push_ch(ta, st, si, sp + 1, h, idx, t, i + 1, n)
     }
 }
