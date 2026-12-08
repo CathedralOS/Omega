@@ -666,6 +666,10 @@ public const MATH_DECL_INDUCTIVE: u8  = 3; // Inductive family checked via `indu
 public const MATH_DECL_QUOTIENT: u8   = 4; // Quotient declaration checked via `quotient.omg`
 public const MATH_DECL_PROOF_TERM: u8 = 5; // Standalone closed proof check `|- body : type`
 
+// Axiom sub-kind flag bits (stored in MathDeclDesc.flags for MATH_DECL_AXIOM):
+public const MATH_AXIOM_TYPE0: u8      = 1; // Data/sum type symbol with type Type<0>
+public const MATH_AXIOM_FIELD_PROJ: u8 = 2; // Field projection (self: Owner) -> FieldTy
+
 // Quotient soundness flag bits (matching ProgramArena QUOTF_*):
 public const QUOT_FLAG_MERE_EQ: u8    = 1;
 public const QUOT_FLAG_IS_MERE: u8    = 2;
@@ -680,6 +684,7 @@ public const QUOT_FLAG_REQUIRED: u8   = 7; // MERE_EQ | IS_MERE | OPAQUE
 // Project file numbers are one-based (at most 256); zero is unresolved.
 // The sealed foundation is the one import receiver outside that file table.
 public const FOUNDATION_FILE: u64 = 65535;
+public const NAT_CORE_FILE: u64   = 65534;
 
 public data MathImport [copy] {
     file_id: u64;
@@ -843,6 +848,11 @@ data MathNameEnv [copy] {
     decl_file: [u64; 64];
     decl_exported: [bool; 64];
     decl_count: u32;
+    field_owner: [u32; 64];
+    field_start: [u32; 64];
+    field_len: [u32; 64];
+    field_proj: [u32; 64];
+    field_count: u32;
     bind_start: [u32; 16];
     bind_len: [u32; 16];
     bind_depth: u32;
@@ -859,6 +869,9 @@ data MathNameEnv [copy] {
     bi_logic_bool_op: u32;
     bi_not_prop_op: u32;
     bi_not_bool_op: u32;
+    nat_bin_op: u32;
+    nat_const_op: u32;
+    nat_le_op: u32;
 }
 
 data ExprRes [copy] {
@@ -894,6 +907,80 @@ machine env_push_decl(env: @mutable MathNameEnv, ns: u32, nl: u32, did: u32) ter
         env.decl_file[c] = env.file_id;
         env.decl_exported[c] = env.exported;
         env.decl_count = c + 1;
+    }
+}
+
+machine env_push_field(env: @mutable MathNameEnv, owner: u32, ns: u32, nl: u32, proj: u32) terminates? {
+    let c: u32 = env.field_count;
+    transition nl > 0 && c < 64 {
+        true -> do_push(env, c, owner, ns, nl, proj),
+        _ -> {}
+    }
+    machine do_push(env: @mutable MathNameEnv, c: u32, owner: u32, ns: u32, nl: u32, proj: u32)
+    requires c < 64 terminates? {
+        env.field_owner[c] = owner;
+        env.field_start[c] = ns;
+        env.field_len[c] = nl;
+        env.field_proj[c] = proj;
+        env.field_count = c + 1;
+    }
+}
+
+machine env_lookup_field(src: @[u8], env: @MathNameEnv, owner: u32, ns: u32, nl: u32) -> u32 terminates? {
+    let c: u32 = env.field_count;
+    walk(src, env, owner, ns, nl, c)
+    machine walk(src: @[u8], env: @MathNameEnv, owner: u32, ns: u32, nl: u32, rem: u32) -> u32 terminates? {
+        transition rem > 0 && rem <= 64 {
+            true -> chk(src, env, owner, ns, nl, rem - 1),
+            _ -> 65535
+        }
+    }
+    machine chk(src: @[u8], env: @MathNameEnv, owner: u32, ns: u32, nl: u32, idx: u32) -> u32
+    requires idx < 64 terminates? {
+        transition env.field_owner[idx] == owner && slice_eq_span(src, ns, nl, env.field_start[idx], env.field_len[idx]) {
+            true -> env.field_proj[idx],
+            _ -> walk(src, env, owner, ns, nl, idx)
+        }
+    }
+}
+
+machine expr_owner_decl_id(ks: @MathKernelState, env: @MathNameEnv, h: u32) -> u32 terminates? {
+    peel_app(ks, env, h, 0)
+    machine peel_app(ks: @MathKernelState, env: @MathNameEnv, cur: u32, args: u32) -> u32 terminates? {
+        transition (cur as u64) < 16384 && args <= 16 {
+            true -> step(ks, env, cur as u64, args),
+            false -> 65535
+        }
+    }
+    machine step(ks: @MathKernelState, env: @MathNameEnv, cu: u64, args: u32) -> u32
+    requires cu < 16384, args <= 16 terminates? {
+        let tag: u8 = ks.ta.tag[cu];
+        let c0: u32 = ks.ta.c0[cu];
+        transition {
+            tag == |tm|::T_APPLY && args < 16 -> peel_app(ks, env, c0, args + 1),
+            tag == |tm|::T_VAR && args == 0 && c0 < env.bind_depth && env.bind_depth <= 16 -> {
+                let slot: u64 = ((env.bind_depth - 1) - c0) as u64;
+                ty_const_id(ks, env.parameter_domains[slot])
+            },
+            tag == |tm|::T_CONST -> {
+                let d: |tm|::Declaration = |tm|::sig_get_decl(@ks.sa, c0);
+                peel_pi(ks, d.ty, args)
+            },
+            _ -> 65535
+        }
+    }
+    machine peel_pi(ks: @MathKernelState, ty: u32, rem: u32) -> u32 terminates? {
+        transition {
+            rem == 0 -> ty_const_id(ks, ty),
+            (ty as u64) < 16384 && ks.ta.tag[ty as u64] == |tm|::T_PI -> peel_pi(ks, ks.ta.c1[ty as u64], rem - 1),
+            _ -> 65535
+        }
+    }
+    machine ty_const_id(ks: @MathKernelState, ty: u32) -> u32 terminates? {
+        transition (ty as u64) < 16384 && ks.ta.tag[ty as u64] == |tm|::T_CONST {
+            true -> ks.ta.c0[ty as u64],
+            false -> 65535
+        }
     }
 }
 
@@ -1284,6 +1371,47 @@ machine ensure_bi_not_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv
     }
 }
 
+machine ensure_nat_core_bin_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.nat_bin_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.nat_bin_op - 1),
+        false -> {
+            let nt: u32 = ensure_bi_ty_term(ks, env, BI_NAT);
+            let p1: u32 = match nt != 0 { true -> |tm|::term_pi(@mutable ks.ta, nt, nt), false -> 0 };
+            let ty: u32 = match p1 != 0 { true -> |tm|::term_pi(@mutable ks.ta, nt, p1), false -> 0 };
+            let id1: u32 = match ty != 0 { true -> bi_push_assumption(ks, ty), false -> 0 };
+            env.nat_bin_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_nat_core_const_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.nat_const_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.nat_const_op - 1),
+        false -> {
+            let nt: u32 = ensure_bi_ty_term(ks, env, BI_NAT);
+            let id1: u32 = match nt != 0 { true -> bi_push_assumption(ks, nt), false -> 0 };
+            env.nat_const_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
+machine ensure_nat_core_le_op(ks: @mutable MathKernelState, env: @mutable MathNameEnv) -> u32 terminates? {
+    transition env.nat_le_op != 0 {
+        true -> |tm|::term_const0(@mutable ks.ta, env.nat_le_op - 1),
+        false -> {
+            let nt: u32 = ensure_bi_ty_term(ks, env, BI_NAT);
+            let bt: u32 = |tm|::term_two(@mutable ks.ta);
+            let p1: u32 = match nt != 0 { true -> |tm|::term_pi(@mutable ks.ta, nt, bt), false -> 0 };
+            let ty: u32 = match p1 != 0 { true -> |tm|::term_pi(@mutable ks.ta, nt, p1), false -> 0 };
+            let id1: u32 = match ty != 0 { true -> bi_push_assumption(ks, ty), false -> 0 };
+            env.nat_le_op = id1;
+            match id1 > 0 { true -> |tm|::term_const0(@mutable ks.ta, id1 - 1), false -> 0 }
+        }
+    }
+}
+
 machine bi_carrier_of_ty_term(ks: @MathKernelState, env: @MathNameEnv, h: u32) -> u8 terminates? {
     transition (h as u64) < 16384 {
         true -> chk(ks, env, h as u64),
@@ -1359,6 +1487,14 @@ machine bi_carrier_of_expr(ks: @MathKernelState, env: @MathNameEnv, h: u32) -> u
             },
             ft == |tm|::T_CONST && fc0_1 != 0 && fc0_1 == env.bi_not_prop_op -> BI_PROP,
             ft == |tm|::T_CONST && fc0_1 != 0 && fc0_1 == env.bi_not_bool_op -> BI_BOOL,
+            ft == |tm|::T_CONST -> {
+                let d: |tm|::Declaration = |tm|::sig_get_decl(@ks.sa, fc0);
+                let cod: u32 = match (d.ty as u64) < 16384 && ks.ta.tag[d.ty as u64] == |tm|::T_PI {
+                    true -> ks.ta.c1[d.ty as u64],
+                    false -> 0
+                };
+                bi_carrier_of_ty_term(ks, env, cod)
+            },
             ft == |tm|::T_APPLY -> chk_app2(ks, env, fc0, fc1),
             _ -> BI_NONE
         }
@@ -1523,12 +1659,35 @@ machine lower_expr_iter(
             true -> {
                 let binding: MathImport = env.aliases[alias];
                 let member: u32 = u32_inc(stop, 3);
-                match binding.target_file == FOUNDATION_FILE {
-                    true -> foundation_member(ks, env, st, src, member, end),
-                    false -> source_member(ks, env, st, src, member, end, binding.target_file, binding.public_only)
+                match {
+                    binding.target_file == FOUNDATION_FILE -> foundation_member(ks, env, st, src, member, end),
+                    binding.target_file == NAT_CORE_FILE -> nat_core_member(ks, env, st, src, member, end),
+                    _ -> source_member(ks, env, st, src, member, end, binding.target_file, binding.public_only)
                 }
             },
             false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+    }
+    machine nat_core_member(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], start: u32, end: u32) -> ExprRes terminates? {
+        let stop: u32 = scan_ident_end(src, start, end);
+        let len: u32 = match stop >= start { true -> stop - start, false -> 0 };
+        let h: u32 = match {
+            span_eq_lit(src, start, len, "Nat") -> ensure_bi_ty_term(ks, env, BI_NAT),
+            span_eq_lit(src, start, len, "add")
+                || span_eq_lit(src, start, len, "mul")
+                || span_eq_lit(src, start, len, "saturating_sub")
+                || span_eq_lit(src, start, len, "subtract") -> ensure_nat_core_bin_op(ks, env),
+            span_eq_lit(src, start, len, "zero")
+                || span_eq_lit(src, start, len, "one")
+                || span_eq_lit(src, start, len, "two")
+                || span_eq_lit(src, start, len, "four")
+                || span_eq_lit(src, start, len, "five") -> ensure_nat_core_const_op(ks, env),
+            span_eq_lit(src, start, len, "less_or_equal") -> ensure_nat_core_le_op(ks, env),
+            _ -> 0
+        };
+        transition h != 0 {
+            true -> after_atom(ks, env, st, src, h, stop, end),
+            false -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
     }
     machine source_member(ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8],
@@ -1976,6 +2135,8 @@ machine lower_expr_iter(
         let iprec: u32 = infix_prec(iop);
         let pop_inf: bool = iop != 0 && sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_INFIX && st.h1[sp - 1] >= iprec;
         transition {
+            env.authored && !env.type_annotation && byte_at(src, p, end) == 46
+                -> apply_field_proj(ks, env, st, src, val, u32_inc(p, 1), end), // '.'
             byte_at(src, p, end) == 40 -> push_app(ks, env, st, src, val, u32_inc(p, 1), end), // '('
             sp > 0 && sp <= 32 && has_pfx -> reduce_prefix(ks, env, st, src, val, pos, end, sp - 1),
             sp > 0 && sp <= 32 && pop_inf -> reduce_infix(ks, env, st, src, val, pos, end, sp - 1),
@@ -2027,6 +2188,24 @@ machine lower_expr_iter(
         transition ps_push(st, 7, 0, fn_h, 0) {
             true -> parse_expr(ks, env, st, src, p, end),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
+        }
+    }
+    machine apply_field_proj(
+        ks: @mutable MathKernelState, env: @mutable MathNameEnv, st: @mutable ParseStack,
+        src: @[u8], val: u32, p0: u32, end: u32
+    ) -> ExprRes terminates? {
+        let fs: u32 = skip_ws(src, p0, end);
+        let fe: u32 = match is_ident_start(byte_at(src, fs, end)) { true -> scan_ident_end(src, fs, end), false -> fs };
+        let fl: u32 = match fe > fs { true -> fe - fs, false -> 0 };
+        let owner: u32 = match fl > 0 { true -> expr_owner_decl_id(ks, env, val), false -> 65535 };
+        let proj: u32 = match owner != 65535 { true -> env_lookup_field(src, env, owner, fs, fl), false -> 65535 };
+        transition proj != 65535 {
+            true -> {
+                let pc: u32 = |tm|::term_const0(@mutable ks.ta, proj);
+                let ap: u32 = |tm|::term_app(@mutable ks.ta, pc, val);
+                after_atom(ks, env, st, src, ap, fe, end)
+            },
+            false -> ExprRes { handle: 0, next_pos: fs, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
     }
     machine push_arrow(
@@ -2512,7 +2691,12 @@ public machine verify_math_decl_slice(
         ks: @mutable MathKernelState, env: @mutable MathNameEnv,
         src: @[u8], d: MathDeclDesc, budget: @mutable |lvl|::Budget
     ) -> u8 terminates? {
-        let tr: |sub|::TermRes = lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term, true);
+        let is_ty0: bool = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_TYPE0) != 0;
+        let is_field: bool = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_FIELD_PROJ) != 0;
+        let tr: |sub|::TermRes = match is_ty0 {
+            true -> |sub|::TermRes { handle: bi_type_sort0(ks), err: |lvl|::ERR_OK },
+            false -> lower_math_span(ks, env, src, d.type_start, d.type_len, d.type_term, true)
+        };
         transition tr.err == |lvl|::ERR_OK {
             true -> {
                 let did: u32 = ks.sa.count;
@@ -2524,11 +2708,26 @@ public machine verify_math_decl_slice(
                     @ad[0..1], budget
                 );
                 match sr.err == |lvl|::ERR_OK {
-                    true -> { env_push_decl(env, d.name_start, d.name_len, did); |lvl|::ERR_OK },
+                    true -> register_axiom(ks, env, d, is_field, did),
                     _ -> sr.err
                 }
             },
             _ -> tr.err
+        }
+        machine register_axiom(
+            ks: @MathKernelState, env: @mutable MathNameEnv,
+            d: MathDeclDesc, is_field: bool, did: u32
+        ) -> u8 terminates? {
+            transition is_field {
+                true -> {
+                    let oh: u32 = env.parameter_domains[0];
+                    match env.parameter_count == 1 && (oh as u64) < 16384 && ks.ta.tag[oh as u64] == |tm|::T_CONST {
+                        true -> { env_push_field(env, ks.ta.c0[oh as u64], d.name_start, d.name_len, did); |lvl|::ERR_OK },
+                        false -> |lvl|::ERR_TYPE_MISMATCH
+                    }
+                },
+                false -> { env_push_decl(env, d.name_start, d.name_len, did); |lvl|::ERR_OK }
+            }
         }
     }
     machine verify_theorem(

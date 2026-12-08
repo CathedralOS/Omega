@@ -717,7 +717,89 @@ public machine run_all_diag() -> u32 terminates? {
         transition test_g13_ast_lowering_and_quotient_wiring(ks) { true -> g14(ks), _ -> 13 }
     }
     machine g14(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
-        transition test_authored_foundation(ks) { true -> 0, _ -> 14 }
+        transition test_authored_foundation(ks) { true -> g15(ks), _ -> 14 }
+    }
+    machine g15(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
+        transition test_data_fields_and_machine_axioms(ks) { true -> 0, _ -> 15 }
+    }
+}
+
+// Data type axioms (`MATH_AXIOM_TYPE0`), record field projections (`MATH_AXIOM_FIELD_PROJ`),
+// and cross-file machine signatures type-check `int_pair_equivalent`-shaped propositions while
+// rejecting unknown fields, ill-typed applications, and private cross-file references.
+machine test_data_fields_and_machine_axioms(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
+    run_case(ks, 68, 90, true, false) == |lvl|::ERR_OK
+        && run_case(ks, 159, 92, true, false) == |lvl|::ERR_UNBOUND_VARIABLE
+        && run_case(ks, 252, 86, true, false) != |lvl|::ERR_OK
+        && run_case(ks, 68, 90, false, true) == |lvl|::ERR_UNBOUND_VARIABLE
+        && run_nat_core(ks, 68, 90) == |lvl|::ERR_OK
+        && run_nat_core(ks, 159, 92) == |lvl|::ERR_UNBOUND_VARIABLE
+        && run_nat_core(ks, 252, 86) != |lvl|::ERR_OK
+
+    machine run_case(ks: @mutable |cert|::MathKernelState, body_s: u32, body_l: u32, add_pub: bool, nat_pub_only: bool) -> u8 terminates? {
+        |cert|::math_kernel_reset(ks);
+        let src: @[u8] = "p nat Nat IntPair neg pos add |nat|::Nat |p|::Type<0> left right eq |p|::Identity::<|nat|::Nat>(|nat|::add(left.pos,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left.bogus,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left,right.neg),|nat|::add(right.pos,left.neg))";
+        mutable d_nat: |cert|::MathDeclDesc = |cert|::math_decl_axiom(6, 3, 0, 0);
+        d_nat.authored = true; d_nat.exported = true; d_nat.file_id = 1; d_nat.flags = |cert|::MATH_AXIOM_TYPE0;
+        mutable d_pair: |cert|::MathDeclDesc = |cert|::math_decl_axiom(10, 7, 0, 0);
+        d_pair.authored = true; d_pair.exported = true; d_pair.file_id = 2; d_pair.flags = |cert|::MATH_AXIOM_TYPE0;
+        mutable d_neg: |cert|::MathDeclDesc = |cert|::math_decl_axiom(18, 3, 30, 10);
+        d_neg.authored = true; d_neg.exported = true; d_neg.file_id = 2; d_neg.flags = |cert|::MATH_AXIOM_FIELD_PROJ;
+        d_neg.first_parameter = 0; d_neg.parameter_count = 1;
+        mutable d_pos: |cert|::MathDeclDesc = |cert|::math_decl_axiom(22, 3, 30, 10);
+        d_pos.authored = true; d_pos.exported = true; d_pos.file_id = 2; d_pos.flags = |cert|::MATH_AXIOM_FIELD_PROJ;
+        d_pos.first_parameter = 1; d_pos.parameter_count = 1;
+        mutable d_add: |cert|::MathDeclDesc = |cert|::math_decl_axiom(26, 3, 6, 3);
+        d_add.authored = true; d_add.exported = add_pub; d_add.file_id = 1;
+        d_add.first_parameter = 2; d_add.parameter_count = 2;
+        mutable d_eq: |cert|::MathDeclDesc = |cert|::math_decl_theorem(65, 2, 41, 12, body_s, body_l);
+        d_eq.authored = true; d_eq.exported = false; d_eq.file_id = 2;
+        d_eq.first_parameter = 4; d_eq.parameter_count = 2;
+        let decls: [|cert|::MathDeclDesc; 6] = [d_nat, d_pair, d_neg, d_pos, d_add, d_eq];
+        let aliases: [|cert|::MathImport; 2] = [
+            |cert|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false },
+            |cert|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: 1, public_only: nat_pub_only }
+        ];
+        let params: [|cert|::MathParameter; 6] = [
+            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 6, type_len: 3 },
+            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 6, type_len: 3 },
+            |cert|::MathParameter { name_start: 54, name_len: 4, type_start: 10, type_len: 7 },
+            |cert|::MathParameter { name_start: 59, name_len: 5, type_start: 10, type_len: 7 }
+        ];
+        mutable budget: |lvl|::Budget = |lvl|::budget_default();
+        let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
+        res.err
+    }
+    machine run_nat_core(ks: @mutable |cert|::MathKernelState, body_s: u32, body_l: u32) -> u8 terminates? {
+        |cert|::math_kernel_reset(ks);
+        let src: @[u8] = "p nat Nat IntPair neg pos add |nat|::Nat |p|::Type<0> left right eq |p|::Identity::<|nat|::Nat>(|nat|::add(left.pos,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left.bogus,right.neg),|nat|::add(right.pos,left.neg)) |p|::Identity::<|nat|::Nat>(|nat|::add(left,right.neg),|nat|::add(right.pos,left.neg))";
+        mutable d_pair: |cert|::MathDeclDesc = |cert|::math_decl_axiom(10, 7, 0, 0);
+        d_pair.authored = true; d_pair.exported = true; d_pair.file_id = 2; d_pair.flags = |cert|::MATH_AXIOM_TYPE0;
+        mutable d_neg: |cert|::MathDeclDesc = |cert|::math_decl_axiom(18, 3, 30, 10);
+        d_neg.authored = true; d_neg.exported = true; d_neg.file_id = 2; d_neg.flags = |cert|::MATH_AXIOM_FIELD_PROJ;
+        d_neg.first_parameter = 0; d_neg.parameter_count = 1;
+        mutable d_pos: |cert|::MathDeclDesc = |cert|::math_decl_axiom(22, 3, 30, 10);
+        d_pos.authored = true; d_pos.exported = true; d_pos.file_id = 2; d_pos.flags = |cert|::MATH_AXIOM_FIELD_PROJ;
+        d_pos.first_parameter = 1; d_pos.parameter_count = 1;
+        mutable d_eq: |cert|::MathDeclDesc = |cert|::math_decl_theorem(65, 2, 41, 12, body_s, body_l);
+        d_eq.authored = true; d_eq.exported = false; d_eq.file_id = 2;
+        d_eq.first_parameter = 2; d_eq.parameter_count = 2;
+        let decls: [|cert|::MathDeclDesc; 4] = [d_pair, d_neg, d_pos, d_eq];
+        let aliases: [|cert|::MathImport; 2] = [
+            |cert|::MathImport { file_id: 2, name_start: 0, name_len: 1, target_file: |cert|::FOUNDATION_FILE, public_only: false },
+            |cert|::MathImport { file_id: 2, name_start: 2, name_len: 3, target_file: |cert|::NAT_CORE_FILE, public_only: false }
+        ];
+        let params: [|cert|::MathParameter; 4] = [
+            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |cert|::MathParameter { name_start: 0, name_len: 0, type_start: 10, type_len: 7 },
+            |cert|::MathParameter { name_start: 54, name_len: 4, type_start: 10, type_len: 7 },
+            |cert|::MathParameter { name_start: 59, name_len: 5, type_start: 10, type_len: 7 }
+        ];
+        mutable budget: |lvl|::Budget = |lvl|::budget_default();
+        let res: |cert|::MathVerifyResult = |cert|::verify_math_decl_slice(ks, src, @decls[..], @aliases[..], @params[..], @mutable budget);
+        res.err
     }
 }
 

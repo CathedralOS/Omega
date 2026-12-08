@@ -938,6 +938,8 @@ requires owner < |pl_pool|::MAX_LOADED_FILES, size <= |pl_pool|::STREAM_WIN_CAP 
                 targets.public_only[i] = child != pkg;
                 targets.is_foundation[i] = child == |arena|::PKG_OMEGA && n == 34
                     && |index|::span_eq_lit(@path[0..n], 0, n, "language/core/proof/foundation.omg");
+                targets.is_nat_core[i] = child == |arena|::PKG_OMEGA && n == 26
+                    && |index|::span_eq_lit(@path[0..n], 0, n, "language/core/math/nat.omg");
                 resolve(pool, program, owner, targets, i + 1)
             },
             false -> {}
