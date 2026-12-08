@@ -8,10 +8,10 @@ use target::{Architecture, NativeTarget};
 
 use super::ElfComponentExport;
 use crate::bytes::name_at;
+use crate::constants::elf_page_size;
 use crate::dynamic_tables::{ElfDynamicSymbol, build_sysv_hash, derive_shared_import_contents};
 use crate::imports::canonical_referenced_imports;
 
-const PAGE: usize = 0x1_0000;
 const HEADER: usize = 64 + 5 * 56;
 const SECTION_COUNT: usize = 14;
 
@@ -269,7 +269,8 @@ fn emit_shared_entries(
     sections[12].link = 5;
     sections[12].entry_size = 24;
     let read_only_end = output.len();
-    let text_offset = align(output.len(), PAGE)?;
+    let page = elf_page_size(image.target.architecture) as usize;
+    let text_offset = align(output.len(), page)?;
     let procedure_offset = align(image.memory.text.len(), 16)?;
     let text_size = procedure_offset
         .checked_add(
@@ -283,7 +284,7 @@ fn emit_shared_entries(
         text_offset
             .checked_add(text_size)
             .ok_or_else(|| invalid("component load extent overflow"))?,
-        PAGE,
+        page,
     )?;
     let got_offset = align(
         data_offset
@@ -519,7 +520,7 @@ fn emit_shared_entries(
         0,
         read_only_end as u64,
         read_only_end as u64,
-        PAGE as u64,
+        page as u64,
     );
     encode_program(
         &mut output[120..176],
@@ -528,7 +529,7 @@ fn emit_shared_entries(
         text_offset as u64,
         text_size as u64,
         text_size as u64,
-        PAGE as u64,
+        page as u64,
     );
     encode_program(
         &mut output[176..232],
@@ -537,7 +538,7 @@ fn emit_shared_entries(
         data_offset as u64,
         (initialized_end - data_offset) as u64,
         (memory_end - data_offset) as u64,
-        PAGE as u64,
+        page as u64,
     );
     encode_program(
         &mut output[232..288],
@@ -549,7 +550,7 @@ fn emit_shared_entries(
         8,
     );
     encode_program(&mut output[288..344], 0x6474_e551, 6, 0, 0, 0, 16);
-    validate_header(&output, machine, section_offset)?;
+    validate_header(&output, machine, page as u64, section_offset)?;
     for index in exported_symbols {
         let symbol = tables.dynsym[index];
         let (lo, hi) = if symbol.section_index == 1 {
@@ -704,7 +705,12 @@ fn emit_procedure(
     }
     Ok(())
 }
-fn validate_header(bytes: &[u8], machine: u16, section_offset: usize) -> Result<(), Diagnostic> {
+fn validate_header(
+    bytes: &[u8],
+    machine: u16,
+    page_size: u64,
+    section_offset: usize,
+) -> Result<(), Diagnostic> {
     let read16 = |offset| {
         u16::from_le_bytes(
             bytes[offset..offset + 2]
@@ -762,7 +768,7 @@ fn validate_header(bytes: &[u8], machine: u16, section_offset: usize) -> Result<
             return Err(invalid("component load permissions or extent are invalid"));
         }
         if kind == 1 {
-            if alignment != PAGE as u64 || address < last_load_end {
+            if alignment != page_size || address < last_load_end {
                 return Err(invalid("component load geometry overlaps"));
             }
             last_load_end = address

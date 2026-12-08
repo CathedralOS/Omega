@@ -318,6 +318,14 @@ mod tests {
             .expect("foreign ELF shared library emits");
             let bytes = emitted.contents();
             assert_eq!(&bytes[0..4], b"\x7fELF");
+            let expected_page = crate::constants::elf_page_size(target.architecture);
+            for index in 0..3 {
+                let ph = 64 + index * 56;
+                let p_type = u32::from_le_bytes(bytes[ph..ph + 4].try_into().unwrap());
+                let p_align = u64::from_le_bytes(bytes[ph + 48..ph + 56].try_into().unwrap());
+                assert_eq!(p_type, 1);
+                assert_eq!(p_align, expected_page);
+            }
             assert!(
                 bytes
                     .windows(b"libplugin.so\0".len())

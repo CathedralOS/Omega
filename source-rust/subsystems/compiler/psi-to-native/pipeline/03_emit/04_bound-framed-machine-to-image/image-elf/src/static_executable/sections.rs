@@ -1,5 +1,5 @@
 use crate::constants::{
-    ELF_HEADER_SIZE, ELF_MAX_PAGE_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE,
+    ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE, elf_page_size,
 };
 use crate::static_executable::layout::{align_to, align_to_u64};
 use image::{FinalImage, FinalImageLayout};
@@ -11,6 +11,7 @@ pub(crate) struct ElfSections {
     pub(crate) data_address: u64,
     pub(crate) bss_address: u64,
     pub(crate) data_memory_size: u64,
+    pub(crate) page_size: u64,
 }
 
 impl ElfSections {
@@ -29,18 +30,23 @@ impl ElfSections {
 const TEXT_OFFSET_ALIGNMENT: usize = 0x1000;
 
 pub(crate) fn plan_elf_sections(image: &FinalImage) -> ElfSections {
+    let page_size = elf_page_size(image.target.architecture);
     let text_offset = align_to(
         ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * PROGRAM_HEADER_COUNT,
         TEXT_OFFSET_ALIGNMENT,
     );
-    // The data segment must start on a page of its own on every kernel
-    // page size the target allows, or its mapping overlaps the text.
-    let data_offset = align_to(
-        text_offset + image.memory.text.len(),
-        ELF_MAX_PAGE_SIZE as usize,
-    );
+    let text_end = text_offset + image.memory.text.len();
     let text_address = IMAGE_BASE + text_offset as u64;
-    let data_address = IMAGE_BASE + data_offset as u64;
+    // The data segment must start on a virtual page of its own on every kernel
+    // page size the target allows, or its mapping overlaps the text. When there
+    // are no initialized data bytes (`FileSiz == 0`), keep file `p_offset` at
+    // `0` (congruent mod `page_size`) so the ELF file terminates at `text_end`.
+    let (data_offset, data_address) = if image.memory.data.is_empty() {
+        (0, align_to_u64(IMAGE_BASE + text_end as u64, page_size))
+    } else {
+        let data_offset = align_to(text_end, page_size as usize);
+        (data_offset, IMAGE_BASE + data_offset as u64)
+    };
     let bss_address = align_to_u64(
         data_address + image.memory.data.len() as u64,
         image.memory.bss_alignment as u64,
@@ -56,5 +62,6 @@ pub(crate) fn plan_elf_sections(image: &FinalImage) -> ElfSections {
         data_address,
         bss_address,
         data_memory_size,
+        page_size,
     }
 }
