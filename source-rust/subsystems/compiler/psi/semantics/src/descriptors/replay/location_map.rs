@@ -367,7 +367,6 @@ impl<Value> LocationMap<Value> {
     }
 
     /// Borrow all non-empty projected rows stored under `root` in path order.
-    #[cfg(test)]
     pub(super) fn projected_rows(
         &self,
         root: PlaceId,
