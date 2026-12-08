@@ -1,0 +1,1071 @@
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DivPolicy {
+    Exact,
+    SignedWrap,
+    SignedSat,
+}
+
+pub(super) enum ChainOp {
+    Add(BigInt),
+    Sub(BigInt),
+    Mul(BigInt),
+    Div {
+        divisor: BigInt,
+        policy: DivPolicy,
+    },
+    Rem(BigInt),
+    BitAnd(BigInt),
+    BitOr(BigInt),
+    SaturatingAdd(BigInt),
+    SaturatingSubUnsigned(BigInt),
+    SaturatingSubSigned(BigInt),
+    WrappingAdd {
+        raw_val: BigInt,
+        is_sub: bool,
+        operand: ScalarTerm,
+    },
+    WrappingAddBackward {
+        val: BigInt,
+        operand: ScalarTerm,
+    },
+    ShiftLeft(u32),
+    ShiftRight(u32),
+}
+
+pub(super) struct ParsedStep {
+    pub(super) op: ChainOp,
+    pub(super) next: ScalarTerm,
+    /// `Id Int canonical_expr_t next_t` (with literal substituted & operand normalized).
+    pub(super) eq_expr_next: TermHandle,
+}
+
+impl Denotation {
+    pub(super) fn parse_chain_steps(
+        &mut self,
+        witness: &IntegerAffineWitness,
+        defs: &[(Proposition, TermHandle)],
+    ) -> Result<Option<(IntegerType, Vec<ParsedStep>)>, BoundedDenotationError> {
+        let Some(ity) = witness.root.scalar_type().as_integer() else {
+            return Ok(None);
+        };
+        if !ity.is_computational()
+            || witness.definition_axioms.len() != witness.literal_axioms.len()
+        {
+            return Ok(None);
+        }
+
+        // Unpack `defs` into `(opt_lit, def)` pairs matching `witness.literal_axioms`.
+        let mut raw_steps = Vec::with_capacity(witness.definition_axioms.len());
+        let mut idx = 0;
+        for opt_lit in &witness.literal_axioms {
+            let lit = if opt_lit.is_some() {
+                let Some(entry) = defs.get(idx) else {
+                    return Ok(None);
+                };
+                idx += 1;
+                Some(entry)
+            } else {
+                None
+            };
+            let Some(def) = defs.get(idx) else {
+                return Ok(None);
+            };
+            idx += 1;
+            raw_steps.push((lit, def));
+        }
+        if idx != defs.len() {
+            return Ok(None);
+        }
+
+        // Helper closure-free parser for one `(expr, opt_lit)` against `current`.
+        // Returns `Some((op, canon_t, eq_canon_to_expr))` where `canon_t` has `current` on the left and literal on the right.
+        let parse_expr = |this: &mut Self,
+                          expr: &ScalarTerm,
+                          current: &ScalarTerm,
+                          opt_lit: Option<&(Proposition, TermHandle)>|
+         -> Result<
+            Option<(ChainOp, TermHandle, TermHandle)>,
+            BoundedDenotationError,
+        > {
+            let resolve_lit = |this: &mut Self,
+                               sibling: &ScalarTerm,
+                               opt_lit: Option<&(Proposition, TermHandle)>|
+             -> Result<
+                Option<(BigInt, TermHandle, Option<TermHandle>)>,
+                BoundedDenotationError,
+            > {
+                if let Some((ty, val)) = sibling.integer_big() {
+                    if ty != ity || opt_lit.is_some() {
+                        return Ok(None);
+                    }
+                    let t = this.fixed_scalar_term(sibling)?;
+                    return Ok(Some((val, t, None)));
+                }
+                let Some((lit_prop, lit_ev)) = opt_lit else {
+                    return Ok(None);
+                };
+                let Proposition::Equal(a, b) = lit_prop else {
+                    return Ok(None);
+                };
+                let lit_term = if a == sibling {
+                    b
+                } else if b == sibling {
+                    a
+                } else {
+                    return Ok(None);
+                };
+                let Some((ty, val)) = lit_term.integer_big() else {
+                    return Ok(None);
+                };
+                if ty != ity {
+                    return Ok(None);
+                }
+                let var_t = this.fixed_scalar_term(sibling)?;
+                let lit_t = this.fixed_scalar_term(lit_term)?;
+                let Some(eq_var_lit) = this.directed_prop_eq(lit_prop, *lit_ev, var_t, lit_t)?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some((val, lit_t, Some(eq_var_lit))))
+            };
+
+            let (core, order) = this.ensure_integer_order_laws()?;
+            let int = this.constant(core.int);
+            let cur_t = this.fixed_scalar_term(current)?;
+
+            // Build `(canon, Id Int (op_fn cur_t lit_t) expr_t)` given optional swap + optional landed literal eq.
+            let subst_rhs = |this: &mut Self,
+                             op_fn: TermHandle,
+                             swapped: bool,
+                             lit_t: TermHandle,
+                             sibling_t: TermHandle,
+                             eq_var_lit: Option<TermHandle>,
+                             comm_law: Option<u32>|
+             -> (TermHandle, TermHandle) {
+                let canon = this.arena.apply_binary(op_fn, cur_t, lit_t);
+                let with_lit = if swapped {
+                    let swapped_lit = this.arena.apply_binary(op_fn, lit_t, cur_t);
+                    let comm_fn = this.constant(comm_law.expect("commutative op"));
+                    let comm_eq = this.arena.apply_binary(comm_fn, cur_t, lit_t);
+                    (swapped_lit, comm_eq)
+                } else {
+                    (canon, this.refl(int, canon))
+                };
+                let Some(eq_var_lit) = eq_var_lit else {
+                    return (canon, with_lit.1);
+                };
+                let sym_lit = this.symmetry(int, sibling_t, lit_t, eq_var_lit);
+                let expr_t = if swapped {
+                    this.arena.apply_binary(op_fn, sibling_t, cur_t)
+                } else {
+                    this.arena.apply_binary(op_fn, cur_t, sibling_t)
+                };
+                let e_lit = {
+                    let shifted_l = shift(&mut this.arena, with_lit.0, 0, 2);
+                    let shifted_c = shift(&mut this.arena, cur_t, 0, 2);
+                    let v1 = this.var(1);
+                    let rhs = if swapped {
+                        this.arena.apply_binary(op_fn, v1, shifted_c)
+                    } else {
+                        this.arena.apply_binary(op_fn, shifted_c, v1)
+                    };
+                    let body = this.id(int, shifted_l, rhs);
+                    let base = this.refl(int, with_lit.0);
+                    this.id_elim(int, lit_t, sibling_t, sym_lit, base, body)
+                };
+                (
+                    canon,
+                    this.transitivity(int, canon, with_lit.0, expr_t, with_lit.1, e_lit),
+                )
+            };
+
+            match expr {
+                ScalarTerm::ExactIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(core.int_add);
+                    let (canon, eq) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(order.int_add_comm),
+                    );
+                    Ok(Some((ChainOp::Add(val), canon, eq)))
+                }
+                ScalarTerm::ExactIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && left.as_ref() == current => {
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(core.int_sub);
+                    let (canon, eq) = subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    Ok(Some((ChainOp::Sub(val), canon, eq)))
+                }
+                ScalarTerm::ExactIntegerMultiply {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let (_, _, mul_laws) = this.ensure_integer_mul_laws()?;
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(core.int_mul);
+                    let (canon, eq) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(mul_laws.int_mul_comm),
+                    );
+                    Ok(Some((ChainOp::Mul(val), canon, eq)))
+                }
+                ScalarTerm::ExactIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::WrappingIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerDivide {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && left.as_ref() == current => {
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    if val.is_zero() {
+                        return Ok(None);
+                    }
+                    let policy = if matches!(expr, ScalarTerm::ExactIntegerDivide { .. })
+                        || ity.sign() == IntegerSign::Unsigned
+                    {
+                        DivPolicy::Exact
+                    } else if ity.bits().is_none() || val == BigInt::from_i64(-1) {
+                        return Ok(None);
+                    } else if matches!(expr, ScalarTerm::WrappingIntegerDivide { .. }) {
+                        DivPolicy::SignedWrap
+                    } else {
+                        DivPolicy::SignedSat
+                    };
+                    let (_, div_ops) = this.integer_div_ops()?;
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(div_ops.int_quot);
+                    let (inner_canon, eq_inner) =
+                        subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    let (canon, eq) = match policy {
+                        DivPolicy::Exact => (inner_canon, eq_inner),
+                        DivPolicy::SignedWrap => {
+                            let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                            else {
+                                return Ok(None);
+                            };
+                            let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                            let lo_t = this.math_literal(lo)?;
+                            let mod_t = this.math_literal(modulus)?;
+                            let wrap_fn = this.constant(div_ops.int_wrap_range);
+                            let canon = this
+                                .arena
+                                .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                            let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                            let eq = {
+                                let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                                let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                                let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
+                                let v1 = this.var(1);
+                                let rhs = this
+                                    .arena
+                                    .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                                let body = this.id(int, shifted_c, rhs);
+                                let base = this.refl(int, canon);
+                                this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                            };
+                            (canon, eq)
+                        }
+                        DivPolicy::SignedSat => {
+                            let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                            else {
+                                return Ok(None);
+                            };
+                            let lo_t = this.math_literal(lo)?;
+                            let hi_t = this.math_literal(hi)?;
+                            let (_, _, clamp_laws) = this.integer_clamp_laws()?;
+                            let clamp_fn = this.constant(clamp_laws.int_clamp_range);
+                            let canon = this
+                                .arena
+                                .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
+                            let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                            let eq = {
+                                let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                                let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                                let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
+                                let v1 = this.var(1);
+                                let rhs = this
+                                    .arena
+                                    .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
+                                let body = this.id(int, shifted_c, rhs);
+                                let base = this.refl(int, canon);
+                                this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                            };
+                            (canon, eq)
+                        }
+                    };
+                    Ok(Some((
+                        ChainOp::Div {
+                            divisor: val,
+                            policy,
+                        },
+                        canon,
+                        eq,
+                    )))
+                }
+                ScalarTerm::ExactIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::WrappingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                }
+                | ScalarTerm::SaturatingIntegerRemainder {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && left.as_ref() == current => {
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    if val.is_zero() {
+                        return Ok(None);
+                    }
+                    let (_, div_ops) = this.integer_div_ops()?;
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(div_ops.int_rem);
+                    let (canon, eq) = subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    Ok(Some((ChainOp::Rem(val), canon, eq)))
+                }
+                ScalarTerm::IntegerBitwiseAnd {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    if val.is_negative() {
+                        return Ok(None);
+                    }
+                    let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(bw_ops.int_and);
+                    let (canon, eq) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(bw_laws.int_and_comm),
+                    );
+                    Ok(Some((ChainOp::BitAnd(val), canon, eq)))
+                }
+                ScalarTerm::IntegerBitwiseOr {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    if val.is_negative() {
+                        return Ok(None);
+                    }
+                    let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(bw_ops.int_or);
+                    let (canon, eq) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(bw_laws.int_or_comm),
+                    );
+                    Ok(Some((ChainOp::BitOr(val), canon, eq)))
+                }
+                ScalarTerm::SaturatingIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && ity.bits().is_some()
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(core.int_add);
+                    let (inner_canon, eq_inner) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(order.int_add_comm),
+                    );
+                    let lo_t = this.math_literal(lo)?;
+                    let hi_t = this.math_literal(hi)?;
+                    let (_, _, clamp_laws) = this.integer_clamp_laws()?;
+                    let clamp_fn = this.constant(clamp_laws.int_clamp_range);
+                    let canon = this
+                        .arena
+                        .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
+                    let expr_inner = if swapped {
+                        this.arena.apply_binary(op_fn, sib_t, cur_t)
+                    } else {
+                        this.arena.apply_binary(op_fn, cur_t, sib_t)
+                    };
+                    let eq = {
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                        let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
+                        let v1 = this.var(1);
+                        let rhs = this
+                            .arena
+                            .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                    };
+                    Ok(Some((ChainOp::SaturatingAdd(val), canon, eq)))
+                }
+                ScalarTerm::SaturatingIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(core.int_sub);
+                    let (inner_canon, eq_inner) =
+                        subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                    let (_, _, clamp_laws) = this.integer_clamp_laws()?;
+                    if ity.sign() == IntegerSign::Unsigned {
+                        let clamp_fn = this.constant(clamp_laws.int_clamp_nonneg);
+                        let canon = this.app(clamp_fn, inner_canon);
+                        let eq = {
+                            let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                            let v1 = this.var(1);
+                            let rhs = this.app(clamp_fn, v1);
+                            let body = this.id(int, shifted_c, rhs);
+                            let base = this.refl(int, canon);
+                            this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        };
+                        Ok(Some((ChainOp::SaturatingSubUnsigned(val), canon, eq)))
+                    } else {
+                        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                            return Ok(None);
+                        };
+                        let lo_t = this.math_literal(lo)?;
+                        let hi_t = this.math_literal(hi)?;
+                        let clamp_fn = this.constant(clamp_laws.int_clamp_range);
+                        let canon = this
+                            .arena
+                            .apply_arguments(clamp_fn, &[lo_t, hi_t, inner_canon]);
+                        let eq = {
+                            let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                            let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                            let shifted_hi = shift(&mut this.arena, hi_t, 0, 2);
+                            let v1 = this.var(1);
+                            let rhs = this
+                                .arena
+                                .apply_arguments(clamp_fn, &[shifted_lo, shifted_hi, v1]);
+                            let body = this.id(int, shifted_c, rhs);
+                            let base = this.refl(int, canon);
+                            this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                        };
+                        Ok(Some((ChainOp::SaturatingSubSigned(val), canon, eq)))
+                    }
+                }
+                ScalarTerm::WrappingIntegerAdd {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity
+                    && ity.bits().is_some()
+                    && (left.as_ref() == current || right.as_ref() == current) =>
+                {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    let swapped = left.as_ref() != current;
+                    let sibling = if swapped { left } else { right };
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, sibling, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let op_fn = this.constant(core.int_add);
+                    let (inner_canon, eq_inner) = subst_rhs(
+                        this,
+                        op_fn,
+                        swapped,
+                        lit_t,
+                        sib_t,
+                        eq_vl,
+                        Some(order.int_add_comm),
+                    );
+                    let lo_t = this.math_literal(lo)?;
+                    let mod_t = this.math_literal(modulus)?;
+                    let (_, div_ops) = this.integer_div_ops()?;
+                    let wrap_fn = this.constant(div_ops.int_wrap_range);
+                    let canon = this
+                        .arena
+                        .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                    let expr_inner = if swapped {
+                        this.arena.apply_binary(op_fn, sib_t, cur_t)
+                    } else {
+                        this.arena.apply_binary(op_fn, cur_t, sib_t)
+                    };
+                    let eq = {
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                        let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
+                        let v1 = this.var(1);
+                        let rhs = this
+                            .arena
+                            .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                    };
+                    Ok(Some((
+                        ChainOp::WrappingAdd {
+                            raw_val: val,
+                            is_sub: false,
+                            operand: current.clone(),
+                        },
+                        canon,
+                        eq,
+                    )))
+                }
+                ScalarTerm::WrappingIntegerSubtract {
+                    scalar_type,
+                    left,
+                    right,
+                } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
+                    let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+                        return Ok(None);
+                    };
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    let Some((val, lit_t, eq_vl)) = resolve_lit(this, right, opt_lit)? else {
+                        return Ok(None);
+                    };
+                    let sib_t = this.fixed_scalar_term(right)?;
+                    let op_fn = this.constant(core.int_sub);
+                    let (inner_canon, eq_inner) =
+                        subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
+                    let lo_t = this.math_literal(lo)?;
+                    let mod_t = this.math_literal(modulus)?;
+                    let (_, div_ops) = this.integer_div_ops()?;
+                    let wrap_fn = this.constant(div_ops.int_wrap_range);
+                    let canon = this
+                        .arena
+                        .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                    let expr_inner = this.arena.apply_binary(op_fn, cur_t, sib_t);
+                    let eq = {
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_lo = shift(&mut this.arena, lo_t, 0, 2);
+                        let shifted_mod = shift(&mut this.arena, mod_t, 0, 2);
+                        let v1 = this.var(1);
+                        let rhs = this
+                            .arena
+                            .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                    };
+                    Ok(Some((
+                        ChainOp::WrappingAdd {
+                            raw_val: val,
+                            is_sub: true,
+                            operand: current.clone(),
+                        },
+                        canon,
+                        eq,
+                    )))
+                }
+                ScalarTerm::ExactIntegerShiftLeft {
+                    value_type,
+                    count_type,
+                    value,
+                    count,
+                }
+                | ScalarTerm::ExactIntegerShiftRight {
+                    value_type,
+                    count_type,
+                    value,
+                    count,
+                } if *value_type == ity && value.as_ref() == current => {
+                    let is_left = matches!(expr, ScalarTerm::ExactIntegerShiftLeft { .. });
+                    let Some(bits) = ity.bits() else {
+                        return Ok(None);
+                    };
+                    let (count_val, lit_t, eq_vl) = if let Some((ty, val)) = count.integer_big() {
+                        if ty != *count_type || opt_lit.is_some() {
+                            return Ok(None);
+                        }
+                        (val, this.fixed_scalar_term(count)?, None)
+                    } else if let Some((lit_prop, lit_ev)) = opt_lit
+                        && let Proposition::Equal(a, b) = lit_prop
+                    {
+                        let lit_term = if a == count.as_ref() {
+                            b
+                        } else if b == count.as_ref() {
+                            a
+                        } else {
+                            return Ok(None);
+                        };
+                        let Some((ty, val)) = lit_term.integer_big() else {
+                            return Ok(None);
+                        };
+                        if ty != *count_type {
+                            return Ok(None);
+                        }
+                        let vt = this.fixed_scalar_term(count)?;
+                        let ltt = this.fixed_scalar_term(lit_term)?;
+                        let Some(eq_vl) = this.directed_prop_eq(lit_prop, *lit_ev, vt, ltt)? else {
+                            return Ok(None);
+                        };
+                        (val, ltt, Some(eq_vl))
+                    } else {
+                        return Ok(None);
+                    };
+                    let Some(c_u64) = count_val.to_u64() else {
+                        return Ok(None);
+                    };
+                    let Ok(c_u32) = u32::try_from(c_u64) else {
+                        return Ok(None);
+                    };
+                    if c_u32 >= u32::from(bits) {
+                        return Ok(None);
+                    }
+                    let (_, _, _, pow2) = this.ensure_integer_pow2_laws()?;
+                    let pow2_fn = this.constant(pow2.int_pow2);
+                    let pow_lit = this.pow2_term(lit_t)?;
+                    let op_fn = if is_left {
+                        this.constant(core.int_mul)
+                    } else {
+                        let (_, div_ops) = this.integer_div_ops()?;
+                        this.constant(div_ops.int_floor_div)
+                    };
+                    let canon = this.arena.apply_binary(op_fn, cur_t, pow_lit);
+                    let eq = if let Some(eq_vl) = eq_vl {
+                        let cnt_t = this.fixed_scalar_term(count)?;
+                        let sym_lit = this.symmetry(int, cnt_t, lit_t, eq_vl);
+                        let shifted_c = shift(&mut this.arena, canon, 0, 2);
+                        let shifted_cur = shift(&mut this.arena, cur_t, 0, 2);
+                        let v1 = this.var(1);
+                        let pv1 = this.app(pow2_fn, v1);
+                        let rhs = this.arena.apply_binary(op_fn, shifted_cur, pv1);
+                        let body = this.id(int, shifted_c, rhs);
+                        let base = this.refl(int, canon);
+                        this.id_elim(int, lit_t, cnt_t, sym_lit, base, body)
+                    } else {
+                        this.refl(int, canon)
+                    };
+                    let op = if is_left {
+                        ChainOp::ShiftLeft(c_u32)
+                    } else {
+                        ChainOp::ShiftRight(c_u32)
+                    };
+                    Ok(Some((op, canon, eq)))
+                }
+                _ => Ok(None),
+            }
+        };
+
+        // Parse each definition step in order (including inverse exact add `cur = next + c`).
+        let mut parsed = Vec::with_capacity(raw_steps.len() + 1);
+        let mut current = witness.root.clone();
+        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
+        let int = self.constant(core.int);
+        let add_fn = self.constant(core.int_add);
+        let sub_fn = self.constant(core.int_sub);
+
+        for (opt_lit, (def_prop, def_ev)) in raw_steps {
+            let Proposition::Equal(lhs, rhs) = def_prop else {
+                return Ok(None);
+            };
+            let mut found = None;
+            for (cand_next, cand_expr) in [(lhs, rhs), (rhs, lhs)] {
+                if matches!(cand_next, ScalarTerm::Value { .. })
+                    && cand_next.scalar_type() == ScalarType::Integer(ity)
+                    && let Some((op, canon_t, eq_canon_expr)) =
+                        parse_expr(self, cand_expr, &current, opt_lit)?
+                {
+                    let expr_t = self.fixed_scalar_term(cand_expr)?;
+                    let next_t = self.fixed_scalar_term(cand_next)?;
+                    let Some(eq_expr_next) =
+                        self.directed_prop_eq(def_prop, *def_ev, expr_t, next_t)?
+                    else {
+                        return Ok(None);
+                    };
+                    let full_eq = self.transitivity(
+                        int,
+                        canon_t,
+                        expr_t,
+                        next_t,
+                        eq_canon_expr,
+                        eq_expr_next,
+                    );
+                    found = Some(ParsedStep {
+                        op,
+                        next: cand_next.clone(),
+                        eq_expr_next: full_eq,
+                    });
+                    break;
+                }
+                // Inverse exact add: `current = next + c` (or `c + next`) => `next = current - c`.
+                if cand_next == &current
+                    && let ScalarTerm::ExactIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } = cand_expr
+                    && *scalar_type == ity
+                {
+                    for (cand_op, sibling, swapped) in [(left, right, false), (right, left, true)] {
+                        if !matches!(cand_op.as_ref(), ScalarTerm::Value { .. }) {
+                            continue;
+                        }
+                        let lit_info = if let Some((ty, val)) = sibling.integer_big() {
+                            if ty != ity || opt_lit.is_some() {
+                                None
+                            } else {
+                                Some((val, self.fixed_scalar_term(sibling)?, None))
+                            }
+                        } else if let Some((lp, lev)) = opt_lit
+                            && let Proposition::Equal(a, b) = lp
+                        {
+                            let lt = if a == sibling.as_ref() {
+                                Some(b)
+                            } else if b == sibling.as_ref() {
+                                Some(a)
+                            } else {
+                                None
+                            };
+                            if let Some(lt) = lt
+                                && let Some((ty, val)) = lt.integer_big()
+                                && ty == ity
+                            {
+                                let vt = self.fixed_scalar_term(sibling)?;
+                                let ltt = self.fixed_scalar_term(lt)?;
+                                self.directed_prop_eq(lp, *lev, vt, ltt)?
+                                    .map(|e| (val, ltt, Some(e)))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((val, lit_t, eq_vl)) = lit_info {
+                            // Prove `Id Int (int_sub cur_t lit_t) next_t`:
+                            // cur_t = expr_t = next_t + lit_t => cur_t - lit_t = (next_t + lit_t) - lit_t = next_t.
+                            let cur_t = self.fixed_scalar_term(&current)?;
+                            let expr_t = self.fixed_scalar_term(cand_expr)?;
+                            let next_t = self.fixed_scalar_term(cand_op)?;
+                            let sib_t = self.fixed_scalar_term(sibling)?;
+                            let Some(cur_eq_expr) =
+                                self.directed_prop_eq(def_prop, *def_ev, cur_t, expr_t)?
+                            else {
+                                return Ok(None);
+                            };
+                            let expr_lit_t = if swapped {
+                                self.binary_terms(BinaryOp::Add, lit_t, next_t)?
+                            } else {
+                                self.binary_terms(BinaryOp::Add, next_t, lit_t)?
+                            };
+                            let cur_eq_el = if let Some(eq_vl) = eq_vl {
+                                let e_sub = {
+                                    let shifted_l = shift(&mut self.arena, expr_t, 0, 2);
+                                    let shifted_n = shift(&mut self.arena, next_t, 0, 2);
+                                    let v1 = self.var(1);
+                                    let rhs = if swapped {
+                                        self.arena.apply_binary(add_fn, v1, shifted_n)
+                                    } else {
+                                        self.arena.apply_binary(add_fn, shifted_n, v1)
+                                    };
+                                    let body = self.id(int, shifted_l, rhs);
+                                    let base = self.refl(int, expr_t);
+                                    self.id_elim(int, sib_t, lit_t, eq_vl, base, body)
+                                };
+                                self.transitivity(
+                                    int,
+                                    cur_t,
+                                    expr_t,
+                                    expr_lit_t,
+                                    cur_eq_expr,
+                                    e_sub,
+                                )
+                            } else {
+                                cur_eq_expr
+                            };
+                            let next_plus_lit = self.binary_terms(BinaryOp::Add, next_t, lit_t)?;
+                            let cur_eq_npl = if swapped {
+                                let comm_fn = self.constant(order.int_add_comm);
+                                let comm = self.arena.apply_binary(comm_fn, lit_t, next_t);
+                                self.transitivity(
+                                    int,
+                                    cur_t,
+                                    expr_lit_t,
+                                    next_plus_lit,
+                                    cur_eq_el,
+                                    comm,
+                                )
+                            } else {
+                                cur_eq_el
+                            };
+                            let cur_sub_lit = self.binary_terms(BinaryOp::Sub, cur_t, lit_t)?;
+                            let npl_sub_lit =
+                                self.binary_terms(BinaryOp::Sub, next_plus_lit, lit_t)?;
+                            let e1 = {
+                                let shifted_l = shift(&mut self.arena, cur_sub_lit, 0, 2);
+                                let shifted_lit = shift(&mut self.arena, lit_t, 0, 2);
+                                let v1 = self.var(1);
+                                let v1_sub = self.arena.apply_binary(sub_fn, v1, shifted_lit);
+                                let body = self.id(int, shifted_l, v1_sub);
+                                let base = self.refl(int, cur_sub_lit);
+                                self.id_elim(int, cur_t, next_plus_lit, cur_eq_npl, base, body)
+                            };
+                            let cancel_fn = self.constant(bw_laws.int_sub_add_cancel_right);
+                            let e2 = self.arena.apply_binary(cancel_fn, next_t, lit_t);
+                            let full_eq =
+                                self.transitivity(int, cur_sub_lit, npl_sub_lit, next_t, e1, e2);
+                            found = Some(ParsedStep {
+                                op: ChainOp::Sub(val),
+                                next: cand_op.as_ref().clone(),
+                                eq_expr_next: full_eq,
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                // Inverse wrapping add: `current = wrap_add(next, c)` (or `wrap_add(c, next)`).
+                if cand_next == &current
+                    && let ScalarTerm::WrappingIntegerAdd {
+                        scalar_type,
+                        left,
+                        right,
+                    } = cand_expr
+                    && *scalar_type == ity
+                    && ity.bits().is_some()
+                    && let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big())
+                {
+                    let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                    for (cand_op, sibling, swapped) in [(left, right, false), (right, left, true)] {
+                        if !matches!(cand_op.as_ref(), ScalarTerm::Value { .. }) {
+                            continue;
+                        }
+                        let lit_info = if let Some((ty, val)) = sibling.integer_big() {
+                            if ty != ity || opt_lit.is_some() {
+                                None
+                            } else {
+                                Some((val, self.fixed_scalar_term(sibling)?, None))
+                            }
+                        } else if let Some((lp, lev)) = opt_lit
+                            && let Proposition::Equal(a, b) = lp
+                        {
+                            let lt = if a == sibling.as_ref() {
+                                Some(b)
+                            } else if b == sibling.as_ref() {
+                                Some(a)
+                            } else {
+                                None
+                            };
+                            if let Some(lt) = lt
+                                && let Some((ty, val)) = lt.integer_big()
+                                && ty == ity
+                            {
+                                let vt = self.fixed_scalar_term(sibling)?;
+                                let ltt = self.fixed_scalar_term(lt)?;
+                                self.directed_prop_eq(lp, *lev, vt, ltt)?
+                                    .map(|e| (val, ltt, Some(e)))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((val, lit_t, eq_vl)) = lit_info {
+                            // Build `Id Int (int_wrap_range lo mod (next_t + lit_t)) cur_t`.
+                            let cur_t = self.fixed_scalar_term(&current)?;
+                            let expr_t = self.fixed_scalar_term(cand_expr)?;
+                            let next_t = self.fixed_scalar_term(cand_op)?;
+                            let sib_t = self.fixed_scalar_term(sibling)?;
+                            let Some(expr_eq_cur) =
+                                self.directed_prop_eq(def_prop, *def_ev, expr_t, cur_t)?
+                            else {
+                                return Ok(None);
+                            };
+                            let inner_canon = self.binary_terms(BinaryOp::Add, next_t, lit_t)?;
+                            let with_lit = if swapped {
+                                let swapped_lit =
+                                    self.binary_terms(BinaryOp::Add, lit_t, next_t)?;
+                                let comm_fn = self.constant(order.int_add_comm);
+                                let comm_eq = self.arena.apply_binary(comm_fn, next_t, lit_t);
+                                (swapped_lit, comm_eq)
+                            } else {
+                                (inner_canon, self.refl(int, inner_canon))
+                            };
+                            let expr_inner = if swapped {
+                                self.binary_terms(BinaryOp::Add, sib_t, next_t)?
+                            } else {
+                                self.binary_terms(BinaryOp::Add, next_t, sib_t)?
+                            };
+                            let eq_inner = if let Some(eq_vl) = eq_vl {
+                                let sym_lit = self.symmetry(int, sib_t, lit_t, eq_vl);
+                                let e_lit = {
+                                    let shifted_l = shift(&mut self.arena, with_lit.0, 0, 2);
+                                    let shifted_n = shift(&mut self.arena, next_t, 0, 2);
+                                    let v1 = self.var(1);
+                                    let rhs = if swapped {
+                                        self.arena.apply_binary(add_fn, v1, shifted_n)
+                                    } else {
+                                        self.arena.apply_binary(add_fn, shifted_n, v1)
+                                    };
+                                    let body = self.id(int, shifted_l, rhs);
+                                    let base = self.refl(int, with_lit.0);
+                                    self.id_elim(int, lit_t, sib_t, sym_lit, base, body)
+                                };
+                                self.transitivity(
+                                    int,
+                                    inner_canon,
+                                    with_lit.0,
+                                    expr_inner,
+                                    with_lit.1,
+                                    e_lit,
+                                )
+                            } else {
+                                with_lit.1
+                            };
+                            let lo_t = self.math_literal(lo.clone())?;
+                            let mod_t = self.math_literal(modulus.clone())?;
+                            let (_, div_ops) = self.integer_div_ops()?;
+                            let wrap_fn = self.constant(div_ops.int_wrap_range);
+                            let wrap_canon = self
+                                .arena
+                                .apply_arguments(wrap_fn, &[lo_t, mod_t, inner_canon]);
+                            let eq_wrap_expr = {
+                                let shifted_c = shift(&mut self.arena, wrap_canon, 0, 2);
+                                let shifted_lo = shift(&mut self.arena, lo_t, 0, 2);
+                                let shifted_mod = shift(&mut self.arena, mod_t, 0, 2);
+                                let v1 = self.var(1);
+                                let rhs = self
+                                    .arena
+                                    .apply_arguments(wrap_fn, &[shifted_lo, shifted_mod, v1]);
+                                let body = self.id(int, shifted_c, rhs);
+                                let base = self.refl(int, wrap_canon);
+                                self.id_elim(int, inner_canon, expr_inner, eq_inner, base, body)
+                            };
+                            let full_eq = self.transitivity(
+                                int,
+                                wrap_canon,
+                                expr_t,
+                                cur_t,
+                                eq_wrap_expr,
+                                expr_eq_cur,
+                            );
+                            found = Some(ParsedStep {
+                                op: ChainOp::WrappingAddBackward {
+                                    val,
+                                    operand: cand_op.as_ref().clone(),
+                                },
+                                next: cand_op.as_ref().clone(),
+                                eq_expr_next: full_eq,
+                            });
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+            }
+            let Some(step) = found else {
+                return Ok(None);
+            };
+            current = step.next.clone();
+            parsed.push(step);
+        }
+        if current != witness.target {
+            let Some((op, _, eq_canon_expr)) = parse_expr(self, &witness.target, &current, None)?
+            else {
+                return Ok(None);
+            };
+            parsed.push(ParsedStep {
+                op,
+                next: witness.target.clone(),
+                eq_expr_next: eq_canon_expr,
+            });
+        }
+        if parsed.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((ity, parsed)))
+    }
+}
