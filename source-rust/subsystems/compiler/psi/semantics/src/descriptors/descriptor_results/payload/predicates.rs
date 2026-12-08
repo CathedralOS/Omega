@@ -82,6 +82,15 @@ pub(crate) fn observation_type(
     crate::primitive_read_projection_type(types.iter(), carrier, &path)
 }
 
+pub(crate) fn observation_type_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    carrier: semantic_vocabulary::StructuralTypeId,
+    path: &[DescriptorPathSegment],
+) -> Option<ScalarType> {
+    let path = types.descriptor_path(carrier, path)?;
+    crate::primitive_read_projection_type(types, carrier, &path)
+}
+
 pub(crate) fn close(
     types: &[StructuralTypeDeclaration],
     domains: &[StructuralDomainDeclaration],

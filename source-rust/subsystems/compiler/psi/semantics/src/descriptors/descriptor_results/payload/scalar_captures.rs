@@ -9,7 +9,7 @@ use terminal_psi::{
 };
 
 use crate::descriptors::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPosition, descriptor_location,
+    DescriptorLocation, DescriptorPosition, StructuralTypeIndex,
 };
 
 #[derive(Clone, Debug)]
@@ -38,6 +38,14 @@ pub struct TerminalScalarCaptures {
 
 impl TerminalScalarCaptures {
     pub fn new(module: &TerminalModule, machine: &TerminalMachine) -> Result<Self, &'static str> {
+        let type_index = StructuralTypeIndex::new(&module.types.structural_types);
+        Self::new_indexed(&type_index, machine)
+    }
+
+    pub(crate) fn new_indexed(
+        types_index: &StructuralTypeIndex<'_>,
+        machine: &TerminalMachine,
+    ) -> Result<Self, &'static str> {
         let place_types = place_type_index(machine)?;
         let mut type_rows = Vec::new();
         for value in machine
@@ -70,7 +78,7 @@ impl TerminalScalarCaptures {
         for block in &machine.blocks {
             for (ordinal, operation) in block.operations.iter().enumerate() {
                 if let Some(writes) = scalar_storage_writes(
-                    module,
+                    types_index,
                     |root| place_types.get(root).copied().flatten(),
                     operation,
                 ) {
@@ -156,8 +164,8 @@ impl TerminalScalarCaptures {
                         .copied()
                         .flatten()
                         .ok_or("scalar case source has no declared carrier")?;
-                    let captured_types = super::case_payload_scalar_types(
-                        &module.types.structural_types,
+                    let captured_types = super::scalar_contracts::case_payload_scalar_types_in(
+                        types_index,
                         root,
                         path,
                         edge.case,
@@ -176,14 +184,11 @@ impl TerminalScalarCaptures {
                                     "scalar case arrival changes its declared payload type",
                                 );
                             }
-                            let location = descriptor_location(
-                                &module.types.structural_types,
-                                *source,
-                                root,
-                                &selected,
-                                Some(*field),
-                            )
-                            .ok_or("scalar case arrival has no exact payload storage coordinate")?;
+                            let location = types_index
+                                .descriptor_location(*source, root, &selected, Some(*field))
+                                .ok_or(
+                                    "scalar case arrival has no exact payload storage coordinate",
+                                )?;
                             Ok((formal.id, CapturedScalarOperand::Storage(location)))
                         })
                         .collect::<Result<Vec<_>, _>>()?
@@ -383,7 +388,7 @@ fn capture_inventory_failure(reason: IdTableBuildError) -> &'static str {
 }
 
 pub(crate) fn scalar_storage_writes(
-    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
     place_type: impl Fn(PlaceId) -> Option<StructuralTypeId>,
     operation: &Operation,
 ) -> Option<Result<Vec<(DescriptorLocation, ValueId)>, &'static str>> {
@@ -391,9 +396,9 @@ pub(crate) fn scalar_storage_writes(
     let mut write = |root, path: &[terminal_psi::StructuralPathSegment], field, value| {
         let root_type =
             place_type(root).ok_or("scalar writer has no declared destination carrier")?;
-        let location =
-            descriptor_location(&module.types.structural_types, root, root_type, path, field)
-                .ok_or("scalar writer has no exact supported destination projection")?;
+        let location = types
+            .descriptor_location(root, root_type, path, field)
+            .ok_or("scalar writer has no exact supported destination projection")?;
         writes.push((location, value));
         Ok::<_, &'static str>(())
     };
@@ -424,15 +429,10 @@ pub(crate) fn scalar_storage_writes(
                     .result
                     .structural()
                     .ok_or("scalar array initializer has no structural result")?;
-                if crate::scalar_array_application_leaf(
-                    module.types.structural_types.iter(),
-                    result.structural_type,
-                )
-                .is_none()
-                {
+                if crate::scalar_array_application_leaf(types, result.structural_type).is_none() {
                     for (ordinal, value) in elements.iter().enumerate() {
-                        let path = crate::scalar_array_leaf_path(
-                            module.types.structural_types.iter(),
+                        let path = crate::scalars::scalar_array::scalar_array_leaf_path_indexed(
+                            types,
                             result.structural_type,
                             u64::try_from(ordinal)
                                 .map_err(|_| "scalar array initializer ordinal is too large")?,
@@ -470,8 +470,8 @@ pub(crate) fn scalar_storage_writes(
                     if let OperationKind::EstablishStructuralCase { result_case, .. } =
                         &operation.kind
                     {
-                        let shape = &module
-                            .structural_type(result.structural_type)
+                        let shape = &types
+                            .find(result.structural_type)
                             .ok_or("case initializer has no declared carrier")?
                             .shape;
                         let path = terminal_psi::structural_case_initializer_path(

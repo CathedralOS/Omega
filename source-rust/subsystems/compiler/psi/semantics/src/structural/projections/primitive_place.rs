@@ -210,7 +210,7 @@ fn primitive_read_scalar_field(field: &StructuralFieldType) -> Option<ScalarType
 /// Inline scalar fields need no separate structural type; the field row owns
 /// its type and qualification directly.
 pub fn canonical_primitive_read_type<'a>(
-    declarations: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
     path: &[CanonicalStructuralPathSegment],
 ) -> Option<ScalarType> {

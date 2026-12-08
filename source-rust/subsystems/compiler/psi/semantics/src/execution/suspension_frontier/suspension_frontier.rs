@@ -291,16 +291,19 @@ fn live_in(machine: &TerminalMachine) -> Vec<BTreeSet<Name>> {
     }
 }
 
-pub(super) fn contains_borrows(module: &TerminalModule, ty: StructuralTypeId) -> bool {
-    terminal_psi::structural_type_has_borrowed_storage_by(|id| module.structural_type(id), ty)
+pub(super) fn contains_borrows(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    ty: StructuralTypeId,
+) -> bool {
+    types.has_borrowed_storage(ty)
 }
 
 fn loans_of(
-    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     structural_type: StructuralTypeId,
     access: StructuralAccess,
 ) -> TerminalSuspensionValueLoans {
-    if access == StructuralAccess::Owned && !contains_borrows(module, structural_type) {
+    if access == StructuralAccess::Owned && !contains_borrows(types, structural_type) {
         TerminalSuspensionValueLoans::ViewFree
     } else {
         TerminalSuspensionValueLoans::Unresolved
@@ -344,6 +347,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
     }
 
     fn call_needs_loans(&self, call: &Operation, live: &BTreeSet<Name>) -> bool {
+        let types = self.rows.type_index();
         let root_has_borrows = |root: PlaceId| {
             self.machine
                 .structural_parameter(root)
@@ -351,7 +355,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                 || self
                     .machine
                     .structural_place_type(root)
-                    .is_some_and(|ty| contains_borrows(self.module, ty))
+                    .is_some_and(|ty| contains_borrows(types, ty))
         };
         live.iter().any(|name| match *name {
             Name::Root(root) => root_has_borrows(root),
@@ -364,13 +368,9 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                         .machine
                         .structural_place_type(arg.place)
                         .and_then(|root_ty| {
-                            crate::runtime_structural_path_tip(
-                                self.module.types.structural_types.iter(),
-                                root_ty,
-                                &arg.path,
-                            )
+                            crate::runtime_structural_path_tip(types, root_ty, &arg.path)
                         })
-                        .is_some_and(|tip| contains_borrows(self.module, tip.id))
+                        .is_some_and(|tip| contains_borrows(types, tip.id))
             })
     }
 
@@ -417,10 +417,11 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
         }
 
         let at = (block.id, position as u32);
+        let types = self.rows.type_index();
         let has_loans = self.call_needs_loans(call, &live);
         if has_loans {
             self.loan_graph()
-                .retain_backing_roots(module, machine, at, call, &mut live);
+                .retain_backing_roots(types, machine, at, call, &mut live);
         }
 
         let scalar_type = |value: ValueId| {
@@ -474,7 +475,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                         storage,
                         claim_count: 0,
                         claims: Vec::new(),
-                        loans: loans_of(module, structural_type, access),
+                        loans: loans_of(types, structural_type, access),
                     });
                 }
             }
@@ -484,20 +485,16 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             let root = machine
                 .structural_place_type(argument.place)
                 .ok_or("a call argument names a root with no declared type")?;
-            let structural_type = crate::runtime_structural_path_tip(
-                module.types.structural_types.iter(),
-                root,
-                &argument.path,
-            )
-            .ok_or("a call argument's path selects no declared type")?
-            .id;
+            let structural_type = crate::runtime_structural_path_tip(types, root, &argument.path)
+                .ok_or("a call argument's path selects no declared type")?
+                .id;
             rows.push(TerminalSuspensionLiveValue {
                 place: TerminalSuspensionPlace::Structural(argument.clone()),
                 value_type: TerminalSuspensionValueType::Structural(structural_type),
                 storage: TerminalSuspensionStorage::CallArgument,
                 claim_count: 0,
                 claims: Vec::new(),
-                loans: loans_of(module, structural_type, argument.access),
+                loans: loans_of(types, structural_type, argument.access),
             });
         }
         rows.sort_by(|left, right| {
@@ -511,7 +508,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             .map_err(|_| "a suspension frontier holds more rows than a plan can count")?;
         let loans = if has_loans {
             self.loan_graph()
-                .populate_loans(module, machine, at, &mut rows)?
+                .populate_loans(types, machine, at, &mut rows)?
         } else {
             Default::default()
         };

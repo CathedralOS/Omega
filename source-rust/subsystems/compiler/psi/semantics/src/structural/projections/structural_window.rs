@@ -1,5 +1,5 @@
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
-use terminal_psi::{StructuralPathSegment, StructuralTypeDeclaration, StructuralTypeShape};
+use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
 
 pub struct StructuralWindowProjection {
     pub path: Vec<StructuralPathSegment>,
@@ -48,7 +48,7 @@ pub fn structural_window_selects_child(
 }
 
 pub fn structural_window_projection<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    types: impl crate::StructuralDeclarations<'types>,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
@@ -68,25 +68,23 @@ pub fn structural_window_projection<'types>(
             | StructuralPathSegment::Case(_)
             | StructuralPathSegment::Referent => true,
             StructuralPathSegment::FixedIndex(_) => current.is_some_and(|current| {
-                types.clone().any(|declaration| {
-                    declaration.id == current
-                        && matches!(
-                            declaration.shape,
-                            StructuralTypeShape::FixedArray {
-                                length: terminal_psi::ArrayExtent::Literal(_),
-                                ..
-                            }
-                        )
+                types.any_with_id(current, |declaration| {
+                    matches!(
+                        declaration.shape,
+                        StructuralTypeShape::FixedArray {
+                            length: terminal_psi::ArrayExtent::Literal(_),
+                            ..
+                        }
+                    )
                 })
             }),
             StructuralPathSegment::RuntimeIndex { .. } => current.is_some_and(|current| {
-                types.clone().any(|declaration| {
-                    declaration.id == current
-                        && matches!(
-                            declaration.shape,
-                            StructuralTypeShape::FixedArray { .. }
-                                | StructuralTypeShape::ElementView { .. }
-                        )
+                types.any_with_id(current, |declaration| {
+                    matches!(
+                        declaration.shape,
+                        StructuralTypeShape::FixedArray { .. }
+                            | StructuralTypeShape::ElementView { .. }
+                    )
                 })
             }),
             _ => false,

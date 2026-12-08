@@ -1,6 +1,4 @@
-use crate::descriptors::descriptor_lifetimes::{
-    DescriptorLocation, DescriptorPosition, descriptor_location,
-};
+use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptors::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorDefinition, DescriptorInvocationOwner,
     DescriptorMachine, DescriptorSourceOrigin,
@@ -134,6 +132,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     .structural_type
             }
         };
+        let types = self.analysis.type_index();
         let mut descriptor_prefix = argument.path.as_slice();
         for prefix_length in 0..=argument.path.len() {
             if prefix_length > 0
@@ -145,14 +144,14 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                 continue;
             }
             let selected = crate::structural_window_projection(
-                self.module.types.structural_types.iter(),
+                types,
                 root_type,
                 &argument.path[..prefix_length],
                 None,
             )?;
             if selected.structural_type == field.accessor {
                 let leaf = crate::structural_window_projection(
-                    self.module.types.structural_types.iter(),
+                    types,
                     field.accessor,
                     &argument.path[prefix_length..],
                     None,
@@ -166,13 +165,8 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                 break;
             }
         }
-        let location = descriptor_location(
-            &self.module.types.structural_types,
-            argument.place,
-            root_type,
-            descriptor_prefix,
-            None,
-        )?;
+        let location =
+            types.descriptor_location(argument.place, root_type, descriptor_prefix, None)?;
         let formations = self.resolve(machine, position, location, &mut Vec::new())?;
         if formations
             .iter()
@@ -243,7 +237,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     }
                     let provider_backing = match source.kind {
                         OperationKind::EstablishAccessReference { resident, .. } => {
-                            if !matches!(self.module.structural_type(result.structural_type)?.shape,
+                            if !matches!(self.analysis.type_index().find(result.structural_type)?.shape,
                                 StructuralTypeShape::Reference { referent, .. } if referent == carrier)
                             {
                                 return None;

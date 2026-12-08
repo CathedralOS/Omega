@@ -30,13 +30,15 @@ impl<'r> StorageValues<'r> {
         rows: &'r DescriptorRowSource<'_, '_>,
         machine: &TerminalMachine,
     ) -> Option<Self> {
-        let module = rows.module();
         let graph = rows
             .closure(DescriptorSlotKind::BorrowedStorage, [machine.id])
             .ok()?;
         let row = graph.machine(machine.id)?;
         let mut writes: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (at, captured) in TerminalScalarCaptures::new(module, machine).ok()?.writes {
+        for (at, captured) in TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
+            .ok()?
+            .writes
+        {
             if let Ok(values) = captured {
                 writes.entry(at).or_default().extend(
                     values

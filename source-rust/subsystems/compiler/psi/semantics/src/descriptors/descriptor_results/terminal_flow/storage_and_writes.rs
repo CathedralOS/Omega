@@ -142,6 +142,7 @@ impl FlowAdapter<'_> {
             let value_types = self.scalar_value_types();
             if let Some(postconditions) = super::super::scalar_contracts::terminal_postconditions(
                 self.module,
+                self.zeroed_cases.types(),
                 self.machine,
                 operation,
                 expressions,

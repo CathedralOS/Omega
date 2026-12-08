@@ -117,14 +117,11 @@ impl ClauseBindings for Scope<'_, '_> {
                 }
             }
         }
-        let found = terminal_semantics::canonical_primitive_read_type(
-            self.module.types.structural_types.iter(),
-            root.ty,
-            &path,
-        )
-        .ok_or(BindingError::Malformed(
-            "contract field is not an allowed scalar projection",
-        ))?;
+        let found =
+            terminal_semantics::canonical_primitive_read_type(self.type_index, root.ty, &path)
+                .ok_or(BindingError::Malformed(
+                    "contract field is not an allowed scalar projection",
+                ))?;
         if found != ty {
             return Err(BindingError::Malformed(
                 "contract field scalar type differs from its declaration",
