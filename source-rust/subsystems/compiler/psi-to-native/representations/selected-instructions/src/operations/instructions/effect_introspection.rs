@@ -635,8 +635,18 @@ impl SelectedInstructionKind {
             | Self::LeadingZerosU32
             | Self::WrappingShiftLeftI64
             | Self::WrappingShiftRightI64
-            | Self::WrappingShiftRightU64
-            | Self::ExactShiftLeftI64 { .. }
+            | Self::WrappingShiftRightU64 => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: true,
+                pure_scalar_dce: true,
+                pure_packed_dce: false,
+                licm_hoistable: false,
+                if_convert_pure: true,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+            },
+            Self::ExactShiftLeftI64 { .. }
             | Self::ExactShiftRightI64 { .. }
             | Self::ExactShiftRightU64 { .. }
             | Self::ExactMultiplyI64 { .. } => InstructionEffect {
@@ -663,9 +673,9 @@ impl SelectedInstructionKind {
                 memory: MemoryEffect::None,
                 may_trap: false,
                 touches_flags: false,
-                pure_scalar_dce: false,
+                pure_scalar_dce: true,
                 pure_packed_dce: false,
-                licm_hoistable: false,
+                licm_hoistable: true,
                 if_convert_pure: true,
                 pure_flag_setter: false,
                 call_or_barrier: false,
