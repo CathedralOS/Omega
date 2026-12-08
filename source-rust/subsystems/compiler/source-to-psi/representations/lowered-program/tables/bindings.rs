@@ -102,6 +102,16 @@ impl std::ops::Deref for Children {
     }
 }
 
+impl std::ops::DerefMut for Children {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Empty => &mut [],
+            Self::One(child) => std::slice::from_mut(child),
+            Self::Many(children) => children.as_mut_slice(),
+        }
+    }
+}
+
 impl<'a> IntoIterator for &'a Children {
     type Item = &'a ExactPlaceId;
     type IntoIter = std::slice::Iter<'a, ExactPlaceId>;

@@ -1063,6 +1063,8 @@ pub(crate) fn finish_discharge<'m>(
             &module.types.structural_types,
         )
     });
+    let parallel_machine_batch =
+        worker_budget::current_workers() > 1 && checking.machines.len() >= 2;
     let batches = machine_batch::check_with_formed(
         &mut checking.machines,
         structures,
@@ -1122,6 +1124,8 @@ pub(crate) fn finish_discharge<'m>(
                 &empty_contracts,
                 &summaries,
                 borrow_ends,
+                retention,
+                !parallel_machine_batch,
                 activity,
             )?;
             let mut machine_seals = Vec::new();

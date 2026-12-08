@@ -52,6 +52,7 @@ pub(crate) fn published(
         match decided.get(position) {
             Some(Some(Ok(
                 Discharged::Certificate(_)
+                | Discharged::Verified
                 | Discharged::Identity(_)
                 | Discharged::Identities(_)
                 | Discharged::MixedConjunction { .. }
