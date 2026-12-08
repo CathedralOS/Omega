@@ -225,11 +225,11 @@ public machine emit_index_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let sz: u64 = |fir|::scalar_byte_size(ty);
         let sig: bool = |fir|::is_signed_type(ty);
         match sz == 1 && !sig {
-            true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 3)),
+            true -> (|xops|::push_u8(out, 65) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 3)),
             _ -> match sz == 1 && sig {
                 true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 190) && |xops|::push_u8(out, 3)),
                 _ -> match sz == 2 && !sig {
-                    true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 3)),
+                    true -> (|xops|::push_u8(out, 65) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 3)),
                     _ -> match sz == 2 && sig {
                         true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 191) && |xops|::push_u8(out, 3)),
                         _ -> match sz == 4 && !sig {
@@ -461,9 +461,9 @@ machine emit_process_exit(out: @mutable |obuf|::OutputBuffer, vb: u64, code_v: u
 // Normalize rax to the exact width & signedness of base type `ty`.
 machine emit_norm_width(out: @mutable |obuf|::OutputBuffer, ty: u16) -> bool terminates? {
     transition {
-        ty == |fir|::TY_U8  -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192)), // movzx rax, al
+        ty == |fir|::TY_U8  -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192)),                      // movzx eax, al
         ty == |fir|::TY_I8  -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 190) && |xops|::push_u8(out, 192)), // movsx rax, al
-        ty == |fir|::TY_U16 -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 192)), // movzx rax, ax
+        ty == |fir|::TY_U16 -> (|xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 192)),                      // movzx eax, ax
         ty == |fir|::TY_I16 -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 191) && |xops|::push_u8(out, 192)), // movsx rax, ax
         ty == |fir|::TY_U32 -> (|xops|::push_u8(out, 137) && |xops|::push_u8(out, 192)),                                          // mov eax, eax
         ty == |fir|::TY_I32 -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 99) && |xops|::push_u8(out, 192)),                       // movsxd rax, eax
@@ -633,7 +633,7 @@ public machine emit_policy_divmod(out: @mutable |obuf|::OutputBuffer, vb: u64, d
         };
         let ok_body: bool = match !sig {
             true -> (
-                |xops|::push_u8(out, 72) && |xops|::push_u8(out, 49) && |xops|::push_u8(out, 210) // xor rdx, rdx
+                |xops|::push_u8(out, 49) && |xops|::push_u8(out, 210)                                 // xor edx, edx
                 && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 247) && |xops|::push_u8(out, 241) // div rcx
                 && match is_mod { true -> (|xops|::push_u8(out, 72) && |xops|::push_u8(out, 137) && |xops|::push_u8(out, 208)), _ -> true }
             ),
@@ -1079,11 +1079,11 @@ public machine emit_slice_read(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, 
         let sz: u64 = |fir|::scalar_byte_size(ty);
         let sig: bool = |fir|::is_signed_type(ty);
         match sz == 1 && !sig {
-            true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 3)),
+            true -> (|xops|::push_u8(out, 65) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 3)),
             _ -> match sz == 1 && sig {
                 true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 190) && |xops|::push_u8(out, 3)),
                 _ -> match sz == 2 && !sig {
-                    true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 3)),
+                    true -> (|xops|::push_u8(out, 65) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 183) && |xops|::push_u8(out, 3)),
                     _ -> match sz == 2 && sig {
                         true -> (|xops|::push_u8(out, 73) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 191) && |xops|::push_u8(out, 3)),
                         _ -> match sz == 4 && !sig {
@@ -2003,7 +2003,7 @@ machine emit_fcmp(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutable
                  && |xops|::push_u8(out, 32) && |xops|::push_u8(out, 200)
         };
         cmp_ok && set_ok
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx rax, al
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
             && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
     }
 }
@@ -2052,7 +2052,7 @@ machine emit_fclass(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, out: @mutab
             && (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true })
             && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, 192) // ucomiss/sd xmm0, xmm0
             && |xops|::push_u8(out, 15) && |xops|::push_u8(out, match ins.imm == 0 { true -> 154, _ -> 155 }) && |xops|::push_u8(out, 192) // setp / setnp al
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192)
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
             && |xops|::emit_rbp_byte(out, 137, |xops|::val_off(vb, ins.dst))
     }
 }

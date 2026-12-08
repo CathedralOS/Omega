@@ -1029,7 +1029,7 @@ machine x64_emit_cmp_pair(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @m
             && |xops|::push_u8(out, 117) && |xops|::push_u8(out, 29)                                        // jne +29 (.done, ZF=0)
             && |xops|::push_u8(out, 76) && |xops|::push_u8(out, 139) && |xops|::push_u8(out, 0)                     // mov r8, [rax]
             && |xops|::push_u8(out, 76) && |xops|::push_u8(out, 139) && |xops|::push_u8(out, 9)                     // mov r9, [rcx]
-            && |xops|::push_u8(out, 77) && |xops|::push_u8(out, 49)  && |xops|::push_u8(out, 210)                   // xor r10, r10
+            && |xops|::push_u8(out, 69) && |xops|::push_u8(out, 49)  && |xops|::push_u8(out, 210)                   // xor r10d, r10d
             && |xops|::push_u8(out, 73) && |xops|::push_u8(out, 57)  && |xops|::push_u8(out, 210)                   // .loop: cmp r10, rdx
             && |xops|::push_u8(out, 116) && |xops|::push_u8(out, 15)                                        // je +15 (.done, ZF=1)
             && |xops|::push_u8(out, 71) && |xops|::push_u8(out, 138) && |xops|::push_u8(out, 28) && |xops|::push_u8(out, 16) // mov r11b, [r8+r10]
@@ -1073,8 +1073,8 @@ machine emit_cmp_plan(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, out: @mutab
         let rhs: u64 = match swap { true -> a0, _ -> a1 };
         let eff_setcc: u8 = match swap { true -> |xops|::x64_swap_setcc(setcc_op), _ -> setcc_op };
         x64_emit_cmp_pair(ir, plan, out, vb, lhs, rhs, eq_or_neq)
-            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, eff_setcc) && |xops|::push_u8(out, 192)              // setcc al
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx rax, al
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, eff_setcc) && |xops|::push_u8(out, 192) // setcc al
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192)      // movzx eax, al
             && |xpln|::x64_store_gpr_val(plan, out, vb, 0, dst_v)
     }
 }
@@ -1381,7 +1381,7 @@ machine emit_fcmp_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
                  && |xops|::push_u8(out, 32) && |xops|::push_u8(out, 200)
         };
         cmp_ok && set_ok
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx rax, al
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
             && match dr != |ra|::REG_NONE {
                 true -> |xpln|::x64_mov_rr(out, dr, 0),
                 _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, ins.dst)
@@ -1489,7 +1489,7 @@ machine emit_fclass_plan(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, plan: 
         ok_l && (match is_f64 { true -> |xops|::push_u8(out, 102), _ -> true })
             && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 46) && |xops|::push_u8(out, |xops|::x64_modrm_rr(x0, x0)) // ucomiss/sd x0, x0
             && |xops|::push_u8(out, 15) && |xops|::push_u8(out, match ins.imm == 0 { true -> 154, _ -> 155 }) && |xops|::push_u8(out, 192) // setp / setnp al
-            && |xops|::push_u8(out, 72) && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx rax, al
+            && |xops|::push_u8(out, 15) && |xops|::push_u8(out, 182) && |xops|::push_u8(out, 192) // movzx eax, al
             && match dr != |ra|::REG_NONE {
                 true -> |xpln|::x64_mov_rr(out, dr, 0),
                 _ -> |xpln|::x64_store_gpr_val(plan, out, vb, 0, ins.dst)
