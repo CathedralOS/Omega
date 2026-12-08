@@ -733,6 +733,10 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedSubF64x2Reg
         | SelectedInstructionKind::PackedMulF64x2Reg
         | SelectedInstructionKind::PackedDivF64x2Reg
+        | SelectedInstructionKind::PackedMinF32x4Reg
+        | SelectedInstructionKind::PackedMaxF32x4Reg
+        | SelectedInstructionKind::PackedMinF64x2Reg
+        | SelectedInstructionKind::PackedMaxF64x2Reg
         | SelectedInstructionKind::PackedCmpEqF32x4Reg
         | SelectedInstructionKind::PackedCmpLtF32x4Reg
         | SelectedInstructionKind::PackedCmpLeF32x4Reg

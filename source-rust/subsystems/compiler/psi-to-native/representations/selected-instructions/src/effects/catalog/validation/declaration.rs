@@ -196,6 +196,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedSubF64x2
         | MachineSemanticKind::PackedMulF64x2
         | MachineSemanticKind::PackedDivF64x2
+        | MachineSemanticKind::PackedMinF32x4
+        | MachineSemanticKind::PackedMaxF32x4
+        | MachineSemanticKind::PackedMinF64x2
+        | MachineSemanticKind::PackedMaxF64x2
         | MachineSemanticKind::PackedCmpEqF32x4
         | MachineSemanticKind::PackedCmpLtF32x4
         | MachineSemanticKind::PackedCmpLeF32x4
@@ -433,6 +437,10 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedSubF64x2
         | MachineSemanticKind::PackedMulF64x2
         | MachineSemanticKind::PackedDivF64x2
+        | MachineSemanticKind::PackedMinF32x4
+        | MachineSemanticKind::PackedMaxF32x4
+        | MachineSemanticKind::PackedMinF64x2
+        | MachineSemanticKind::PackedMaxF64x2
         | MachineSemanticKind::PackedCmpEqF32x4
         | MachineSemanticKind::PackedCmpLtF32x4
         | MachineSemanticKind::PackedCmpLeF32x4

@@ -139,6 +139,10 @@ pub enum PackedFloatBinaryOperation {
     CmpEqF64x2,
     CmpLtF64x2,
     CmpLeF64x2,
+    MinF32x4,
+    MaxF32x4,
+    MinF64x2,
+    MaxF64x2,
 }
 
 /// Ternary packed IEEE-754 binary32 and binary64 fused multiply-add operations.

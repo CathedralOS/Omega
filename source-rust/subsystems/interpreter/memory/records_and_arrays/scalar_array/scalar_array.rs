@@ -624,7 +624,9 @@ impl TerminalExecution<'_> {
                 op @ (PackedFloatBinaryOperation::AddF64x2
                 | PackedFloatBinaryOperation::SubF64x2
                 | PackedFloatBinaryOperation::MulF64x2
-                | PackedFloatBinaryOperation::DivF64x2),
+                | PackedFloatBinaryOperation::DivF64x2
+                | PackedFloatBinaryOperation::MinF64x2
+                | PackedFloatBinaryOperation::MaxF64x2),
             left,
             right,
         } = &operation.kind
@@ -657,6 +659,8 @@ impl TerminalExecution<'_> {
                 PackedFloatBinaryOperation::SubF64x2 => l[i] - r[i],
                 PackedFloatBinaryOperation::MulF64x2 => l[i] * r[i],
                 PackedFloatBinaryOperation::DivF64x2 => l[i] / r[i],
+                PackedFloatBinaryOperation::MinF64x2 => ieee_min_num_f64(l[i], r[i]),
+                PackedFloatBinaryOperation::MaxF64x2 => ieee_max_num_f64(l[i], r[i]),
                 _ => unreachable!(),
             });
             let elements = out_vals.into_iter().map(|v| {
@@ -935,11 +939,15 @@ impl TerminalExecution<'_> {
                     | PackedFloatBinaryOperation::CmpLeF32x4
                     | PackedFloatBinaryOperation::CmpEqF64x2
                     | PackedFloatBinaryOperation::CmpLtF64x2
-                    | PackedFloatBinaryOperation::CmpLeF64x2 => unreachable!(),
+                    | PackedFloatBinaryOperation::CmpLeF64x2
+                    | PackedFloatBinaryOperation::MinF64x2
+                    | PackedFloatBinaryOperation::MaxF64x2 => unreachable!(),
                     PackedFloatBinaryOperation::AddF32x4
                     | PackedFloatBinaryOperation::SubF32x4
                     | PackedFloatBinaryOperation::MulF32x4
-                    | PackedFloatBinaryOperation::DivF32x4 => {
+                    | PackedFloatBinaryOperation::DivF32x4
+                    | PackedFloatBinaryOperation::MinF32x4
+                    | PackedFloatBinaryOperation::MaxF32x4 => {
                         let l = self.packed_input_f32_lanes(left)?;
                         let r = self.packed_input_f32_lanes(right)?;
                         let mut out = Vec::with_capacity(4);
@@ -949,6 +957,12 @@ impl TerminalExecution<'_> {
                                 PackedFloatBinaryOperation::SubF32x4 => l[i] - r[i],
                                 PackedFloatBinaryOperation::MulF32x4 => l[i] * r[i],
                                 PackedFloatBinaryOperation::DivF32x4 => l[i] / r[i],
+                                PackedFloatBinaryOperation::MinF32x4 => {
+                                    ieee_min_num_f32(l[i], r[i])
+                                }
+                                PackedFloatBinaryOperation::MaxF32x4 => {
+                                    ieee_max_num_f32(l[i], r[i])
+                                }
                                 _ => unreachable!(),
                             });
                         }
@@ -2520,4 +2534,84 @@ fn packed_unary_lanes(
         | ShuffleU32x4 { .. }
         | LoadLeU32x4 => return Err(malformed()),
     })
+}
+
+/// IEEE 754 `minNum` with deterministic signed-zero ordering (`-0.0 < +0.0`),
+/// matching AArch64 `fminnm.4s` and the x86-64 `vminps` + NaN/zero fixup.
+fn ieee_min_num_f32(a: f32, b: f32) -> f32 {
+    if a.is_nan() {
+        b
+    } else if b.is_nan() {
+        a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() || b.is_sign_negative() {
+            -0.0_f32
+        } else {
+            0.0_f32
+        }
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// IEEE 754 `maxNum` with deterministic signed-zero ordering (`+0.0 > -0.0`),
+/// matching AArch64 `fmaxnm.4s` and the x86-64 `vmaxps` + NaN/zero fixup.
+fn ieee_max_num_f32(a: f32, b: f32) -> f32 {
+    if a.is_nan() {
+        b
+    } else if b.is_nan() {
+        a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_positive() || b.is_sign_positive() {
+            0.0_f32
+        } else {
+            -0.0_f32
+        }
+    } else if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// IEEE 754 `minNum` with deterministic signed-zero ordering (`-0.0 < +0.0`),
+/// matching AArch64 `fminnm.2d` and the x86-64 `vminpd` + NaN/zero fixup.
+fn ieee_min_num_f64(a: f64, b: f64) -> f64 {
+    if a.is_nan() {
+        b
+    } else if b.is_nan() {
+        a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() || b.is_sign_negative() {
+            -0.0_f64
+        } else {
+            0.0_f64
+        }
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// IEEE 754 `maxNum` with deterministic signed-zero ordering (`+0.0 > -0.0`),
+/// matching AArch64 `fmaxnm.2d` and the x86-64 `vmaxpd` + NaN/zero fixup.
+fn ieee_max_num_f64(a: f64, b: f64) -> f64 {
+    if a.is_nan() {
+        b
+    } else if b.is_nan() {
+        a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_positive() || b.is_sign_positive() {
+            0.0_f64
+        } else {
+            -0.0_f64
+        }
+    } else if a > b {
+        a
+    } else {
+        b
+    }
 }

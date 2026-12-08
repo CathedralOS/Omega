@@ -1197,6 +1197,54 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0x3dc0_0000, 0x3dc0_0021, 0x6e61_fc00, 0x3d80_0040],
         ),
         (
+            Kind::PackedMinF32x4,
+            Fam::PackedMinF32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ea1_c400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxF32x4,
+            Fam::PackedMaxF32x4,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e21_c400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinF64x2,
+            Fam::PackedMinF64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4ee1_c400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMaxF64x2,
+            Fam::PackedMaxF64x2,
+            &["x0", "x1", "x2"],
+            &[0x3dc0_0000, 0x3dc0_0021, 0x4e61_c400, 0x3d80_0040],
+        ),
+        (
+            Kind::PackedMinF32x4Reg,
+            Fam::PackedMinF32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ea2_c420],
+        ),
+        (
+            Kind::PackedMaxF32x4Reg,
+            Fam::PackedMaxF32x4Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_c420],
+        ),
+        (
+            Kind::PackedMinF64x2Reg,
+            Fam::PackedMinF64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ee2_c420],
+        ),
+        (
+            Kind::PackedMaxF64x2Reg,
+            Fam::PackedMaxF64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_c420],
+        ),
+        (
             Kind::PackedDivF32x4Reg,
             Fam::PackedDivF32x4Reg,
             &["q1", "q2", "q0"],
@@ -2525,6 +2573,10 @@ fn select_i64_encodes_single_csel_word_reading_nzcv_for_all_conditions() {
         (C::I64LessThan, 0x9a82_b020u32),       // lt = 0xb
         (C::U64GreaterOrEqual, 0x9a82_2020u32), // hs = 0x2
         (C::I64GreaterOrEqual, 0x9a82_a020u32), // ge = 0xa
+        (C::U64LessOrEqual, 0x9a82_9020u32),    // ls = 0x9
+        (C::I64LessOrEqual, 0x9a82_d020u32),    // le = 0xd
+        (C::U64GreaterThan, 0x9a82_8020u32),    // hi = 0x8
+        (C::I64GreaterThan, 0x9a82_c020u32),    // gt = 0xc
     ];
     for (condition, expected_word) in cases {
         let kind = Kind::SelectI64 { condition };

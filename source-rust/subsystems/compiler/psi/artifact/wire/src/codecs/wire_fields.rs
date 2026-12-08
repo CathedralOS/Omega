@@ -668,6 +668,10 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             CmpEqF64x2 => writer.u8(16),
             CmpLtF64x2 => writer.u8(17),
             CmpLeF64x2 => writer.u8(18),
+            MinF32x4 => writer.u8(19),
+            MaxF32x4 => writer.u8(20),
+            MinF64x2 => writer.u8(21),
+            MaxF64x2 => writer.u8(22),
         }
         Ok(())
     }
@@ -693,6 +697,10 @@ impl Field<semantic_vocabulary::PackedFloatBinaryOperation> for PackedFloatBinar
             16 => CmpEqF64x2,
             17 => CmpLtF64x2,
             18 => CmpLeF64x2,
+            19 => MinF32x4,
+            20 => MaxF32x4,
+            21 => MinF64x2,
+            22 => MaxF64x2,
             tag => return Err(CodecError::InvalidTag("PackedFloatBinaryOperation", tag)),
         })
     }

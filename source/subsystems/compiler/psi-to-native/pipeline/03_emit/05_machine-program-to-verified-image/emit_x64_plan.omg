@@ -2587,6 +2587,10 @@ public machine emit_simd_packed(ir: @|fir|::FlatIR, out: @mutable |obuf|::Output
             132 -> (aux >= 1 && aux <= 8
                 && |xops|::emit_sse2_sh_imm(out, 113, 224, aux as u8)          // psraw xmm0, aux
                 && |xops|::emit_sse2_rr(out, 103, 192)),                       // packuswb xmm0, xmm0
+            133 -> |xops|::emit_sse_ps_rr(out, 93, 193),                       // vminps: minps xmm0, xmm1 (0F 5D C1)
+            134 -> |xops|::emit_sse_ps_rr(out, 95, 193),                       // vmaxps: maxps xmm0, xmm1 (0F 5F C1)
+            135 -> |xops|::emit_sse2_rr(out, 93, 193),                         // vminpd: minpd xmm0, xmm1 (66 0F 5D C1)
+            136 -> |xops|::emit_sse2_rr(out, 95, 193),                         // vmaxpd: maxpd xmm0, xmm1 (66 0F 5F C1)
             _ -> false
         }
     }

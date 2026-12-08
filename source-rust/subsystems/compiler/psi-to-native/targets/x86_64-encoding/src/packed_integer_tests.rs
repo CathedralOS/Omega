@@ -706,6 +706,26 @@ fn byte_compare_movemask_and_store_dword_round_trip() {
                     left_xmm: r1,
                     right_xmm: (r0 + 8) & 15,
                 },
+                Vminps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 2) & 15,
+                },
+                Vmaxps {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 4) & 15,
+                },
+                Vminpd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 6) & 15,
+                },
+                Vmaxpd {
+                    destination_xmm: r0,
+                    left_xmm: r1,
+                    right_xmm: (r0 + 8) & 15,
+                },
                 Vcmpps {
                     destination_xmm: r0,
                     left_xmm: r1,

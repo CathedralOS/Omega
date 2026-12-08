@@ -862,6 +862,26 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0x5e, destination_xmm, left_xmm, right_xmm),
+            Self::Vminps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x5d, destination_xmm, left_xmm, right_xmm),
+            Self::Vmaxps {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(0, 0x5f, destination_xmm, left_xmm, right_xmm),
+            Self::Vminpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x5d, destination_xmm, left_xmm, right_xmm),
+            Self::Vmaxpd {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(1, 0x5f, destination_xmm, left_xmm, right_xmm),
             Self::Vcmpps {
                 destination_xmm,
                 left_xmm,

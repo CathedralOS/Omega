@@ -1831,3 +1831,57 @@ fn packed_to_gpr64_and_high_to_gpr64_encode_vex_and_reject_bad_operands() {
         );
     }
 }
+
+#[test]
+fn packed_float_min_max_encode_and_validate_within_bounds() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name: &str| physical.model().view_named(name).unwrap().id;
+    let mem_ops = [v("rdi"), v("rsi"), v("rdx")];
+    for (kind, family) in [
+        (Kind::PackedMinF32x4, Family::PackedMinF32x4),
+        (Kind::PackedMaxF32x4, Family::PackedMaxF32x4),
+        (Kind::PackedMinF64x2, Family::PackedMinF64x2),
+        (Kind::PackedMaxF64x2, Family::PackedMaxF64x2),
+    ] {
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &mem_ops).unwrap();
+        assert!(
+            (54..=64).contains(&encoded.bytes().len()),
+            "{kind:?} len {}",
+            encoded.bytes().len()
+        );
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &mem_ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+    }
+    for (kind, family) in [
+        (Kind::PackedMinF32x4Reg, Family::PackedMinF32x4Reg),
+        (Kind::PackedMaxF32x4Reg, Family::PackedMaxF32x4Reg),
+        (Kind::PackedMinF64x2Reg, Family::PackedMinF64x2Reg),
+        (Kind::PackedMaxF64x2Reg, Family::PackedMaxF64x2Reg),
+    ] {
+        let key = MachineAlternativeKey { family, variant: 0 };
+        for reg_names in [
+            ["xmm0", "xmm1", "xmm0"],
+            ["xmm1", "xmm0", "xmm4"],
+            ["xmm4", "xmm5", "xmm12"],
+            ["xmm1", "xmm1", "xmm2"],
+            ["xmm0", "xmm0", "xmm3"],
+        ] {
+            let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+            let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+            assert!(
+                (42..=56).contains(&encoded.bytes().len()),
+                "{kind:?} {reg_names:?} len {}",
+                encoded.bytes().len()
+            );
+            assert_eq!(
+                validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                    .unwrap(),
+                encoded
+            );
+        }
+    }
+}

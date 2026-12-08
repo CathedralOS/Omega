@@ -154,6 +154,10 @@ struct PackedRegKeys {
     sub_f64x2_reg: Option<RegisterConstraintKey>,
     mul_f64x2_reg: Option<RegisterConstraintKey>,
     div_f64x2_reg: Option<RegisterConstraintKey>,
+    min_f32x4_reg: Option<RegisterConstraintKey>,
+    max_f32x4_reg: Option<RegisterConstraintKey>,
+    min_f64x2_reg: Option<RegisterConstraintKey>,
+    max_f64x2_reg: Option<RegisterConstraintKey>,
     cmpeq_f32x4_reg: Option<RegisterConstraintKey>,
     cmplt_f32x4_reg: Option<RegisterConstraintKey>,
     cmple_f32x4_reg: Option<RegisterConstraintKey>,
@@ -284,6 +288,10 @@ impl PackedRegKeys {
             sub_f64x2_reg: keys.packed_sub_f64x2_reg,
             mul_f64x2_reg: keys.packed_mul_f64x2_reg,
             div_f64x2_reg: keys.packed_div_f64x2_reg,
+            min_f32x4_reg: keys.packed_min_f32x4_reg,
+            max_f32x4_reg: keys.packed_max_f32x4_reg,
+            min_f64x2_reg: keys.packed_min_f64x2_reg,
+            max_f64x2_reg: keys.packed_max_f64x2_reg,
             cmpeq_f32x4_reg: keys.packed_cmpeq_f32x4_reg,
             cmplt_f32x4_reg: keys.packed_cmplt_f32x4_reg,
             cmple_f32x4_reg: keys.packed_cmple_f32x4_reg,
@@ -532,6 +540,10 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedSubF64x2
         | SelectedInstructionKind::PackedMulF64x2
         | SelectedInstructionKind::PackedDivF64x2
+        | SelectedInstructionKind::PackedMinF32x4
+        | SelectedInstructionKind::PackedMaxF32x4
+        | SelectedInstructionKind::PackedMinF64x2
+        | SelectedInstructionKind::PackedMaxF64x2
         | SelectedInstructionKind::PackedCmpEqF32x4
         | SelectedInstructionKind::PackedCmpLtF32x4
         | SelectedInstructionKind::PackedCmpLeF32x4
@@ -2079,7 +2091,8 @@ fn promote_function(
     }
 
     // If-convert simple side-effect-free scalar diamonds/triangles to `SelectI64`
-    // (AArch64 `csel`), collapsing chains up to 4 levels deep.
+    // (AArch64 `csel`), collapsing chains up to 4 levels deep, then fold
+    // `cset`/`SelectI64` + `cmp #0` + `csel` flag reuse across fused blocks.
     let mut if_converted_any = false;
     for _ in 0..4 {
         if !if_convert::if_convert_diamonds(function, environment, keys, gpr64_class) {
@@ -2089,6 +2102,9 @@ fn promote_function(
         prune_dead_metadata(function);
         crate::selected_rewrites::call_inlining::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(function);
+    }
+    if if_convert::fold_select_flag_reuse(function, environment, keys) {
+        if_converted_any = true;
     }
     if if_converted_any {
         reconcile_memory_accesses(function, &HashMap::new(), &HashSet::new());

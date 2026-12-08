@@ -151,6 +151,10 @@ pub const fn packed_primitive_features(
         | P::CmpEqF64x2
         | P::CmpLtF64x2
         | P::CmpLeF64x2
+        | P::MinF32x4
+        | P::MaxF32x4
+        | P::MinF64x2
+        | P::MaxF64x2
         | P::MulHighI16x8
         | P::WrappingAddU64x2
         | P::WrappingSubU64x2

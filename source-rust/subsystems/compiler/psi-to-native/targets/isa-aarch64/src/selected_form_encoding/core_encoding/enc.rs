@@ -18,6 +18,7 @@ pub(in crate::selected_form_encoding) const HI: u8 = 0x8;
 pub(in crate::selected_form_encoding) const LS: u8 = 0x9;
 pub(in crate::selected_form_encoding) const GE: u8 = 0xa;
 pub(in crate::selected_form_encoding) const LT: u8 = 0xb;
+pub(in crate::selected_form_encoding) const GT: u8 = 0xc;
 pub(in crate::selected_form_encoding) const LE: u8 = 0xd;
 
 pub(in crate::selected_form_encoding) const fn rrr(op: u32, rd: u8, rn: u8, rm: u8) -> u32 {
