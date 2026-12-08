@@ -9,6 +9,7 @@ pub(super) fn coalesce_external_stores(
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
     local_slots: &HashSet<LocalStorageSlotId>,
+    dominating_ptrs: &HashMap<VirtualRegisterId, PtrOrigin>,
     multi_def_vregs: &HashSet<VirtualRegisterId>,
     next_inst_id: &mut u32,
     next_vreg_id: &mut u32,
@@ -16,7 +17,15 @@ pub(super) fn coalesce_external_stores(
     mem_remap: &mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
     mem_delete: &mut HashSet<SelectedInstructionId>,
 ) -> Result<(), StructuralRewriteError> {
-    let block_local_ptrs = collect_block_local_ptrs(insts, local_slots, multi_def_vregs);
+    let mut block_local_ptrs = collect_block_local_ptrs(insts, local_slots, multi_def_vregs);
+    for (&vreg, &orig) in dominating_ptrs {
+        if let PtrOrigin::Local { slot, .. } = orig
+            && local_slots.contains(&slot)
+            && !multi_def_vregs.contains(&vreg)
+        {
+            block_local_ptrs.entry(vreg).or_insert(orig);
+        }
+    }
     let mut last_zero_store: Option<(usize, VirtualRegisterId)> = None;
     let mut removed = vec![false; insts.len()];
 
@@ -30,7 +39,7 @@ pub(super) fn coalesce_external_stores(
             i += 1;
             continue;
         };
-        if !is_pure_provenance(&insts[i].provenance) {
+        if !insts[i].provenance.obligations.is_empty() {
             i += 1;
             continue;
         }
@@ -63,7 +72,7 @@ pub(super) fn coalesce_external_stores(
                 };
                 let low_off = info1.offset.min(info2.offset);
                 if let Some(vec_opt) = compatible
-                    && is_pure_provenance(&mid.provenance)
+                    && mid.provenance.obligations.is_empty()
                     && packed_mem_offset_supported(
                         environment.physical().model().architecture,
                         low_off,
@@ -89,6 +98,7 @@ pub(super) fn coalesce_external_stores(
 
         if let Some((j, low_off, vec_opt)) = match_idx {
             let old1 = insts[i].id;
+            let prov1 = insts[i].provenance.clone();
             removed[i] = true;
             let store_vreg = match vec_opt {
                 Some(v) => v,
@@ -147,7 +157,8 @@ pub(super) fn coalesce_external_stores(
             let store_row = constraint_row(environment, packed_keys.store_128)?;
 
             let old2 = insts[j].id;
-            let prov = insts[j].provenance.clone();
+            let mut prov = insts[j].provenance.clone();
+            merge_provenance_into(&mut prov, prov1);
             insts[j] = SelectedInstruction {
                 id: coalesced_id,
                 kind: SelectedInstructionKind::PackedStore128 {
@@ -161,10 +172,21 @@ pub(super) fn coalesce_external_stores(
                 provenance: prov,
             };
             mem_delete.insert(old1);
-            mem_remap
-                .entry(old2)
-                .or_default()
-                .push((false, coalesced_id));
+            let mut updated_existing = false;
+            for targets in mem_remap.values_mut() {
+                for (target_is_read, id) in targets.iter_mut() {
+                    if !*target_is_read && *id == old2 {
+                        *id = coalesced_id;
+                        updated_existing = true;
+                    }
+                }
+            }
+            if !updated_existing {
+                mem_remap
+                    .entry(old2)
+                    .or_default()
+                    .push((false, coalesced_id));
+            }
         }
         i += 1;
     }

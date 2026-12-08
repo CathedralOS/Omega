@@ -478,7 +478,6 @@ impl<'a> BlockCtx<'a> {
                         let can_forward_base = width == 8
                             && !self.multi_def_vregs.contains(&dst)
                             && inst.provenance.obligations.is_empty()
-                            && inst.provenance.edges.is_empty()
                             && inst.operands[1].fixed_view.is_none();
                         let forward_gpr = can_forward_base
                             .then(|| match_gpr_bytes(&bytes))
