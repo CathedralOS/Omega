@@ -2,7 +2,6 @@
 
 use rayon::prelude::*;
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
-use std::sync::atomic::{AtomicBool, Ordering};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
@@ -335,23 +334,26 @@ pub(crate) fn check<'a>(
 
         let mut shared_pool: Option<crate::KnowledgeIndexPool<'_>> = None;
         if worker_budget::current_workers() > 1 && parallel_items.len() >= PARALLEL_JOIN_THRESHOLD {
-            let mut weakenable_targets: Vec<BlockId> = parallel_items
-                .iter()
-                .filter(|item| item.target_can_weaken)
-                .map(|item| item.target)
-                .collect();
-            weakenable_targets.sort_unstable();
-            weakenable_targets.dedup();
-            let weaken_flags: Vec<AtomicBool> = weakenable_targets
-                .iter()
-                .map(|_| AtomicBool::new(false))
-                .collect();
-            let flag_for = |target: BlockId| -> Option<&AtomicBool> {
-                weakenable_targets
-                    .binary_search(&target)
-                    .ok()
-                    .map(|pos| &weaken_flags[pos])
-            };
+            // Group weakenable arrivals by join target so each target's
+            // early-exit on weakening is deterministic regardless of thread
+            // scheduling; non-weakenable items stay 1-per-unit for full fan-out.
+            let mut work_units: Vec<Vec<_>> = Vec::with_capacity(parallel_items.len());
+            let mut weakenable_group: Vec<(BlockId, usize)> = Vec::new();
+            for item in parallel_items {
+                if item.target_can_weaken {
+                    if let Some(&(_, unit_idx)) =
+                        weakenable_group.iter().find(|&&(t, _)| t == item.target)
+                    {
+                        work_units[unit_idx].push(item);
+                    } else {
+                        let unit_idx = work_units.len();
+                        weakenable_group.push((item.target, unit_idx));
+                        work_units.push(vec![item]);
+                    }
+                } else {
+                    work_units.push(vec![item]);
+                }
+            }
             let want_counterexamples = counterexamples.is_some();
             let context = machine.context;
             let graph = machine.graph;
@@ -369,60 +371,57 @@ pub(crate) fn check<'a>(
                 crate::ProofSearchActivity,
                 Vec<(ObligationId, crate::prove::OrderCounterexample)>,
             );
-            let item_results: Vec<Option<ItemOutcome>> = parallel_items
+            let unit_results: Vec<Vec<ItemOutcome>> = work_units
                 .into_par_iter()
                 .with_max_len(1)
-                .map(|item| {
-                    if let Some(flag) = flag_for(item.target)
-                        && flag.load(Ordering::Relaxed)
-                    {
-                        return None;
+                .map(|group| {
+                    let mut knowledge = pool.checkout();
+                    let mut outcomes = Vec::with_capacity(group.len());
+                    for item in group {
+                        let mut local_activity = crate::ProofSearchActivity::default();
+                        let mut local_counterexamples = Vec::new();
+                        let verdict = item.formed.and_then(|goal| {
+                            crate::decide_indexed_with_arrivals(
+                                &mut crate::discharge::DecisionContext {
+                                    context,
+                                    graph,
+                                    tables,
+                                    knowledge: &mut knowledge,
+                                    id: machine_id,
+                                    activity: &mut local_activity,
+                                },
+                                crate::discharge::ObligationTarget {
+                                    obligation: item.obligation,
+                                    point: item.point,
+                                    goal,
+                                    unreached,
+                                },
+                                crate::discharge::ArrivalSlot {
+                                    verified_arrivals,
+                                    slot: item.slot,
+                                    disposition,
+                                    diagnose: want_diagnose && !item.target_can_weaken,
+                                },
+                                want_counterexamples.then_some(&mut local_counterexamples),
+                            )
+                            .map(from_outcome)
+                        });
+                        let weakened = verdict.is_err() && item.target_can_weaken;
+                        outcomes.push((
+                            item.slot,
+                            item.index,
+                            item.obligation,
+                            item.target,
+                            item.target_can_weaken,
+                            verdict,
+                            local_activity,
+                            local_counterexamples,
+                        ));
+                        if weakened {
+                            break;
+                        }
                     }
-                    let mut local_activity = crate::ProofSearchActivity::default();
-                    let mut local_counterexamples = Vec::new();
-                    let verdict = item.formed.and_then(|goal| {
-                        let mut knowledge = pool.checkout();
-                        crate::decide_indexed_with_arrivals(
-                            &mut crate::discharge::DecisionContext {
-                                context,
-                                graph,
-                                tables,
-                                knowledge: &mut knowledge,
-                                id: machine_id,
-                                activity: &mut local_activity,
-                            },
-                            crate::discharge::ObligationTarget {
-                                obligation: item.obligation,
-                                point: item.point,
-                                goal,
-                                unreached,
-                            },
-                            crate::discharge::ArrivalSlot {
-                                verified_arrivals,
-                                slot: item.slot,
-                                disposition,
-                                diagnose: want_diagnose && !item.target_can_weaken,
-                            },
-                            want_counterexamples.then_some(&mut local_counterexamples),
-                        )
-                        .map(from_outcome)
-                    });
-                    if verdict.is_err()
-                        && item.target_can_weaken
-                        && let Some(flag) = flag_for(item.target)
-                    {
-                        flag.store(true, Ordering::Relaxed);
-                    }
-                    Some((
-                        item.slot,
-                        item.index,
-                        item.obligation,
-                        item.target,
-                        item.target_can_weaken,
-                        verdict,
-                        local_activity,
-                        local_counterexamples,
-                    ))
+                    outcomes
                 })
                 .collect();
             for (
@@ -434,7 +433,7 @@ pub(crate) fn check<'a>(
                 verdict,
                 mut local_activity,
                 local_counterexamples,
-            ) in item_results.into_iter().flatten()
+            ) in unit_results.into_iter().flatten()
             {
                 if verdict.is_err() && target_can_weaken {
                     activity.record_continuation_work(&mut local_activity);
