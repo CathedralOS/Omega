@@ -585,6 +585,7 @@ impl<Image> NativeArtifactParts<Image> {
         &self,
         image_output: &image::EmittedImageOutput,
         final_image_symbol_digest: [u8; 32],
+        seal_digests: bool,
     ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
         derive_physical_evidence(
             &self.physical_evidence_scope,
@@ -599,6 +600,7 @@ impl<Image> NativeArtifactParts<Image> {
             &self.native_calling,
             self.boundary_application_coverage.as_ref(),
             &self.physical_originals,
+            seal_digests,
         )
     }
 }
@@ -672,9 +674,8 @@ impl RetainedNativeArtifact {
             return Err("native artifact terminal-authority closure receipt drifted from its exact realization inputs".into());
         }
         if let Some(receipt) = self.parts.behavior_exclusion_receipt.as_ref()
-            && (receipt.verify_integrity().is_err()
-                || receipt.artifact_identity()
-                    != self.parts.psi_artifact.manifest().identity().as_bytes()
+            && (receipt.artifact_identity()
+                != self.parts.psi_artifact.manifest().identity().as_bytes()
                 || receipt.terminal_psi() != self.parts.psi_artifact.manifest().semantic()
                 || receipt.selected_provider_closure()
                     != self.parts.selected_provider_closure_digest.as_bytes()
@@ -704,9 +705,13 @@ impl RetainedNativeArtifact {
             &self.parts.native_calling,
         )
         .map_err(provider_execution::ProviderExecutionReplayError::direct_message)?;
-        // Re-derive physical evidence to verify the saved records match the emitted
-        // bytes; reject mismatches. The derived evidence is not stored in the artifact.
-        self.physical_evidence()?;
+        // Re-verify physical spans and custody against emitted bytes without
+        // computing throwaway child/composition digests that validate discards.
+        self.parts.audit_physical_evidence(
+            self.parts.image.output(),
+            *self.parts.image.final_image_symbol_digest().as_bytes(),
+            false,
+        )?;
         if self.identity != self.recomputed_identity() {
             return Err("native artifact identity disagrees with its retained authority".into());
         }
@@ -808,6 +813,7 @@ impl RetainedNativeArtifact {
         self.parts.audit_physical_evidence(
             self.parts.image.output(),
             *self.parts.image.final_image_symbol_digest().as_bytes(),
+            true,
         )
     }
 }

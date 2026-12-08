@@ -279,7 +279,7 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
             output.bytes.len(),
             self.container_digest,
         );
-        let receipt = ExecutablePublicationReceipt::new(
+        Ok(ExecutablePublicationReceipt::new(
             output_path,
             native_artifact_identity,
             publication_inputs_digest,
@@ -291,11 +291,7 @@ impl<'artifact> PreparedExecutablePublication<'artifact> {
             output.bytes.len(),
             self.container_digest,
             installation_evidence_digest,
-        );
-        if !receipt.has_consistent_installation_identity() {
-            return Err("native publication produced an inconsistent installation receipt".into());
-        }
-        Ok(receipt)
+        ))
     }
 }
 
@@ -323,18 +319,11 @@ impl<'artifact> PreparedDynamicElfPublication<'artifact> {
     pub fn into_receipt(self, output_path: PathBuf) -> DynamicElfPublicationReceipt {
         let container_byte_count = self.artifact.image().output().bytes.len();
         let dynamic_elf_artifact_identity = *self.artifact.identity().as_bytes();
-        let installation_evidence_digest = dynamic_elf_installation_evidence_digest(
-            &dynamic_elf_artifact_identity,
-            &output_path,
-            container_byte_count,
-            self.container_digest,
-        );
         DynamicElfPublicationReceipt {
             output_path,
             dynamic_elf_artifact_identity,
             container_byte_count,
             container_digest: self.container_digest,
-            installation_evidence_digest,
         }
     }
 }
@@ -345,7 +334,6 @@ pub struct DynamicElfPublicationReceipt {
     dynamic_elf_artifact_identity: [u8; 32],
     container_byte_count: usize,
     container_digest: ExecutableContainerDigest,
-    installation_evidence_digest: [u8; 32],
 }
 
 impl DynamicElfPublicationReceipt {
@@ -364,24 +352,6 @@ impl DynamicElfPublicationReceipt {
     pub const fn container_digest(&self) -> ExecutableContainerDigest {
         self.container_digest
     }
-}
-
-fn dynamic_elf_installation_evidence_digest(
-    dynamic_elf_artifact_identity: &[u8; 32],
-    output_path: &Path,
-    container_byte_count: usize,
-    container_digest: ExecutableContainerDigest,
-) -> [u8; 32] {
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-        b"omega.installed-dynamic-elf-publication-evidence.blake3.v2\0",
-    );
-    digest.raw(dynamic_elf_artifact_identity);
-    let path = output_path.as_os_str().as_encoded_bytes();
-    digest.u64(path.len() as u64);
-    digest.raw(path);
-    digest.u64(container_byte_count as u64);
-    digest.raw(container_digest.as_bytes());
-    digest.finish()
 }
 
 #[cfg(test)]

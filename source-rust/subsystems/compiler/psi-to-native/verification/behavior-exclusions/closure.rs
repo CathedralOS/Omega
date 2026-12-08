@@ -868,9 +868,6 @@ fn component_receipt_covers_exclusions(
     exclusions: &BehaviorExclusions,
     component: &VerifiedComponentBoundaryExclusion<'_>,
 ) -> bool {
-    if component.receipt.verify_integrity().is_err() {
-        return false;
-    }
     let Ok(required) =
         crate::CanonicalBehaviorExclusionSet::from_behavior_exclusions(exclusions, consumer_module)
     else {

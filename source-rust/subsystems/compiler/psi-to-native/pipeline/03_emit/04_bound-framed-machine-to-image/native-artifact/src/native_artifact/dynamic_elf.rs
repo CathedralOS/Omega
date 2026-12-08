@@ -115,11 +115,12 @@ impl RetainedDynamicElfArtifact {
             &self.parts.native_calling,
         )
         .map_err(super::provider_execution::ProviderExecutionReplayError::dynamic_message)?;
-        // As for direct artifacts, the receiver re-derives physical evidence
-        // only to reject contradictory custody.
+        // As for direct artifacts, the receiver re-verifies physical spans and
+        // custody without computing throwaway digests that validate discards.
         self.parts.audit_physical_evidence(
             self.parts.image.output(),
             *self.final_image_symbol_digest().as_bytes(),
+            false,
         )?;
         if self.identity != self.recomputed_identity() {
             return Err("dynamic native artifact identity disagrees with retained custody");
