@@ -243,6 +243,24 @@ public machine enc_fmov_s(rd: u32, rn: u32) -> u32 terminates? {
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 
+// FCSEL Dd, Dn, Dm, cond (0x1E600C00 | (rm << 16) | (cond << 12) | (rn << 5) | rd)
+public machine enc_fcsel_d(rd: u32, rn: u32, rm: u32, cond: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 509611008u32 as + |numeric_policy|::Wrapping; // 0x1E600C00
+    (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping)
+        | (((cond & 15) << 12) as + |numeric_policy|::Wrapping)
+        | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
+// FCSEL Sd, Sn, Sm, cond (0x1E200C00 | (rm << 16) | (cond << 12) | (rn << 5) | rd)
+public machine enc_fcsel_s(rd: u32, rn: u32, rm: u32, cond: u32) -> u32 terminates? {
+    let base: u32 in |numeric_policy|::Wrapping = 505416704u32 as + |numeric_policy|::Wrapping; // 0x1E200C00
+    (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping)
+        | (((cond & 15) << 12) as + |numeric_policy|::Wrapping)
+        | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)
+        | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
+}
+
 // MOVI Dd, #0 (0x2F00E400 | rd): zeroes 64-bit D register (and upper 64 bits of Vd) for +0.0 f32/f64.
 public machine enc_movi_d_zero(rd: u32) -> u32 terminates? {
     let base: u32 in |numeric_policy|::Wrapping = 788587520u32 as + |numeric_policy|::Wrapping; // 0x2F00E400
@@ -2100,27 +2118,64 @@ machine emit_a64_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @|
         }
     }
     machine emit_select_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
-        let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
-        let rc: u8 = |ra|::get_val_reg(plan, inst.arg0);
-        let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
-        let r2: u8 = |ra|::get_val_reg(plan, inst.imm);
-        let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
-        let r_cond: u32 = match rc != |ra|::REG_NONE { true -> (rc as u32), _ -> REG_X16 };
-        let ok_c: bool = match rc != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
-        // `cmp r_cond, #0` sets NZCV; subsequent `a64_load_val_gpr` uses only `mov`/`ldr`/`movz`/`movn`/`movk`, preserving NZCV.
-        let ok_cmp: bool = ok_c && emit_word(out, enc_cmp_imm(r_cond, 0));
-        let rn: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_X16 };
-        let rm: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> REG_X17 };
-        let ok_1: bool = ok_cmp && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X16, out) };
-        let ok_2: bool = ok_1 && match r2 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.imm, REG_X17, out) };
-        ok_2 && emit_word(out, enc_csel(rd, rn, rm, COND_NE))
-            && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        transition |ra|::is_scalar_float_type(inst.type_id) {
+            true -> emit_select_fp_a64(ir, plan, pc, inst, out),
+            _ -> emit_select_gpr_a64(ir, plan, pc, inst, out)
+        }
+        machine emit_select_gpr_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+            let rc: u8 = |ra|::get_val_reg(plan, inst.arg0);
+            let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
+            let r2: u8 = |ra|::get_val_reg(plan, inst.imm);
+            let rd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_X16 };
+            let r_cond: u32 = match rc != |ra|::REG_NONE { true -> (rc as u32), _ -> REG_X16 };
+            let ok_c: bool = match rc != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
+            // `cmp r_cond, #0` sets NZCV; subsequent `a64_load_val_gpr` uses only `mov`/`ldr`/`movz`/`movn`/`movk`, preserving NZCV.
+            let ok_cmp: bool = ok_c && emit_word(out, enc_cmp_imm(r_cond, 0));
+            let rn: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_X16 };
+            let rm: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> REG_X17 };
+            let ok_1: bool = ok_cmp && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg1, REG_X16, out) };
+            let ok_2: bool = ok_1 && match r2 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.imm, REG_X17, out) };
+            ok_2 && emit_word(out, enc_csel(rd, rn, rm, COND_NE))
+                && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_gpr_val(plan, pc, REG_X16, inst.dst, out) }
+        }
+        machine emit_select_fp_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+            let is_f64: bool = inst.type_id == |fir|::TY_F64;
+            let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
+            let rc: u8 = |ra|::get_val_reg(plan, inst.arg0);
+            let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
+            let r2: u8 = |ra|::get_val_reg(plan, inst.imm);
+            let r_cond: u32 = match rc != |ra|::REG_NONE { true -> (rc as u32), _ -> REG_X16 };
+            let ok_c: bool = match rc != |ra|::REG_NONE { true -> true, _ -> a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) };
+            // `cmp r_cond, #0` sets NZCV; subsequent `a64_load_val_fp` uses only `fmov`/`ldr`, preserving NZCV.
+            let ok_cmp: bool = ok_c && emit_word(out, enc_cmp_imm(r_cond, 0));
+            let dd: u32 = match dr != |ra|::REG_NONE { true -> (dr as u32), _ -> REG_V30 };
+            let dn: u32 = match r1 != |ra|::REG_NONE { true -> (r1 as u32), _ -> REG_V30 };
+            let dm: u32 = match r2 != |ra|::REG_NONE { true -> (r2 as u32), _ -> REG_V31 };
+            let ok_1: bool = ok_cmp && match r1 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_fp(plan, pc, inst.arg1, REG_V30, is_f64, out) };
+            let ok_2: bool = ok_1 && match r2 != |ra|::REG_NONE { true -> true, _ -> a64_load_val_fp(plan, pc, inst.imm, REG_V31, is_f64, out) };
+            let fcsel_w: u32 = match is_f64 { true -> enc_fcsel_d(dd, dn, dm, COND_NE), _ -> enc_fcsel_s(dd, dn, dm, COND_NE) };
+            ok_2 && emit_word(out, fcsel_w)
+                && match dr != |ra|::REG_NONE { true -> true, _ -> a64_store_fp_val(plan, pc, REG_V30, inst.dst, is_f64, out) }
+        }
     }
     machine emit_cast(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
+        let same_fp: bool = |ra|::is_scalar_float_type(inst.type_id)
+            && inst.arg0 > 0 && inst.arg0 < |fir|::MAX_VALS && ir.vals[inst.arg0].type_id == inst.type_id;
         let dr: u8 = |ra|::get_val_reg(plan, inst.dst);
-        transition dr != |ra|::REG_NONE {
-            true -> a64_load_val_gpr(ir, plan, pc, inst.arg0, dr as u32, out),
-            _ -> (a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, val_off(pc, inst.dst))))
+        transition same_fp {
+            true -> {
+                let is_f64: bool = inst.type_id == |fir|::TY_F64;
+                match dr != |ra|::REG_NONE {
+                    true -> a64_load_val_fp(plan, pc, inst.arg0, dr as u32, is_f64, out),
+                    _ -> (a64_load_val_fp(plan, pc, inst.arg0, REG_V30, is_f64, out)
+                        && a64_store_fp_val(plan, pc, REG_V30, inst.dst, is_f64, out))
+                }
+            },
+            _ -> match dr != |ra|::REG_NONE {
+                true -> a64_load_val_gpr(ir, plan, pc, inst.arg0, dr as u32, out),
+                _ -> (a64_load_val_gpr(ir, plan, pc, inst.arg0, REG_X16, out) && emit_word(out, enc_str_uimm(REG_X16, REG_SP, val_off(pc, inst.dst))))
+            }
         }
     }
     machine emit_process_exit_a64(ir: @|fir|::FlatIR, plan: @|ra|::RegAllocPlan, pc: u64, abi: u8, inst: |fir|::Inst, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
