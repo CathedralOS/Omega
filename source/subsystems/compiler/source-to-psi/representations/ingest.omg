@@ -4,11 +4,13 @@ Shared representations for `source-to-psi/pipeline/00_ingest/`
 `02_parsed-program-to-resolved-program`).
 */
 
-public const INGEST_OK: u8              = 0;
-public const INGEST_ERR_LEX: u8         = 1;
-public const INGEST_ERR_PARSE: u8       = 2;
-public const INGEST_ERR_UNRESOLVED: u8  = 3;
-public const INGEST_ERR_CAPACITY: u8    = 4;
+public const INGEST_OK: u8                  = 0;
+public const INGEST_ERR_LEX: u8             = 1;
+public const INGEST_ERR_PARSE: u8           = 2;
+public const INGEST_ERR_UNRESOLVED: u8      = 3;
+public const INGEST_ERR_CAPACITY: u8        = 4;
+public const INGEST_ERR_DUP_BINDING: u8     = 5;
+public const INGEST_ERR_IMMUTABLE_WRITE: u8 = 6;
 
 // Per-machine flat `BodyAst` expression node tags (`AstExprNode.kind`):
 public const AST_EXPR_NONE: u16         = 0;
@@ -23,6 +25,10 @@ public const AST_EXPR_UNOP: u16         = 8;
 public const AST_EXPR_FIELD: u16        = 9;
 public const AST_EXPR_INDEX: u16        = 10;
 public const AST_EXPR_QUAL_IDENT: u16   = 11;
+
+// `AstExprNode.flags` for `AST_EXPR_IDENT`:
+public const AST_IDENT_RVALUE: u16      = 0;
+public const AST_IDENT_LVALUE: u16      = 1;
 
 // Canonical unary operator tags (`AstExprNode.flags` for `AST_EXPR_UNOP`):
 public const AST_UNOP_NEG: u16          = 1;
@@ -58,6 +64,45 @@ public const AST_STMT_TRANSITION: u16   = 4;
 public const AST_STMT_MATCH: u16        = 5;
 public const AST_STMT_EXPR: u16         = 6;
 public const AST_STMT_CRASH: u16        = 7;
+public const AST_STMT_RETURN: u16       = 8;
+
+// `AstStmtNode.flags` for `AST_STMT_LET`:
+public const AST_LET_IMMUTABLE: u16     = 0;
+public const AST_LET_MUTABLE: u16       = 1;
+
+// `AstTypeSyntaxNode.kind` tags:
+public const AST_TY_NONE: u16           = 0;
+public const AST_TY_NAMED: u16          = 1;
+public const AST_TY_BORROW: u16         = 2;
+
+// Bit-packed `SymbolId.raw` encoding for dense per-body local/param slots (`1..=127`).
+// Top-level `ProgramArena` declarations use raw `DeclId` (`1..=4095`) with `SYM_TAG_LOCAL` clear.
+public const SYM_TAG_LOCAL: u32         = 1073741824u32;
+public const SYM_FLAG_PARAM: u32        = 536870912u32;
+public const SYM_FLAG_MUT: u32          = 268435456u32;
+public const SYM_SLOT_MASK: u32         = 65535u32;
+
+public machine sym_is_local(raw: u32) -> bool terminates? {
+    (raw & SYM_TAG_LOCAL) != 0
+}
+
+public machine sym_is_param(raw: u32) -> bool terminates? {
+    (raw & SYM_TAG_LOCAL) != 0 && (raw & SYM_FLAG_PARAM) != 0
+}
+
+public machine sym_is_mut(raw: u32) -> bool terminates? {
+    (raw & SYM_TAG_LOCAL) != 0 && (raw & SYM_FLAG_MUT) != 0
+}
+
+public machine sym_local_slot(raw: u32) -> u32 terminates? {
+    raw & SYM_SLOT_MASK
+}
+
+public machine sym_make_local(slot: u32, is_param: bool, is_mut: bool) -> u32 terminates? {
+    let p_bit: u32 = match is_param { true -> SYM_FLAG_PARAM, _ -> 0 };
+    let m_bit: u32 = match is_mut { true -> SYM_FLAG_MUT, _ -> 0 };
+    SYM_TAG_LOCAL | p_bit | m_bit | (slot & SYM_SLOT_MASK)
+}
 
 // Pull-stream lexer cursor with 1-token inline lookahead (zero whole-file token buffer).
 public data TokenCursor [copy] {

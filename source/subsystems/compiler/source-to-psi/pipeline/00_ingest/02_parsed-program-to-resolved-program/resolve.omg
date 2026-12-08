@@ -131,6 +131,519 @@ public machine resolve_parsed_program(prog: @|pops|::ProgramArena) -> |ing|::Res
     }
 }
 
+// Populate dense `BodySymbols` (`expr_syms[1..=expr_count]`, `ty_syms[1..=ty_count]`,
+// `0 = HANDLE_NONE`) for a frozen per-machine `BodyAst` without cloning any AST nodes.
+// Resolves machine parameters and `let`/`mutable` local bindings into packed dense
+// `u32` `SymbolId` slots (`SYM_TAG_LOCAL`), rejecting duplicate bindings, unknown
+// identifiers, and writes to immutable `let`/parameter bindings.
+data LocalScope [copy] {
+    name_start: [u64; 128];
+    name_len: [u64; 128];
+    is_param: [u8; 128];
+    is_mut: [u8; 128];
+    count: u32;
+}
+
+data ResolveState [copy] {
+    ok: bool;
+    err_code: u8;
+    resolved: u32;
+    unresolved: u32;
+    next_e: u32;
+}
+
+machine scope_init() -> LocalScope terminates? {
+    mutable sc: LocalScope;
+    sc.count = 0;
+    sc
+}
+
+machine scope_find(src: @[u8], sc: @LocalScope, start: u64, len: u64) -> u32 terminates? {
+    walk(src, sc, start, len, 1)
+    machine walk(src: @[u8], sc: @LocalScope, start: u64, len: u64, i: u32) -> u32 terminates? {
+        transition i <= sc.count && i < 128 {
+            true -> step(src, sc, start, len, i),
+            _ -> 0
+        }
+    }
+    machine step(src: @[u8], sc: @LocalScope, start: u64, len: u64, i: u32) -> u32
+    requires i < 128 terminates? {
+        let idx: u64 = i as u64;
+        transition spans_equal(src, sc.name_start[idx], sc.name_len[idx], start, len) {
+            true -> i,
+            _ -> walk(src, sc, start, len, i + 1)
+        }
+    }
+}
+
+machine scope_push(
+    src: @[u8],
+    sc: @mutable LocalScope,
+    start: u64,
+    len: u64,
+    is_param: u8,
+    is_mut: u8
+) -> u32 terminates? {
+    let dup: u32 = scope_find(src, sc, start, len);
+    transition dup == 0 && sc.count < 127 {
+        true -> wr(sc, start, len, is_param, is_mut),
+        _ -> 0
+    }
+    machine wr(sc: @mutable LocalScope, start: u64, len: u64, is_param: u8, is_mut: u8) -> u32
+    requires sc.count < 127 terminates? {
+        let next: u32 = sc.count + 1;
+        let idx: u64 = next as u64;
+        sc.name_start[idx] = start;
+        sc.name_len[idx] = len;
+        sc.is_param[idx] = is_param;
+        sc.is_mut[idx] = is_mut;
+        sc.count = next;
+        next
+    }
+}
+
+machine seed_scope_params(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    decl_id: u32,
+    sc: @mutable LocalScope
+) -> bool terminates? {
+    let did: u64 = decl_id as u64;
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> read_d(src, prog, did, sc),
+        _ -> true
+    }
+    machine read_d(src: @[u8], prog: @|pops|::ProgramArena, did: u64, sc: @mutable LocalScope) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        walk_p(src, prog, d.first_param, d.param_count, 0, sc)
+    }
+    machine walk_p(src: @[u8], prog: @|pops|::ProgramArena, fp: u64, pc: u64, k: u64, sc: @mutable LocalScope) -> bool terminates? {
+        transition k < pc && fp <= |arena|::MAX_PARAMS && k < 128 && fp + k < |arena|::MAX_PARAMS {
+            true -> step_p(src, prog, fp, pc, k, sc),
+            _ -> (k >= pc)
+        }
+    }
+    machine step_p(src: @[u8], prog: @|pops|::ProgramArena, fp: u64, pc: u64, k: u64, sc: @mutable LocalScope) -> bool
+    requires k < 128, fp <= |arena|::MAX_PARAMS, fp + k < |arena|::MAX_PARAMS terminates? {
+        let p: |ptab|::Param = prog.params[fp + k];
+        let slot: u32 = scope_push(src, sc, p.name_start, p.name_len, 1, 0);
+        transition slot > 0 {
+            true -> walk_p(src, prog, fp, pc, k + 1, sc),
+            _ -> false
+        }
+    }
+}
+
+machine fail_res_state(st: ResolveState, code: u8) -> ResolveState terminates? {
+    let eff: u8 = match st.ok { true -> code, _ -> st.err_code };
+    ResolveState { ok: false, err_code: eff, resolved: st.resolved, unresolved: st.unresolved, next_e: st.next_e }
+}
+
+machine resolve_expr_range(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    view: @|slab|::ProgramView,
+    decl_hashes: @[u64],
+    buckets: @[u32],
+    use_view: bool,
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols,
+    sc: @LocalScope,
+    cur: u32,
+    end_e: u32,
+    st: ResolveState
+) -> ResolveState terminates? {
+    transition st.ok && cur <= end_e && cur <= ast.expr_count && cur < 1024 {
+        true -> step(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, cur, end_e, st),
+        _ -> st
+    }
+    machine step(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        cur: u32,
+        end_e: u32,
+        st: ResolveState
+    ) -> ResolveState
+    requires cur < 1024 terminates? {
+        let node: |pir|::AstExprNode = ast.exprs[cur as u64];
+        let is_rval_ident: bool = node.kind == |ing|::AST_EXPR_IDENT && node.flags == |ing|::AST_IDENT_RVALUE;
+        let is_call: bool = node.kind == |ing|::AST_EXPR_CALL;
+        let sp: |pir|::ByteSpan = ast.expr_spans[cur as u64];
+        let nst: ResolveState = match {
+            is_rval_ident -> resolve_ident(src, prog, view, decl_hashes, buckets, use_view, syms, sc, cur, sp, st),
+            is_call -> resolve_call(src, prog, view, decl_hashes, buckets, use_view, syms, cur, sp, st),
+            _ -> st
+        };
+        resolve_expr_range(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, cur + 1, end_e, nst)
+    }
+    machine resolve_ident(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        cur: u32,
+        sp: |pir|::ByteSpan,
+        st: ResolveState
+    ) -> ResolveState terminates? {
+        let slot: u32 = scope_find(src, sc, sp.start_byte as u64, sp.len as u64);
+        transition slot > 0 && slot < 128 {
+            true -> bind_local(syms, sc, cur, slot, st),
+            _ -> resolve_global(src, prog, view, decl_hashes, buckets, use_view, syms, cur, sp, st)
+        }
+    }
+    machine bind_local(
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        cur: u32,
+        slot: u32,
+        st: ResolveState
+    ) -> ResolveState
+    requires slot < 128 terminates? {
+        let s_raw: u32 = |ing|::sym_make_local(slot, sc.is_param[slot as u64] != 0, sc.is_mut[slot as u64] != 0);
+        let ok_set: bool = |pir|::body_symbols_set_expr(syms, |pir|::ExprId { raw: cur }, |pir|::SymbolId { raw: s_raw });
+        let n_res: u32 = match ok_set && st.resolved < 4294967295u32 { true -> st.resolved + 1, _ -> st.resolved };
+        ResolveState { ok: st.ok && ok_set, err_code: st.err_code, resolved: n_res, unresolved: st.unresolved, next_e: st.next_e }
+    }
+    machine resolve_global(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        syms: @mutable |pir|::BodySymbols,
+        cur: u32,
+        sp: |pir|::ByteSpan,
+        st: ResolveState
+    ) -> ResolveState terminates? {
+        let did: u32 = match use_view {
+            true -> {
+                let h: u64 = |arena|::fnv1a_span(src, sp.start_byte as u64, sp.len as u64);
+                |slab|::prog_view_lookup_hash(view, decl_hashes, buckets, h)
+            },
+            _ -> find_decl_by_span(src, prog, sp.start_byte as u64, sp.len as u64)
+        };
+        transition did > 0 {
+            true -> {
+                let ok_set: bool = |pir|::body_symbols_set_expr(syms, |pir|::ExprId { raw: cur }, |pir|::SymbolId { raw: did });
+                let n_res: u32 = match ok_set && st.resolved < 4294967295u32 { true -> st.resolved + 1, _ -> st.resolved };
+                ResolveState { ok: st.ok && ok_set, err_code: st.err_code, resolved: n_res, unresolved: st.unresolved, next_e: st.next_e }
+            },
+            _ -> {
+                let n_unr: u32 = match st.unresolved < 4294967295u32 { true -> st.unresolved + 1, _ -> st.unresolved };
+                ResolveState { ok: false, err_code: |ing|::INGEST_ERR_UNRESOLVED, resolved: st.resolved, unresolved: n_unr, next_e: st.next_e }
+            }
+        }
+    }
+    machine resolve_call(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        syms: @mutable |pir|::BodySymbols,
+        cur: u32,
+        sp: |pir|::ByteSpan,
+        st: ResolveState
+    ) -> ResolveState terminates? {
+        resolve_global(src, prog, view, decl_hashes, buckets, use_view, syms, cur, sp, st)
+    }
+}
+
+machine resolve_block_stmts(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    view: @|slab|::ProgramView,
+    decl_hashes: @[u64],
+    buckets: @[u32],
+    use_view: bool,
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols,
+    sc: @mutable LocalScope,
+    extra_s: u32,
+    extra_l: u32,
+    k: u32,
+    st: ResolveState
+) -> ResolveState terminates? {
+    let xidx: u64 = (extra_s as u64) + (k as u64);
+    transition st.ok && k < extra_l && k < 2048 && xidx < 2048 {
+        true -> step_st(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, extra_s, extra_l, k, xidx, st),
+        _ -> st
+    }
+    machine step_st(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @mutable LocalScope,
+        extra_s: u32,
+        extra_l: u32,
+        k: u32,
+        xidx: u64,
+        st: ResolveState
+    ) -> ResolveState
+    requires k < 2048, xidx < 2048 terminates? {
+        let sid: u32 = ast.extra[xidx];
+        transition sid > 0 && sid <= ast.stmt_count && sid < 512 {
+            true -> dispatch_st(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, extra_s, extra_l, k, sid, st),
+            _ -> fail_res_state(st, |ing|::INGEST_ERR_PARSE)
+        }
+    }
+    machine dispatch_st(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @mutable LocalScope,
+        extra_s: u32,
+        extra_l: u32,
+        k: u32,
+        sid: u32,
+        st: ResolveState
+    ) -> ResolveState
+    requires k < 2048, sid < 512 terminates? {
+        let snode: |pir|::AstStmtNode = ast.stmts[sid as u64];
+        let ssp: |pir|::ByteSpan = ast.stmt_spans[sid as u64];
+        let sk: u16 = snode.kind;
+        let nst: ResolveState = match {
+            sk == |ing|::AST_STMT_LET -> res_let(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, snode, ssp, st),
+            sk == |ing|::AST_STMT_ASSIGN -> res_assign(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, snode, st),
+            sk == |ing|::AST_STMT_EXPR || sk == |ing|::AST_STMT_RETURN -> res_expr_st(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, snode, st),
+            _ -> fail_res_state(st, |ing|::INGEST_ERR_PARSE)
+        };
+        resolve_block_stmts(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, extra_s, extra_l, k + 1, nst)
+    }
+    machine res_let(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @mutable LocalScope,
+        snode: |pir|::AstStmtNode,
+        ssp: |pir|::ByteSpan,
+        st: ResolveState
+    ) -> ResolveState terminates? {
+        let init_e: u32 = snode.b;
+        let st1: ResolveState = match init_e >= st.next_e && init_e <= ast.expr_count {
+            true -> resolve_expr_range(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, st.next_e, init_e, st),
+            _ -> match init_e == 0 { true -> st, _ -> fail_res_state(st, |ing|::INGEST_ERR_PARSE) }
+        };
+        let next_after: u32 = match init_e >= st.next_e && init_e < 1024 { true -> init_e + 1, _ -> st.next_e };
+        transition !st1.ok {
+            true -> ResolveState { ok: false, err_code: st1.err_code, resolved: st1.resolved, unresolved: st1.unresolved, next_e: next_after },
+            _ -> {
+                let is_mut: u8 = match (snode.flags & |ing|::AST_LET_MUTABLE) != 0 { true -> 1, _ -> 0 };
+                let slot: u32 = scope_push(src, sc, ssp.start_byte as u64, ssp.len as u64, 0, is_mut);
+                match slot > 0 {
+                    true -> {
+                        let s_raw: u32 = |ing|::sym_make_local(slot, false, is_mut != 0);
+                        let ok_t: bool = |pir|::body_symbols_set_ty(syms, |pir|::TypeSyntaxId { raw: snode.a }, |pir|::SymbolId { raw: s_raw });
+                        match ok_t {
+                            true -> ResolveState { ok: true, err_code: st1.err_code, resolved: st1.resolved, unresolved: st1.unresolved, next_e: next_after },
+                            _ -> fail_res_state(st1, |ing|::INGEST_ERR_CAPACITY)
+                        }
+                    },
+                    _ -> fail_res_state(st1, |ing|::INGEST_ERR_DUP_BINDING)
+                }
+            }
+        }
+    }
+    machine res_assign(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        snode: |pir|::AstStmtNode,
+        st: ResolveState
+    ) -> ResolveState terminates? {
+        let lhs_e: u32 = snode.a;
+        let rhs_e: u32 = snode.b;
+        transition lhs_e > 0 && lhs_e == st.next_e && rhs_e > lhs_e && rhs_e <= ast.expr_count && lhs_e < 1024 && rhs_e < 1024 {
+            true -> chk_lhs(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, lhs_e, rhs_e, st),
+            _ -> fail_res_state(st, |ing|::INGEST_ERR_PARSE)
+        }
+    }
+    machine chk_lhs(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        lhs_e: u32,
+        rhs_e: u32,
+        st: ResolveState
+    ) -> ResolveState
+    requires lhs_e < 1024, rhs_e < 1024 terminates? {
+        let sp: |pir|::ByteSpan = ast.expr_spans[lhs_e as u64];
+        let slot: u32 = scope_find(src, sc, sp.start_byte as u64, sp.len as u64);
+        transition slot > 0 && slot < 128 {
+            true -> chk_mut_lhs(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, lhs_e, rhs_e, slot, st),
+            _ -> ResolveState {
+                ok: false,
+                err_code: |ing|::INGEST_ERR_UNRESOLVED,
+                resolved: st.resolved,
+                unresolved: match st.unresolved < 4294967295u32 { true -> st.unresolved + 1, _ -> st.unresolved },
+                next_e: rhs_e + 1
+            }
+        }
+    }
+    machine chk_mut_lhs(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        lhs_e: u32,
+        rhs_e: u32,
+        slot: u32,
+        st: ResolveState
+    ) -> ResolveState
+    requires slot < 128, lhs_e < 1024, rhs_e < 1024 terminates? {
+        let is_param: bool = sc.is_param[slot as u64] != 0;
+        let is_mut: bool = sc.is_mut[slot as u64] != 0;
+        transition !is_param && is_mut {
+            true -> {
+                let s_raw: u32 = |ing|::sym_make_local(slot, false, true);
+                let ok_set: bool = |pir|::body_symbols_set_expr(syms, |pir|::ExprId { raw: lhs_e }, |pir|::SymbolId { raw: s_raw });
+                let n_res: u32 = match ok_set && st.resolved < 4294967295u32 { true -> st.resolved + 1, _ -> st.resolved };
+                let st1: ResolveState = ResolveState { ok: st.ok && ok_set, err_code: st.err_code, resolved: n_res, unresolved: st.unresolved, next_e: rhs_e + 1 };
+                let st2: ResolveState = resolve_expr_range(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, lhs_e + 1, rhs_e, st1);
+                ResolveState { ok: st2.ok, err_code: st2.err_code, resolved: st2.resolved, unresolved: st2.unresolved, next_e: rhs_e + 1 }
+            },
+            _ -> fail_res_state(st, |ing|::INGEST_ERR_IMMUTABLE_WRITE)
+        }
+    }
+    machine res_expr_st(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @LocalScope,
+        snode: |pir|::AstStmtNode,
+        st: ResolveState
+    ) -> ResolveState terminates? {
+        let eid: u32 = snode.a;
+        transition eid == 0 {
+            true -> st,
+            _ -> match eid >= st.next_e && eid <= ast.expr_count && eid < 1024 {
+                true -> {
+                    let st1: ResolveState = resolve_expr_range(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, st.next_e, eid, st);
+                    ResolveState { ok: st1.ok, err_code: st1.err_code, resolved: st1.resolved, unresolved: st1.unresolved, next_e: eid + 1 }
+                },
+                _ -> fail_res_state(st, |ing|::INGEST_ERR_PARSE)
+            }
+        }
+    }
+}
+
+machine resolve_body_core(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    view: @|slab|::ProgramView,
+    decl_hashes: @[u64],
+    buckets: @[u32],
+    use_view: bool,
+    ast: @|pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols
+) -> |ing|::ResolvedProgramSummary terminates? {
+    mutable sc: LocalScope = scope_init();
+    let params_ok: bool = match use_view {
+        true -> true,
+        _ -> seed_scope_params(src, prog, ast.decl_id.raw, @mutable sc)
+    };
+    let rs: u32 = ast.root_stmt.raw;
+    let is_blk: bool = rs > 0 && rs <= ast.stmt_count && rs < 512 && is_blk_stmt(ast, rs as u64);
+    let init_st: ResolveState = ResolveState {
+        ok: params_ok,
+        err_code: match params_ok { true -> |ing|::INGEST_OK, _ -> |ing|::INGEST_ERR_DUP_BINDING },
+        resolved: 0,
+        unresolved: 0,
+        next_e: 1
+    };
+    let final_st: ResolveState = match !params_ok {
+        true -> init_st,
+        _ -> match is_blk {
+            true -> run_blk(src, prog, view, decl_hashes, buckets, use_view, ast, syms, @mutable sc, rs as u64, init_st),
+            _ -> resolve_expr_range(src, prog, view, decl_hashes, buckets, use_view, ast, syms, @sc, 1, ast.expr_count, init_st)
+        }
+    };
+    syms.ok = syms.ok && final_st.ok;
+    let dcnt: u32 = match use_view { true -> view.decl_count, _ -> u64_to_u32_sat(prog.decl_count) };
+    let fcnt: u32 = match use_view { true -> 0, _ -> u64_to_u32_sat(prog.file_count) };
+    |ing|::ResolvedProgramSummary {
+        ok: syms.ok,
+        err_code: match syms.ok { true -> |ing|::INGEST_OK, _ -> final_st.err_code },
+        file_count: fcnt,
+        decl_count: dcnt,
+        resolved_expr_syms: final_st.resolved,
+        unresolved_expr_syms: final_st.unresolved
+    }
+
+    machine is_blk_stmt(ast: @|pir|::BodyAst, rs: u64) -> bool
+    requires rs < 512 terminates? {
+        ast.stmts[rs].kind == |ing|::AST_STMT_BLOCK
+    }
+    machine run_blk(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        view: @|slab|::ProgramView,
+        decl_hashes: @[u64],
+        buckets: @[u32],
+        use_view: bool,
+        ast: @|pir|::BodyAst,
+        syms: @mutable |pir|::BodySymbols,
+        sc: @mutable LocalScope,
+        rs: u64,
+        st: ResolveState
+    ) -> ResolveState
+    requires rs < 512 terminates? {
+        let bnode: |pir|::AstStmtNode = ast.stmts[rs];
+        resolve_block_stmts(src, prog, view, decl_hashes, buckets, use_view, ast, syms, sc, bnode.extra_start, bnode.extra_len, 0, st)
+    }
+}
+
 // O(1) `u32`-indexed symbol resolution over a growable `ProgramView` (no fixed
 // `did < 512` ceiling and no O(N) linear scan per identifier/call node).
 public machine resolve_body_symbols_indexed(
@@ -142,6 +655,7 @@ public machine resolve_body_symbols_indexed(
     syms: @mutable |pir|::BodySymbols
 ) -> |ing|::ResolvedProgramSummary terminates? {
     |pir|::body_symbols_reset(syms, ast.expr_count, ast.ty_count);
+    mutable dummy_prog: |pops|::ProgramArena;
     transition !view.ok || !ast.ok {
         true -> {
             syms.ok = false;
@@ -154,62 +668,7 @@ public machine resolve_body_symbols_indexed(
                 unresolved_expr_syms: 0
             }
         },
-        _ -> walk(src, view, decl_hashes, buckets, ast, syms, 1, 0, 0)
-    }
-
-    machine walk(
-        src: @[u8],
-        view: @|slab|::ProgramView,
-        decl_hashes: @[u64],
-        buckets: @[u32],
-        ast: @|pir|::BodyAst,
-        syms: @mutable |pir|::BodySymbols,
-        i: u32,
-        resolved: u32,
-        unresolved: u32
-    ) -> |ing|::ResolvedProgramSummary terminates? {
-        transition i <= ast.expr_count && i < 1024 {
-            true -> step(src, view, decl_hashes, buckets, ast, syms, i, resolved, unresolved),
-            _ -> |ing|::ResolvedProgramSummary {
-                ok: syms.ok,
-                err_code: |ing|::INGEST_OK,
-                file_count: 0,
-                decl_count: view.decl_count,
-                resolved_expr_syms: resolved,
-                unresolved_expr_syms: unresolved
-            }
-        }
-    }
-
-    machine step(
-        src: @[u8],
-        view: @|slab|::ProgramView,
-        decl_hashes: @[u64],
-        buckets: @[u32],
-        ast: @|pir|::BodyAst,
-        syms: @mutable |pir|::BodySymbols,
-        i: u32,
-        resolved: u32,
-        unresolved: u32
-    ) -> |ing|::ResolvedProgramSummary
-    requires i < 1024 terminates? {
-        let node: |pir|::AstExprNode = ast.exprs[i as u64];
-        let is_sym_node: bool = node.kind == |ing|::AST_EXPR_IDENT || node.kind == |ing|::AST_EXPR_CALL;
-        let sp: |pir|::ByteSpan = ast.expr_spans[i as u64];
-        let did: u32 = match is_sym_node {
-            true -> {
-                let h: u64 = |arena|::fnv1a_span(src, sp.start_byte as u64, sp.len as u64);
-                |slab|::prog_view_lookup_hash(view, decl_hashes, buckets, h)
-            },
-            _ -> 0
-        };
-        match did > 0 {
-            true -> { _ = |pir|::body_symbols_set_expr(syms, |pir|::ExprId { raw: i }, |pir|::SymbolId { raw: did }); },
-            _ -> {}
-        };
-        let n_res: u32 = match is_sym_node && did > 0 && resolved < 4294967295u32 { true -> resolved + 1, _ -> resolved };
-        let n_unr: u32 = match is_sym_node && did == 0 && unresolved < 4294967295u32 { true -> unresolved + 1, _ -> unresolved };
-        walk(src, view, decl_hashes, buckets, ast, syms, i + 1, n_res, n_unr)
+        _ -> resolve_body_core(src, @dummy_prog, view, decl_hashes, buckets, true, ast, syms)
     }
 }
 
@@ -222,6 +681,9 @@ public machine resolve_body_symbols(
     syms: @mutable |pir|::BodySymbols
 ) -> |ing|::ResolvedProgramSummary terminates? {
     |pir|::body_symbols_reset(syms, ast.expr_count, ast.ty_count);
+    mutable dummy_view: |slab|::ProgramView;
+    mutable dummy_hashes: [u64; 1];
+    mutable dummy_buckets: [u32; 1];
     transition !prog.ok || !ast.ok {
         true -> {
             syms.ok = false;
@@ -234,54 +696,6 @@ public machine resolve_body_symbols(
                 unresolved_expr_syms: 0
             }
         },
-        _ -> walk(src, prog, ast, syms, 1, 0, 0)
-    }
-
-    machine walk(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ast: @|pir|::BodyAst,
-        syms: @mutable |pir|::BodySymbols,
-        i: u32,
-        resolved: u32,
-        unresolved: u32
-    ) -> |ing|::ResolvedProgramSummary terminates? {
-        transition i <= ast.expr_count && i < 1024 {
-            true -> step(src, prog, ast, syms, i, resolved, unresolved),
-            _ -> |ing|::ResolvedProgramSummary {
-                ok: syms.ok,
-                err_code: |ing|::INGEST_OK,
-                file_count: u64_to_u32_sat(prog.file_count),
-                decl_count: u64_to_u32_sat(prog.decl_count),
-                resolved_expr_syms: resolved,
-                unresolved_expr_syms: unresolved
-            }
-        }
-    }
-
-    machine step(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ast: @|pir|::BodyAst,
-        syms: @mutable |pir|::BodySymbols,
-        i: u32,
-        resolved: u32,
-        unresolved: u32
-    ) -> |ing|::ResolvedProgramSummary
-    requires i < 1024 terminates? {
-        let node: |pir|::AstExprNode = ast.exprs[i as u64];
-        let is_sym_node: bool = node.kind == |ing|::AST_EXPR_IDENT || node.kind == |ing|::AST_EXPR_CALL;
-        let sp: |pir|::ByteSpan = ast.expr_spans[i as u64];
-        let did: u32 = match is_sym_node {
-            true -> find_decl_by_span(src, prog, sp.start_byte as u64, sp.len as u64),
-            _ -> 0
-        };
-        match did > 0 {
-            true -> { _ = |pir|::body_symbols_set_expr(syms, |pir|::ExprId { raw: i }, |pir|::SymbolId { raw: did }); },
-            _ -> {}
-        };
-        let n_res: u32 = match is_sym_node && did > 0 && resolved < 4294967295u32 { true -> resolved + 1, _ -> resolved };
-        let n_unr: u32 = match is_sym_node && did == 0 && unresolved < 4294967295u32 { true -> unresolved + 1, _ -> unresolved };
-        walk(src, prog, ast, syms, i + 1, n_res, n_unr)
+        _ -> resolve_body_core(src, prog, @dummy_view, @dummy_hashes[..], @dummy_buckets[..], false, ast, syms)
     }
 }

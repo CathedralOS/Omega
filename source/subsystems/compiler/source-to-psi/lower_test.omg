@@ -3,11 +3,22 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
-use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_foundation}/check_state.omg as cst;
+use representations/ingest.omg as ing;
+use representations/analyze.omg as an;
 use representations/mono.omg as mono;
 use representations/mono_core.omg as mcor;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/body_ast.omg as bast;
+use pipeline/00_ingest/02_parsed-program-to-resolved-program/resolve.omg as res;
+use pipeline/01_analyze/03_resolved-program-to-typed-program/typecheck.omg as tc;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as prep;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_from_prepared.omg as lfp;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 
 machine lower_plain(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
@@ -238,6 +249,284 @@ machine test_lower_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @
     ok_box && ok_cmp && ok_neg
 }
 
+machine shift_tok_starts(ts: @mutable |lex|::TokenStream, base_off: u64, idx: u64) terminates? {
+    transition idx <= ts.count && idx < |lex|::MAX_TOKENS {
+        true -> step_sh(ts, base_off, idx),
+        _ -> {}
+    }
+    machine step_sh(ts: @mutable |lex|::TokenStream, base_off: u64, idx: u64)
+    requires idx < |lex|::MAX_TOKENS terminates? {
+        match ts.tokens[idx].start <= 1000000000 && base_off <= 1000000000 {
+            true -> { ts.tokens[idx].start = ts.tokens[idx].start + base_off; },
+            _ -> {}
+        };
+        shift_tok_starts(ts, base_off, idx + 1)
+    }
+}
+
+machine lex_decl_body_shifted(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    ts: @mutable |lex|::TokenStream
+) -> bool terminates? {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> do_lex(src, prog, did, ts),
+        _ -> false
+    }
+    machine do_lex(src: @[u8], prog: @|pops|::ProgramArena, did: u64, ts: @mutable |lex|::TokenStream) -> bool
+    requires did < |arena|::MAX_DECLS terminates? {
+        let d: |ptab|::Decl = prog.decls[did];
+        let bs: u64 = d.body_start;
+        let bl: u64 = d.body_len;
+        transition bl > 0 && bs <= src.length && bl <= src.length - bs {
+            true -> {
+                let ok: bool = |lex|::lex_slice(src[bs .. bs + bl], ts);
+                match ok { true -> shift_tok_starts(ts, bs, 1), _ -> {} };
+                ok
+            },
+            _ -> false
+        }
+    }
+}
+
+machine run_body_ast_staged(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    ast: @mutable |pir|::BodyAst,
+    syms: @mutable |pir|::BodySymbols,
+    tys: @mutable |pir|::BodyTypes,
+    bp: @mutable |pir|::BodyPrepared
+) -> |an|::LoweredBodySummary terminates? {
+    |mono|::reset_mono(mono);
+    let ok_scan: bool = |index|::scan_file(src, ts, prog);
+    let did: u64 = find_last_machine_did(prog);
+    let ok_lex: bool = ok_scan && did > 0 && did < |arena|::MAX_DECLS && lex_decl_body_shifted(src, prog, did, ts);
+    let did_raw: u32 = match did < |arena|::MAX_DECLS { true -> did as u32, _ -> 0 };
+    let did_id: |pir|::DeclId = |pir|::DeclId { raw: did_raw };
+    let fid_id: |pir|::FileId = |pir|::FileId { raw: 1 };
+    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let ok_parse: bool = ok_lex && |bast|::parse_tokens_to_body_ast(did_id, fid_id, ts, 1, end_t, ast);
+    |lex|::reset_tokens(ts);
+    let rsum: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(src, prog, ast, syms);
+    let tsum: |an|::TypedBodySummary = |tc|::typecheck_body(src, prog, ast, syms, tys);
+    let psum: |an|::PreparedBodySummary = |prep|::prepare_body_spec(src, prog, ast, syms, tys, |pir|::SpecId { raw: 1 }, mono, bp);
+    let ok_mid: bool = ok_parse && rsum.ok && tsum.ok && psum.ok;
+    let lsum: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_with_prog(src, prog, ast, syms, tys, bp, ir);
+    match ok_mid && lsum.ok {
+        true -> lsum,
+        _ -> |an|::LoweredBodySummary {
+            ok: false,
+            err_code: match {
+                !ok_parse -> |an|::ANALYZE_ERR_INPUT,
+                !rsum.ok -> |an|::ANALYZE_ERR_INPUT,
+                !tsum.ok -> tsum.err_code,
+                !psum.ok -> psum.err_code,
+                _ -> lsum.err_code
+            },
+            inst_count: lsum.inst_count,
+            dropped_frontend_tables: lsum.dropped_frontend_tables
+        }
+    }
+}
+
+machine test_body_ast_expr_compat(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let src: [u8; 6] = "40 + 2";
+    |arena|::reset_program(prog);
+    prog.ok = true;
+    |mono|::reset_mono(mono);
+    let ok_lex: bool = |lex|::lex_slice(@src[..], ts);
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable bp: |pir|::BodyPrepared;
+    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let ok_parse: bool = ok_lex && |bast|::parse_expr_tokens_to_body_ast(|pir|::decl_id_none(), |pir|::FileId { raw: 1 }, ts, 1, end_t, @mutable ast);
+    |lex|::reset_tokens(ts);
+    let rsum: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(@src[..], prog, @ast, @mutable syms);
+    let tsum: |an|::TypedBodySummary = |tc|::typecheck_body(@src[..], prog, @ast, @syms, @mutable tys);
+    let psum: |an|::PreparedBodySummary = |prep|::prepare_body_spec(@src[..], prog, @ast, @syms, @tys, |pir|::SpecId { raw: 1 }, mono, @mutable bp);
+    let lsum: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_and_drop(@ast, @mutable syms, @mutable tys, @mutable bp, ir);
+    ok_parse && rsum.ok && tsum.ok && psum.ok && lsum.ok && ir.ok
+        && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0
+        && ir.inst_count == 4 && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40
+        && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2
+        && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[4].op == |fir|::OP_RETURN
+}
+
+machine test_body_ast_locals_params_assign(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let src: [u8; 119] = "machine calc(a: u32, b: u32) -> u32 { let c: u32 = a & 255; mutable x: u32 = c + 1; x = x | 1; x = x - 1; x | (b & 1) }";
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable bp: |pir|::BodyPrepared;
+    mutable cs: |cst|::CheckState;
+    let lsum: |an|::LoweredBodySummary = run_body_ast_staged(@src[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
+    let chk_ok: bool = lsum.ok && ir.ok && |chk|::check_machine(prog, ir, @mutable cs);
+    // Places: [1]=a(param), [2]=b(param), [3]=c(local,mut=0), [4]=x(local,mut=1)
+    chk_ok
+        && lsum.dropped_frontend_tables
+        && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0
+        && ir.ret_type == |fir|::TY_U32
+        && ir.place_count == 4
+        && ir.places[1].kind == |fir|::PLACE_PARAM && ir.places[1].type_id == |fir|::TY_U32
+        && ir.places[2].kind == |fir|::PLACE_PARAM && ir.places[2].type_id == |fir|::TY_U32
+        && ir.places[3].kind == |fir|::PLACE_LOCAL && ir.places[3].mutable_flag == 0 && ir.places[3].type_id == |fir|::TY_U32
+        && ir.places[4].kind == |fir|::PLACE_LOCAL && ir.places[4].mutable_flag == 1 && ir.places[4].type_id == |fir|::TY_U32
+        && ir.inst_count >= 12 && ir.inst_count < 1024
+        && ir.insts[ir.inst_count].op == |fir|::OP_RETURN
+}
+
+machine test_body_ast_void_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let s_void: [u8; 34] = "machine noop() { let x: u32 = 1; }";
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable bp: |pir|::BodyPrepared;
+    mutable cs: |cst|::CheckState;
+    let ls: |an|::LoweredBodySummary = run_body_ast_staged(@s_void[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
+    ls.ok && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count > 0 && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |fir|::OP_RETURN && ir.insts[ir.inst_count].arg0 == 0
+        && |chk|::check_machine(prog, ir, @mutable cs)
+}
+
+machine test_body_ast_u8_ret(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let s_u8: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable bp: |pir|::BodyPrepared;
+    mutable cs: |cst|::CheckState;
+    let ls: |an|::LoweredBodySummary = run_body_ast_staged(@s_u8[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
+    ls.ok && ir.ok && ir.ret_type == |fir|::TY_U8 && ir.insts[1].type_id == |fir|::TY_U8 && ir.insts[3].type_id == |fir|::TY_U8
+        && |chk|::check_machine(prog, ir, @mutable cs)
+}
+
+machine test_body_ast_drop5_blk(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let s_blk: [u8; 61] = "machine f(a: u32) -> u32 { mutable y: u32 = a; y = y + 2; y }";
+    |mono|::reset_mono(mono);
+    let sc3: bool = |index|::scan_file(@s_blk[..], ts, prog);
+    let d3: u64 = find_last_machine_did(prog);
+    let lx3: bool = sc3 && d3 > 0 && d3 < |arena|::MAX_DECLS && lex_decl_body_shifted(@s_blk[..], prog, d3, ts);
+    mutable ast3: |pir|::BodyAst;
+    mutable syms3: |pir|::BodySymbols;
+    mutable tys3: |pir|::BodyTypes;
+    mutable bp3: |pir|::BodyPrepared;
+    let d3_raw: u32 = match d3 < |arena|::MAX_DECLS { true -> d3 as u32, _ -> 0 };
+    let end_t3: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let p3: bool = lx3 && |bast|::parse_tokens_to_body_ast(|pir|::DeclId { raw: d3_raw }, |pir|::FileId { raw: 1 }, ts, 1, end_t3, @mutable ast3);
+    |lex|::reset_tokens(ts);
+    let r3: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(@s_blk[..], prog, @ast3, @mutable syms3);
+    let t3: |an|::TypedBodySummary = |tc|::typecheck_body(@s_blk[..], prog, @ast3, @syms3, @mutable tys3);
+    let pr3: |an|::PreparedBodySummary = |prep|::prepare_body_spec(@s_blk[..], prog, @ast3, @syms3, @tys3, |pir|::SpecId { raw: 1 }, mono, @mutable bp3);
+    let ls3: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_and_drop(@ast3, @mutable syms3, @mutable tys3, @mutable bp3, ir);
+    p3 && r3.ok && t3.ok && pr3.ok && ls3.ok && ir.ok && ir.place_count == 2 && ir.ret_type == |fir|::TY_U32
+}
+
+machine expect_bast_res_err(
+    src: @[u8],
+    want_err: u8,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable bp: |pir|::BodyPrepared;
+    let ok_s: bool = |index|::scan_file(src, ts, prog) && lex_decl_body_shifted(src, prog, 1, ts);
+    let end_t: u64 = match ts.count < |lex|::MAX_TOKENS { true -> ts.count + 1, _ -> 0 };
+    let ok_p: bool = ok_s && |bast|::parse_tokens_to_body_ast(|pir|::DeclId { raw: 1 }, |pir|::FileId { raw: 1 }, ts, 1, end_t, @mutable ast);
+    |lex|::reset_tokens(ts);
+    let r: |ing|::ResolvedProgramSummary = |res|::resolve_body_symbols(src, prog, @ast, @mutable syms);
+    let ls: |an|::LoweredBodySummary = run_body_ast_staged(src, ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
+    ok_p && !r.ok && r.err_code == want_err && !ls.ok && !ir.ok
+}
+
+machine expect_bast_staged_err(
+    src: @[u8],
+    want_err: u8,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    mutable ast: |pir|::BodyAst;
+    mutable syms: |pir|::BodySymbols;
+    mutable tys: |pir|::BodyTypes;
+    mutable bp: |pir|::BodyPrepared;
+    let ls: |an|::LoweredBodySummary = run_body_ast_staged(src, ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
+    !ls.ok && ls.err_code == want_err
+}
+
+machine test_body_ast_neg_res_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let n_dup: [u8; 58] = "machine bad() -> u32 { let x: u32 = 1; let x: u32 = 2; x }";
+    let n_sh: [u8; 48] = "machine bad(a: u32) -> u32 { let a: u32 = 2; a }";
+    let n_unk: [u8; 36] = "machine bad() -> u32 { missing + 1 }";
+    let n_imm: [u8; 49] = "machine bad() -> u32 { let x: u32 = 1; x = 2; x }";
+    let n_pmut: [u8; 39] = "machine bad(p: u32) -> u32 { p = 2; p }";
+    expect_bast_res_err(@n_dup[..], |ing|::INGEST_ERR_DUP_BINDING, ts, prog, mono, ir)
+        && expect_bast_res_err(@n_sh[..], |ing|::INGEST_ERR_DUP_BINDING, ts, prog, mono, ir)
+        && expect_bast_res_err(@n_unk[..], |ing|::INGEST_ERR_UNRESOLVED, ts, prog, mono, ir)
+        && expect_bast_res_err(@n_imm[..], |ing|::INGEST_ERR_IMMUTABLE_WRITE, ts, prog, mono, ir)
+        && expect_bast_res_err(@n_pmut[..], |ing|::INGEST_ERR_IMMUTABLE_WRITE, ts, prog, mono, ir)
+}
+
+machine test_body_ast_neg_type_parse_twins(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |fir|::FlatIR
+) -> bool terminates? {
+    let n_tm_let: [u8; 43] = "machine bad() -> u8 { let x: u8 = 1u32; x }";
+    let n_tm_asg: [u8; 55] = "machine bad() -> u8 { mutable x: u8 = 1; x = false; x }";
+    let n_tm_ret: [u8; 31] = "machine bad(a: u32) -> u8 { a }";
+    let n_tm_void: [u8; 23] = "machine bad() -> u32 {}";
+    let n_no_ty: [u8; 40] = "machine bad() -> u32 { let x = 1u32; x }";
+    let n_letmut: [u8; 50] = "machine bad() -> u32 { let mutable x: u32 = 1; x }";
+    let n_paren: [u8; 32] = "machine bad() -> u32 { (10 + 3 }";
+    expect_bast_staged_err(@n_tm_let[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
+        && expect_bast_staged_err(@n_tm_asg[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
+        && expect_bast_staged_err(@n_tm_ret[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
+        && expect_bast_staged_err(@n_tm_void[..], |an|::ANALYZE_ERR_TYPE_MISMATCH, ts, prog, mono, ir)
+        && expect_bast_staged_err(@n_no_ty[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
+        && expect_bast_staged_err(@n_letmut[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
+        && expect_bast_staged_err(@n_paren[..], |an|::ANALYZE_ERR_INPUT, ts, prog, mono, ir)
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |lower|::lifecycle_example(ts, prog, ir)
         && test_lower_add_consts(ts, prog, mono, ir)
@@ -252,4 +541,11 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::P
         && test_lower_blocks_param(ts, prog, mono, ir)
         && test_lower_shadowed_imported_data_rec_lit(ts, prog, mono, ir)
         && test_lower_m3_track_b_and_hooks(ts, prog, mono, ir)
+        && test_body_ast_expr_compat(ts, prog, mono, ir)
+        && test_body_ast_locals_params_assign(ts, prog, mono, ir)
+        && test_body_ast_void_machine(ts, prog, mono, ir)
+        && test_body_ast_u8_ret(ts, prog, mono, ir)
+        && test_body_ast_drop5_blk(ts, prog, mono, ir)
+        && test_body_ast_neg_res_twins(ts, prog, mono, ir)
+        && test_body_ast_neg_type_parse_twins(ts, prog, mono, ir)
 }
