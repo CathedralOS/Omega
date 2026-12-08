@@ -370,16 +370,38 @@ fn recover_single_function_pass(
                     .flatten(),
             )
         });
-        let split = admissible_split_indexed(
-            domain.as_ref(),
-            scope,
-            roster,
-            &selected,
-            environment,
-            budget,
-            &mut dominance,
-        )?;
-        let before_use = if split.is_none() {
+        let batch = if recorded.is_empty()
+            && pending_pressure.len() >= 8
+            && matches!(scope, RewriteScope::FailedDomain)
+        {
+            let candidates = std::iter::once(&failure)
+                .chain(&pending_pressure)
+                .filter_map(|failure| match failure {
+                    crate::allocation::RegisterHomeError::NoCompatibleHome {
+                        function,
+                        register,
+                    } if *function == pressured => Some(VirtualRegisterId(*register)),
+                    _ => None,
+                });
+            let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
+            crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_local_batch(&selected, pressured, candidates, environment, budget, step_dom)
+        } else {
+            None
+        };
+        let split = if batch.is_none() {
+            admissible_split_indexed(
+                domain.as_ref(),
+                scope,
+                roster,
+                &selected,
+                environment,
+                budget,
+                &mut dominance,
+            )?
+        } else {
+            None
+        };
+        let before_use = if batch.is_none() && split.is_none() {
             if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, register } =
                 &failure
             {
@@ -400,7 +422,7 @@ fn recover_single_function_pass(
         } else {
             None
         };
-        let remat = if split.is_none() && before_use.is_none() {
+        let remat = if batch.is_none() && split.is_none() && before_use.is_none() {
             admissible_rematerialization_indexed(
                 domain.as_ref(),
                 scope,
@@ -415,7 +437,17 @@ fn recover_single_function_pass(
         };
         let mut failed_crossing = None;
         let rewritten_candidate;
-        let (rewrite, step_transformation) = if let Some(split) = before_use {
+        let (rewrite, step_transformation) = if let Some((batch, victims)) = batch {
+            rewritten_candidate = (pressured, victims[0]);
+            for victim in victims {
+                roster.remove_register(victim);
+            }
+            pending_pressure.clear();
+            (
+                RuntimeSpillStepRewrite::Rematerialization(batch),
+                PostAllocationSelectedTransformation::RuntimeRematerialization,
+            )
+        } else if let Some(split) = before_use {
             rewritten_candidate = if let crate::allocation::RegisterHomeError::NoCommonCandidate {
                 function,
                 register,
