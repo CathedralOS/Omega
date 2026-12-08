@@ -304,9 +304,11 @@ fn assign_callable_value_symbols(
     return_type: Option<&crate::source_resolved::types::TypeReference>,
     state_symbol: SymbolHandle,
     contracts: arena::HandleSpan<crate::source_resolved::signature::SignatureContract>,
-    signature_contracts: &arena::Arena<crate::source_resolved::signature::SignatureContract>,
-    proof_facts: &arena::Arena<crate::source_resolved::domain::ProofFact>,
-    domain_paths: &arena::Arena<DiagnosticName>,
+    signature_contracts: &arena::RetainedArena<
+        crate::source_resolved::signature::SignatureContract,
+    >,
+    proof_facts: &arena::RetainedArena<crate::source_resolved::domain::ProofFact>,
+    domain_paths: &arena::RetainedArena<DiagnosticName>,
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
 ) {

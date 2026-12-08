@@ -45,7 +45,6 @@ fn assign_program_symbols(
         .declarations
         .child_type_references
         .package_openings
-        .storage_slice()
         .len()
         > storage.package_openings
     {

@@ -1,7 +1,7 @@
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::{JoinedPath, SymbolTable};
 use crate::tables::resolved_declarations;
-use arena::{Arena, Handle, HandleSpan};
+use arena::{Handle, HandleSpan, RetainedArena as Arena};
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::lookup::{
@@ -442,22 +442,26 @@ pub(in crate::names) fn assign_type_reference_symbols(
             }
         });
 
-    program
+    let wire_field_handles: Vec<_> = program
         .tables
         .declarations
         .wire_members
-        .for_each_mut(|_, member| {
-            let WireMember::Field(field) = member else {
-                return;
-            };
-            assign_type_reference_symbol_with_locals_and_constraints(
-                symbols,
-                child_type_references,
-                type_constraints,
-                &[],
-                &mut field.type_reference,
-            );
-        });
+        .iter()
+        .filter_map(|(handle, member)| matches!(member, WireMember::Field(_)).then_some(handle))
+        .collect();
+    for handle in wire_field_handles {
+        let WireMember::Field(field) = program.tables.declarations.wire_members.get_mut(handle)
+        else {
+            continue;
+        };
+        assign_type_reference_symbol_with_locals_and_constraints(
+            symbols,
+            child_type_references,
+            type_constraints,
+            &[],
+            &mut field.type_reference,
+        );
+    }
 
     program.roots.domain_definitions.for_each_mut(|domain| {
         let type_parameters = data_type_parameters

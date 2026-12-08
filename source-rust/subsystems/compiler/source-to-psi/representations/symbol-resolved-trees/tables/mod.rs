@@ -15,7 +15,7 @@ use crate::source_resolved::signature::{StateParameter, StateSignature};
 use crate::source_resolved::state::State;
 use crate::source_resolved::statement::{Statement, StatementNode, StatementTable};
 use crate::source_resolved::types::{TypeConstraint, TypeReference, TypeReferenceTable};
-use arena::{Arena, HandleSpan};
+use arena::{HandleSpan, RetainedArena as Arena};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SymbolResolvedTreeTables {
@@ -66,7 +66,7 @@ impl TableAppendFrontier {
             traits: program.roots.traits.len(),
             machines: program.roots.machines.len(),
             measures: program.roots.measures.len(),
-            assembly_blocks: program.declarations().assembly_blocks.storage_slice().len(),
+            assembly_blocks: program.declarations().assembly_blocks.len(),
             expressions: program.tables.bodies.expressions.expression_slot_count(),
         }
     }

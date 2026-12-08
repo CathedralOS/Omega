@@ -231,13 +231,8 @@ pub(crate) fn route_named_implementation_calls(
     if program.conformances.is_empty() {
         return;
     }
-    let has_new_contracts = program
-        .tables
-        .declarations
-        .signature_contracts
-        .storage_slice()
-        .len()
-        > first_signature_contract;
+    let has_new_contracts =
+        program.tables.declarations.signature_contracts.len() > first_signature_contract;
     if !headers_rewalked && work.is_empty() && !has_new_contracts {
         return;
     }

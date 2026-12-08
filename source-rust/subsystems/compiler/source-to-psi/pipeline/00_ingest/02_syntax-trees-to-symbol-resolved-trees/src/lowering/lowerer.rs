@@ -302,22 +302,15 @@ impl StorageWatermarks {
         let declarations = &program.tables.declarations;
         Self {
             expressions: program.tables.bodies.expressions.expression_slot_count(),
-            state_statements: declarations.state_statements.storage_slice().len(),
-            state_parameters: declarations.state_parameters.storage_slice().len(),
-            child_type_references: declarations.child_type_references.storage_slice().len(),
-            package_openings: declarations
-                .child_type_references
-                .package_openings
-                .storage_slice()
-                .len(),
-            data_type_parameters: declarations.data_type_parameters.storage_slice().len(),
-            runtime_callable_contracts: declarations
-                .runtime_callable_contracts
-                .storage_slice()
-                .len(),
-            signature_contracts: declarations.signature_contracts.storage_slice().len(),
-            signature_invokes: declarations.signature_invokes.storage_slice().len(),
-            assembly_blocks: declarations.assembly_blocks.storage_slice().len(),
+            state_statements: declarations.state_statements.len(),
+            state_parameters: declarations.state_parameters.len(),
+            child_type_references: declarations.child_type_references.len(),
+            package_openings: declarations.child_type_references.package_openings.len(),
+            data_type_parameters: declarations.data_type_parameters.len(),
+            runtime_callable_contracts: declarations.runtime_callable_contracts.len(),
+            signature_contracts: declarations.signature_contracts.len(),
+            signature_invokes: declarations.signature_invokes.len(),
+            assembly_blocks: declarations.assembly_blocks.len(),
             evidence_forwardings: program.evidence_forwardings.len(),
             service_reach_definitions: program.service_reaches.definitions().len(),
         }

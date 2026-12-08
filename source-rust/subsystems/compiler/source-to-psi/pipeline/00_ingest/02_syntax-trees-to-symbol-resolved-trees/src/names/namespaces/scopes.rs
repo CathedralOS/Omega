@@ -5,7 +5,7 @@ use crate::source_resolved::trait_definition::ConformanceRowSource;
 use crate::source_resolved::type_aliases::TypeAliasDefinition;
 use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::{SymbolLookup, SymbolTable};
-use arena::{Arena, OrderedRootArena};
+use arena::{OrderedRootArena, RetainedArena as Arena};
 use language_core::is_self_receiver;
 use symbols::SymbolHandle;
 

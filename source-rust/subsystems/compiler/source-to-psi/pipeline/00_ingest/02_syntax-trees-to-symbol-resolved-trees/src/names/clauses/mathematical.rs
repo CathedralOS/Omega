@@ -30,8 +30,8 @@ use symbols::SymbolHandle;
 /// dependent arrow has its own declaration even when a binder name repeats.
 pub(in crate::names) fn local_arrow_binders(
     definition: &MathematicalDefinition,
-    parameters: &arena::Arena<MathematicalParameter>,
-    types: &arena::Arena<MathematicalType>,
+    parameters: &arena::RetainedArena<MathematicalParameter>,
+    types: &arena::RetainedArena<MathematicalType>,
 ) -> Vec<MathematicalTypeHandle> {
     let mut pending = vec![definition.result];
     pending.extend(
@@ -55,7 +55,7 @@ pub(in crate::names) fn local_arrow_binders(
 
 pub(in crate::names) fn local_arrow_binders_in_type(
     root: MathematicalTypeHandle,
-    types: &arena::Arena<MathematicalType>,
+    types: &arena::RetainedArena<MathematicalType>,
 ) -> Vec<MathematicalTypeHandle> {
     let mut result = Vec::new();
     collect_arrow_binders(vec![root], types, &mut result);
@@ -64,7 +64,7 @@ pub(in crate::names) fn local_arrow_binders_in_type(
 
 fn collect_arrow_binders(
     mut pending: Vec<MathematicalTypeHandle>,
-    types: &arena::Arena<MathematicalType>,
+    types: &arena::RetainedArena<MathematicalType>,
     result: &mut Vec<MathematicalTypeHandle>,
 ) {
     while let Some(handle) = pending.pop() {

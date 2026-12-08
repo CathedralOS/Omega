@@ -10,7 +10,7 @@ use crate::source_resolved::{
     types::{FixedArrayLength, TypeConstraint, TypeReference},
 };
 use crate::source_symbols::SymbolTable;
-use arena::{Arena, Handle};
+use arena::{Handle, RetainedArena as Arena};
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::expressions::lexical_value_head;

@@ -4,7 +4,7 @@ use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode, Expre
 use crate::source_resolved::state::State;
 use crate::source_resolved::statement::{Statement, StatementNode, TableLocalData};
 use crate::source_resolved::types::TypeReference;
-use arena::{Arena, HandleSpan};
+use arena::{HandleSpan, RetainedArena as Arena};
 use symbols::SymbolHandle;
 
 impl SymbolResolvedTrees {

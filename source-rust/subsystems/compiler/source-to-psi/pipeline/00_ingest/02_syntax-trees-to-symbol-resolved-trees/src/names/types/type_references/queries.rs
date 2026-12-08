@@ -1,5 +1,5 @@
 use crate::source_symbols::SymbolTable;
-use arena::Arena;
+use arena::RetainedArena as Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::lookup::child_symbol_by_kinds;

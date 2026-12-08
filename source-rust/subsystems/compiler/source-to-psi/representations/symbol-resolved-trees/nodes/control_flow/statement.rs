@@ -1,6 +1,6 @@
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionSource};
 use crate::source_resolved::name::DiagnosticName;
-use arena::{Arena, Handle, HandleSpan, RetainedArena};
+use arena::{Handle, HandleSpan, RetainedArena, RetainedArena as Arena};
 use source_text::SourceSpan;
 use std::ops::{Deref, DerefMut};
 use symbols::SymbolHandle;
@@ -1111,7 +1111,7 @@ mod tests {
     use crate::source_resolved::name::DiagnosticName;
     use crate::source_resolved::types::TypeReferenceTable;
     use crate::source_selections::AuthoredDeclarationSelections;
-    use arena::{Arena, Handle};
+    use arena::{Handle, RetainedArena as Arena};
     use source_text::{SourceId, SourceSpan, Span};
     use symbols::SymbolHandle;
 

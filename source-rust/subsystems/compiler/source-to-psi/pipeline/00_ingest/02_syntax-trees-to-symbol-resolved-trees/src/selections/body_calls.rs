@@ -118,14 +118,7 @@ pub(crate) fn retarget_signature_contract_calls(
     walk: &mut CallRetargetWalk,
     decide: &mut dyn FnMut(&CallSite<'_>) -> Option<SymbolHandle>,
 ) {
-    if program
-        .tables
-        .declarations
-        .signature_contracts
-        .storage_slice()
-        .len()
-        <= first_contract
-    {
+    if program.tables.declarations.signature_contracts.len() <= first_contract {
         return;
     }
     let mut expressions = Vec::new();

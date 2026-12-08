@@ -639,7 +639,7 @@ fn resolved_domain_byte_predicate(
 struct ProofExpressionContext<'visit> {
     symbols: &'visit SymbolTable,
     child_type_references: &'visit mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &'visit arena::Arena<TypeConstraint>,
+    type_constraints: &'visit arena::RetainedArena<TypeConstraint>,
     local_type_parameters: Option<&'visit [TypeParameter]>,
     local_symbols: &'visit [(String, SymbolHandle)],
     logical_data_subject: bool,
@@ -650,7 +650,7 @@ struct ProofExpressionContext<'visit> {
 fn assign_proof_expression_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &arena::Arena<TypeConstraint>,
+    type_constraints: &arena::RetainedArena<TypeConstraint>,
     local_type_parameters: Option<&[TypeParameter]>,
     local_symbols: &[(String, SymbolHandle)],
     logical_data_subject: bool,

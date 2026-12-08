@@ -42,7 +42,7 @@ pub(crate) fn lower_operator_path_name(
 pub(crate) fn lower_name_members(
     syntax_trees: &SyntaxTrees,
     name: HandleSpan<Identifier>,
-    arena: &mut arena::Arena<DiagnosticName>,
+    arena: &mut arena::RetainedArena<DiagnosticName>,
 ) -> HandleSpan<DiagnosticName> {
     let mut span = HandleSpan::empty();
     for member in syntax_trees.items.identifier_path_members(name) {

@@ -82,7 +82,7 @@ impl CallableOpenings {
         types: &TypeReferenceArena,
         reference: &TypeReference,
         earlier: &[TypeParameter],
-        declarations: &arena::Arena<
+        declarations: &arena::RetainedArena<
             crate::source_resolved::callable_values::RuntimeCallableContract,
         >,
     ) {
